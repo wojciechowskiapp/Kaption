@@ -26,7 +26,8 @@ namespace GI_Test
             ("AutoStart (with Windows)", "AutoStartCheckBox", SettingsNavigation.Game, true),
             ("Region (draw)", "RegionCard", SettingsNavigation.Game, false),
             ("Region (numbers)", "RegionX", SettingsNavigation.Game, true),
-            ("PlayerName", "PlayerNameTextBox", SettingsNavigation.Game, true),
+            // 2026-11-20: on the page, under the game card, so a new player finds it (polish plan, finding 8).
+            ("PlayerName", "PlayerNameTextBox", SettingsNavigation.Game, false),
             ("OcrInterval", "OcrIntervalTextBox", SettingsNavigation.Game, true),
             ("StabilityWindow", "StabilityWindowTextBox", SettingsNavigation.Game, true),
             ("Size", "FontSizeSlider", SettingsNavigation.Look, false),

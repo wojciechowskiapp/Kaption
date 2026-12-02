@@ -36,6 +36,8 @@ namespace GI_Test
             Stopped, Translating, WaitingForGame, Downloading, Updated25, OnHold, AreaAutoSet, AreaAutoFailed, AreaAdjusted, AreaTooBig, AreaHeld, GameSwitch,
             // The first-session check: why no line shows, and the first line a new install shows.
             CheckFullScreen, CheckNoMatch, CheckNoDialogue, FirstLine,
+            // The first pack did not arrive: no Polish subtitles for the game.
+            PackMissing,
         }
 
         [TestMethod]
@@ -124,6 +126,10 @@ namespace GI_Test
                                 Assert.AreEqual(host.TryFindResource("shell_Action_ChangeGame") as string, second);
                             break;
                         }
+                        case Scene.PackMissing:
+                            StringAssert.StartsWith(detail ?? string.Empty, host.TryFindResource("Sync_Status_Failed") as string,
+                                $"{lang}: the card says why the download left nothing, before what to do");
+                            break;
                         case Scene.FirstLine:
                             Assert.IsFalse(string.IsNullOrEmpty(detail), $"{lang}: the card says the subtitles are showing");
                             Assert.AreEqual(host.TryFindResource("shell_Action_Stop") as string, action, $"{lang}: translation runs, Stop stays");
@@ -651,6 +657,7 @@ namespace GI_Test
             Scene.CheckNoMatch => "brak-kwestii",
             Scene.CheckNoDialogue => "brak-dialogu",
             Scene.FirstLine => "pierwsza-kwestia",
+            Scene.PackMissing => "brak-napisow",
             _ => "zatrzymano",
         };
 
@@ -708,6 +715,8 @@ namespace GI_Test
                 Scene.CheckNoMatch => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = SessionCheckKind.NoMatch },
                 Scene.CheckNoDialogue => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = SessionCheckKind.NoDialogue },
                 Scene.FirstLine => new StartCardInputs { Translating = true, LinesThisSession = 1, Reader = ReaderState.Ready, PackOnDisk = true, FirstLineShown = true },
+                Scene.PackMissing => new StartCardInputs { PackMissing = true, Reader = ReaderState.Ready, GameName = "Genshin Impact",
+                    PackSyncStatus = GI_Subtitles.Services.Translation.DictionarySyncStatus.Failed },
                 _ => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true },
             };
             var state = StartCardModel.Compute(inputs);
@@ -715,7 +724,8 @@ namespace GI_Test
             SettingsWindow.ApplyStateChipTo(Find, state, L);
             if (scene == Scene.Downloading) ((TextBlock)Find("DashEngineStatus")).Text = L("shell_Chip_ReaderStarting", "");
             // The subtitles chip says ready or loading; the line count lives in the Advanced-mode tooltip only.
-            ((TextBlock)Find("DashDictStatus")).Text = EngineLabels.SubtitlesChip(loaded: scene != Scene.Downloading, packMissing: false, packComing: false, L);
+            ((TextBlock)Find("DashDictStatus")).Text = EngineLabels.SubtitlesChip(loaded: scene is not (Scene.Downloading or Scene.PackMissing),
+                packMissing: scene == Scene.PackMissing, packComing: false, L);
 
             // The Ctrl+Q card on Subtitle style, through its view model as the app binds it: a fresh install's values.
             ((FrameworkElement)Find("QuickTranslateCard")).DataContext = new QuickTranslateCardViewModel(new MemorySettingsStore());
@@ -736,13 +746,13 @@ namespace GI_Test
             adapterLine.Text = string.Format(culture, L("start_Diag_Adapter_Format", "{0}"),
                 "NVIDIA GeForce RTX 5070 Ti (vendor 0x10DE, device 0x2C05, 15997 MB dedicated)");
             adapterLine.Visibility = Visibility.Visible;
-            ((ItemsControl)Find("HotkeysCardList")).ItemsSource = new[]
+            // The Start tile: the same four as the hint card and setup, with the default keys.
+            var defaultKeys = GI_Subtitles.Core.Input.HotkeySettingsManager.GetDefaultSettings().Hotkeys;
+            ((ItemsControl)Find("HotkeysCardList")).ItemsSource = SettingsWindow.CardHotkeyIds.Select(id => new SettingsWindow.HotkeyCardRow
             {
-                new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9000", ""), Keys = new[] { "Ctrl", "Shift", "S" } },
-                new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9005", ""), Keys = new[] { "Ctrl", "Q" } },
-                new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9004", ""), Keys = new[] { "Ctrl", "1" } },
-                new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9002", ""), Keys = new[] { "Ctrl", "Shift", "H" } },
-            };
+                Label = L($"shell_Hotkey_Short_{id}", ""),
+                Keys = GI_Subtitles.Core.Input.HotkeySettingsManager.Describe(defaultKeys.First(k => k.Id == id)).Split('+'),
+            }).ToArray();
             // A returning user's first start of 2.5: what changed, with the switch.
             ((UIElement)Find("Intro25Card")).Visibility = scene == Scene.Updated25 ? Visibility.Visible : Visibility.Collapsed;
             Assert.IsTrue(SettingsWindow.ApplyWhatsNewTo(Find, LatestNote, seenReleaseId: null, now: LatestNote.PublishedAt.AddDays(1), L, culture, B),
@@ -779,13 +789,10 @@ namespace GI_Test
 
             // Shortcuts page: the real defaults and descriptions.
             var hotkeys = new List<HotkeyViewModel>();
-            foreach (var (id, ctrl, shift, key, advanced) in new[]
-            {
-                (9000, true, true, 'S', false), (9001, true, true, 'R', false), (9003, true, true, 'D', false),
-                (9005, true, false, 'Q', false), (9006, true, true, 'Q', false), (9002, true, true, 'H', true), (9004, true, false, '1', true),
-            })
-                hotkeys.Add(new HotkeyViewModel { Id = id, IsCtrl = ctrl, IsShift = shift, SelectedKey = key, IsAdvanced = advanced,
-                    Description = L($"Hotkey_{id}_Description", id.ToString()), InfoText = L($"Hotkey_{id}_Info", "") });
+            foreach (var h in GI_Subtitles.Core.Input.HotkeySettingsManager.GetDefaultSettings().Hotkeys)
+                hotkeys.Add(new HotkeyViewModel { Id = h.Id, IsCtrl = h.IsCtrl, IsShift = h.IsShift, SelectedKey = h.SelectedKey,
+                    IsAdvanced = SettingsWindow.IsRarelyUsedHotkey(h.Id),
+                    Description = L($"Hotkey_{h.Id}_Description", h.Id.ToString()), InfoText = L($"Hotkey_{h.Id}_Info", "") });
             ((ListView)Find("hotkeyListView")).ItemsSource = hotkeys.Where(h => !h.IsAdvanced).ToList();
             ((ListView)Find("hotkeyListViewAdvanced")).ItemsSource = hotkeys.Where(h => h.IsAdvanced).ToList();
             ((UIElement)Find("HotkeysSkeleton")).Visibility = Visibility.Collapsed;

@@ -31,6 +31,17 @@ key as its id, which keeps its votes.
 titles the game's guess hub ("Gendle – daily Genshin Impact character guessing game") and starts every shared result
 ("Gendle #12"). One capitalised word, unique across games; without it the hub keeps its plain title.
 
+`site.guessArt` (optional) says what the game's full art shows: `figure` (the default) is a standing figure, which
+gives the guessing game Silhouette and Zoom; `scene` (Arknights: Endfield) is a figure in a scene with no cut-out, so
+the game gets no Silhouette mode.
+
+`desktop.sample` (required for a `live` game; a `beta` game adds it once its first pack is out) is the line setup's step 2 shows while the game is not on
+screen yet: the speaker and the English line as the game shows them, the published pack's Polish for that line, and
+`source`, where the pair was taken from (a recorded frame, the site's showcase feed, a launch picture). It is never
+written for the purpose. The app draws it in a 208x117 preview, the English on a dark band at about the Polish line's
+size, so pick a short line: the English must fit two rows (up to 70 characters; a test checks the real fit), the
+Polish up to 90.
+
 `stamina` (optional) is the game's stamina and how it refills: its English name, `max` (where natural refilling stops),
 `regenSeconds` per point, `hold` (the most a player can hold through refills, where the data says) and `reserve` (a
 second pool that fills only while the first is full). The site's stamina timers read it

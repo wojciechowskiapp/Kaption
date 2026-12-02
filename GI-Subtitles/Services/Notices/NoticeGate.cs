@@ -23,6 +23,8 @@ namespace GI_Subtitles.Services.Notices
         KaptionNews = 3,
         /// <summary>The notice of the day: once per game day, after anything that waited longer.</summary>
         Today = 4,
+        /// <summary>A change needs a restart and its dialog was held back while a game was in front: once per request.</summary>
+        RestartToApply = 5,
     }
 
     /// <summary>What the gate says to a notice that asks to show now.</summary>

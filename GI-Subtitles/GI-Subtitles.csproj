@@ -204,7 +204,7 @@
          netstandard2.0 + net5+, MIT, zstd 1.5.7 parity. Used for
          dictionary-trained per-value compression of the matcher's
          Polish value pool. -->
-    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
     <!-- CommunityToolkit.Mvvm (MIT, .NET Foundation): source-generated INotifyPropertyChanged and commands for the
          Settings view models (.plan/in-progress/MVVM-PILOT.md). No runtime reflection, no DI container. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
@@ -222,7 +222,7 @@
          to a local listener and checks the options CrashReportingService
          sets (7.0 removed EnableLogs/EnableMetrics; Configure drops logs and
          metrics with SetBeforeSendLog/SetBeforeSendMetric instead). -->
-    <PackageReference Include="Sentry" Version="7.0.0" />
+    <PackageReference Include="Sentry" Version="7.1.0" />
     <!-- Velopack: moved from 0.0.1298 by hand after the update lab showed
          0.0.1298 installs take 1.x packages (delta, delta chain, full,
          portable; .plan/in-progress/VELOPACK-1X-SPIKE.md). Every bump changes
@@ -238,9 +238,9 @@
          is in-TFM on net10. Native OpenCvSharpExtern.dll upgraded; dropped x86
          support (we're x64 only). No API changes required in our Mat/Cv2
          usage. -->
-    <PackageReference Include="OpenCvSharp4" Version="4.13.0.20261107" />
-    <PackageReference Include="OpenCvSharp4.Extensions" Version="4.13.0.20261107" />
-    <PackageReference Include="OpenCvSharp4.Windows" Version="4.13.0.20261107" />
+    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.Windows" Version="4.14.0.20261127" />
 
     <!-- DROPPED on net10 (in-box, NU1510-flagged as unnecessary):
          - System.Drawing.Common (was 8.0.11)

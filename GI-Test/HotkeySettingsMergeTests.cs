@@ -30,6 +30,27 @@ namespace GI_Test
             return new HotkeySettings { Hotkeys = list };
         }
 
+        /// <summary>"Resetuj skróty" reloaded the saved file, so the player's own keys came straight back.</summary>
+        [TestMethod, DoNotParallelize] // the shortcuts file is one per test process
+        public void ResetToDefaults_ReplacesTheSavedShortcuts()
+        {
+            // The data folder exists only once something has written to it: alone, this test saved into nothing.
+            System.IO.Directory.CreateDirectory(GI_Subtitles.Services.Data.GameDataPaths.Root);
+            var own = OldSave(Key(9000, false, true, 'K'));
+            HotkeySettingsManager.SaveSettings(own);
+            try
+            {
+                Assert.AreEqual('K', HotkeySettingsManager.LoadSettings().Hotkeys.Single(h => h.Id == 9000).SelectedKey, "the test's own save is read back");
+                HotkeySettingsManager.ResetToDefaults();
+                var start = HotkeySettingsManager.LoadSettings().Hotkeys.Single(h => h.Id == 9000);
+                Assert.IsTrue(start.IsCtrl && start.IsShift && start.SelectedKey == 'S', "start/stop is Ctrl+Shift+S again after the reset");
+            }
+            finally
+            {
+                HotkeySettingsManager.ResetToDefaults();
+            }
+        }
+
         [TestMethod]
         public void Defaults_Include9006_CtrlShiftQ()
         {

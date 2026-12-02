@@ -78,6 +78,15 @@ namespace GI_Subtitles.Views
             }
         }
 
+        /// <summary>The licence and privacy pages in the UI language (the Polish ones exist; both carry the same dates).</summary>
+        internal static void ApplyLegalLinks(Func<string, object> find, string eulaLink, string privacyLink, Func<string, string, string> L)
+        {
+            if (find(eulaLink) is System.Windows.Documents.Hyperlink eula)
+                eula.NavigateUri = new Uri(L("shell_Url_Eula", "https://kaption.one/legal/eula/"));
+            if (find(privacyLink) is System.Windows.Documents.Hyperlink privacy)
+                privacy.NavigateUri = new Uri(L("shell_Url_Privacy", "https://kaption.one/privacy/"));
+        }
+
         private const string LegalFormatFallback = "By clicking {0}, you agree to the End-User License Agreement and Privacy Policy linked above.";
 
         /// <summary>
@@ -89,6 +98,7 @@ namespace GI_Subtitles.Views
         {
             if (find("RunLinkEula") is System.Windows.Documents.Run eula) eula.Text = L("Eula_LinkEula", "EULA");
             if (find("RunLinkPrivacy") is System.Windows.Documents.Run privacy) privacy.Text = L("Eula_LinkPrivacy", "Privacy Policy");
+            ApplyLegalLinks(find, "LinkEula", "LinkPrivacy", L);
             string format = L("Eula_LegalMicrocopy_Format", LegalFormatFallback);
             int at = format?.IndexOf("{0}", StringComparison.Ordinal) ?? -1;
             if (at < 0) { format = LegalFormatFallback; at = format.IndexOf("{0}", StringComparison.Ordinal); }
@@ -200,7 +210,7 @@ namespace GI_Subtitles.Views
                         title: Application.Current?.TryFindResource("Eula_LinkError_Title") as string
                                ?? "Couldn't open the link",
                         body: Application.Current?.TryFindResource("Eula_LinkError_Body") as string
-                               ?? "We couldn't launch your browser. You can read the documents at:\nhttps://kaption.one/legal/eula\nhttps://kaption.one/legal/privacy",
+                               ?? "We couldn't launch your browser. You can read the documents at:\nhttps://kaption.one/legal/eula/\nhttps://kaption.one/privacy/",
                         technicalDetails: ex.ToString());
                 }
                 catch { /* last-ditch */ }

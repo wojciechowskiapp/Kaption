@@ -26,6 +26,8 @@ namespace GI_Subtitles.Views.Shell
         AutoStartBlocked,
         /// <summary>Another game was picked and "Later" chosen: the loaded data is still the old game's until the restart.</summary>
         GameSwitchPending,
+        /// <summary>A change needs a restart and the prompt did not open (the game was in front) or was answered "Later".</summary>
+        RestartPending,
         /// <summary>Translating, but every frame is black: the game looks like exclusive full screen.</summary>
         SessionFullScreen,
         /// <summary>Translating and reading lines, none of which the pack knows: the game's language, or the area.</summary>
@@ -60,6 +62,8 @@ namespace GI_Subtitles.Views.Shell
         public bool PackMissing { get; init; }
         /// <summary>With <see cref="PackMissing"/>: the game is beta and the server lists no pack for it yet.</summary>
         public bool PackComing { get; init; }
+        /// <summary>With <see cref="PackMissing"/>: why the start's pack download left nothing (null when it is not known).</summary>
+        public GI_Subtitles.Services.Translation.DictionarySyncStatus? PackSyncStatus { get; init; }
         public bool DeviceLimit { get; init; }
         /// <summary>Auto-start is armed and the game is not on screen yet.</summary>
         public bool WaitingForGame { get; init; }
@@ -71,6 +75,9 @@ namespace GI_Subtitles.Views.Shell
         public bool GameSwitchPending { get; init; }
         /// <summary>With <see cref="GameSwitchPending"/>: the display name of the game whose data is still loaded.</summary>
         public string LoadedGameName { get; init; }
+        /// <summary>A restart request is waiting (see <see cref="RestartRouter"/>); <see cref="RestartDetail"/> says what for.</summary>
+        public bool RestartPending { get; init; }
+        public string RestartDetail { get; init; }
         /// <summary>This session's automatic dialogue area: still the saved one (Set), or it could not be found (Failed).</summary>
         public RegionAutoFillNote RegionAutoFill { get; init; }
         /// <summary>Kaption keeps the frame itself: advice to go and fix it would send the player the wrong way.</summary>
@@ -200,6 +207,8 @@ namespace GI_Subtitles.Views.Shell
             // Before downloads and gates: whatever they say is about data this process will not use.
             if (i.GameSwitchPending)
                 return new StartCardState { Kind = StartCardKind.GameSwitchPending, Action = StartCardAction.RestartApp };
+            if (i.RestartPending)
+                return new StartCardState { Kind = StartCardKind.RestartPending, Action = StartCardAction.RestartApp };
             if (i.Offline && !i.PackOnDisk)
                 return new StartCardState { Kind = StartCardKind.Offline, Action = StartCardAction.Retry };
             if (i.Downloading)

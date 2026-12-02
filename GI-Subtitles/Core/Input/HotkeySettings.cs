@@ -91,6 +91,14 @@ namespace GI_Subtitles.Core.Input
             catch (Exception ex) { Logger.Log.Error($"Failed to save hotkey settings: {ex.Message}"); }
         }
 
+        /// <summary>"Resetuj skrĂłty": the defaults replace the saved file, so they hold after a restart too.</summary>
+        public static HotkeySettings ResetToDefaults()
+        {
+            var defaults = GetDefaultSettings();
+            SaveSettings(defaults);
+            return defaults;
+        }
+
         private static string GetLocalizedString(string resourceKey, string fallback)
         {
             try

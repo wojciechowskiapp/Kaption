@@ -52,6 +52,9 @@ namespace GI_Subtitles.Services.Data
 
         /// <summary>Human-readable reason when <see cref="Ready"/> is false.</summary>
         public string FailureReason { get; internal set; }
+
+        /// <summary>How the translation-pack sync ended when it left no pack, for a localized line (DictionarySyncNotice).</summary>
+        public DictionarySyncStatus? PackStatus { get; internal set; }
     }
 
     /// <summary>
@@ -60,6 +63,16 @@ namespace GI_Subtitles.Services.Data
     /// </summary>
     public sealed class GameDataBootstrapService
     {
+        private static readonly TimeSpan StepBudget = TimeSpan.FromMinutes(10);
+
+        /// <summary>The caller's token plus a 10-minute deadline, for a step that may not hold the player up.</summary>
+        private static CancellationTokenSource Budget(CancellationToken ct)
+        {
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(StepBudget);
+            return cts;
+        }
+
         private readonly LicenseService _license;
         private readonly IFileProtectionService _protector;
 
@@ -108,6 +121,22 @@ namespace GI_Subtitles.Services.Data
 
             GameDataPaths.EnsureGameDir(game);
 
+            // Deadlines (KAPTION-DESKTOP-6: a 10-minute cap on the whole bootstrap cut a slow pack download off).
+            // What the player needs and does not have yet (the pack; the bundle where it carries the input TextMap)
+            // streams from R2 through KaptionApiClient's 30-second stall watchdog on the caller's token only, so a
+            // slow download that keeps moving finishes. The public mirrors' downloader has no stall watchdog (its
+            // HttpClient timeout ends at the headers): its steps keep a budget. Optional work (a refresh of a pack on
+            // disk, the bundle where it is not the only source of the input TextMap) shares one 10-minute budget,
+            // started at the first optional step, so a first install's long pack download does not use it up.
+            using var mirrorCts = Budget(ct);
+            using var optionalCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bool optionalStarted = false;
+            CancellationToken Optional()
+            {
+                if (!optionalStarted) { optionalStarted = true; optionalCts.CancelAfter(StepBudget); }
+                return optionalCts.Token;
+            }
+
             // ── Step 1: input TextMap ────────────────────────────────────
             //
             // Two sources exist, and which one applies is decided by
@@ -147,7 +176,7 @@ namespace GI_Subtitles.Services.Data
                 try
                 {
                     var updater = new GameDataUpdateService();
-                    await updater.CheckAndUpdateAsync(game, inputLang, outputLang: null, ct).ConfigureAwait(false);
+                    await updater.CheckAndUpdateAsync(game, inputLang, outputLang: null, mirrorCts.Token).ConfigureAwait(false);
                     result.InputDownloaded = File.Exists(GameDataPaths.TextMapJson(game, inputLang));
                 }
                 catch (Exception ex)
@@ -190,7 +219,7 @@ namespace GI_Subtitles.Services.Data
                     try
                     {
                         var updater = new GameDataUpdateService();
-                        await updater.CheckAndUpdateAsync(game, inputLang, outputLang, ct).ConfigureAwait(false);
+                        await updater.CheckAndUpdateAsync(game, inputLang, outputLang, mirrorCts.Token).ConfigureAwait(false);
                         result.OutputDownloaded = GameDataPaths.HasAnyTextMap(game, outputLang);
                     }
                     catch (Exception ex)
@@ -215,18 +244,25 @@ namespace GI_Subtitles.Services.Data
 
                         if (!GameDataPaths.HasAnyTextMap(game, outputLang))
                         {
-                            // DictionarySync ran but the file still isn't there — usually
-                            // means the user's tier doesn't cover this pack. Log loudly;
-                            // the caller can surface a banner ("Polish is a paid upgrade").
-                            result.FailureReason =
-                                $"No pack available for {outputLang.ToUpperInvariant()} on your current tier.";
-                            Logger.Log.Warn($"Bootstrap: {result.FailureReason}");
+                            // The sync ran and left no pack: a download that failed, no pack out yet, or no sign-in.
+                            // Its own status says which (Kaption is free: never a tier).
+                            var status = syncResult.Status == DictionarySyncStatus.Ok ? DictionarySyncStatus.Failed : syncResult.Status;
+                            result.PackStatus = status;
+                            result.FailureReason = DictionarySyncNotice.For(status)?.Fallback
+                                                   ?? $"No {outputLang.ToUpperInvariant()} translation pack was installed.";
+                            Logger.Log.Warn($"Bootstrap: no {outputLang.ToUpperInvariant()} pack installed ({status}).");
                             return result;
                         }
                     }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        Logger.Log.Info("Bootstrap: the translation-pack sync was cancelled.");
+                        result.FailureReason = "Cancelled.";
+                        return result;
+                    }
                     catch (Exception ex)
                     {
-                        Logger.Log.Error($"Bootstrap: DictionarySync threw: {ex.Message}");
+                        Logger.Log.Error($"Bootstrap: DictionarySync threw: {ex.Message}", ex);
                         result.FailureReason = $"Translation-pack sync failed: {ex.Message}";
                         return result;
                     }
@@ -244,10 +280,11 @@ namespace GI_Subtitles.Services.Data
                 }
                 try
                 {
+                    // Optional: the pack on disk works, so a newer one on a slow link must not hold up the matcher.
                     if (mirrored)
                     {
                         var updater = new GameDataUpdateService();
-                        await updater.CheckAndUpdateAsync(game, inputLang, outputLang, ct).ConfigureAwait(false);
+                        await updater.CheckAndUpdateAsync(game, inputLang, outputLang, Optional()).ConfigureAwait(false);
                     }
                     else
                     {
@@ -255,7 +292,7 @@ namespace GI_Subtitles.Services.Data
                             new KaptionApiClient(),
                             _license,
                             _protector);
-                        await sync.SyncAsync(game, outputLang, ct).ConfigureAwait(false);
+                        await sync.SyncAsync(game, outputLang, Optional()).ConfigureAwait(false);
                     }
                 }
                 catch (Exception ex)
@@ -290,7 +327,10 @@ namespace GI_Subtitles.Services.Data
                 // Pair with the pack DictionarySync installed, so a release promoted
                 // mid-startup can't hand us a bundle from a different version.
                 string pairId = DictionarySyncService.GetInstalledFileVersionId(game, outputLang);
-                var gamedataResult = await gamedataSync.SyncAsync(game, ct, pairId).ConfigureAwait(false);
+                // Needed where the bundle is the only source of the TextMap it carries (English, no upstream mirror)
+                // and that file is missing; otherwise optional (prediction indexes, a refresh).
+                bool bundleNeeded = !inputMirrored && !File.Exists(GameDataPaths.TextMapJson(game, "EN"));
+                var gamedataResult = await gamedataSync.SyncAsync(game, bundleNeeded ? ct : Optional(), pairId).ConfigureAwait(false);
                 result.GraphDownloaded = gamedataResult.Downloaded;
 
                 if (gamedataResult.Failed)

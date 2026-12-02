@@ -131,6 +131,7 @@ namespace GI_Subtitles.Views
             RunEulaMid.Text = mid;
             RunEulaLink2.Text = L("onb_Welcome_Eula_Link2", "privacy policy");
             RunEulaSuffix.Text = suffix;
+            EulaAcceptanceWindow.ApplyLegalLinks(FindName, "EulaLink", "PrivacyLink", L);
         }
 
         /// <summary>
@@ -150,6 +151,7 @@ namespace GI_Subtitles.Views
             ApplyLocalizedInlineText();
             for (int i = 0; i < _rail.Count; i++) _rail[i].Label = L(RailKeys[i], _rail[i].Label);
             RefreshStepTexts();
+            if (_gameEntered) ApplyRegionPane(); // the sample's chip
         }
 
         // ── Steps ───────────────────────────────────────────────────────────
@@ -182,7 +184,10 @@ namespace GI_Subtitles.Views
             Typo.SetEyebrow(StepEyebrow, string.Format(CultureInfo.CurrentUICulture, L("onb_Step_Format", "Step {0} of {1}"),
                 _flow.Index + 1, OnboardingFlow.Steps.Count));
             StepHeading.SetResourceReference(TextBlock.TextProperty, $"onb_{StepKeys[_flow.Index]}_Heading");
-            StepLead.SetResourceReference(TextBlock.TextProperty, $"onb_{StepKeys[_flow.Index]}_Lead");
+            // Step 4 says "click Dalej, it finishes in the background" only once that is true; a rerun downloads nothing.
+            string lead = _flow.Step == OnboardingStep.Prepare && (Mode == OnboardingMode.Rerun || !_flow.PackStarted)
+                ? "onb_Prepare_LeadShort" : $"onb_{StepKeys[_flow.Index]}_Lead";
+            StepLead.SetResourceReference(TextBlock.TextProperty, lead);
             StepLead.Visibility = Vis(_flow.Step != OnboardingStep.Done);
         }
 
@@ -211,6 +216,9 @@ namespace GI_Subtitles.Views
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
+            // A sign-in left behind is over: its waiting state and its link must not greet the player on the way back.
+            if (_signInCts != null && SignInWaiting.Visibility == Visibility.Visible) ShowSignIn(SignInIdle);
+            SignInManualLink.Visibility = Visibility.Collapsed;
             _signInCts?.Cancel();
             if (_flow.Back()) ShowStep();
         }
@@ -294,6 +302,7 @@ namespace GI_Subtitles.Views
             CheckAgainButton.IsEnabled = false;
             string running = await Task.Run(GameDetection.FindRunningGame);
             CheckAgainButton.IsEnabled = true;
+            _runningGame = running == null ? null : GameRegionProfile.Get(running).GameId;
             if (running == null)
             {
                 DetectMark.State = MarkState.Pending;
@@ -363,6 +372,7 @@ namespace GI_Subtitles.Views
         {
             _flow.Game = id;
             DisplayModeNotice.Visibility = Vis(GI_Subtitles.Services.Games.GameRegistry.ShowsDisplayModeTip(id));
+            ApplyRegionPane(); // the sample follows the game buttons
             if (persist && !string.Equals(GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, id, StringComparison.OrdinalIgnoreCase))
             {
                 if (Mode == OnboardingMode.FirstRun) Config.Set("Game", id); // nothing is loaded yet: no restart needed
@@ -425,6 +435,8 @@ namespace GI_Subtitles.Views
                     DialogueAreaStore.CommitDrawing(picked);
                 }
                 _regionSaved = false;
+                // Drawn over the screen as it is: that frame may be shown for this game, found running or not.
+                (_drawnGame, _drawnRegion) = (_flow.Game, Config.Get<string>("Region", ""));
                 RegionChanged?.Invoke();
             }
             finally
@@ -452,11 +464,69 @@ namespace GI_Subtitles.Views
             var monitor = RegionPreview.Monitor(region);
             RegionMonitor.Text = monitor == null ? string.Empty : string.Format(CultureInfo.CurrentUICulture,
                 L("shell_Region_Monitor_Format", "Monitor {0} · {1}×{2}"), monitor.MonitorNumber, monitor.MonitorWidth, monitor.MonitorHeight);
+            ApplyRegionPane();
             if (!set || !IsVisible) return;
-            var shot = await RegionPreview.CaptureAsync(this, region, TryFindResource(AccentKey(_flow.Game)) as Brush);
-            if (shot?.Image == null) return;
+            int version = ++_captureVersion;
+            string game = _flow.Game;
+            // The game may have started or closed since the last look (on another step, or by itself).
+            string running;
+            try { running = await Task.Run(GameDetection.FindRunningGame); }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Setup: looking for the game for the preview failed: {ex.Message}");
+                running = null;
+            }
+            if (version != _captureVersion) return;
+            _runningGame = running == null ? null : GameRegionProfile.Get(running).GameId;
+            ApplyRegionPane();
+            if (!OnboardingFlow.ShouldCapture(set, PickedGameRunning, DrawnHere(region), CapturedHere(region))) return;
+            var shot = await RegionPreview.CaptureAsync(this, region, TryFindResource(AccentKey(game)) as Brush);
+            // A newer refresh, another frame or another game may have come in meanwhile: that one decides.
+            if (version != _captureVersion || shot?.Image == null || !string.Equals(_flow.Game, game, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(Config.Get<string>("Region", ""), region, StringComparison.Ordinal))
+                return;
             RegionPreviewImage.Source = shot.Image;
-            RegionPreviewEmpty.Visibility = Visibility.Collapsed;
+            (_capturedGame, _capturedRegion) = (game, region);
+            ApplyRegionPane();
+        }
+
+        // The preview image belongs to one game and one frame; a frame drawn by hand lets that same pair be shown once.
+        private string _runningGame, _capturedGame, _capturedRegion, _drawnGame, _drawnRegion;
+        private int _captureVersion;
+
+        private bool CapturedHere(string region) => SameGame(_capturedGame) && string.Equals(_capturedRegion, region, StringComparison.Ordinal);
+        private bool DrawnHere(string region) => SameGame(_drawnGame) && string.Equals(_drawnRegion, region, StringComparison.Ordinal);
+        private bool SameGame(string game) => game != null && string.Equals(game, _flow.Game, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The game picked on the buttons is the one found running.</summary>
+        private bool PickedGameRunning => SameGame(_runningGame);
+
+        /// <summary>Live frame, sample line or empty text, by <see cref="OnboardingFlow.PreviewPane"/>.</summary>
+        private void ApplyRegionPane()
+        {
+            string region = Config.Get<string>("Region", "");
+            bool set = CaptureRegionValidator.TryParse(region, out _, out _, out _, out _);
+            var pane = OnboardingFlow.PreviewPane(set, PickedGameRunning, DrawnHere(region),
+                captured: set && CapturedHere(region),
+                hasSample: GI_Subtitles.Services.Games.GameRegistry.SampleLine(_flow.Game) != null);
+            ShowRegionPane(FindName, pane, _flow.Game, Services.Rendering.OverlayStyle.FromConfig(), L);
+            // "Kaption reads the dialogue here" points at the live frame; beside the sample it would point at an example.
+            RegionHint.Visibility = Vis(set && (pane == RegionPane.Live || DialogueAreaStore.Mode != DialogueAreaMode.Auto));
+        }
+
+        /// <summary>Shows one of the pane's three states. Static so the render tests run the window's own code.</summary>
+        internal static void ShowRegionPane(Func<string, object> find, RegionPane pane, string game,
+                                            Services.Rendering.OverlayStyle look, Func<string, string, string> L)
+        {
+            if (find("RegionSample") is SampleLineFrame sample)
+            {
+                sample.Chip = L("onb_Sample_Chip", "Example");
+                sample.Look = look;
+                sample.Game = game;
+                sample.Visibility = Vis(pane == RegionPane.Sample);
+            }
+            if (find("RegionPreviewImage") is UIElement image) image.Visibility = Vis(pane == RegionPane.Live);
+            if (find("RegionPreviewEmpty") is UIElement empty) empty.Visibility = Vis(pane == RegionPane.Empty);
         }
 
         private static bool SavedRegionValid() =>
@@ -498,11 +568,12 @@ namespace GI_Subtitles.Views
             _signInCts?.Cancel();
             _signInCts = new CancellationTokenSource();
             var ct = _signInCts.Token;
+            SignInManualLink.Visibility = Visibility.Collapsed;
             ShowSignIn(SignInWaiting);
             ActivationResult result;
             try
             {
-                result = await _license.ActivateAsync(ct).ConfigureAwait(true);
+                result = await _license.ActivateAsync(ct, url => { if (!ct.IsCancellationRequested) ShowManualLink(url); }).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -540,18 +611,32 @@ namespace GI_Subtitles.Views
                 _ => ("Login_Error_Title_Generic", "Login_Error_Generic"),
             };
             SignInErrorTitle.Text = L(titleKey, "Sign-in didn't finish");
-            // Unknown failures carry the link to open by hand; everything else reads better in the UI language.
-            SignInErrorText.Text = reason == ActivationFailureReason.Unknown && !string.IsNullOrEmpty(result?.FailureMessage)
-                ? result.FailureMessage
-                : L(bodyKey, result?.FailureMessage ?? "Please try again.");
+            // Always the UI language: the service's sentences are English (the link to paste comes while it waits).
+            SignInErrorText.Text = L(bodyKey, "Please try again.");
             bool deviceLimit = reason == ActivationFailureReason.MaxDevicesReached;
             SessionNotices.DeviceLimitReached = deviceLimit;
             OpenAccountButton.Visibility = Vis(deviceLimit);
             ShowSignIn(SignInError);
         }
 
+        /// <summary>The browser did not open: the link to paste by hand, while the sign-in keeps waiting for it.</summary>
+        private void ShowManualLink(string url)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => ShowManualLink(url)));
+                return;
+            }
+            SignInManualLinkBox.Text = url;
+            SignInCopyLinkButton.Content = L("Login_CopyLink", "Copy");
+            SignInManualLink.Visibility = Visibility.Visible;
+        }
+
+        private void CopyLink_Click(object sender, RoutedEventArgs e) => LoginWindow.CopyLink(SignInManualLinkBox, SignInCopyLinkButton);
+
         private void SignInCancel_Click(object sender, RoutedEventArgs e)
         {
+            SignInManualLink.Visibility = Visibility.Collapsed;
             _signInCts?.Cancel();
             ShowSignIn(SignInIdle);
         }
@@ -584,6 +669,10 @@ namespace GI_Subtitles.Views
                 {
                     StartSync?.Invoke();
                     Task sync = InitialSync?.Invoke();
+                    // Dalej from here: the download goes on in the background, and the main window waits for it.
+                    _flow.PackStarted = sync != null;
+                    UpdateFooter();
+                    RefreshStepTexts();
                     if (sync != null) await sync.ConfigureAwait(true);
                 }
                 catch (Exception ex)
@@ -599,6 +688,7 @@ namespace GI_Subtitles.Views
                 ShowPackResult(onDisk, game);
                 _flow.PackSettled = true;
                 UpdateFooter();
+                if (_flow.Step == OnboardingStep.Done) ShowDonePack(); // the player went on while it downloaded
                 await Task.Delay(900).ConfigureAwait(true);
                 if (_flow.Step == OnboardingStep.Prepare) GoNext();
             }
@@ -619,13 +709,22 @@ namespace GI_Subtitles.Views
             }
             PackMark.State = MarkState.Working;
             PackText.Text = L("shell_Protect_Working_Title", "Getting translations ready…");
-            string error = activation == null || string.IsNullOrEmpty(activation.DeviceSessionJwt)
-                ? L("shell_Protect_Err_Expired", "Your sign-in expired. Restart Kaption to sign in again.")
+            var result = activation == null || string.IsNullOrEmpty(activation.DeviceSessionJwt)
+                ? new DeviceKeyBootstrap.Result(L("shell_Protect_Err_Expired", "Your sign-in expired. Restart Kaption to sign in again."), SessionRefused: true)
                 : await DeviceKeyBootstrap.FetchAsync(_license, activation.DeviceSessionJwt, L).ConfigureAwait(true);
+            string error = result.Error;
             if (error == null && _license.CurrentActivation?.HasDeviceFileProtectionSecret == true)
             {
                 _flow.KeyReady = true;
                 return true;
+            }
+            if (result.SessionRefused)
+            {
+                // The refused sign-in is forgotten; Try again could only repeat the refusal, signing in again helps.
+                PackMark.State = MarkState.Pending;
+                _flow.BackToSignIn();
+                ShowStep();
+                return false;
             }
             _flow.KeyFailed = true;
             PackMark.State = MarkState.Pending;
@@ -730,12 +829,7 @@ namespace GI_Subtitles.Views
             DoneRegionText.Text = regionSet ? L("onb_Done_Region_Set", "Dialogue area: set")
                 : placedLater ? L("onb_Done_Region_Auto", "Dialogue area: Kaption sets it when the game starts")
                 : L("onb_Done_Region_None", "Dialogue area: not set");
-            bool pack = PackOnDisk();
-            bool coming = !pack && PackComing();
-            DonePackMark.State = pack ? MarkState.Done : coming ? MarkState.Pending : MarkState.Warning;
-            DonePackText.Text = pack ? L("onb_Done_Pack", "Subtitles: Polish")
-                : coming ? L("onb_Done_PackComing", "Subtitles: on the way")
-                : L("onb_Done_PackMissing", "Subtitles: not downloaded yet");
+            ShowDonePack();
             bool auto = Config.Get(SettingsWindow.AutoStartTranslationKey, true);
             DoneStartText.Text = L(auto ? "onb_Done_AutoStart" : "onb_Done_Manual", "");
             DoneIndexText.Text = Mode == OnboardingMode.FirstRun ? L(auto ? "onb_Done_Index" : "onb_Done_IndexManual", "") : string.Empty;
@@ -756,6 +850,19 @@ namespace GI_Subtitles.Views
             FinishButton.Focus();
         }
 
+        /// <summary>The pack row of Gotowe: ready, still downloading in the background, on the way, or missing.</summary>
+        private void ShowDonePack()
+        {
+            bool pack = PackOnDisk();
+            bool downloading = !pack && Mode == OnboardingMode.FirstRun && _flow.PackStarted && !_flow.PackSettled;
+            bool coming = !pack && !downloading && PackComing();
+            DonePackMark.State = pack ? MarkState.Done : downloading ? MarkState.Working : coming ? MarkState.Pending : MarkState.Warning;
+            DonePackText.Text = pack ? L("onb_Done_Pack", "Subtitles: Polish")
+                : downloading ? L("onb_Done_PackDownloading", "Subtitles: downloading in the background")
+                : coming ? L("onb_Done_PackComing", "Subtitles: on the way")
+                : L("onb_Done_PackMissing", "Subtitles: not downloaded yet");
+        }
+
         /// <summary>The four most used shortcuts with the user's own bindings.</summary>
         internal static IReadOnlyList<SettingsWindow.HotkeyCardRow> HotkeyRows()
         {
@@ -763,7 +870,7 @@ namespace GI_Subtitles.Views
             HotkeySettings settings = null;
             try { settings = HotkeySettingsManager.LoadSettings(); }
             catch (Exception ex) { Logger.Log.Warn($"Setup: hotkeys unavailable: {ex.Message}"); }
-            foreach (int id in new[] { 9000, 9005, 9004, 9002 })
+            foreach (int id in SettingsWindow.CardHotkeyIds)
             {
                 var h = settings?.Hotkeys?.FirstOrDefault(k => k.Id == id);
                 if (h == null) continue;

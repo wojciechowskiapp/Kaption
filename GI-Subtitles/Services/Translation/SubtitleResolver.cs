@@ -62,6 +62,7 @@ namespace GI_Subtitles.Services.Translation
         private OptimizedMatcher _memoMatcher;
         private IGameDialogueContext _memoContext;
         private Dictionary<string, string> _memoDictionary;
+        private bool _memoContextLoaded;
         private string _lastConfirmedKey;
         private string _lastConfirmedNpc;
 
@@ -83,6 +84,7 @@ namespace GI_Subtitles.Services.Translation
             _memoMatcher = null;
             _memoContext = null;
             _memoDictionary = null;
+            _memoContextLoaded = false;
             _lastConfirmedKey = null;
             _lastConfirmedNpc = null;
         }
@@ -95,15 +97,19 @@ namespace GI_Subtitles.Services.Translation
             Dictionary<string, string> contentDict)
         {
             // A language/game/pack reload replaces these objects. Memoized text
-            // belongs to that translation stack, not to the lifetime of the UI.
+            // belongs to that translation stack, not to the lifetime of the UI. A context that finishes loading
+            // can now refuse hits remembered before it could (speaker rows, dialogue evidence).
+            bool contextLoaded = contextEngine?.IsLoaded == true;
             if (!ReferenceEquals(matcher, _memoMatcher) ||
                 !ReferenceEquals(contextEngine, _memoContext) ||
-                !ReferenceEquals(contentDict, _memoDictionary))
+                !ReferenceEquals(contentDict, _memoDictionary) ||
+                contextLoaded != _memoContextLoaded)
             {
                 ClearCache();
                 _memoMatcher = matcher;
                 _memoContext = contextEngine;
                 _memoDictionary = contentDict;
+                _memoContextLoaded = contextLoaded;
             }
 
             if (matcher == null)
@@ -229,6 +235,20 @@ namespace GI_Subtitles.Services.Translation
 
             if (key == null) key = "";
 
+            // A name row the classifier left in the body while the line under it is still typing: the pack holds
+            // the name as a key, and the matcher takes a key that fills the read's first row. Not a line.
+            if (source != ResolutionSource.HotCache && content.Length > 0 && contextEngine?.IsLoaded == true &&
+                IsSpeakerRow(ocrText, key, detectedNpcName, matcher.isEng, contextEngine))
+            {
+                if (Logger.IsDebugEnabled)
+                    Logger.Log.Debug($"Speaker row, not painted: \"{ocrText}\" -> \"{key}\"");
+                content = "";
+                header = "";
+                key = "";
+                isPartialMatch = false;
+                source = ResolutionSource.NotDialogue;
+            }
+
             if (RequireDialogueEvidence && source != ResolutionSource.HotCache && content.Length > 0 &&
                 contextEngine?.IsLoaded == true && !HasDialogueEvidence(key, detectedNpcName, contextEngine))
             {
@@ -290,6 +310,32 @@ namespace GI_Subtitles.Services.Translation
             {
                 Logger.Log.Warn($"Dialogue evidence check failed for \"{key}\": {ex.Message}");
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// The key fills only the first row of a read with more rows under it, and is a speaker's whole name. A name
+        /// said as a line of its own ("Perlica!") is one row, and a line above a choice list is no name. When the
+        /// classifier already split a known speaker off, the first row is speech.
+        /// </summary>
+        private static bool IsSpeakerRow(string ocrText, string key, string detectedNpcName, bool isEng,
+            IGameDialogueContext context)
+        {
+            if (string.IsNullOrEmpty(ocrText) || ocrText.IndexOf('\n') < 0 || string.IsNullOrEmpty(key)) return false;
+            try
+            {
+                if (context.IsSpeakerName(detectedNpcName) || context.IsKnownSpeaker(detectedNpcName)) return false;
+                string[] rows = ocrText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (rows.Length < 2) return false;
+                string first = OptimizedMatcher.NormalizeInput(rows[0], isEng);
+                return first.Length > 0 &&
+                       string.Equals(OptimizedMatcher.NormalizeInput(key, isEng), first, StringComparison.Ordinal) &&
+                       context.IsSpeakerName(key);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Speaker row check failed for \"{key}\": {ex.Message}");
+                return false;
             }
         }
 

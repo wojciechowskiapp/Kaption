@@ -182,6 +182,8 @@ namespace GI_Subtitles.Services.Security
                     if (_current == null) return false;
                     var now = DateTime.UtcNow;
                     if (now >= _current.ExpiresAtUtc) return false;
+                    // Never the token's own exp: the server decides whether a token still works (#518), and only its
+                    // 401 (key fetch or heartbeat) sends the player to the sign-in.
                     // Clock rollback: if "now" is before the activation was stored
                     // (minus a small NTP-skew allowance), the user has wound the
                     // clock back — treat as not activated so a fresh heartbeat has
@@ -305,7 +307,10 @@ namespace GI_Subtitles.Services.Security
         /// Returns a typed <see cref="ActivationResult"/>. Never throws for
         /// expected failures — only for programmer errors (null args, etc.).
         /// </summary>
-        public async Task<ActivationResult> ActivateAsync(CancellationToken ct)
+        /// <param name="browserNotOpened">Called with the sign-in link when Windows would not open a browser: the window
+        /// shows it to copy, and this keeps waiting for the callback, so the link works when pasted by hand. Without it, a
+        /// browser that does not open ends the attempt. The link carries the loopback state: never log it.</param>
+        public async Task<ActivationResult> ActivateAsync(CancellationToken ct, Action<string> browserNotOpened = null)
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(LicenseService));
@@ -341,9 +346,12 @@ namespace GI_Subtitles.Services.Security
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error($"License: could not open browser: {ex.Message}");
-                    return ActivationResult.Fail(ActivationFailureReason.Unknown,
-                        "We couldn't open your browser. Please open this link manually: " + activationUrl);
+                    // The player's PC (no default browser, a policy), not ours: a warning, and the link goes to the window.
+                    // Not ex.Message: Process.Start's message quotes the file it tried to open, here the live sign-in link.
+                    Logger.Log.Warn($"License: could not open browser ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
+                    if (browserNotOpened == null)
+                        return ActivationResult.Fail(ActivationFailureReason.Unknown, "We couldn't open your browser.");
+                    browserNotOpened(activationUrl);
                 }
 
                 // Wait for the callback.
@@ -875,6 +883,27 @@ namespace GI_Subtitles.Services.Security
             catch (Exception ioEx) { Logger.Log.Warn($"License: could not clear activation after remote revocation: {ioEx.Message}"); }
             try { StopHeartbeatTimer(); } catch { /* best-effort */ }
             RaiseStateChanged();
+        }
+
+        /// <summary>
+        /// The server refused <paramref name="refusedJwt"/> (401) before the app was up: forget it in memory and on disk
+        /// so the sign-in follows, now or at the next start. Without this every start loaded the same dead token
+        /// (2026-12-02). Raises no <see cref="ActivationStateChanged"/>: the start path opens the sign-in itself, before
+        /// anything that needs the file key. A newer session than the refused one is kept. Returns whether it cleared.
+        /// </summary>
+        public bool ForgetRefusedSession(string refusedJwt)
+        {
+            lock (_stateLock)
+            {
+                if (_current == null || !string.Equals(_current.DeviceSessionJwt, refusedJwt, StringComparison.Ordinal))
+                    return false;
+                _current = null;
+            }
+            Logger.Log.Warn("License: the server refused the stored sign-in; it is forgotten on this PC, sign-in next.");
+            try { ActivationStore.Clear(); }
+            catch (Exception ex) { Logger.Log.Warn($"License: could not clear the refused activation: {ex.Message}"); }
+            StopHeartbeatTimer();
+            return true;
         }
 
         private void RaiseStateChanged()

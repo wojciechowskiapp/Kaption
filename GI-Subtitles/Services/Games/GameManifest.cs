@@ -120,9 +120,25 @@ namespace GI_Subtitles.Services.Games
         public GameAssist Assist { get; set; }
         /// <summary>Where the game draws the player's dialogue choices (Services/Answers); null until measured, and then no answers.</summary>
         public GameAnswers Answers { get; set; }
+        /// <summary>The real line setup shows before the game is on screen (desktop.sample); every listed game has one.</summary>
+        public GameSampleLine Sample { get; set; }
 
         /// <summary>What every game replaced before manifests had the field: Genshin's "Traveler".</summary>
         public static readonly string[] DefaultPlayerNameTokens = { "Traveler", "traveler" };
+    }
+
+    /// <summary>
+    /// desktop.sample: one line of the game as it shows it (speaker, English) and the published pack's Polish for it,
+    /// with where it was taken from. Never written by hand: games/README.md says how one is chosen.
+    /// </summary>
+    public sealed class GameSampleLine
+    {
+        public string Speaker { get; set; }
+        public string En { get; set; }
+        public string Pl { get; set; }
+        public string Source { get; set; }
+
+        public bool IsComplete => !string.IsNullOrWhiteSpace(Speaker) && !string.IsNullOrWhiteSpace(En) && !string.IsNullOrWhiteSpace(Pl);
     }
 
     public sealed class GameLookSpec

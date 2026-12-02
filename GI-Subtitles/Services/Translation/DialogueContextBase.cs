@@ -49,6 +49,9 @@ namespace GI_Subtitles.Services.Translation
         // Enables pre-loading hot cache when NPC name is detected via HSV color.
         private Dictionary<string, List<string>> _npcNameToRoleIds;
 
+        // Every speaker's whole name as the matcher normalises it: a pack key that is just a name is no line.
+        private HashSet<string> _speakerNames;
+
         // Reverse index: dialogId -> talkId (built during Load for O(1) talk lookup).
         private Dictionary<long, long> _dialogToTalkId;
 
@@ -1148,6 +1151,17 @@ namespace GI_Subtitles.Services.Translation
                 return _npcNameToRoleIds.ContainsKey(normName);
         }
 
+        /// <inheritdoc/>
+        public bool IsSpeakerName(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || !EnsureLoadedCore() || _speakerNames == null)
+                return false;
+            string normalized = OptimizedMatcher.NormalizeInput(text, true);
+            if (normalized.Length == 0) return false;
+            lock (_lock)
+                return _speakerNames.Contains(normalized);
+        }
+
         /// <summary>
         /// Explicitly set the active dialogue node and populate the hot cache
         /// from its immediate and deep-lookahead successors.
@@ -1929,6 +1943,7 @@ namespace GI_Subtitles.Services.Translation
         private void BuildNpcNameReverseIndex()
         {
             _npcNameToRoleIds = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            _speakerNames = new HashSet<string>(StringComparer.Ordinal);
             if (_npcNames == null) return;
 
             foreach (var kv in _npcNames)
@@ -1936,6 +1951,9 @@ namespace GI_Subtitles.Services.Translation
                 string roleId = kv.Key;
                 string fullName = kv.Value;
                 if (string.IsNullOrEmpty(fullName)) continue;
+
+                string normFull = OptimizedMatcher.NormalizeInput(fullName, true);
+                if (normFull.Length > 0) _speakerNames.Add(normFull);
 
                 // Index by first name via strategy (most reliable for matching
                 // OCR-detected names — OCR often loses the role/title suffix).

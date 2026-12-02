@@ -26,6 +26,12 @@
     "dialogueContext": "passthrough",
     "upstreamTextMap": "none",
     "displayModeTip": false,
+    "sample": {
+      "speaker": "Belle",
+      "en": "Ah, good morning, Wise! How'd you sleep?",
+      "pl": "Ach, dzień dobry, Wise! Jak ci się spało?",
+      "source": "Kaption.DesktopE2E/Fixtures/pipeline/cases.json, case zzz-belle-good-morning: the line on a recorded frame and the Polish pack's text for it, read from the installed pack on 2026-11-10"
+    },
     "notes": [
       "dialogue measured on two 1919x1079 screenshots of both layouts (letters: x 0.145-0.845, y 0.724-0.928; .plan/in-progress/ZZZ-SUPPORT.md) and the recorded scene zzz-breakfast-amber-hall (reader's boxes, names from 0.722). text joins the two. 16:10, 4:3 and 21:9 are not measured.",
       "answer is Star Rail's rectangle: no ZZZ choice screen was measured."

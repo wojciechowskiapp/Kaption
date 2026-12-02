@@ -155,6 +155,29 @@ namespace GI_Test
             }
         }
 
+        /// <summary>
+        /// The unhandled-exception handlers log the crash and report its exception: one crash, one event
+        /// (KAPTION-DESKTOP-4 and -5 were the same start-up crash, once from each).
+        /// </summary>
+        [TestMethod]
+        public void AHandlerLineItReportsItself_IsOneEvent()
+        {
+            StartWithConsent(_server.Dsn);
+            string id = Guid.NewGuid().ToString("N");
+            var ex = Thrown(new InvalidOperationException($"crash {id}"));
+
+            SentryAppender.LogWithoutForwarding(() => AppLogger.Log.Error($"Unhandled UI exception: {ex}"));
+            CrashReportingService.ReportException(ex, "ui");
+            AppLogger.Log.Error($"after {id}");
+
+            CrashReportingService.Shutdown();
+            _server.WaitFor(all => all.Count(i => i.Type == "event" && i.Payload.Contains(id)) >= 2);
+            Thread.Sleep(500);
+            var events = _server.Items.Where(i => i.Type == "event" && i.Payload.Contains(id)).ToList();
+            Assert.AreEqual(2, events.Count, "the crash once, then the next Error line still leaves");
+            Assert.IsFalse(events.Any(e => e.Payload.Contains("Unhandled UI exception")), "the handler's own line stays local");
+        }
+
         [TestMethod]
         public void NothingLeaves_WithoutConsentOrWithAnEmptyDsn()
         {

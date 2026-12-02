@@ -78,7 +78,7 @@ namespace GI_Test
                     written.Add(Save(Snapshot(host), $"guess-start-three-rows-{tag}.png"));
 
                     ((TextBlock)Find("GuessCommunityBody")).Text = SettingsWindow.GuessCommunityText(L);
-                    StringAssert.Contains(((TextBlock)Find("GuessCommunityBody")).Text, lang == "pl-PL" ? "Zendle i Wuwdle" : "Zendle and Wuwdle");
+                    StringAssert.Contains(((TextBlock)Find("GuessCommunityBody")).Text, lang == "pl-PL" ? "Wuwdle i Endle" : "Wuwdle and Endle");
                     Select(window, SettingsNavigation.Help);
                     Layout(host, 1280, 1000);
                     written.Add(Save(Snapshot(host), $"guess-help-{tag}.png"));

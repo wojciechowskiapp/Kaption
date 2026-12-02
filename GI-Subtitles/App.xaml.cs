@@ -10,6 +10,7 @@ using System.Windows;
 using System.Globalization;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Common;
+using GI_Subtitles.Core.Logging;
 using GI_Subtitles.Services.Data;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Observability;
@@ -55,7 +56,10 @@ namespace GI_Subtitles
                 Environment.Exit(E2ERefusedExitCode);
             }
             // Uninstall takes the "Start with Windows" entry with it (no logging in a hook: see above).
+            // No install of a staged package at launch by Velopack itself: the start's update step installs it, behind its
+            // loop guard and the banner's "Remind me later" (StartupUpdate), or the banner does (2026-12-02).
             var velopack = VelopackApp.Build()
+                .SetAutoApplyOnStartup(false)
                 .OnBeforeUninstallFastCallback(_ => GI_Subtitles.Services.Startup.WindowsStartup.RemoveForUninstall());
             // The E2E mode's app writes nothing outside its data folder, Velopack's shared log included.
             if (GI_Subtitles.Services.Update.VelopackStartup.LocatorFor(E2EMode.IsActive) is { } locator)
@@ -134,6 +138,17 @@ namespace GI_Subtitles
 
         public static string TranslationUpdateSummary =>
             Volatile.Read(ref _translationUpdateSummary) ?? string.Empty;
+
+        /// <summary>
+        /// The Settings window handled the update it read (<paramref name="handledSummary"/>): the flag is spent. A sync
+        /// that published another summary meanwhile keeps its flag.
+        /// </summary>
+        public static void ClearTranslationUpdateRestart(string handledSummary)
+        {
+            if (!string.Equals(Volatile.Read(ref _translationUpdateSummary), handledSummary, StringComparison.Ordinal)) return;
+            Interlocked.Exchange(ref _translationUpdateRequiresRestart, 0);
+            Volatile.Write(ref _translationUpdateSummary, string.Empty);
+        }
 
         /// <summary>
         /// Path to the per-user crash log, written directly (unbuffered) by
@@ -215,7 +230,8 @@ namespace GI_Subtitles
             {
                 if (suppressionPrefix != null)
                     Logger.Log.Warn($"DEDUPE: {suppressionPrefix}");
-                Logger.Log.Error($"{logPrefix}: {details}");
+                // ReportException below sends the exception itself; this line stays local.
+                SentryAppender.LogWithoutForwarding(() => Logger.Log.Error($"{logPrefix}: {details}"));
             }
             catch { /* logger may be torn down */ }
 
@@ -460,7 +476,7 @@ namespace GI_Subtitles
                 var ex = args.ExceptionObject as Exception;
                 string msg = ex?.ToString() ?? args.ExceptionObject?.ToString() ?? "Unknown error";
                 // Log to main log first (immediateFlush=true means this lands on disk).
-                try { Logger.Log.Error($"FATAL unhandled exception (terminating={args.IsTerminating}): {msg}"); } catch { }
+                try { SentryAppender.LogWithoutForwarding(() => Logger.Log.Error($"FATAL unhandled exception (terminating={args.IsTerminating}): {msg}")); } catch { }
                 // Then unbuffered direct write — guaranteed even if logger is broken.
                 WriteCrashLogDirect(args.IsTerminating ? "FATAL" : "UNHANDLED", msg);
                 // Forward to CrashReportingService → Sentry SDK → Sentry (EU).
@@ -554,6 +570,15 @@ namespace GI_Subtitles
             // without editing the bundled config file).
             Logger.ApplyConfiguredLevel();
 
+            // Updates come first (owner, 2026-12-02): ask the feed now, in the background, while the start sets up;
+            // RunEarly below waits for the answer before anything that can stop a start.
+            try
+            {
+                _startupUpdate = CreateStartupUpdate();
+                _startupUpdate.BeginCheck();
+            }
+            catch (Exception ex) { Logger.Log.Warn($"Update at start: could not set up: {ex.Message}"); }
+
             // Versioned Config.json migrations. Runs once per install
             // per version tick — safe to call on every launch, the
             // ConfigMigrationVersion pointer makes repeat runs a no-op.
@@ -567,6 +592,30 @@ namespace GI_Subtitles
             // Palette before the first window (EULA/onboarding included): Auto follows Windows, dark otherwise.
             GI_Subtitles.Themes.ThemeService.Initialize();
 
+            // A newer version is downloaded, applied and started before any window below can stop this start, so a
+            // release can always repair a start that fails. Every failure here is a Warn and the start goes on.
+            if (RunStartupUpdateEarly() == GI_Subtitles.Services.Update.StartupUpdateOutcome.Restarting)
+            {
+                // Velopack has already ended the process inside the call; this only runs if it returned.
+                Shutdown(0);
+                return;
+            }
+
+            // Smart App Control (Windows 11) blocks unsigned files Kaption needs: say so now, before setup and sign-in.
+            if (GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedReference(typeof(App).Assembly) is Exception blocked)
+            {
+                QuitBecauseWindowsBlockedAFile(blocked);
+                return;
+            }
+
+            // Config.json was there but held at this start: without a word the player would meet setup and the licence
+            // again and think their settings were gone. Nothing is saved this run, so a restart gets them back.
+            if (!E2EMode.IsActive && Config.SettingsUnreadable && CloseBecauseSettingsAreHeld())
+            {
+                EndFailedStart(5);
+                return;
+            }
+
             // ── First run: one setup window (language + licence → game → sign-in → key + pack → done). ──
             // It records the same acceptance, activation and key as the windows below, which then pass instantly.
             // E2E mode (Debug builds only): no sign-in, licence or setup windows; the suite checks the shell signed out.
@@ -575,7 +624,7 @@ namespace GI_Subtitles
                 int setupExit = RunFirstRunSetup();
                 if (setupExit != 0)
                 {
-                    Shutdown(setupExit);
+                    EndFailedStart(setupExit);
                     return;
                 }
             }
@@ -590,7 +639,7 @@ namespace GI_Subtitles
             // the same dialog so we don't ask twice on a fresh install.
             if (!E2EMode.IsActive && !EnsureEulaAccepted())
             {
-                Shutdown(2);
+                EndFailedStart(2);
                 return;
             }
 
@@ -603,7 +652,7 @@ namespace GI_Subtitles
                 // User quit instead of signing in. Exit cleanly with non-zero
                 // code so any parent process (installer, launcher) can tell the
                 // app didn't start normally.
-                Shutdown(1);
+                EndFailedStart(1);
                 return;
             }
 
@@ -641,9 +690,10 @@ namespace GI_Subtitles
             // them under the per-device key.
             if (!E2EMode.IsActive && !EnsureFileProtectionSecret())
             {
-                Shutdown(3);
+                EndFailedStart(3);
                 return;
             }
+            if (!E2EMode.IsActive) StartLicenseWatch();
             if (InitialSyncTask == null && !E2EMode.IsActive) WipeLegacyProtectedCacheFiles(); // the first-run setup already did
 
             // Kick off the first dictionary sync BEFORE MainWindow materialises so
@@ -678,7 +728,14 @@ namespace GI_Subtitles
 
             // Created here, not via StartupUri: WPF loads StartupUri after OnStartup
             // returns even when a startup dialog has already shut the app down.
-            var main = new Views.MainWindow();
+            Views.MainWindow main;
+            try { main = new Views.MainWindow(); }
+            catch (Exception ex) when (GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _))
+            {
+                // A file the start probe does not load (one only another Kaption library references).
+                QuitBecauseWindowsBlockedAFile(ex);
+                return;
+            }
             MainWindow = main;
             if (E2EMode.IsActive)
             {
@@ -824,29 +881,17 @@ namespace GI_Subtitles
             else
             {
                 Logger.Log.Info($"Activation check: need sign-in (hard-expired={LicenseService.IsHardExpired}).");
-                try
-                {
-                    var login = new Views.LoginWindow(LicenseService);
-                    bool? ok = login.ShowDialog();
-                    if (ok != true)
-                    {
-                        Logger.Log.Info("Activation: user declined sign-in, shutting down.");
-                        return false;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Log.Error($"LoginWindow failed: {ex}");
-                    GI_Subtitles.Views.ModernDialog.Error(
-                        owner: null,
-                        title: L("Dialog_SignInOpenFailed_Title", "Couldn't open sign-in"),
-                        body: L("Dialog_SignInOpenFailed_Body", "Kaption couldn't open the sign-in window. Please close the app and launch it again."),
-                        technicalDetails: ex.ToString());
-                    return false;
-                }
+                if (!ShowSignInAtStart()) return false;
             }
+            return true;
+        }
 
-            // Start the background heartbeat + listen for runtime state changes.
+        /// <summary>
+        /// The background heartbeat and the runtime re-login, once the start-up gates are through: during the file-key
+        /// gate a heartbeat 401 would open a second sign-in next to the gate's own (2026-12-02).
+        /// </summary>
+        private void StartLicenseWatch()
+        {
             try
             {
                 LicenseService.StartHeartbeatTimer();
@@ -856,8 +901,32 @@ namespace GI_Subtitles
             {
                 Logger.Log.Warn($"Could not start heartbeat timer: {ex.Message}");
             }
+        }
 
-            return true;
+        /// <summary>The sign-in window before the app is up; false when the player closed it or it failed to open.</summary>
+        private bool ShowSignInAtStart()
+        {
+            try
+            {
+                var login = new Views.LoginWindow(LicenseService);
+                bool? ok = login.ShowDialog();
+                if (ok != true)
+                {
+                    Logger.Log.Info("Activation: user declined sign-in, shutting down.");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Error($"LoginWindow failed: {ex}");
+                GI_Subtitles.Views.ModernDialog.Error(
+                    owner: null,
+                    title: L("Dialog_SignInOpenFailed_Title", "Couldn't open sign-in"),
+                    body: L("Dialog_SignInOpenFailed_Body", "Kaption couldn't open the sign-in window. Please close the app and launch it again."),
+                    technicalDetails: ex.ToString());
+                return false;
+            }
         }
 
         /// <summary>
@@ -946,16 +1015,12 @@ namespace GI_Subtitles
                 StartSync = () =>
                 {
                     WipeLegacyProtectedCacheFiles();
-                    KickOffInitialDictionarySync();
+                    KickOffInitialDictionarySync(beforeAnyPackLoad: true);
                 },
                 InitialSync = () => InitialSyncTask,
             };
             setup.ShowFirstRun();
             FirstRunOutcome = setup.Result;
-            // The setup waited for the pack sync before anything in this process loaded a pack, so a pack it replaced
-            // needs no restart: the matcher loads the new one. (Without this, a reinstall over old data asked for one.)
-            if (InitialSyncTask?.IsCompleted == true && Interlocked.Exchange(ref _translationUpdateRequiresRestart, 0) != 0)
-                Logger.Log.Info("First-run setup: the pack was updated before anything loaded it; no restart needed.");
             Logger.Log.Info($"First-run setup closed: exit={setup.ExitCode}, outcome={setup.Result}.");
             return setup.ExitCode;
         }
@@ -971,6 +1036,19 @@ namespace GI_Subtitles
         internal static Views.OnboardingWindow.Outcome FirstRunOutcome { get; set; }
 
         private bool EnsureFileProtectionSecret()
+        {
+            // The first try may meet a stored sign-in the server refuses (a token past its 30 days, a revoked device): the
+            // key window forgets it and closes, the sign-in opens here, and a second try uses the new session. Before
+            // 2026-12-02 the window said "restart to sign in" and every restart loaded the same refused token.
+            bool? outcome = EnsureFileProtectionSecretOnce(closeWhenRefused: true);
+            if (outcome.HasValue) return outcome.Value;
+            Logger.Log.Warn("EnsureFileProtectionSecret: the server refused the stored sign-in; opening the sign-in.");
+            if (!ShowSignInAtStart()) return false;
+            return EnsureFileProtectionSecretOnce(closeWhenRefused: false) == true;
+        }
+
+        /// <summary>One try; null only with <paramref name="closeWhenRefused"/>, when the server refused the session.</summary>
+        private bool? EnsureFileProtectionSecretOnce(bool closeWhenRefused)
         {
             try
             {
@@ -1002,8 +1080,9 @@ namespace GI_Subtitles
                     $"iters={activation.DeviceFileProtectionPbkdf2Iterations})");
 
                 var dialog = new Views.FileProtectionBootstrapWindow(
-                    LicenseService, activation.DeviceSessionJwt);
+                    LicenseService, activation.DeviceSessionJwt, closeWhenRefused);
                 bool? result = dialog.ShowDialog();
+                if (closeWhenRefused && dialog.SessionRefused && result != true) return null;
 
                 // Verify the secret actually landed — robust against the
                 // bootstrap returning success-but-not-persisted (e.g., disk
@@ -1134,7 +1213,10 @@ namespace GI_Subtitles
         /// if the network is flaky. Safe to call again after a re-activation —
         /// an in-flight sync short-circuits the new call.
         /// </summary>
-        private static void KickOffInitialDictionarySync()
+        /// <param name="beforeAnyPackLoad">The first-run setup's sync: nothing in this process has loaded a pack yet and the
+        /// matcher waits for this task (SettingsWindow.Load), so a pack it replaces needs no restart, even when the
+        /// player left the setup while the download still ran.</param>
+        private static void KickOffInitialDictionarySync(bool beforeAnyPackLoad = false)
         {
             // Single-flight: if an earlier sync is still running, leave it alone.
             // Re-activation (session revoked → re-login) hits this path; we'd
@@ -1213,7 +1295,12 @@ namespace GI_Subtitles
                                 updatedExisting.Add($"{game}/{outputLang}");
                         }
 
-                        if (updatedExisting.Count > 0)
+                        if (updatedExisting.Count > 0 && beforeAnyPackLoad)
+                        {
+                            // Decided before Ready below, so the startup restart prompt never sees a flag it should not.
+                            Logger.Log.Info("First-run setup: the pack was updated before anything loaded it; no restart needed.");
+                        }
+                        else if (updatedExisting.Count > 0)
                         {
                             Volatile.Write(ref _translationUpdateSummary, string.Join(Environment.NewLine, updatedExisting));
                             Interlocked.Exchange(ref _translationUpdateRequiresRestart, 1);
@@ -1312,6 +1399,121 @@ namespace GI_Subtitles
             catch (Exception ex)
             {
                 Logger.Log.Error($"Re-activation dialog failed: {ex}");
+            }
+        }
+
+        /// <summary>
+        /// Windows App Control refused a file Kaption needs (Smart App Control, or an organisation's policy): say which
+        /// and where the options are, then quit. Never tells the player to switch protection off; the page weighs it.
+        /// </summary>
+        private void QuitBecauseWindowsBlockedAFile(Exception ex)
+        {
+            GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out string file);
+            file ??= "Kaption";
+            Logger.Log.Warn($"Startup: Windows App Control blocked {file} (0x{ex.HResult:X8}); Kaption cannot start. {ex.Message}");
+            // One event per blocked start: how many players Smart App Control stops is the case for signing.
+            try { CrashReportingService.ReportException(ex, contextTag: "app-control"); } catch { /* best-effort */ }
+            try
+            {
+                // No window is open yet: closing the dialog must not end the app while OnStartup still runs.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                bool open = GI_Subtitles.Views.ModernDialog.Confirm(
+                    owner: null,
+                    title: L("Dialog_AppControlBlocked_Title", "Windows blocked a Kaption file"),
+                    body: string.Format(L("Dialog_AppControlBlocked_Body",
+                        "Windows did not let {0} load, so Kaption can't start. On Windows 11 this is usually Smart App " +
+                        "Control: Kaption's files aren't signed yet, and it stops files it can't vouch for. It has no " +
+                        "exception for a single app. Our help page explains your options."), file),
+                    primaryText: L("Dialog_AppControlBlocked_Open", "Open the help page"),
+                    secondaryText: L("Common_Close", "Close"),
+                    severity: GI_Subtitles.Views.DialogSeverity.Error);
+                if (open)
+                {
+                    Process.Start(new ProcessStartInfo(L("Dialog_AppControlBlocked_Url",
+                        "https://kaption.one/security/#smart-app-control")) { UseShellExecute = true });
+                }
+            }
+            catch (Exception dialogEx) { Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.Message}"); }
+            EndFailedStart(4);
+        }
+
+        /// <summary>The start's update step (<see cref="GI_Subtitles.Services.Update.StartupUpdate"/>); set first thing in OnStartup.</summary>
+        private GI_Subtitles.Services.Update.StartupUpdate _startupUpdate;
+
+        private static GI_Subtitles.Services.Update.StartupUpdate CreateStartupUpdate() => new(
+            new GI_Subtitles.Services.Update.UpdateService(),
+            new GI_Subtitles.Services.Update.UpdateAttemptStore(
+                Path.Combine(GameDataPaths.Root, GI_Subtitles.Services.Update.UpdateAttemptStore.FileName)),
+            new Views.StartupUpdateWindowUi(),
+            System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),
+            GI_Subtitles.Services.Update.StartupUpdateOptions.Default,
+            enabled: !E2EMode.IsActive);
+
+        /// <summary>The early step; whatever goes wrong in it, the start goes on.</summary>
+        private GI_Subtitles.Services.Update.StartupUpdateOutcome RunStartupUpdateEarly()
+        {
+            try { return _startupUpdate?.RunEarly(UpdateRestartArgs) ?? GI_Subtitles.Services.Update.StartupUpdateOutcome.NotRun; }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Update at start: {ex.Message}; the start goes on.");
+                return GI_Subtitles.Services.Update.StartupUpdateOutcome.NotRun;
+            }
+        }
+
+        /// <summary>What the updated app starts with: only <c>--tray</c>, when this start had it (never Velopack's hook args).</summary>
+        private static string[] UpdateRestartArgs =>
+            StartedInTray ? new[] { GI_Subtitles.Services.Startup.StartupArguments.Tray } : null;
+
+        /// <summary>
+        /// Every start that ends on a failed gate ends here: one more look for the release that repairs it (when the
+        /// early step got no answer), then the exit code. Not for 2 (the licence declined: the player chose to leave and a
+        /// restart would ask again), and not once Windows has begun shutting the app down.
+        /// </summary>
+        private void EndFailedStart(int code)
+        {
+            if (code != 2 && !ShutdownHasStarted())
+            {
+                try { _startupUpdate?.RepairBeforeExit(UpdateRestartArgs); }
+                catch (Exception ex) { Logger.Log.Warn($"Update at a failed start: {ex.Message}"); }
+            }
+            Shutdown(code);
+        }
+
+        /// <summary>The ShutdownMode setter throws once Shutdown() has been called; Application.IsShuttingDown is internal.</summary>
+        private bool ShutdownHasStarted()
+        {
+            try
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+        }
+
+        /// <summary>Asks whether to close and start again (true) or carry on with default settings that are not saved.</summary>
+        private static bool CloseBecauseSettingsAreHeld()
+        {
+            try
+            {
+                // OnStartup set ShutdownMode to OnExplicitShutdown, so closing this window does not end the app.
+                return GI_Subtitles.Views.ModernDialog.Confirm(
+                    owner: null,
+                    title: L("Dialog_SettingsUnreadable_Title", "Your settings didn't open this time"),
+                    body: L("Dialog_SettingsUnreadable_Body",
+                        "Kaption couldn't read your settings file just now (another program may be using it), so it left " +
+                        "the file untouched. Close Kaption and start it again in a moment to try once more. If you carry " +
+                        "on, Kaption uses default settings and won't save settings this time."),
+                    primaryText: L("Dialog_SettingsUnreadable_Close", "Close Kaption"),
+                    secondaryText: L("Dialog_SettingsUnreadable_Continue", "Carry on"),
+                    severity: GI_Subtitles.Views.DialogSeverity.Warn);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Startup: the held-settings notice failed: {ex.Message}");
+                return false;
             }
         }
 

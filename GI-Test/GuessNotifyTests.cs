@@ -480,7 +480,7 @@ namespace GI_Test
         public void GuessNames_ComeFromTheManifests()
         {
             Assert.AreEqual("Gendle", GameRegistry.Current.FindByWireId("genshin").Site.GuessName);
-            CollectionAssert.AreEqual(new[] { "Gendle", "Stardle", "Zendle", "Wuwdle" }, GuessNoticeText.AllGuessNames().ToArray());
+            CollectionAssert.AreEqual(new[] { "Gendle", "Stardle", "Zendle", "Wuwdle", "Endle" }, GuessNoticeText.AllGuessNames().ToArray());
             Assert.AreEqual("A, B and C", GuessNoticeText.JoinNames(new[] { "A", "B", "C" }, " and "));
             Assert.AreEqual("A", GuessNoticeText.JoinNames(new[] { "A" }, " i "));
             Assert.IsNull(GuessNoticeText.GuessNameOf("nope"));

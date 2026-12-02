@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading;
 using GI_Subtitles.Common;
 using GI_Subtitles.Services.Community;
 
@@ -25,11 +27,18 @@ namespace GI_Subtitles.Core.Config
 
         /// <summary>The settings file this process reads and writes (tests check what lands there).</summary>
         internal static string SettingsFilePath => SettingsFile;
-        private static readonly Dictionary<string, JsonNode> _settings = new Dictionary<string, JsonNode>();
-        private static readonly object _settingsLock = new object();
-        private static readonly object _saveLock = new object();
+        // Declared after SettingsFile: static initializers run in order.
+        private static readonly SettingsStore Store = new SettingsStore(SettingsFile);
+        private static readonly Dictionary<string, JsonNode> _settings = Store.Values;
+        private static readonly object _settingsLock = Store.Gate;
 
-        private static readonly JsonDocumentOptions ParseOptions = new JsonDocumentOptions
+        /// <summary>
+        /// True when Config.json is there but could not be read at this start (something held it): the run uses defaults
+        /// and saves nothing, so the player's file is read again at the next start.
+        /// </summary>
+        public static bool SettingsUnreadable => Store.WritesHeld;
+
+        internal static readonly JsonDocumentOptions ParseOptions = new JsonDocumentOptions
         {
             CommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true,
@@ -47,50 +56,82 @@ namespace GI_Subtitles.Core.Config
 
         static Config()
         {
-            Load("Config.json");
-            Load(SettingsFile);
-        }
-
-        private static void Load(string file)
-        {
-            if (!Directory.Exists(SettingsFolder))
-                Directory.CreateDirectory(SettingsFolder);
-
-            bool isSettingsFile = string.Equals(Path.GetFullPath(file), SettingsFile, StringComparison.OrdinalIgnoreCase);
-            switch (ReadSettings(file, isSettingsFile, _settings, _settingsLock))
+            // Nothing here may throw: a failed type initializer would end every later settings read for the process.
+            try
             {
-                case LoadOutcome.Missing:
-                case LoadOutcome.Empty:
-                case LoadOutcome.SetAside:
-                case LoadOutcome.Unrestored:
-                    if (isSettingsFile) Save();
-                    break;
+                Store.Load(legacyFile: "Config.json");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Settings did not load ({ex.GetType().Name}: {ex.Message}); this run starts from defaults.");
             }
         }
 
         /// <summary>What <see cref="ReadSettings"/> did with a settings file.</summary>
-        internal enum LoadOutcome { Loaded, Missing, Empty, SetAside, Broken, Unrestored }
+        internal enum LoadOutcome
+        {
+            Loaded,
+            Missing,
+            Empty,
+            SetAside,
+            Broken,
+            /// <summary>Config.json is missing and the save that should be in its place could not be read: kept, nothing saved this run.</summary>
+            Unrestored,
+            /// <summary>Config.json is there but could not be opened or read after a few tries: nothing saved this run.</summary>
+            Unreadable,
+            /// <summary>Config.json does not parse and could be neither moved nor copied aside: nothing saved this run.</summary>
+            NotKept,
+        }
+
+        private const int ReadAttempts = 5;           // about a second in all: 100 + 200 + 300 + 400 ms between tries
+        private const int ReadRetryStepMs = 100;
 
         /// <summary>
         /// Reads <paramref name="file"/> into <paramref name="into"/>. For the settings file, never destroys the last
-        /// copy of the player's settings: a save that did not finish is restored first (one that cannot be read is
-        /// <see cref="LoadOutcome.Unrestored"/>: settings start from defaults and that file is kept, see
-        /// <see cref="AtomicFile.RestoreInterruptedSave"/>), and a file that does not parse is set aside as
-        /// <c>Config.json.bad</c> before anything writes a new one.
+        /// copy of the player's settings: a save that did not finish is restored first, the newest one that parses (one
+        /// that cannot be read is <see cref="LoadOutcome.Unrestored"/>: settings start from defaults, that file is kept and
+        /// this run saves nothing, see <see cref="AtomicFile.RestoreInterruptedSave"/>); a file that cannot be opened is
+        /// <see cref="LoadOutcome.Unreadable"/>, left as it is; and a file that opens but does not parse is set aside as
+        /// <c>Config.json.bad</c> before anything writes a new one (<see cref="LoadOutcome.NotKept"/> when no copy could be
+        /// kept).
         /// </summary>
         internal static LoadOutcome ReadSettings(string file, bool isSettingsFile, Dictionary<string, JsonNode> into, object gate)
         {
-            // A save whose swap failed leaves its new copy in a temp file and no Config.json: take that copy back.
-            if (isSettingsFile && !File.Exists(file)
-                && AtomicFile.RestoreInterruptedSave(file) == AtomicFile.RestoreResult.Unreadable)
-                return LoadOutcome.Unrestored;
-            if (!File.Exists(file))
-                return LoadOutcome.Missing;
-
-            string json = null;
+            // The read itself decides "missing": File.Exists says false for a file it is denied, too.
+            string json;
             try
             {
-                json = File.ReadAllText(file);
+                json = ReadWithRetries(file);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                if (!isSettingsFile) return LoadOutcome.Missing;
+                // A save whose swap failed leaves its new copy in a temp file and no Config.json: take that copy back.
+                switch (AtomicFile.RestoreInterruptedSave(file, IsSettingsDocument))
+                {
+                    case AtomicFile.RestoreResult.Unreadable: return LoadOutcome.Unrestored;
+                    case AtomicFile.RestoreResult.NothingToRestore: return LoadOutcome.Missing;
+                    // Restored, or AlreadyThere (another start put it back first): read what is in place now.
+                }
+                try
+                {
+                    json = ReadWithRetries(file);
+                }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+                {
+                    Logger.Log.Warn($"{Path.GetFileName(file)} was restored but could not be read ({again.Message}); it is left as it is.");
+                    return LoadOutcome.Unreadable;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Expected and self-healing (something holds the file): a warning, never an error report.
+                Logger.Log.Warn($"{Path.GetFileName(file)} could not be read ({ex.Message}); it is left as it is.");
+                return LoadOutcome.Unreadable;
+            }
+
+            try
+            {
                 if (!(JsonNode.Parse(json, documentOptions: ParseOptions) is JsonObject jo))
                     throw new JsonException($"Config file is not a JSON object: {file}");
                 if (jo.Count == 0)
@@ -119,28 +160,51 @@ namespace GI_Subtitles.Core.Config
                     // Held so it cannot be moved: keep what was read instead. Nothing is saved over it at load (the swap
                     // would fail while it is held); a later save may replace it, the copy stays.
                     if (AtomicFile.KeepCopyAside(file, json) is string copy)
+                    {
                         Logger.Log.Warn($"{Path.GetFileName(file)} did not read and a copy was kept as {Path.GetFileName(copy)}; settings start from defaults.");
+                        return LoadOutcome.Broken;
+                    }
+                    // Neither moved nor copied: it is the only copy, so nothing may write over it this run.
+                    Logger.Log.Warn($"{Path.GetFileName(file)} did not read and no copy of it could be kept; it is left as it is.");
+                    return LoadOutcome.NotKept;
                 }
                 return LoadOutcome.Broken;
             }
         }
 
-        public static void Save()
+        // A sharing violation, a denied open or a transient I/O error clears within moments when a scanner or a backup
+        // holds the file; anything still failing after the last try is the caller's to report.
+        private static string ReadWithRetries(string file)
         {
-            // One save at a time, its snapshot taken inside: the file always ends with the newest settings, and two
-            // threads never fight over the file (in place, the second one threw "being used by another process").
-            lock (_saveLock)
+            for (int attempt = 1; ; attempt++)
             {
-                string text;
-                lock (_settingsLock)
+                try
                 {
-                    text = ToText(_settings);
+                    return File.ReadAllText(file);
                 }
-                // Never in place: a save cut by a crash, the updater's forced stop or a power loss leaves the old file or
-                // the new one, whole (a temp file flushed to disk, then swapped in).
-                AtomicFile.WriteAllText(SettingsFile, text);
+                catch (Exception ex) when (attempt < ReadAttempts
+                                           && ex is (IOException or UnauthorizedAccessException)
+                                           && ex is not (FileNotFoundException or DirectoryNotFoundException))
+                {
+                    Thread.Sleep(ReadRetryStepMs * attempt);
+                }
             }
         }
+
+        /// <summary>True when <paramref name="utf8"/> is what <see cref="ReadSettings"/> would load: one JSON object.</summary>
+        internal static bool IsSettingsDocument(byte[] utf8)
+        {
+            try
+            {
+                return JsonNode.Parse(Encoding.UTF8.GetString(utf8).TrimStart('﻿'), documentOptions: ParseOptions) is JsonObject;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        public static void Save() => Store.Save();
 
         /// <summary>The text <see cref="Save"/> writes for these settings (the player-file tests pin it).</summary>
         internal static string ToText(IEnumerable<KeyValuePair<string, JsonNode>> settings)

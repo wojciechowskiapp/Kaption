@@ -85,6 +85,44 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
+        /// <summary>The re-login window when sign-in fails: a token the server rejected, and a browser that would not open.</summary>
+        [TestMethod]
+        public void RendersTheSignInWindowWhenSignInFails()
+        {
+            var written = new List<string>();
+            RunSta(() =>
+            {
+                foreach (string palette in Palettes)
+                foreach (string lang in new[] { "pl-PL", "en-US" })
+                foreach (string state in new[] { "rejected", "no-browser" })
+                {
+                    var host = LoadLooseWindow("Views/LoginWindow.xaml", lang, out var window, palette);
+                    string L(string key) => host.TryFindResource(key) as string is { Length: > 0 } text ? text
+                        : throw new AssertFailedException($"{lang}: no text for {key}");
+                    ((UIElement)window.FindName("InitialPanel")).Visibility = Visibility.Collapsed;
+                    if (state == "rejected")
+                    {
+                        // As LoginWindow.SignIn_Click shows it: always the UI language.
+                        ((UIElement)window.FindName("ErrorPanel")).Visibility = Visibility.Visible;
+                        var (title, message) = GI_Subtitles.Views.LoginWindow.FailureText(GI_Subtitles.Services.Security.ActivationFailureReason.ServerRejected);
+                        ((TextBlock)window.FindName("ErrorTitle")).Text = L(title.Key);
+                        ((TextBlock)window.FindName("ErrorMessage")).Text = L(message.Key);
+                        StringAssert.DoesNotMatch(L(message.Key), new System.Text.RegularExpressions.Regex("token"), "no service sentence");
+                    }
+                    else
+                    {
+                        // The browser did not open: still waiting, with the link to paste by hand.
+                        ((UIElement)window.FindName("LoadingPanel")).Visibility = Visibility.Visible;
+                        ((UIElement)window.FindName("ManualLinkPanel")).Visibility = Visibility.Visible;
+                        ((TextBox)window.FindName("ManualLinkBox")).Text = "https://kaption.one/activate?port=53682&state=0f3c9a";
+                    }
+                    Layout(host, 480, 560);
+                    written.Add(Save(Snapshot(host), $"window-LoginWindow-{state}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
+                }
+            });
+            foreach (string p in written) Console.WriteLine(p);
+        }
+
         private static string Tag(TabItem tab) => (tab.Tag as string ?? "tab").ToLowerInvariant();
     }
 }

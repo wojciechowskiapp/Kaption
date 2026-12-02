@@ -16,7 +16,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Path = System.IO.Path;
-using System.Media;
 using GI_Subtitles.Services.Capture;
 using GI_Subtitles.Services.Hints;
 using System.Reflection;
@@ -520,6 +519,7 @@ namespace GI_Subtitles.Views
                 return;
             }
             data.InitializeKey(handle);
+            InitHotkeyScope();
             notify.SetData(data);
 
             // Always kick off Load(): it runs GameDataBootstrapService first
@@ -533,6 +533,8 @@ namespace GI_Subtitles.Views
             // The old "upstream repo is newer than your pack" balloon was removed
             // 2026-11-02: packs arrive through the auto-updater, so it was never actionable.
             // Wire up Dashboard actions
+            // A reload that applied a new output language: the background sync and the TextMap probe read the new one.
+            data.OnStackApplied = (_, _, output) => OutputLanguage = output;
             data.OnToggleOCR = () =>
             {
                 if (OCRTimer.IsEnabled)
@@ -550,7 +552,6 @@ namespace GI_Subtitles.Views
                     // session — any new overlap created mid-session goes
                     // un-warned until they restart Kaption.
                     _overlapOverrideAccepted = false;
-                    SystemSounds.Hand.Play();
                     SwitchIcon("kaption.ico");
                 }
                 else
@@ -576,7 +577,6 @@ namespace GI_Subtitles.Views
                     UpdateWindowPosition();
                     ResetActiveOcrWindow();
                     StartOcrTimers();
-                    SystemSounds.Exclamation.Play();
                     SwitchIcon("kaption-running.ico");
                     // Show a "ready" placeholder so the box is visibly
                     // grabbable even before the first translation arrives.
@@ -607,12 +607,8 @@ namespace GI_Subtitles.Views
                 ShowText = !ShowText;
                 SubtitleText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
                 HeaderText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
-                if (ShowText) SystemSounds.Hand.Play();
-                else
-                {
-                    ClearReadyPlaceholderIfActive();
-                    SystemSounds.Exclamation.Play();
-                }
+                // Silent: the hint card's echo answers a key, the window shows the state.
+                if (!ShowText) ClearReadyPlaceholderIfActive();
                 OnHintSubtitlesToggledInWindow();
                 data.UpdateDashboardStatus();
             };
@@ -639,6 +635,7 @@ namespace GI_Subtitles.Views
             if (App.FirstRunOutcome == Views.OnboardingWindow.Outcome.Characters) data.ShowCharactersPage();
             App.FirstRunOutcome = Views.OnboardingWindow.Outcome.None;
             InitNewStoryNotice();
+            InitRestartNotice();
             InitStartupNotices(windowShown: !quietStart);
 
             // Put the first-run wizard above its Settings owner. Previously it
@@ -1185,10 +1182,16 @@ namespace GI_Subtitles.Views
 
         private GI_Subtitles.Services.Detection.ForegroundTarget GetForegroundTarget()
         {
+            IntPtr fg = GetForegroundWindow();
+            _foregroundWindow = fg;
+            return ClassifyForegroundWindow(fg);
+        }
+
+        /// <summary>The game, Kaption or something else, for a window in front (UI thread: shares the memo and buffer).</summary>
+        private GI_Subtitles.Services.Detection.ForegroundTarget ClassifyForegroundWindow(IntPtr fg)
+        {
             try
             {
-                IntPtr fg = GetForegroundWindow();
-                _foregroundWindow = fg;
                 if (fg == IntPtr.Zero)
                     return GI_Subtitles.Services.Detection.ForegroundTarget.Other;
 
@@ -4903,6 +4906,7 @@ namespace GI_Subtitles.Views
 
             notifyIcon.Dispose();
             notifyIcon = null;
+            StopHotkeyScope();
             data.UnregisterAllHotkeys();
             data.RealClose();
 
@@ -4925,6 +4929,11 @@ namespace GI_Subtitles.Views
             const int WM_HOTKEY = 0x0312;
             if (msg == WM_HOTKEY)
             {
+                if (IsStaleScopedHotkey(wParam.ToInt32()))
+                {
+                    handled = true;
+                    return IntPtr.Zero;
+                }
                 NoteHintKey(wParam.ToInt32());
                 if (wParam.ToInt32() == HOTKEY_ID_1)
                 {
@@ -4937,7 +4946,6 @@ namespace GI_Subtitles.Views
                         ResetActiveOcrWindow();
                         ClearReadyPlaceholderIfActive();
                         _overlapOverrideAccepted = false;
-                        SystemSounds.Hand.Play();
                         SwitchIcon("kaption.ico");
                     }
                     else if (TryGateOcrStart()
@@ -4954,7 +4962,6 @@ namespace GI_Subtitles.Views
                         ShowReadyPlaceholderIfEmpty();
                         ResetActiveOcrWindow();
                         StartOcrTimers();
-                        SystemSounds.Exclamation.Play();
                         SwitchIcon("kaption-running.ico");
                     }
                     NotifyUserToggled(wasRunning);
@@ -4979,15 +4986,7 @@ namespace GI_Subtitles.Views
                     ShowText = !ShowText;
                     SubtitleText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
                     HeaderText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
-                    if (ShowText)
-                    {
-                        SystemSounds.Hand.Play();
-                    }
-                    else
-                    {
-                        ClearReadyPlaceholderIfActive();
-                        SystemSounds.Exclamation.Play();
-                    }
+                    if (!ShowText) ClearReadyPlaceholderIfActive();
                     data.UpdateDashboardStatus();
                     OnHintSubtitlesToggledByKey(ShowText);
                 }
@@ -5001,7 +5000,6 @@ namespace GI_Subtitles.Views
                     // hotkey only does the diagnostic (show region); the
                     // subtitle box stays draggable by default.
                     notify.ShowRegionOverlay();
-                    SystemSounds.Hand.Play();
                     // The same ten-second look also shows the sheet of shortcuts. Nothing is switched.
                     RequestHint(HintRequest.Sheet);
                     handled = true;
@@ -5317,44 +5315,18 @@ namespace GI_Subtitles.Views
 
                 if (!result.AnyUpdated) return;
 
-                // One refreshed file is enough to make the merged matcher
-                // cache stale. We pop the restart prompt once per check,
-                // regardless of how many langs refreshed. Uses the generic
-                // AppRestartPrompt so the user gets a one-click "Restart now"
-                // button instead of an info dialog that leaves them guessing
-                // how to apply the update.
-                string body = BuildUpdateDialogBody(result);
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    var wpfApp = System.Windows.Application.Current;
-                    var owner = wpfApp?.MainWindow == this ? this : null;
-                    GI_Subtitles.Views.AppRestartPrompt.PromptAndRestart(
-                        owner: owner,
-                        title: LocalizedString("Dialog_GameDataUpdated_Title", "Game data updated"),
-                        body: LocalizedString("Dialog_GameDataUpdated_Body", "Kaption pulled a newer version of the public game data. Restart Kaption to rebuild the translation index with the new text."),
-                        details: body,
-                        severity: GI_Subtitles.Views.DialogSeverity.Info);
-                });
+                // One refreshed file is enough to make the merged matcher cache stale (the service already deleted it).
+                // The new files load in this process while the subtitles keep running: no restart, no dialog.
+                var updated = result.Languages.Where(l => l.Outcome == GI_Subtitles.Services.Translation.GameDataUpdateOutcome.Updated)
+                    .Select(l => (l.Game, l.Language)).ToList();
+                if (data != null)
+                    await data.ReloadTranslationAsync(SettingsWindow.ScopeFor(updated), "the public TextMap was refreshed");
             }
             catch (OperationCanceledException) { /* shutting down */ }
             catch (Exception ex)
             {
                 Logger.Log.Warn($"CheckUpstreamGameDataAsync failed: {ex.Message}");
             }
-        }
-
-        private static string BuildUpdateDialogBody(
-            GI_Subtitles.Services.Translation.GameDataUpdateResult result)
-        {
-            var lines = new System.Text.StringBuilder();
-            foreach (var l in result.Languages)
-            {
-                if (l.Outcome != GI_Subtitles.Services.Translation.GameDataUpdateOutcome.Updated)
-                    continue;
-                lines.AppendLine($"• {l.Game}/{l.Language} refreshed");
-            }
-            if (lines.Length == 0) return string.Empty;
-            return lines.ToString().TrimEnd();
         }
 
         /// <summary>

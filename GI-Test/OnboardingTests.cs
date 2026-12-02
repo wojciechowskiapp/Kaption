@@ -8,6 +8,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using GI_Subtitles.Core.Input;
+using GI_Subtitles.Services.Detection;
+using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Views;
 using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -53,11 +56,27 @@ namespace GI_Test
             Assert.IsTrue(f.Advance());
             Assert.AreEqual(OnboardingStep.Prepare, f.Step);
             f.KeyReady = true;
-            Assert.IsFalse(f.CanAdvance, "Gotowe waits for the pack, not the index");
+            Assert.IsFalse(f.CanAdvance, "Gotowe waits until the pack download has at least started");
             f.PackSettled = true;
             Assert.IsTrue(f.Advance());
             Assert.AreEqual(OnboardingStep.Done, f.Step);
             Assert.IsFalse(f.Advance(), "nothing after Done");
+        }
+
+        /// <summary>A slow link: the player moves on while the pack still downloads, and it finishes in the background.</summary>
+        [TestMethod]
+        public void Prepare_AdvancesWhileThePackStillDownloads()
+        {
+            var f = new OnboardingFlow(OnboardingMode.FirstRun) { EulaAccepted = true, Game = "Genshin", SignedIn = true };
+            f.Advance(); f.Advance(); f.Advance();
+            Assert.AreEqual(OnboardingStep.Prepare, f.Step);
+            f.PackStarted = true;
+            Assert.IsFalse(f.CanAdvance, "no file key yet: nothing can be downloaded or read");
+            f.KeyReady = true;
+            Assert.IsFalse(f.PackSettled);
+            Assert.IsTrue(f.Advance(), "Dalej once the key is ready and the download has started");
+            Assert.AreEqual(OnboardingStep.Done, f.Step);
+            Assert.AreEqual(0, f.ExitCodeIfClosed, "closing now starts the app; the download carries on");
         }
 
         [TestMethod]
@@ -176,8 +195,12 @@ namespace GI_Test
             return path;
         }
 
-        /// <summary>What the window's code shows on each step, with a Genshin PC's data.</summary>
-        internal static void Fill(Border host, Window window, OnboardingStep step, string lang)
+        /// <summary>
+        /// What the window's code shows on each step, with a Genshin PC's data. Step 2 by default has the game running and
+        /// its frame captured; <paramref name="gameRunning"/> false is the first run with the game closed (the sample line).
+        /// </summary>
+        internal static void Fill(Border host, Window window, OnboardingStep step, string lang, string game = "Genshin", bool gameRunning = true,
+                                  bool packStillDownloading = false)
         {
             string L(string key, string fallback = "") => host.TryFindResource(key) as string ?? fallback;
             var culture = new CultureInfo(lang);
@@ -206,7 +229,8 @@ namespace GI_Test
             ((UIElement)Find("QuitButton")).Visibility = step == OnboardingStep.Welcome ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("BackButton")).Visibility = step is OnboardingStep.Game or OnboardingStep.SignIn ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("NextButton")).Visibility = step == OnboardingStep.Done ? Visibility.Collapsed : Visibility.Visible;
-            ((UIElement)Find("NextButton")).IsEnabled = step != OnboardingStep.Prepare && step != OnboardingStep.SignIn;
+            // Step 4 as a download in progress: the key is there and the download has started, so Dalej is open.
+            ((UIElement)Find("NextButton")).IsEnabled = step != OnboardingStep.SignIn;
             ((UIElement)Find("FinishButton")).Visibility = step == OnboardingStep.Done ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("SecondaryButton")).Visibility = step == OnboardingStep.Done ? Visibility.Visible : Visibility.Collapsed;
 
@@ -223,12 +247,24 @@ namespace GI_Test
                     ((CheckBox)Find("EulaCheck")).IsChecked = true;
                     break;
                 case OnboardingStep.Game:
+                    GamePicker<RadioButton>(Find, "GameRadios", GameRegionProfile.Get(game).GameId).IsChecked = true;
+                    ((UIElement)Find("DisplayModeNotice")).Visibility =
+                        GI_Subtitles.Services.Games.GameRegistry.ShowsDisplayModeTip(game) ? Visibility.Visible : Visibility.Collapsed;
+                    if (!gameRunning)
+                    {
+                        // A first run with the game closed: automatic frame, placed once the game starts (UpdateRegionUi).
+                        ((StatusMark)Find("DetectMark")).State = MarkState.Pending;
+                        ((TextBlock)Find("DetectText")).Text = L("onb_Game_NotRunning");
+                        ((TextBlock)Find("RegionStatus")).Text = L("Dash_Region_AutoPending");
+                        ((TextBlock)Find("RegionMonitor")).Text = string.Empty;
+                        ((UIElement)Find("RegionHint")).Visibility = Visibility.Collapsed;
+                        OnboardingWindow.ShowRegionPane(Find, RegionPane.Sample, game, OverlayStyle.Default, (k, f) => L(k, f));
+                        break;
+                    }
                     ((StatusMark)Find("DetectMark")).State = MarkState.Done;
-                    ((TextBlock)Find("DetectText")).Text = string.Format(culture, L("onb_Game_Detected_Format", "{0}"), "Genshin Impact");
-                    GamePicker<RadioButton>(Find, "GameRadios", "Genshin").IsChecked = true;
+                    ((TextBlock)Find("DetectText")).Text = string.Format(culture, L("onb_Game_Detected_Format", "{0}"), GameRegionProfile.DisplayNameOf(game));
                     ((TextBlock)Find("RegionStatus")).Text = L("onb_Region_Auto");
                     ((TextBlock)Find("RegionMonitor")).Text = string.Format(culture, L("shell_Region_Monitor_Format", "{0}"), 1, 2560, 1440);
-                    ((UIElement)Find("DisplayModeNotice")).Visibility = Visibility.Visible;
                     string frame = RenderFixtures.DialogueScene();
                     if (frame != null)
                     {
@@ -238,8 +274,8 @@ namespace GI_Test
                         ((Image)Find("RegionPreviewImage")).Source = SettingsWindow.ComposeRegionPreview(
                             new CroppedBitmap(shot, new Int32Rect(area.X, area.Y, area.Width, area.Height)),
                             new Rect(region.X - area.X, region.Y - area.Y, region.Width, region.Height), host.TryFindResource("GameGenshinBrush") as Brush);
-                        ((UIElement)Find("RegionPreviewEmpty")).Visibility = Visibility.Collapsed;
                     }
+                    OnboardingWindow.ShowRegionPane(Find, frame != null ? RegionPane.Live : RegionPane.Sample, game, OverlayStyle.Default, (k, f) => L(k, f));
                     break;
                 case OnboardingStep.Prepare:
                     ((StatusMark)Find("PackMark")).State = MarkState.Working;
@@ -253,16 +289,17 @@ namespace GI_Test
                 case OnboardingStep.Done:
                     ((TextBlock)Find("DoneGameText")).Text = string.Format(culture, L("onb_Done_Game_Format", "{0}"), "Genshin Impact");
                     ((TextBlock)Find("DoneRegionText")).Text = L("onb_Done_Region_Set");
-                    ((TextBlock)Find("DonePackText")).Text = L("onb_Done_Pack");
+                    ((StatusMark)Find("DonePackMark")).State = packStillDownloading ? MarkState.Working : MarkState.Done;
+                    ((TextBlock)Find("DonePackText")).Text = L(packStillDownloading ? "onb_Done_PackDownloading" : "onb_Done_Pack");
                     ((TextBlock)Find("DoneStartText")).Text = L("onb_Done_AutoStart");
                     ((TextBlock)Find("DoneIndexText")).Text = L("onb_Done_Index");
-                    ((ItemsControl)Find("DoneHotkeys")).ItemsSource = new[]
+                    // The same four as the hint card and the Start tile, with the default keys.
+                    var defaults = HotkeySettingsManager.GetDefaultSettings().Hotkeys;
+                    ((ItemsControl)Find("DoneHotkeys")).ItemsSource = SettingsWindow.CardHotkeyIds.Select(id =>
                     {
-                        new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9000"), Keys = new[] { "Ctrl", "Shift", "S" } },
-                        new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9005"), Keys = new[] { "Ctrl", "Q" } },
-                        new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9004"), Keys = new[] { "Ctrl", "1" } },
-                        new SettingsWindow.HotkeyCardRow { Label = L("shell_Hotkey_Short_9002"), Keys = new[] { "Ctrl", "Shift", "H" } },
-                    };
+                        var h = defaults.First(k => k.Id == id);
+                        return new SettingsWindow.HotkeyCardRow { Label = L($"shell_Hotkey_Short_{id}"), Keys = HotkeySettingsManager.Describe(h).Split('+') };
+                    }).ToArray();
                     break;
             }
         }

@@ -239,6 +239,18 @@
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 2, "maxLength": 30, "pattern": "^[\\p{L}][\\p{L} '-]*[\\p{L}]$" }
         },
+        "sample": {
+          "description": "One real line setup shows before the game is on screen: the speaker and the English line as the game shows them, the published pack's Polish for that line, and where the pair was taken from (a recorded frame, the site's showcase feed, a launch picture). Never a line written for the purpose. Required for a live game (validate.cjs); a beta game may wait for its first pack. The lengths keep it legible in setup's 208x117 preview: the English in two rows at the Polish line's size, the Polish in two or three.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["speaker", "en", "pl", "source"],
+          "properties": {
+            "speaker": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "\\S" },
+            "en": { "type": "string", "minLength": 4, "maxLength": 70, "pattern": "\\S" },
+            "pl": { "type": "string", "minLength": 4, "maxLength": 90, "pattern": "\\S" },
+            "source": { "type": "string", "minLength": 10, "maxLength": 300, "pattern": "\\S" }
+          }
+        },
         "staminaScreen": { "$ref": "#/$defs/staminaScreen" },
         "assist": { "$ref": "#/$defs/assist" },
         "answers": { "$ref": "#/$defs/answers" },
@@ -460,6 +472,7 @@
         "mark": { "description": "The game's drawn mark on the site: an SVG of ours on a 24 unit grid, one colour, relative to landing/. Never a logo. Without it the game's initial stands on the tile.", "type": "string", "pattern": "^src/assets/game-marks/[a-z0-9]+(?:-[a-z0-9]+)*\\.svg$" },
         "motif": { "description": "The thin pattern behind the game's typographic leads on the site.", "enum": ["stars", "rails", "hatch", "waves"] },
         "guessName": { "description": "The daily guessing game's own name on the site (Gendle). Unique across games.", "type": "string", "pattern": "^[A-Z][A-Za-z]{2,23}$" },
+        "guessArt": { "description": "What the game's full art shows. figure (the default when absent): a standing figure, cut out, so the guessing game gets Silhouette and Zoom. scene: a figure in a scene with no cut-out, so no Silhouette mode (its outline would be the picture's block).", "enum": ["figure", "scene"] },
         "upcoming": { "description": "How a character that is not out yet shows on the site, in the content API, the Discord bot and the desktop bundle. full (the default when absent): announced with its whole kit. teaser: name, portrait, element, weapon type and release day only, until 00:00 UTC of its own day; a character without a known day is not shown. hide: nothing until that day. A day that is only the version's first day never opens a kit (the next version going live does), and a section without release information is never served whole. See games/README.md.", "enum": ["full", "teaser", "hide"] },
         "currency": { "description": "The game's premium currency in English, as players search for codes with it (Primogems): the codes pages put it in their titles.", "type": "string", "pattern": "^[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)?$", "maxLength": 20 },
         "library": { "$ref": "#/$defs/library" }

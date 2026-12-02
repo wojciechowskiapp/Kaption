@@ -80,6 +80,12 @@ namespace GI_Test
                     var framed = Frame(Snapshot(host), palette == "Dark");
                     string name = $"setup-{(int)step + 1}-{step.ToString().ToLowerInvariant()}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
                     written.Add(Write(framed, name));
+                    if (step != OnboardingStep.Done) continue;
+                    // The player went on while the pack still downloads: the row says it finishes in the background.
+                    host = LoadLooseWindow("Views/OnboardingWindow.xaml", lang, out window, palette);
+                    OnboardingTests.Fill(host, window, step, lang, packStillDownloading: true);
+                    Layout(host, 1000, 720);
+                    written.Add(Write(Frame(Snapshot(host), palette == "Dark"), $"setup-5-done-downloading-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
                 }
             });
             foreach (string p in written) Console.WriteLine(p);

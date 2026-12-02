@@ -40,6 +40,12 @@
         "stamina": { "kind": "fraction", "locate": "search", "spec": "staminaScreen", "cap": "stamina.max" }
       }
     },
+    "sample": {
+      "speaker": "Childe",
+      "en": "Oh, haven't you been properly introduced?",
+      "pl": "Och, czy nie zostaliście sobie właściwie przedstawieni?",
+      "source": "Kaption.DesktopE2E/Fixtures/pipeline/cases.json, case genshin-childe-introduced: the line on a recorded frame and the Polish pack's text for it, read from the installed pack on 2026-11-10"
+    },
     "notes": [
       "dialogue predates any recorded measurement. Measured 2026-11-18 on full frames of six clips (five at 1920x1080, one at 2560x1440). text is the reader's boxes: names from 0.748 (a speaker with a title line), rows down to 0.942 (three rows), widest row 0.168-0.830 (.plan/in-progress/AUTO-AREA-PR1.md).",
       "The bottom is tight: three rows end 9 px above it at 1080p, and a four-row body would end near 0.98. None was in these clips; one that is seen means a lower bottom edge. 16:10, 4:3 and 21:9 are not measured."

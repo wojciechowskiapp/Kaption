@@ -10,10 +10,13 @@ namespace GI_Subtitles.Views.Shell
     /// <summary>FirstRun replaces the EULA → sign-in → key → wizard chain; Rerun is "Uruchom kreator" from Help.</summary>
     public enum OnboardingMode { FirstRun, Rerun }
 
+    /// <summary>What step 2's preview pane shows: the frame over the live game, the picked game's sample line, or the empty text.</summary>
+    public enum RegionPane { Live, Sample, Empty }
+
     /// <summary>
     /// The setup window's steps and their rules, without UI: Witaj → Gra → Zaloguj → Przygotowuję → Gotowe. The
-    /// user sees the product read their own screen (Gra) before the sign-in wall; "Gotowe" opens as soon as the pack
-    /// is on disk, the index builds afterwards.
+    /// user sees the product read their own screen (Gra) before the sign-in wall; "Gotowe" opens as soon as the file key
+    /// is there and the pack download has started; the download and the index finish in the background.
     /// </summary>
     public sealed class OnboardingFlow
     {
@@ -31,6 +34,8 @@ namespace GI_Subtitles.Views.Shell
         public bool KeyReady { get; set; }
         /// <summary>The pack sync finished (downloaded, already current, or not available for this plan).</summary>
         public bool PackSettled { get; set; }
+        /// <summary>The pack sync has started: the player may move on and the download finishes in the background.</summary>
+        public bool PackStarted { get; set; }
         /// <summary>The key fetch failed for good (sign-in expired, device unknown): only Quit or Retry remain.</summary>
         public bool KeyFailed { get; set; }
 
@@ -43,7 +48,8 @@ namespace GI_Subtitles.Views.Shell
             OnboardingStep.Welcome => EulaAccepted,
             OnboardingStep.Game => !string.IsNullOrEmpty(Game),
             OnboardingStep.SignIn => SignedIn,
-            OnboardingStep.Prepare => KeyReady && PackSettled,
+            // The download goes on in the background; only the file key has to be there first.
+            OnboardingStep.Prepare => KeyReady && (PackSettled || PackStarted),
             _ => true,
         };
 
@@ -72,6 +78,14 @@ namespace GI_Subtitles.Views.Shell
             return true;
         }
 
+        /// <summary>The server refused the sign-in while the key was fetched: back to Zaloguj, the only step that helps.</summary>
+        public void BackToSignIn()
+        {
+            SignedIn = false;
+            KeyFailed = false;
+            Step = OnboardingStep.SignIn;
+        }
+
         /// <summary>
         /// What closing the window means for a first run, as the old chain's exit codes: 2 legal terms not accepted,
         /// 1 not signed in, 3 no file key; 0 = setup is far enough to start the app.
@@ -93,6 +107,23 @@ namespace GI_Subtitles.Views.Shell
         /// set on an earlier run) is replaced only when the user clicks "Ustaw automatycznie".
         /// </summary>
         public static bool ShouldAutoDetectRegion(bool savedRegionValid, bool userAsked) => userAsked || !savedRegionValid;
+
+        /// <summary>
+        /// Step 2's preview: the live frame once there is one to show, that is a frame is set, a capture of it exists for
+        /// the picked game and the game is on screen (found running, or the player drew this frame for this game).
+        /// Until then the picked game's sample line; the empty text only for a game without one.
+        /// </summary>
+        public static RegionPane PreviewPane(bool frameSet, bool pickedGameRunning, bool drawnJustNow, bool captured, bool hasSample) =>
+            frameSet && captured && (pickedGameRunning || drawnJustNow) ? RegionPane.Live
+            : hasSample ? RegionPane.Sample
+            : RegionPane.Empty;
+
+        /// <summary>
+        /// Whether step 2 may capture the frame: always while the picked game runs (the picture stays current), and once
+        /// for a frame the player drew for this game; never a desktop the game is not on.
+        /// </summary>
+        public static bool ShouldCapture(bool frameSet, bool pickedGameRunning, bool drawnHere, bool capturedHere) =>
+            frameSet && (pickedGameRunning || (drawnHere && !capturedHere));
 
         /// <summary>A first run is due when no setup was ever completed or dismissed (2.3 and 2.4 users have one).</summary>
         public static bool IsFirstRunNeeded(bool setupCompleted, bool setupDismissed) => !setupCompleted && !setupDismissed;

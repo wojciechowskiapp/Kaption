@@ -20,7 +20,8 @@ namespace GI_Subtitles.Services.Hints
 
     /// <summary>
     /// What the card is placed against, all in physical pixels of one monitor. <see cref="Client"/> is the game's
-    /// client area, or the screen's work area for a sheet asked for outside the game. <see cref="Dialogue"/> is the
+    /// client area, or, for a card shown outside the game, the work area of the screen where the translation is
+    /// (<see cref="HintPlacement.ScreenOutsideGame"/>). <see cref="Dialogue"/> is the
     /// dialogue area (empty: none). <see cref="KeepClear"/> is everything else the card must not touch: the subtitle
     /// panel and Kaption's other windows, and <see cref="HintPlacement.GameAreas"/>. <see cref="Scale"/> is pixels
     /// per DIP.
@@ -140,6 +141,31 @@ namespace GI_Subtitles.Services.Hints
         /// <paramref name="maxPanelWidth"/> wide, and grows from the edge next to the dialogue up to
         /// <paramref name="maxPanelHeight"/>. All in pixels.
         /// </summary>
+        /// <summary>
+        /// The work area for a card shown outside the game: the screen where the translation is, not the one Kaption's
+        /// window is on. The first of <paramref name="anchors"/> (in order: the dialogue area, the game's window,
+        /// Kaption's window) that lies on a screen picks it, by the largest overlap; with none, the primary screen.
+        /// </summary>
+        public static Rectangle ScreenOutsideGame(IReadOnlyList<(Rectangle Bounds, Rectangle WorkArea, bool Primary)> screens, params Rectangle[] anchors)
+        {
+            if (screens == null || screens.Count == 0) return Rectangle.Empty;
+            foreach (Rectangle anchor in anchors)
+            {
+                if (anchor.Width <= 0 || anchor.Height <= 0) continue;
+                long best = 0;
+                Rectangle work = Rectangle.Empty;
+                foreach (var s in screens)
+                {
+                    Rectangle overlap = Rectangle.Intersect(s.Bounds, anchor);
+                    long size = overlap.IsEmpty ? 0 : (long)overlap.Width * overlap.Height;
+                    if (size > best) (best, work) = (size, s.WorkArea);
+                }
+                if (best > 0) return work;
+            }
+            foreach (var s in screens) if (s.Primary) return s.WorkArea;
+            return screens[0].WorkArea;
+        }
+
         public static Rectangle PanelReserve(Rectangle window, bool growsUpward, int maxPanelWidth, int maxPanelHeight)
         {
             if (window.Width <= 0 || window.Height <= 0) return Rectangle.Empty;

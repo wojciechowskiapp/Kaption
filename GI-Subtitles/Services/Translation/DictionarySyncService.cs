@@ -404,9 +404,21 @@ namespace GI_Subtitles.Services.Translation
                         $"DictionarySync: {meta.Game}/{meta.Language} 403 on download — tier-gated: {ex.Message}");
                     result.Skipped++;
                 }
+                catch (ApiUnavailableException ex)
+                {
+                    // The network failed mid-download (a stall, a cut-off body, a timeout): the next sync tries again,
+                    // a pack already on disk keeps working. A warning like the listing's, not a Sentry issue
+                    // (KAPTION-DESKTOP-3).
+                    Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} download failed on the network: " +
+                                    $"{ex.Message} ({ex.InnerException?.GetType().Name})");
+                    result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: {ex.Message}");
+                    result.Status = DictionarySyncStatus.Failed;
+                    result.Failed++;
+                }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error($"DictionarySync: sync of {meta.FileVersionId} threw: {ex}");
+                    // The exception itself, so Sentry groups by where it was thrown, not by this text with its pack id.
+                    Logger.Log.Error($"DictionarySync: sync of {meta.FileVersionId} threw: {ex.Message}", ex);
                     result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: {ex.Message}");
                     result.Status = DictionarySyncStatus.Failed;
                     result.Failed++;

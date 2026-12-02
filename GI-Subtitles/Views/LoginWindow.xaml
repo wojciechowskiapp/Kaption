@@ -71,6 +71,21 @@
                                    HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                         <TextBlock Text="{DynamicResource Login_WaitingHint}" Style="{StaticResource BodyText}"
                                    HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,22"/>
+                        <!-- Windows would not open a browser: the link to paste by hand, while the sign-in keeps waiting. -->
+                        <StackPanel x:Name="ManualLinkPanel" Visibility="Collapsed" Margin="0,0,0,22">
+                            <TextBlock Text="{DynamicResource Login_ManualLink}" Style="{StaticResource BodyText}" TextAlignment="Center"
+                                       HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ManualLinkBox" Style="{StaticResource ModernTextBox}" IsReadOnly="True" TextWrapping="Wrap"
+                                         MaxHeight="72" AutomationProperties.Name="{DynamicResource Login_ManualLink}"/>
+                                <Button x:Name="CopyLinkButton" Grid.Column="1" Style="{StaticResource SecondaryButton}" VerticalAlignment="Top"
+                                        Content="{DynamicResource Login_CopyLink}" Margin="8,0,0,0" Click="CopyLink_Click"/>
+                            </Grid>
+                        </StackPanel>
                         <Button x:Name="BtnCancel" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Common_Cancel}"
                                 HorizontalAlignment="Center" Click="Cancel_Click"/>
                     </StackPanel>

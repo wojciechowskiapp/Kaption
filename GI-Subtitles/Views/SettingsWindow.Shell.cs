@@ -390,6 +390,7 @@ namespace GI_Subtitles.Views
             lock (_activeDownloads) downloadingTab = _activeDownloads.Count > 0;
             var state = Engine;
             bool switchPending = GameSwitchAwaitsRestart?.Invoke() ?? false;
+            var restart = AppRestartPrompt.Router.Pending;
             bool translating = IsOcrRunning?.Invoke() ?? false;
             return new StartCardInputs
             {
@@ -412,12 +413,15 @@ namespace GI_Subtitles.Views
                 PackOnDisk = dictLoaded || _packOnDisk,
                 PackMissing = Matcher?.Loaded == true && !dictLoaded,
                 PackComing = PackAvailability.IsComing(Config.Get("Game", "Genshin"), Config.Get("Output", "PL")),
+                PackSyncStatus = _bootstrapPackStatus,
                 DeviceLimit = SessionNotices.DeviceLimitReached,
                 WaitingForGame = IsWaitingForGame?.Invoke() ?? false,
                 GameName = GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")),
                 AutoStartBlockedBy = AutoStartBlockedGate?.Invoke() ?? Services.Automation.StartGate.None,
                 GameSwitchPending = switchPending,
                 LoadedGameName = switchPending && LoadedGame?.Invoke() is string loaded ? GameRegionProfile.DisplayNameOf(loaded) : null,
+                RestartPending = restart != null,
+                RestartDetail = restart?.Body,
                 RegionAutoFill = GetRegionAutoFillNote?.Invoke() ?? RegionAutoFillNote.None,
                 AreaAutomatic = Services.Detection.DialogueAreaStore.Mode == Services.Detection.DialogueAreaMode.Auto,
                 AreaHold = GetAreaHold?.Invoke() ?? Services.Detection.AreaHold.None,
@@ -510,6 +514,9 @@ namespace GI_Subtitles.Views
                 case StartCardKind.PackMissing:
                     titleText = L("shell_Card_PackMissing", "No subtitles for this game yet");
                     detail = L("shell_Card_PackMissing_Detail", "Download the pack on Game and subtitles, then start again.");
+                    // Why the start's download left nothing (offline, nothing out yet, sign in again), before what to do.
+                    if (i.PackSyncStatus is { } why && Services.Translation.DictionarySyncNotice.For(why) is { } reason)
+                        detail = L(reason.Key, reason.Fallback) + " " + detail;
                     break;
                 case StartCardKind.PackComing:
                     titleText = L("shell_Card_PackComing", "Subtitles for this game are on the way");
@@ -522,6 +529,10 @@ namespace GI_Subtitles.Views
                     detail = s.RegionAutoFailed
                         ? L("shell_Card_RegionAutoFailed", "Kaption couldn't find the dialogue frame by itself. Mark it once and translation starts.")
                         : GateReason(s.Gate, L);
+                    break;
+                case StartCardKind.RestartPending:
+                    titleText = L("shell_Card_RestartPending", "Restart to apply the change");
+                    detail = i.RestartDetail;
                     break;
                 case StartCardKind.GameSwitchPending:
                     titleText = L("Dialog_RestartGame_Title", "Restart to switch games");
@@ -667,7 +678,7 @@ namespace GI_Subtitles.Views
                 StartCardKind.SessionFullScreen or StartCardKind.SessionNoMatch => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
                 StartCardKind.WaitingForGame => (L("shell_Status_WaitingForGame", "Waiting for the game"), "WarnBrush"),
                 StartCardKind.AutoStartBlocked => (L("shell_Status_AutoStartBlocked", "Auto-start on hold"), "WarnBrush"),
-                StartCardKind.GameSwitchPending => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
+                StartCardKind.GameSwitchPending or StartCardKind.RestartPending => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
                 StartCardKind.Downloading or StartCardKind.BuildingIndex or StartCardKind.StartingReader
                     => (L("shell_Status_Busy", "Getting ready"), "WarnBrush"),
                 StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit or StartCardKind.PackMissing
@@ -721,7 +732,8 @@ namespace GI_Subtitles.Views
             StartCardKind.Translating or StartCardKind.SessionNoDialogue or StartCardKind.FirstLineWorks => Core.UI.TrayState.Translating,
             StartCardKind.SessionFullScreen or StartCardKind.SessionNoMatch => Core.UI.TrayState.Waiting,
             StartCardKind.Downloading or StartCardKind.BuildingIndex or StartCardKind.StartingReader => Core.UI.TrayState.Busy,
-            StartCardKind.WaitingForGame or StartCardKind.AutoStartBlocked or StartCardKind.GameSwitchPending => Core.UI.TrayState.Waiting,
+            StartCardKind.WaitingForGame or StartCardKind.AutoStartBlocked or StartCardKind.GameSwitchPending
+                or StartCardKind.RestartPending => Core.UI.TrayState.Waiting,
             StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit
                 or StartCardKind.PackMissing => Core.UI.TrayState.Problem,
             _ => Core.UI.TrayState.Idle,
@@ -769,9 +781,12 @@ namespace GI_Subtitles.Views
                     break;
                 case StartCardAction.RestartApp:
                     // Only a new process can retry the native load or load another game; the click is the decision, so no second confirm.
-                    Logger.Log.Info(_cardState.Kind == StartCardKind.GameSwitchPending
-                        ? "Restarting from the state card to load the selected game."
-                        : "Restarting from the state card to retry loading ONNX Runtime.");
+                    Logger.Log.Info(_cardState.Kind switch
+                    {
+                        StartCardKind.GameSwitchPending => "Restarting from the state card to load the selected game.",
+                        StartCardKind.RestartPending => "Restarting from the state card to apply a change.",
+                        _ => "Restarting from the state card to retry loading ONNX Runtime.",
+                    });
                     AppRestartPrompt.Restart();
                     break;
                 case StartCardAction.OpenAccount:
@@ -1061,7 +1076,8 @@ namespace GI_Subtitles.Views
                     LanguageDisplayName = HumanLang(row.Language),
                 };
                 bool installed = await DownloadPackCoreAsync(pack);
-                if (installed && _lastPackSyncChangedContent && row.IsActive) PromptRestartForTranslationChange();
+                if (installed && _lastPackSyncChangedContent && row.IsActive)
+                    _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{row.Language} pack downloaded from Start");
             }
             catch (Exception ex)
             {
@@ -1083,7 +1099,8 @@ namespace GI_Subtitles.Views
             public string Spoken { get; init; }
         }
 
-        private static readonly int[] CardHotkeyIds = { 9000, 9005, 9004, 9002 };
+        /// <summary>The shortcuts to start with, in the hint card's order: the Start tile and setup's last step show the same four.</summary>
+        internal static readonly int[] CardHotkeyIds = Services.Hints.HintCatalog.SheetRows.Select(r => r.KeyId).ToArray();
 
         private void RefreshHotkeysCard()
         {
@@ -1422,13 +1439,22 @@ namespace GI_Subtitles.Views
         private void GuideSpeed_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Guide_Speed", "https://kaption.one/subtitle-speed/"));
         private void VersionChip_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Changelog", "https://kaption.one/changelog/"));
 
+        /// <summary>"Polish subtitles for …": the live games from the manifests, so the list never goes stale again.</summary>
+        internal static string AboutBody(Func<string, string, string> L)
+        {
+            var live = GI_Subtitles.Services.Games.GameRegistry.Current.Listed
+                .Where(g => g.Status == GI_Subtitles.Services.Games.GameManifest.StatusLive).Select(g => g.Name).ToList();
+            string games = GI_Subtitles.Services.Guess.GuessNoticeText.JoinNames(live, " " + L("shell_Guess_And", "and").Trim() + " ");
+            return string.Format(CultureInfo.CurrentUICulture, L("shell_About_Body", "Polish subtitles for {0}, drawn over the game as you play."), games);
+        }
+
         private void BarAbout_Click(object sender, RoutedEventArgs e)
         {
             string v = string.IsNullOrEmpty(AppVersion) ? _version : AppVersion;
             // Version, credits and licences: the dialog says what Kaption is; its button opens the licences page.
             bool openLicences = ModernDialog.Confirm(this,
                 string.Format(CultureInfo.CurrentUICulture, L("shell_About_Title", "Kaption {0}"), v),
-                L("shell_About_Body", "Polish subtitles for Genshin Impact, Honkai: Star Rail and Zenless Zone Zero, drawn over the game as you play."),
+                AboutBody(L),
                 primaryText: L("shell_About_Licences", "Licences and credits"),
                 secondaryText: L("Common_Close", "Close"),
                 severity: DialogSeverity.Info,

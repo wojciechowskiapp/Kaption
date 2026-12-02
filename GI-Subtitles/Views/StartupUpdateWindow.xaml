@@ -1,0 +1,47 @@
+<Window x:Class="GI_Subtitles.Views.StartupUpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
+        Title="Kaption"
+        SizeToContent="Height" Width="440"
+        Icon="../Resources/kaption.ico"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Style="{DynamicResource KaptionWindow}"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Resources/ModernStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- No close button: "Skip" is the way out, offered after a few seconds. -->
+        <shell:TitleBar Title="Kaption" CanMinimize="False" CanMaximize="False" CanClose="False"/>
+
+        <StackPanel Grid.Row="1" Margin="32,18,32,22" VerticalAlignment="Center">
+            <TextBlock x:Name="TitleText" Text="{DynamicResource Update_AtStart_Title}" Style="{StaticResource SectionTitle}"
+                       HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="DetailText" Style="{StaticResource BodyText}" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,14"/>
+            <ProgressBar x:Name="Bar" Minimum="0" Maximum="100" Height="6" Value="0"
+                         Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource SkeletonBrush}" BorderThickness="0"
+                         AutomationProperties.Name="{DynamicResource Update_AtStart_Title}"/>
+            <TextBlock x:Name="PercentText" Style="{StaticResource BodyText}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+            <StackPanel x:Name="SkipPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                <TextBlock Text="{DynamicResource Update_AtStart_Skip_Hint}" Style="{StaticResource BodyText}" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,10"/>
+                <Button x:Name="BtnSkip" Content="{DynamicResource Update_AtStart_Skip}" Style="{StaticResource SecondaryButton}"
+                        MinWidth="110" HorizontalAlignment="Center" Click="Skip_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

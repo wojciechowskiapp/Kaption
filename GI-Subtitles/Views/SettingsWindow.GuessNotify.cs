@@ -203,9 +203,9 @@ namespace GI_Subtitles.Views
                 endfieldRow.Margin = new Thickness(0, gaps.Endfield, 0, 0);
                 if (find("SpotlightEndfieldBody") is TextBlock endfieldBody)
                     endfieldBody.Text = string.IsNullOrWhiteSpace(rows.EndfieldVersion)
-                        ? L("shell_Spotlight_Endfield_Body", "Polish subtitles for the dialogue, in beta for now. Pick the game and they download on their own.")
-                        : SafeFormat(L("shell_Spotlight_Endfield_Body_Format", "Polish subtitles for the dialogue from version {0}, in beta for now. Pick the game and the subtitles download on their own."),
-                            "Polish subtitles for the dialogue from version {0}, in beta for now. Pick the game and the subtitles download on their own.", rows.EndfieldVersion);
+                        ? L("shell_Spotlight_Endfield_Body", "Polish subtitles for the dialogue are ready. Pick the game and they download on their own.")
+                        : SafeFormat(L("shell_Spotlight_Endfield_Body_Format", "Polish subtitles for the dialogue from version {0}. Pick the game and the subtitles download on their own."),
+                            "Polish subtitles for the dialogue from version {0}. Pick the game and the subtitles download on their own.", rows.EndfieldVersion);
                 Thumb(find("SpotlightEndfieldThumb") as Border, endfieldArt, endfieldAccent);
             }
             if (find("SpotlightGuessRow") is FrameworkElement guessRow)

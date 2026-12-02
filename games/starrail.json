@@ -41,6 +41,12 @@
         "stamina": { "kind": "fraction", "locate": "search", "spec": "staminaScreen", "cap": "stamina.max" }
       }
     },
+    "sample": {
+      "speaker": "Silver Wolf",
+      "en": "What if I attack the space station again?",
+      "pl": "A co jeśli ponownie zaatakuję stację kosmiczną?",
+      "source": "The site's character data (landing/src/data/characters/starrail.json): Silver Wolf's story line from \"Punklorde Mentality\"; the Polish is the 4.6.0 pack's text"
+    },
     "notes": [
       "dialogue measured 2026-11-18 on full 1920x1080 frames of four clips (versions 1.0, 3.7, 4.5: talk, narration on black, character cards, choices, free roam). text is the reader's boxes: widest row 0.122-0.879, lowest row 0.921 (four-row narration). Until then the block was 0.15-0.85 by 0.75-0.95 and cut long rows on both sides (.plan/in-progress/AUTO-AREA-PR1.md).",
       "Not held: free-roam speaker names sit higher (boxes from 0.705); their rows are read. The top is pinned: the last choice option ends near 0.74 beside the name (from x 0.70), so a higher top takes in more of it. At the right edge, free roam's energy counter and Teleport prompt (from x 0.83) come in; the replay painted Teleport for 1 s.",

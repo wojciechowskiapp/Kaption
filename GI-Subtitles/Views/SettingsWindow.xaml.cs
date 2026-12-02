@@ -130,7 +130,6 @@ namespace GI_Subtitles.Views
         public OptimizedMatcher Matcher;
         internal bool IsMatcherReady => Matcher?.Loaded == true && Matcher.EntryCount > 0;
         private bool _translationRestartPending;
-        private bool _startupUpdateRestartPromptShown;
 
         private void MarkTranslationRestartPending()
         {
@@ -146,34 +145,6 @@ namespace GI_Subtitles.Views
             UpdateDashboardStatus();
         }
 
-        private void TryPromptStartupTranslationRestart()
-        {
-            if (_startupUpdateRestartPromptShown ||
-                !IsLoaded ||
-                App.StartupStatus != App.InitialStartupStatus.Ready ||
-                !App.TranslationUpdateRequiresRestart)
-                return;
-
-            _startupUpdateRestartPromptShown = true;
-            string details = App.TranslationUpdateSummary;
-            try
-            {
-                GI_Subtitles.Views.AppRestartPrompt.PromptAndRestart(
-                    owner: this,
-                    title: L("Dialog_GameDataUpdated_Title", "Translation data updated"),
-                    body: L("Dialog_GameDataUpdated_Body",
-                        "Kaption downloaded newer language data. Restart Kaption to load the new dialogue and rebuild the translation index."),
-                    details: string.IsNullOrWhiteSpace(details) ? null : details,
-                    restartButtonText: L("Dialog_RestartGame_Restart", "Restart now"),
-                    laterButtonText: L("Dialog_RestartGame_Later", "Later"),
-                    severity: GI_Subtitles.Views.DialogSeverity.Info,
-                    onDeferred: MarkTranslationRestartPending);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error($"Startup translation-update prompt failed: {ex.Message}");
-            }
-        }
         public Services.Translation.IGameDialogueContext ContextEngine;
         // Used to suppress initial UILangSelector SelectionChanged events triggered by XAML default selection
         private bool _uiLangInitialized = false;
@@ -295,6 +266,7 @@ namespace GI_Subtitles.Views
         public SettingsWindow(string version, INotifyIcon notify, double scale = 1)
         {
             _protectionHelper = new FileProtectionHelper(_protectionService);
+            _reloader = new TranslationReloader(RunReloadAsync);
             _version = version;
             InitializeComponent();
             InitGamePickers();
@@ -309,6 +281,10 @@ namespace GI_Subtitles.Views
             // routed event on a single Window instance, so no unsubscribe dance
             // is needed.
             App.StartupStatusChanged += OnAppStartupStatusChanged;
+            // A restart request raised while a game was in front shows on the Start card, and its dialog opens the
+            // first time a Kaption window is in front again.
+            AppRestartPrompt.Router.Changed += OnRestartRequestChanged;
+            Activated += OnActivatedOwedRestartPrompt;
             // Local engine-status event — SettingsWindow is both publisher
             // and subscriber so the Dashboard pill flips the moment the
             // background Task.Run in MainWindow completes/fails.
@@ -319,7 +295,7 @@ namespace GI_Subtitles.Views
                 {
                     UpdateDashboardStatus();
                     UpdateDashboardRegionInfo();
-                    TryPromptStartupTranslationRestart();
+                    TryReloadAfterStartupUpdate();
                 }
                 catch (Exception ex) { Logger.Log.Warn($"Initial Dashboard refresh failed: {ex.Message}"); }
             };
@@ -816,6 +792,7 @@ namespace GI_Subtitles.Views
             // App startup owns the update probe. Wait for it before bootstrap
             // or matcher construction so no reader races an atomic TextMap swap.
             var initialSync = App.InitialSyncTask;
+            _loadAwaitedSync = initialSync;
             if (initialSync != null)
             {
                 try { await initialSync.ConfigureAwait(false); }
@@ -870,25 +847,30 @@ namespace GI_Subtitles.Views
                     license,
                     GI_Subtitles.Services.Security.FileProtectionFactory.Create());
 
-                using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
-                {
-                    var result = await bootstrap.EnsureReadyAsync(
-                        Game, InputLanguage, OutputLanguage, progress, cts.Token).ConfigureAwait(false);
+                // No total time cap: the pack download has its own 30-second stall watchdog and the mirror steps their
+                // own budget inside the bootstrap. A 10-minute cap here cut slow downloads off (KAPTION-DESKTOP-6).
+                var result = await bootstrap.EnsureReadyAsync(
+                    Game, InputLanguage, OutputLanguage, progress, CancellationToken.None).ConfigureAwait(false);
 
-                    if (!result.Ready)
+                if (!result.Ready)
+                {
+                    Logger.Log.Warn($"Bootstrap: not ready — {result.FailureReason ?? "(no reason given)"}");
+                    await Dispatcher.InvokeAsync(() =>
                     {
-                        Logger.Log.Warn($"Bootstrap: not ready — {result.FailureReason ?? "(no reason given)"}");
-                        await Dispatcher.InvokeAsync(() =>
-                        {
-                            if (Status != null) Status.Content = result.FailureReason ?? "Language data not ready.";
-                            if (DownloadProgressBar != null) DownloadProgressBar.Visibility = Visibility.Collapsed;
-                        });
-                    }
-                    else
-                    {
-                        Logger.Log.Info(
-                            $"Bootstrap: ready — inputDownloaded={result.InputDownloaded} outputDownloaded={result.OutputDownloaded}");
-                    }
+                        // Where the player looks: the Start card's "no subtitles" state and the banner on Gra i napisy.
+                        _bootstrapPackStatus = result.PackStatus;
+                        _pendingSyncStatus ??= result.PackStatus;
+                        string line = result.PackStatus is { } s && Services.Translation.DictionarySyncNotice.For(s) is { } n
+                            ? L(n.Key, n.Fallback)
+                            : result.FailureReason ?? "Language data not ready.";
+                        if (Status != null) Status.Content = line;
+                        if (DownloadProgressBar != null) DownloadProgressBar.Visibility = Visibility.Collapsed;
+                    });
+                }
+                else
+                {
+                    Logger.Log.Info(
+                        $"Bootstrap: ready — inputDownloaded={result.InputDownloaded} outputDownloaded={result.OutputDownloaded}");
                 }
             }
             catch (Exception ex) when (DispatcherShutdown.IsShutdownCancellation(ex, Dispatcher.HasShutdownStarted))
@@ -1110,27 +1092,23 @@ namespace GI_Subtitles.Views
                 }
             }
         }
-        public bool FileExists()
-        {
-            // v2.0.0+: paths come from GameDataPaths. Input is always a
-            // plaintext JSON from GitHub; output can be either plaintext
-            // (mirrored langs: DE/ES/FR/...) OR an encrypted .gisub from
-            // R2 (Kaption-exclusive langs: PL). GameDataPaths.HasAnyTextMap
-            // accepts both.
-            if (!GameDataPaths.HasAnyTextMap(Game, InputLanguage)) return false;
-            if (!GameDataPaths.HasAnyTextMap(Game, OutputLanguage)) return false;
+        public bool FileExists() =>
+            TranslationStackBuilder.FilesPresent(Path.Combine(dataDir, Game), InputLanguage, OutputLanguage, OutputLanguage2);
 
-            if (!string.IsNullOrEmpty(OutputLanguage2) &&
-                !GameDataPaths.HasAnyTextMap(Game, OutputLanguage2))
-            {
-                return false;
-            }
-
-            return true;
-        }
+        /// <summary>
+        /// Counts every writer of the translation stack (this method, the live reload): each takes a number when it
+        /// starts. A result is applied unless a writer that started later has already applied its own
+        /// (<see cref="_appliedGeneration"/>), so a late finisher never overwrites a newer stack, and a newer writer
+        /// that fails never takes an older one's result away.
+        /// </summary>
+        private int _stackGeneration;
+        /// <summary>The newest generation that applied a stack; only touched on the UI thread.</summary>
+        private int _appliedGeneration;
 
         public async Task CheckDataAsync(bool renew = false, bool isCryptoRetry = false)
         {
+            int generation = Interlocked.Increment(ref _stackGeneration);
+
             // Create progress handler that updates UI.
             // Must use Dispatcher explicitly because CheckDataAsync may be called from a background
             // thread (e.g. Task.Run(() => Load())), so Progress<T> would capture a ThreadPool
@@ -1148,57 +1126,37 @@ namespace GI_Subtitles.Views
                 }));
             });
 
+            // Matcher build or load: 50-98%. Same Dispatcher marshaling, CheckDataAsync may run off the UI thread.
+            var matcherProgress = new Progress<(int percent, string message)>(p =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    Status.Content = p.message;
+                    DownloadProgressBar.Value = p.percent;
+                }));
+            });
+
             await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
             {
                 Status.Content = "Data loading...";
                 Logger.Log.Debug(Status.Content);
-                contentDict.Clear();
                 DownloadProgressBar.Visibility = Visibility.Visible;
                 DownloadProgressBar.Value = 0;
             });
 
-            string userName = (OutputLanguage == "CHS") ? "旅行者" : "Traveler";
+            var request = CreateStackRequest(renew, live: false, progress, matcherProgress);
 
-            if (FileExists())
+            // The dictionary the running reader uses stays in place until the new one replaces it below.
+            var dictionary = new TranslationDictionary();
+            if (TranslationStackBuilder.FilesPresent(request.GameDirectory, request.InputLanguage, request.OutputLanguage, request.OutputLanguage2))
             {
-                string inputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{InputLanguage}.json";
-                string outputFilePath1 = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage}.json";
-
-                // Migrate existing plaintext files to encrypted format (runs once, parallel)
-                string gameDataDir2 = Path.Combine(dataDir, Game);
-                await Task.Run(() => _protectionHelper.MigrateExistingFiles(gameDataDir2, OutputLanguage));
-
-                string effectiveOutputPath = outputFilePath1;
-                // When two outputs are selected, build a merged json so each key maps to two-language content
-                if (!string.IsNullOrEmpty(OutputLanguage2))
-                {
-                    string outputFilePath2 = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage2}.json";
-                    effectiveOutputPath = VoiceContentHelper.BuildMultiOutputJson(
-                        inputFilePath, outputFilePath1, outputFilePath2,
-                        _protectionHelper, OutputLanguage);
-                }
-
-                var jsonFilePath = Path.Combine(Path.GetDirectoryName(inputFilePath),
-                    $"{Path.GetFileNameWithoutExtension(inputFilePath)}_{Path.GetFileNameWithoutExtension(effectiveOutputPath)}.json");
-                // Compute the serialized matcher index path (GSMX format, encrypted)
-                string indexPath = Path.Combine(Path.GetDirectoryName(jsonFilePath),
-                    Path.GetFileNameWithoutExtension(jsonFilePath) + ".gsmx.gisub");
-
-                if (renew)
-                {
-                    _protectionHelper.DeleteBothVariants(jsonFilePath);
-                    // Also delete the serialized matcher index so it gets rebuilt
-                    try { if (File.Exists(indexPath)) File.Delete(indexPath); } catch { }
-                }
                 try
                 {
-                    contentDict = await Task.Run(() =>
-                        VoiceContentHelper.CreateVoiceContentDictionary(
-                            inputFilePath, effectiveOutputPath, userName, progress,
-                            _protectionHelper, OutputLanguage));
+                    dictionary = await Task.Run(() => TranslationStackBuilder.BuildDictionary(request));
                 }
-                catch (Exception ex)
+                catch (TranslationDictionaryException failure)
                 {
+                    var ex = failure.InnerException ?? failure;
                     // The first HMAC failure self-heals below, so it is a Warn; Error (and Sentry) only when that retry fails too.
                     bool willSelfHeal = IsCryptographicFailure(ex) && !isCryptoRetry;
                     if (willSelfHeal) Logger.Log.Warn($"Failed to load dictionary: {ex.Message}", ex);
@@ -1216,8 +1174,16 @@ namespace GI_Subtitles.Views
                     // if the rebuilt data still won't decrypt.
                     if (willSelfHeal)
                     {
+                        // A newer writer started meanwhile (a download may have replaced the very file that failed): it reads
+                        // what is on disk now, and recovery here would wipe the new pack.
+                        if (generation != Volatile.Read(ref _stackGeneration))
+                        {
+                            Logger.Log.Info("Dictionary decrypt failed for a build that a newer load superseded: no recovery from it.");
+                            return;
+                        }
+                        var paths = failure.Paths;
                         await RecoverFromStaleEncryptedCacheAsync(
-                            renew, outputFilePath1, effectiveOutputPath, jsonFilePath, indexPath);
+                            renew, paths.OutputPath, paths.EffectiveOutputPath, paths.CachePath, paths.IndexPath);
                         return;
                     }
 
@@ -1233,15 +1199,16 @@ namespace GI_Subtitles.Views
                 }
             }
 
+            var newDictionary = dictionary.Entries;
             await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
             {
                 if (string.IsNullOrEmpty(OutputLanguage2))
                 {
-                    Status.Content = $"Loaded {contentDict.Count} key-values, {InputLanguage} -> {OutputLanguage}";
+                    Status.Content = $"Loaded {newDictionary.Count} key-values, {InputLanguage} -> {OutputLanguage}";
                 }
                 else
                 {
-                    Status.Content = $"Loaded {contentDict.Count} key-values, {InputLanguage} -> {OutputLanguage}+{OutputLanguage2}";
+                    Status.Content = $"Loaded {newDictionary.Count} key-values, {InputLanguage} -> {OutputLanguage}+{OutputLanguage2}";
                 }
                 Logger.Log.Debug(Status.Content);
             });
@@ -1253,10 +1220,10 @@ namespace GI_Subtitles.Views
             // samples here will be obviously wrong.
             try
             {
-                if (contentDict != null && contentDict.Count > 0)
+                if (newDictionary.Count > 0)
                 {
                     var samples = new List<string>(3);
-                    foreach (var kv in contentDict)
+                    foreach (var kv in newDictionary)
                     {
                         if (samples.Count >= 3) break;
                         // Skip trivial entries so samples are informative.
@@ -1266,7 +1233,7 @@ namespace GI_Subtitles.Views
                         string v = kv.Value.Length > 60 ? kv.Value.Substring(0, 60) + "…" : kv.Value;
                         samples.Add($"\"{k}\" → \"{v}\"");
                     }
-                    Logger.Log.Info($"Matcher corpus: {contentDict.Count:N0} entries for {Game}/{InputLanguage}→{OutputLanguage}.");
+                    Logger.Log.Info($"Matcher corpus: {newDictionary.Count:N0} entries for {request.Game}/{request.InputLanguage}→{request.OutputLanguage}.");
                     GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("after TextMap parse");
                     for (int i = 0; i < samples.Count; i++)
                         Logger.Log.Info($"  sample[{i}]: {samples[i]}");
@@ -1280,350 +1247,29 @@ namespace GI_Subtitles.Views
                 }
             }
 
-            // Build or load the matcher with progress reporting (50-98%).
-            // Try loading a pre-serialized GSMX index first (much faster than rebuilding).
-            // Same Dispatcher marshaling needed as above -- CheckDataAsync may run off UI thread.
-            var matcherProgress = new Progress<(int percent, string message)>(p =>
-            {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    Status.Content = p.message;
-                    DownloadProgressBar.Value = p.percent;
-                }));
-            });
-
-            // Resolve the serialized index path. It was computed inside the FileExists() block,
-            // but we need it here too for the case when contentDict was loaded successfully.
-            string matcherIndexPath = null;
-            string matcherBlobPath = null;
-            if (FileExists())
-            {
-                string inPath = $"{Path.Combine(dataDir, Game)}\\TextMap{InputLanguage}.json";
-                string outPath = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage}.json";
-                string effectiveOut = outPath;
-                if (!string.IsNullOrEmpty(OutputLanguage2))
-                {
-                    string outPath2 = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage2}.json";
-                    effectiveOut = Path.Combine(Path.GetDirectoryName(inPath),
-                        $"{Path.GetFileNameWithoutExtension(outPath)}_{Path.GetFileNameWithoutExtension(outPath2)}.json");
-                }
-                string cacheJsonPath = Path.Combine(Path.GetDirectoryName(inPath),
-                    $"{Path.GetFileNameWithoutExtension(inPath)}_{Path.GetFileNameWithoutExtension(effectiveOut)}.json");
-                matcherIndexPath = Path.Combine(Path.GetDirectoryName(cacheJsonPath),
-                    Path.GetFileNameWithoutExtension(cacheJsonPath) + ".gsmx.gisub");
-                matcherBlobPath = Path.Combine(Path.GetDirectoryName(cacheJsonPath),
-                    Path.GetFileNameWithoutExtension(cacheJsonPath) + ".kmx.gisub");
-            }
-
-            // UseMatcherBlob opt-in (default false): prefer the FST+ZSTD .kmx blob
-            // over the legacy GSMX cache. On fresh install or flag-flip with no
-            // blob yet, falls through to GSMX then to full rebuild. Rebuild saves
-            // both formats when flag is on so the next launch hits the blob path.
-            // See .plan/research/FST-LIBRARY-EVAL.md and ZEROCOPY-LIBRARY-EVAL.md.
-            // Note: until AES-CTR v3 + hot-path mmap integration land, the blob is
-            // just a compact serialisation format — expect smaller disk + faster
-            // cold load, same steady-state RAM. Full mmap-backed RAM win is a
-            // follow-up (OptimizedMatcher hot path needs to read via FstKeyIndex
-            // + ZstdValueDecoder directly, not hydrate Entry[]).
-            bool useMatcherBlob = Config.Get<bool>("UseMatcherBlob", false);
             _ = Dispatcher.BeginInvoke(new Action(MarkIndexBuildStarted));
 
-            await Task.Run(() =>
-            {
-                bool loadedFromCache = false;
+            // The matcher from the cached index when there is one (much faster than rebuilding), else built and saved.
+            OptimizedMatcher newMatcher = await Task.Run(() => TranslationStackBuilder.BuildMatcher(request, newDictionary));
 
-                // Phase-2 blob fast path (gated by UseMatcherBlob flag).
-                //
-                // Preference order (when UseMatcherBlob=true):
-                //   1. v3 .kmx.gisub → LoadFromMmap (RAM-preserving; this
-                //      is the real Phase 2 win, ~200-400 MB vs the legacy
-                //      GSMX path on a 488k-entry corpus).
-                //   2. v2 .kmx.gisub → LoadFromBlob (materialises). Then
-                //      (best effort) rewrite to v3 so the next launch
-                //      takes path #1.
-                //   3. No .kmx.gisub on disk → fall through to GSMX / rebuild.
-                //
-                // Any failure (e.g. mmap view creation fails on the OS,
-                // HMAC mismatch, corrupt container) falls through silently
-                // to the GSMX materialise path so users never see a hard
-                // block on the cache.
-                if (useMatcherBlob && matcherBlobPath != null && File.Exists(matcherBlobPath))
-                {
-                    bool isV3;
-                    try { isV3 = ProtectedFileFormatV3.HasV3Header(matcherBlobPath); }
-                    catch { isV3 = false; }
-
-                    if (isV3)
-                    {
-                        try
-                        {
-                            ((IProgress<(int, string)>)matcherProgress).Report((45, "Mapping FST matcher blob..."));
-                            var sw = Stopwatch.StartNew();
-
-                            // The decryptor is adopted by the matcher — we
-                            // must NOT wrap it in a `using`. The matcher's
-                            // Dispose tears it down when the matcher is
-                            // replaced (see below + Matcher setter).
-                            var decryptor = _protectionService.OpenMmapDecryptor(matcherBlobPath);
-                            OptimizedMatcher blobMatcher;
-                            try
-                            {
-                                blobMatcher = OptimizedMatcher.LoadFromMmap(
-                                    decryptor, InputLanguage, matcherProgress);
-                            }
-                            catch
-                            {
-                                // LoadFromMmap's own error path disposes the
-                                // decryptor; defensive Dispose here in case
-                                // a future refactor misses that contract.
-                                try { decryptor.Dispose(); } catch { /* best-effort */ }
-                                throw;
-                            }
-                            sw.Stop();
-
-                            int blobCount = blobMatcher.EntryCount;
-                            int dictCount = contentDict?.Count ?? 0;
-                            bool blobSane = dictCount == 0 || blobCount >= dictCount / 2;
-                            if (!blobSane)
-                            {
-                                Logger.Log.Warn(
-                                    $"Matcher blob (mmap/v3) rejected: {blobCount:N0} entries vs live dict " +
-                                    $"{dictCount:N0}. Deleting and falling back to GSMX/rebuild.");
-                                try { blobMatcher.Dispose(); } catch { /* best-effort */ }
-                                try { File.Delete(matcherBlobPath); } catch { /* best-effort */ }
-                            }
-                            else
-                            {
-                                Logger.Log.Info(
-                                    $"Mapped matcher from v3 FST blob in {sw.ElapsedMilliseconds}ms " +
-                                    $"({blobCount:N0} entries, mmap-backed).");
-                                Dispatcher.Invoke(() =>
-                                {
-                                    // Dispose the old matcher before swapping —
-                                    // releases any previously-owned mmap view.
-                                    if (Matcher is IDisposable oldDisposable) { try { oldDisposable.Dispose(); } catch { /* best-effort */ } }
-                                    Matcher = blobMatcher;
-                                });
-                                loadedFromCache = true;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Log.Warn(
-                                $"v3 mmap blob load failed, falling back to GSMX/rebuild: {ex.Message}");
-                            // Fall through to GSMX path
-                        }
-                    }
-                    else
-                    {
-                        // Legacy v2 blob on disk — load the old way (materialises
-                        // Entry[]) and queue a migrate-to-v3 rewrite so the
-                        // NEXT launch can mmap. The materialising path still
-                        // benefits from reader disposal (see LoadFromBlob).
-                        try
-                        {
-                            ((IProgress<(int, string)>)matcherProgress).Report((45, "Loading FST matcher blob (v2)..."));
-                            var sw = Stopwatch.StartNew();
-                            OptimizedMatcher blobMatcher;
-                            using (var decryptedBlob = _protectionService.OpenDecryptStream(matcherBlobPath))
-                            {
-                                blobMatcher = OptimizedMatcher.LoadFromBlob(decryptedBlob, InputLanguage, matcherProgress);
-                            }
-                            sw.Stop();
-
-                            int blobCount = blobMatcher.EntryCount;
-                            int dictCount = contentDict?.Count ?? 0;
-                            bool blobSane = dictCount == 0 || blobCount >= dictCount / 2;
-                            if (!blobSane)
-                            {
-                                Logger.Log.Warn(
-                                    $"Matcher blob (v2) rejected: {blobCount:N0} entries vs live dict {dictCount:N0}. " +
-                                    $"Deleting and falling back to GSMX/rebuild.");
-                                try { blobMatcher.Dispose(); } catch { /* best-effort */ }
-                                try { File.Delete(matcherBlobPath); } catch { /* best-effort */ }
-                            }
-                            else
-                            {
-                                Logger.Log.Info(
-                                    $"Loaded matcher from v2 FST blob in {sw.ElapsedMilliseconds}ms " +
-                                    $"({blobCount:N0} entries). Will migrate to v3 on save.");
-                                Dispatcher.Invoke(() =>
-                                {
-                                    if (Matcher is IDisposable oldDisposable) { try { oldDisposable.Dispose(); } catch { /* best-effort */ } }
-                                    Matcher = blobMatcher;
-                                });
-                                loadedFromCache = true;
-
-                                // Fire-and-forget migration: rewrite the v2
-                                // blob as v3 so next launch can mmap. Uses
-                                // the live in-memory corpus (which we just
-                                // loaded from JSON); that's cheaper than
-                                // re-reading and re-decrypting the v2 blob.
-                                TryMigrateMatcherBlobToV3(matcherBlobPath, blobMatcher, Game, OutputLanguage);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Log.Warn($"v2 FST blob load failed, falling back to GSMX/rebuild: {ex.Message}");
-                            // Fall through to GSMX path
-                        }
-                    }
-                }
-
-                // Legacy GSMX fast path (~1-2s vs 30-60s rebuild)
-                if (!loadedFromCache && matcherIndexPath != null && File.Exists(matcherIndexPath))
-                {
-                    try
-                    {
-                        ((IProgress<(int, string)>)matcherProgress).Report((50, "Loading pre-built search index..."));
-                        var sw = Stopwatch.StartNew();
-
-                        OptimizedMatcher newMatcher;
-                        // Streaming decrypt (Phase-1 peak-memory flatten): CryptoStream over
-                        // the underlying FileStream, no intermediate byte[]. Peak RAM during
-                        // load drops from ~3x payload to ~1x the final object graph. HMAC is
-                        // pre-verified by the service so any bytes we see here are authentic.
-                        using (var decryptedStream = _protectionService.OpenDecryptStream(matcherIndexPath))
-                        {
-                            // contentDict lives all session; reusing its strings drops the matcher's copy.
-                            newMatcher = OptimizedMatcher.DeserializeFromStream(
-                                decryptedStream, matcherProgress, shareStringsWith: contentDict);
-                        }
-
-                        sw.Stop();
-
-                        // Defence in depth (Session 26): a cached `.gsmx.gisub`
-                        // built against an earlier, possibly-empty dict will
-                        // deserialise cleanly but carry the old entry count.
-                        // If it's dramatically smaller than the dict we just
-                        // loaded, it's stale — throw it away and rebuild.
-                        // 50% floor is generous: rebuilding on a legitimate
-                        // shrink (e.g. publisher pruned ~10k dup keys) is
-                        // fine; loading an empty cache against a 488k dict
-                        // means every FindClosestMatch returns "" and users
-                        // see no translations.
-                        int cachedCount = newMatcher.EntryCount;
-                        int dictCount = contentDict?.Count ?? 0;
-                        bool cacheLooksSane =
-                            dictCount == 0 ||                // nothing to compare against
-                            cachedCount >= dictCount / 2;    // at least half the live dict
-
-                        if (!cacheLooksSane)
-                        {
-                            Logger.Log.Warn(
-                                $"Matcher cache rejected: {cachedCount:N0} entries deserialised " +
-                                $"vs {dictCount:N0} in live dict (threshold: {dictCount / 2:N0}). " +
-                                $"Cache is stale; deleting and rebuilding from scratch.");
-                            try { File.Delete(matcherIndexPath); } catch { /* best-effort */ }
-                        }
-                        else
-                        {
-                            Logger.Log.Info(
-                                $"Loaded serialized matcher index in {sw.ElapsedMilliseconds}ms " +
-                                $"({cachedCount:N0} entries — matches live dict {dictCount:N0}).");
-                            Dispatcher.Invoke(() =>
-                            {
-                                if (Matcher is IDisposable oldDisposable) { try { oldDisposable.Dispose(); } catch { /* best-effort */ } }
-                                Matcher = newMatcher;
-                            });
-                            loadedFromCache = true;
-                            GI_Subtitles.Core.Runtime.RamDiag.AggressiveReclaim("GSMX matcher loaded");
-
-                            // Opportunistic GSMX → v3 .kmx.gisub upgrade. If the user
-                            // has UseMatcherBlob=true but only a GSMX cache on disk
-                            // (not a .kmx.gisub), we never trigger the mmap hot path
-                            // because the blob-first branch skips out on File.Exists.
-                            // Serialize the just-loaded matcher to the v3 blob format
-                            // in the background so the next launch hits the mmap path
-                            // automatically. No UI impact — runs on the same load
-                            // Task.Run pool and finishes ~1-2 s after GSMX load on a
-                            // 488k corpus. If it fails, we simply don't get mmap on
-                            // next launch; harmless fallback.
-                            if (useMatcherBlob && matcherBlobPath != null && !File.Exists(matcherBlobPath))
-                            {
-                                try
-                                {
-                                    Logger.Log.Info("UseMatcherBlob=true and no .kmx.gisub found — writing v3 blob from the GSMX cache for next-launch mmap path.");
-                                    TryWriteMatcherBlobV3(matcherBlobPath, newMatcher, Game, OutputLanguage);
-                                }
-                                catch (Exception ex)
-                                {
-                                    Logger.Log.Warn($"Opportunistic GSMX → v3 blob upgrade failed (non-fatal): {ex.Message}");
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log.Warn($"Failed to load serialized matcher index, rebuilding: {ex.Message}");
-                        // Fall through to rebuild from scratch
-                    }
-                }
-
-                if (!loadedFromCache)
-                {
-                    var sw = Stopwatch.StartNew();
-                    var newMatcher = new OptimizedMatcher(contentDict, InputLanguage, matcherProgress);
-                    sw.Stop();
-                    Logger.Log.Info($"Built matcher from scratch in {sw.ElapsedMilliseconds}ms");
-                    GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("after matcher build");
-
-                    // Serialize and encrypt for next launch
-                    if (matcherIndexPath != null)
-                    {
-                        try
-                        {
-                            using (var ms = new MemoryStream())
-                            {
-                                newMatcher.SerializeToStream(ms);
-                                _protectionService.EncryptBytes(ms.ToArray(), matcherIndexPath);
-                            }
-                            long sizeKb = new FileInfo(matcherIndexPath).Length / 1024;
-                            Logger.Log.Info($"Saved serialized matcher index ({sizeKb:N0} KB)");
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Log.Error($"Failed to save serialized matcher index: {ex.Message}");
-                        }
-                    }
-
-                    // Also save the FST+ZSTD .kmx blob when the opt-in flag is set.
-                    // Writes the v3 AES-CTR container (the OS-page-cache-friendly
-                    // format that the mmap hot path requires). Written alongside
-                    // the GSMX cache so flag-flip and flag-unflip both have a
-                    // valid load target without a rebuild. No trained ZSTD
-                    // dictionary yet — publish-tool follow-up will emit one
-                    // per (game, lang) family and ship it inside .gisub-dist.
-                    if (useMatcherBlob && matcherBlobPath != null)
-                    {
-                        TryWriteMatcherBlobV3(matcherBlobPath, newMatcher, Game, OutputLanguage);
-                    }
-
-                    // Update Matcher on UI thread
-                    TryInvokeUnlessClosing(() =>
-                    {
-                        if (Matcher is IDisposable oldDisposable) { try { oldDisposable.Dispose(); } catch { /* best-effort */ } }
-                        Matcher = newMatcher;
-                    });
-                }
-            });
-
+            bool applied = false;
             bool statusShown = await TryInvokeAsyncUnlessClosing(() =>
             {
+                applied = ApplyStack(new BuiltStack { Dictionary = newDictionary, Matcher = newMatcher }, generation, request);
+                if (!applied) return;
                 Logger.Log.Debug("Loaded OptimizedMatcher...");
                 Status.Content = $"Ready - {contentDict.Count:N0} entries loaded";
                 UpdateDashboardStatus();
                 UpdateDashboardRegionInfo();
             });
-            if (!statusShown)
-                return; // app is closing
+            if (!statusShown || !applied)
+                return; // app is closing, or a newer load took over
 
             // Load DialogueContextEngine on background thread (non-blocking)
             // This downloads/builds the dialogue graph on first run, then loads it.
             // Always use TextMapEN — dialog graph hashes reference EN text regardless of InputLanguage.
-            // Reset previous engine when switching games/languages.
-            ContextEngine = null;
-            string gameDataDir = Path.Combine(dataDir, Game);
+            // The previous engine was dropped with the swap (games and languages differ).
+            string gameDataDir = request.GameDirectory;
             string textMapEnPath = $"{gameDataDir}\\TextMapEN.json";
 
             _ = Task.Run(async () =>
@@ -1644,40 +1290,21 @@ namespace GI_Subtitles.Views
                         }));
                     });
 
-                    string engineGame = Game;
-                    var engine = GameDialogueContextFactory.Create(engineGame);
-                    // Session 24+: graph files now ship as machine-bound `.gisub`
-                    // via GamedataSyncService (R2-delivered bundle). Passing the
-                    // real protectionHelper lets DialogueContextEngine resolve
-                    // both the new `.gisub` files and any legacy plaintext
-                    // `.json` files side-by-side. Prior to this fix the engine
-                    // was called with null, which meant `GraphExists` only
-                    // checked for `.json` — it never saw GamedataSync's output
-                    // and fell through to DialogGraphDownloader's GitHub
-                    // fallback on every launch, wasting 127 MB of bandwidth
-                    // and overwriting the R2 bundle with unprotected plaintext.
-                    //
-                    // The original "no encrypt/decrypt CPU on 25 MB" rationale
-                    // is obsolete: (a) these files ARE proprietary-ish now —
-                    // user wants them protected the same way lang packs are,
-                    // (b) AES-CBC over 25 MB is ~50 ms on modern hardware, not
-                    // a meaningful cost for a one-shot engine load.
-                    engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper);
-
-                    // The sync only checks that bundle files exist, so a bundle encrypted under
-                    // another device key would stay unreadable on every launch. Re-fetch it once.
-                    if (_gamedataRecoveryGate.TryBegin(engineGame, engine.LastPrepareFailure))
-                    {
-                        engine = await RecoverFromStaleGamedataBundleAsync(
-                            engineGame, gameDataDir, textMapEnPath, engineProgress);
-                        if (engine == null)
-                            return;
-                    }
+                    string engineGame = request.Game;
+                    var engine = await PrepareContextAsync(engineGame, gameDataDir, textMapEnPath, engineProgress);
+                    if (engine == null)
+                        return;
 
                     if (Dispatcher.HasShutdownStarted)
                         return;
                     await Dispatcher.InvokeAsync(() =>
                     {
+                        // A newer load (another game or language) took over while this engine was being prepared.
+                        if (generation < _appliedGeneration)
+                        {
+                            DownloadProgressBar.Visibility = Visibility.Collapsed;
+                            return;
+                        }
                         ContextEngine = engine;
                         DownloadProgressBar.Visibility = Visibility.Collapsed;
                         if (engine.IsLoaded)
@@ -1716,6 +1343,96 @@ namespace GI_Subtitles.Views
 
             // Must run on UI thread since it accesses WPF controls
             TryInvokeUnlessClosing(DisplayLocalFileDates);
+        }
+
+        /// <summary>What a build reads right now: the selected game and languages and the services that open the files.</summary>
+        private TranslationStackRequest CreateStackRequest(bool renew, bool live,
+            IProgress<(int percent, string message)> dictionaryProgress, IProgress<(int percent, string message)> matcherProgress) =>
+            new()
+            {
+                Game = Game,
+                InputLanguage = InputLanguage,
+                OutputLanguage = OutputLanguage,
+                OutputLanguage2 = OutputLanguage2,
+                UserName = (OutputLanguage == "CHS") ? "旅行者" : "Traveler",
+                Renew = renew,
+                UseMatcherBlob = Config.Get<bool>("UseMatcherBlob", false),
+                Live = live,
+                ProtectionHelper = _protectionHelper,
+                ProtectionService = _protectionService,
+                GameDirectory = Path.Combine(dataDir, Game),
+                DictionaryProgress = dictionaryProgress,
+                MatcherProgress = matcherProgress,
+            };
+
+        /// <summary>
+        /// Makes a built stack the running one: the dictionary and the matcher change together, on the UI thread, so the
+        /// resolver (which clears its memo when either object changes) never sees one without the other. False, and the
+        /// new matcher is let go, when a newer writer started meanwhile or the selection changed under the build.
+        /// </summary>
+        private bool ApplyStack(BuiltStack stack, int generation, TranslationStackRequest built,
+            IGameDialogueContext newContext = null, bool live = false)
+        {
+            bool stale = generation < _appliedGeneration
+                || !string.Equals(Game, built.Game, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(InputLanguage, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(OutputLanguage2 ?? "", built.OutputLanguage2 ?? "", StringComparison.OrdinalIgnoreCase);
+            if (stale)
+            {
+                Logger.Log.Info("Translation stack discarded: a newer load or another selection took over while it was built.");
+                try { stack.Matcher?.Dispose(); } catch { /* best-effort */ }
+                return false;
+            }
+
+            // At the start nothing is translating and the context is loaded afterwards; a reload swaps all of it at once.
+            var previous = TranslationStackSwap.Swap(ref contentDict, ref Matcher, ref ContextEngine, stack, newContext, resetStayingContext: live);
+            // A start loads the game's context after this; the previous game's must not be read meanwhile.
+            if (!live) ContextEngine = null;
+            _appliedGeneration = generation;
+            RetireMatcher(previous);
+            return true;
+        }
+
+        /// <summary>
+        /// How long a memory-mapped matcher (UseMatcherBlob) that was swapped out is kept before it is disposed: quick
+        /// translate holds the matcher it started with on a pool thread, and the mapping must not go under it. Heap
+        /// matchers are not kept at all: their memory goes when the last reference does.
+        /// </summary>
+        private static readonly TimeSpan RetiredMatcherGrace = TimeSpan.FromSeconds(30);
+
+        private static void RetireMatcher(OptimizedMatcher previous)
+        {
+            // A heap matcher has nothing to release: dropping the last reference frees it now, not in 30 seconds.
+            if (previous == null || !previous.IsMmapBacked) return;
+            _ = Task.Delay(RetiredMatcherGrace).ContinueWith(_ =>
+            {
+                try { previous.Dispose(); } catch { /* best-effort */ }
+            }, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// The dialogue context for <paramref name="game"/>: created, loaded from the bundle on disk and, when that bundle
+        /// fails its machine-key check, re-fetched once. Null when the app is closing or the game changed meanwhile.
+        /// </summary>
+        private async Task<IGameDialogueContext> PrepareContextAsync(
+            string game, string gameDataDir, string textMapEnPath,
+            IProgress<(int percent, string message)> engineProgress)
+        {
+            var engine = GameDialogueContextFactory.Create(game);
+            // Session 24+: graph files ship as machine-bound `.gisub` via GamedataSyncService (R2-delivered bundle).
+            // The real protection helper lets the engine resolve both those and legacy plaintext `.json` files; without
+            // it `GraphExists` only saw `.json`, missed GamedataSync's output and fell through to DialogGraphDownloader's
+            // GitHub fallback on every launch (127 MB of bandwidth, and it overwrote the R2 bundle with plaintext).
+            engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper);
+
+            // The sync only checks that bundle files exist, so a bundle encrypted under
+            // another device key would stay unreadable on every launch. Re-fetch it once.
+            if (_gamedataRecoveryGate.TryBegin(game, engine.LastPrepareFailure))
+            {
+                engine = await RecoverFromStaleGamedataBundleAsync(game, gameDataDir, textMapEnPath, engineProgress);
+            }
+            return engine;
         }
 
         /// <summary>
@@ -2618,6 +2335,12 @@ namespace GI_Subtitles.Views
             Process.Start("explorer.exe", dir);
         }
 
+        /// <summary>
+        /// Skróty's "rarely" group (2026-11-20): marking the frame by hand, translate now and the quick-translate repeat.
+        /// The keys the hint card teaches (hide, fix this line) are on the everyday list.
+        /// </summary>
+        internal static bool IsRarelyUsedHotkey(int id) => id is 9001 or 9004 or 9006;
+
         // Modify the InitializeHotkeys method
         public void InitializeHotkeys()
         {
@@ -2652,11 +2375,7 @@ namespace GI_Subtitles.Views
                         Id = h.Id,
                         Description = string.IsNullOrEmpty(localizedDescription) ? h.Description : localizedDescription,
                         InfoText = info,
-                        // Power-user shortcuts go in the Advanced group:
-                        // 9002 "Hide subtitles" — situational UI toggle.
-                        // 9004 "Force re-translate" — troubleshoot a stuck
-                        // OCR match without stopping the session.
-                        IsAdvanced = (h.Id == 9002 || h.Id == 9004),
+                        IsAdvanced = IsRarelyUsedHotkey(h.Id),
                         IsCtrl = h.IsCtrl,
                         IsShift = h.IsShift,
                         IsAlt = h.IsAlt,
@@ -2757,6 +2476,12 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // Which shortcuts Windows holds for us now, which it refused, and whether the game or Kaption is in front
+        // (HotkeyScope). MainWindow tells the scope; nothing here watches windows.
+        private readonly HashSet<int> _hotkeysHeld = new();
+        private HashSet<int> _hotkeysRefused = new();
+        private bool _hotkeyScopeActive;
+
         private void RegisterAllHotkeys()
         {
             // A test run must not take the player's global shortcuts while it is up (startup and a hotkey save alike).
@@ -2764,15 +2489,48 @@ namespace GI_Subtitles.Views
 
             // First unregister all hotkeys
             UnregisterAllHotkeys();
-
-            var taken = new List<string>();
+            // A key not tried in this round (out of scope) is not known to be taken: the sheet and the setup name it.
             foreach (var hotkey in _hotkeys)
+                if (!_hotkeyScopeActive && !HotkeyScope.IsAlwaysOn(hotkey.Id)) HotkeySettingsManager.ReportRegistration(hotkey.Id, true);
+            ApplyHotkeyPlan(new HashSet<int>(), forceNotify: true);
+        }
+
+        /// <summary>
+        /// The selected game or one of Kaption's windows came to the front (true) or went (false): the game-only
+        /// shortcuts are registered or let go, so other programs keep Ctrl+1, Ctrl+Shift+S and the rest.
+        /// </summary>
+        public void SetHotkeyScope(bool inScope)
+        {
+            if (GI_Subtitles.Common.E2EMode.IsActive || _windowHandle == IntPtr.Zero || _hotkeys == null) return;
+            if (inScope == _hotkeyScopeActive) return;
+            _hotkeyScopeActive = inScope;
+            ApplyHotkeyPlan(_hotkeysRefused, forceNotify: false);
+        }
+
+        private void ApplyHotkeyPlan(HashSet<int> refusedBefore, bool forceNotify)
+        {
+            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive);
+            foreach (int id in unregister)
             {
-                bool registered = RegisterHotkey(hotkey);
-                HotkeySettingsManager.ReportRegistration(hotkey.Id, registered);
-                if (!registered) taken.Add(hotkey.DisplayText);
+                UnregisterHotKey(_windowHandle, id);
+                _hotkeysHeld.Remove(id);
             }
-            SetHotkeyConflicts(taken);
+            var attempts = new Dictionary<int, bool>();
+            foreach (int id in register)
+            {
+                var hotkey = _hotkeys.FirstOrDefault(h => h.Id == id);
+                if (hotkey == null) continue;
+                bool ok = RegisterHotkey(hotkey);
+                attempts[id] = ok;
+                HotkeySettingsManager.ReportRegistration(id, ok);
+                if (ok) _hotkeysHeld.Add(id);
+            }
+            var refused = HotkeyScope.Refused(refusedBefore, attempts);
+            bool changed = !refused.SetEquals(_hotkeysRefused);
+            _hotkeysRefused = refused;
+            // Alt+Tab passes through other windows: only a change in what is refused is news for the page and the card.
+            if (!forceNotify && !changed) return;
+            SetHotkeyConflicts(_hotkeys.Where(h => refused.Contains(h.Id)).Select(h => h.DisplayText).ToList());
             OnHotkeysRegistered?.Invoke();
         }
 
@@ -2815,16 +2573,25 @@ namespace GI_Subtitles.Views
             {
                 UnregisterHotKey(_windowHandle, hotkey.Id);
             }
+            _hotkeysHeld.Clear();
         }
 
 
         private void ResetButton_Click(object sender, RoutedEventArgs e)
         {
-            if (System.Windows.MessageBox.Show("Are you sure you want to restore the default hotkey settings?", "Confirm restore default",
-                               MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            if (ModernDialog.Confirm(
+                    owner: this,
+                    title: L("Hotkey_Reset_Title", "Restore the default shortcuts?"),
+                    body: L("Hotkey_Reset_Body", "Your own shortcuts go back to the defaults."),
+                    primaryText: L("Hotkey_Reset_Confirm", "Restore"),
+                    secondaryText: L("Common_Cancel", "Cancel"),
+                    severity: DialogSeverity.Question))
             {
+                // InitializeHotkeys reads the saved file: the defaults are written first, or nothing would reset.
+                HotkeySettingsManager.ResetToDefaults();
                 InitializeHotkeys();
                 RegisterAllHotkeys();
+                RefreshHotkeysCard();
             }
         }
 
@@ -3022,6 +2789,8 @@ namespace GI_Subtitles.Views
         {
             try { App.StartupStatusChanged -= OnAppStartupStatusChanged; }
             catch { /* subscriber cleanup is best-effort */ }
+            try { AppRestartPrompt.Router.Changed -= OnRestartRequestChanged; }
+            catch { /* subscriber cleanup is best-effort */ }
             try { EngineStatusChanged -= OnEngineStatusChanged; }
             catch { /* subscriber cleanup is best-effort */ }
             base.OnClosed(e);
@@ -3060,7 +2829,7 @@ namespace GI_Subtitles.Views
             {
                 try { _ = RefreshTranslationsAsync(); }
                 catch (Exception ex) { Logger.Log.Warn($"Post-sync RefreshTranslationsAsync failed: {ex.Message}"); }
-                TryPromptStartupTranslationRestart();
+                TryReloadAfterStartupUpdate();
             }
 
             try { UpdateDashboardStatus(); }
@@ -3909,7 +3678,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private void PromptRestartForTranslationChange()
+        /// <param name="tag">Set when a reload could have applied the change: a later successful reload settles the request.</param>
+        private void PromptRestartForTranslationChange(string tag = null)
         {
             try
             {
@@ -3921,7 +3691,8 @@ namespace GI_Subtitles.Views
                     restartButtonText: L("Dialog_RestartGame_Restart", "Restart now"),
                     laterButtonText: L("Dialog_RestartGame_Later", "Later"),
                     severity: GI_Subtitles.Views.DialogSeverity.Question,
-                    onDeferred: MarkTranslationRestartPending);
+                    onDeferred: MarkTranslationRestartPending,
+                    tag: tag);
             }
             catch (Exception ex)
             {
@@ -4608,6 +4379,8 @@ namespace GI_Subtitles.Views
         private bool _lastPackSyncChangedContent;
         // Set by a download that installed nothing; the next completed inventory refresh shows and clears it.
         private Services.Translation.DictionarySyncStatus? _pendingSyncStatus;
+        /// <summary>Why the start's pack bootstrap left nothing; the Start card says it with "no subtitles".</summary>
+        private Services.Translation.DictionarySyncStatus? _bootstrapPackStatus;
 
         /// <summary>
         /// Wire up the list + kick off an initial background scan. Runs once
@@ -5106,13 +4879,12 @@ namespace GI_Subtitles.Views
             }
             else if (outputChanged)
             {
-                PromptRestartForTranslationChange();
+                _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"output language changed to {pack.Language}");
             }
             else if (installedNow)
             {
-                // Config already selected this missing pack. The running
-                // matcher cannot see the newly installed file until restart.
-                PromptRestartForTranslationChange();
+                // Config already selected this missing pack: load it now.
+                _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{pack.Language} pack installed");
             }
 
             // Repaint so the newly-active row gets its accent stripe. The
@@ -5164,7 +4936,8 @@ namespace GI_Subtitles.Views
                     new Services.Network.KaptionApiClient(),
                     license,
                     Services.Security.FileProtectionFactory.Create());
-                using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
+                // No total time cap: the download's 30-second stall watchdog ends a dead connection, and a 5-minute cap
+                // ended every pack download on a slow one with "Download failed" (KAPTION-DESKTOP-6).
                 {
                     // Normalise game/lang casing on the wire so the backend's
                     // case-insensitive D1 lookup matches regardless of which
@@ -5173,13 +4946,17 @@ namespace GI_Subtitles.Views
                     // pack row's stored value) drift produced zero-match.
                     string wireGame = (pack.Game ?? "").ToLowerInvariant();
                     string wireLang = (pack.Language ?? "").ToLowerInvariant();
-                    var result = await Task.Run(() => sync.SyncAsync(wireGame, wireLang, cts.Token));
+                    var result = await Task.Run(() => sync.SyncAsync(wireGame, wireLang, CancellationToken.None));
                     success = result.Ok &&
                         GameDataPaths.HasAnyTextMap(pack.Game, pack.Language);
                     // A relabelled pack (same content, new version) needs no restart: the loaded matcher is already it.
                     _lastPackSyncChangedContent = result.Downloaded > 0;
                     // Shown by the refresh below. Only a click that installed nothing needs a line; a clean status
                     // without a map still left the player with nothing, so it reads as a failed download.
+                    // The start's reason belongs to the selected game's subtitle pack: only that pack landing makes it old news.
+                    if (success && string.Equals(pack.Game, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase))
+                        _bootstrapPackStatus = null;
                     _pendingSyncStatus = success ? null
                         : result.Status == Services.Translation.DictionarySyncStatus.Ok
                             ? Services.Translation.DictionarySyncStatus.Failed
@@ -5254,9 +5031,10 @@ namespace GI_Subtitles.Views
                 bool installed = await DownloadPackCoreAsync(pack);
                 if (installed && _lastPackSyncChangedContent &&
                     string.Equals(pack.Game, Config.Get("Game", "Genshin"), StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase))
+                    (string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(pack.Language, OutputLanguage2, StringComparison.OrdinalIgnoreCase)))
                 {
-                    PromptRestartForTranslationChange();
+                    _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{pack.Language} pack downloaded");
                 }
             }
             finally
@@ -5338,88 +5116,6 @@ namespace GI_Subtitles.Views
             string dir = System.IO.Path.GetDirectoryName(logPath);
             if (System.IO.Directory.Exists(dir))
                 System.Diagnostics.Process.Start("explorer.exe", dir);
-        }
-
-        // ─── Matcher blob v3 save / v2→v3 migration helpers ──────────────
-        //
-        // Keeping these as private methods on SettingsWindow (as opposed
-        // to a static helper class) buys two things:
-        //   1. direct access to _protectionService via its concrete type
-        //      so we can call the internal EncryptStreamToV3 path.
-        //   2. the logging uses the same Logger.Log target as the rest of
-        //      the load pipeline, so failures surface in the usual place.
-
-        /// <summary>
-        /// Serialise <paramref name="matcher"/> as a plaintext KMX blob,
-        /// then wrap it in the v3 AES-CTR container at
-        /// <paramref name="targetPath"/>. Fire-and-catches all errors —
-        /// the legacy GSMX save still runs in the same rebuild, so a
-        /// dropped v3 write just means the next launch rebuilds the
-        /// matcher through GSMX instead of mmap'ing it.
-        /// </summary>
-        private void TryWriteMatcherBlobV3(string targetPath, OptimizedMatcher matcher,
-            string game, string language)
-        {
-            if (string.IsNullOrEmpty(targetPath) || matcher == null) return;
-
-            try
-            {
-                var meta = new MatcherBlobSchema.MatcherMeta
-                {
-                    FormatVersion = 1,
-                    EntryCount = (uint)matcher.EntryCount,
-                    AvgKeyLength = 0,
-                    CreatedUtcTicks = DateTime.UtcNow.Ticks,
-                    CorpusVersion = string.Empty,
-                    Game = game ?? string.Empty,
-                    Language = language ?? string.Empty,
-                };
-
-                // MatcherBlobWriter needs a seekable stream (it back-patches
-                // the header), and the v3 encryptor wants a known plaintext
-                // length up front. Build the blob in a MemoryStream then
-                // stream it into EncryptStreamToV3 so we never materialise
-                // a second ciphertext copy. The v3 path is now part of the
-                // IFileProtectionService surface — same ServerKey-derived
-                // keys as the v2 CBC path.
-                using (var ms = new MemoryStream())
-                {
-                    matcher.Save(ms, meta);
-                    long plaintextLen = ms.Length;
-                    ms.Position = 0;
-
-                    _protectionService.EncryptStreamToV3(ms, plaintextLen, targetPath);
-                }
-
-                long sizeKb = new FileInfo(targetPath).Length / 1024;
-                Logger.Log.Info($"Saved FST matcher blob v3 ({sizeKb:N0} KB) — {targetPath}");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error($"Failed to save v3 FST matcher blob: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Transparent migration: rewrite the v2 .kmx.gisub at
-        /// <paramref name="path"/> as v3 so the next app launch can
-        /// memory-map it. Best-effort — failure leaves the v2 file in
-        /// place and the next launch simply falls back to the v2 load
-        /// path again.
-        /// </summary>
-        private void TryMigrateMatcherBlobToV3(string path, OptimizedMatcher matcher,
-            string game, string language)
-        {
-            if (string.IsNullOrEmpty(path) || matcher == null) return;
-            try
-            {
-                Logger.Log.Info($"Migrating matcher blob v2→v3: {path}");
-                TryWriteMatcherBlobV3(path, matcher, game, language);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Warn($"Matcher blob v2→v3 migration failed (will retry on next rebuild): {ex.Message}");
-            }
         }
     }
 }

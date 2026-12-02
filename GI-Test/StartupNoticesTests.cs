@@ -304,10 +304,10 @@ namespace GI_Test
             Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, genshin));
             Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, hsr));
             Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, zzz), "its screen is not measured");
-            // Every live game has a card of the day since the Today card; a beta game with no stamina or reset data yet
-            // (Endfield) has nothing to put on one, so it is not offered.
+            // A game is offered the Today card only with stamina or reset data to put on it: Endfield is live with
+            // neither yet, so it is not offered.
             foreach (GameManifest game in GameRegistry.Current.Listed)
-                Assert.AreEqual(game.Status == GameManifest.StatusLive || game.Resets != null || game.Stamina != null,
+                Assert.AreEqual(game.Resets != null || game.Stamina != null,
                     GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.TodayCard, game), game.Id);
             Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.TodayCard, null));
             Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets("full-moon", genshin));

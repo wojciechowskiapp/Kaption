@@ -48,6 +48,12 @@
       "checked": { "version": "3.7", "aspects": ["16:9", "16:10", "21:9"], "source": "Option menus on footage at 1920x1080 (NPC and letterbox), 2304x1440 (3.7) and 3440x1440 (3.4, one two-option menu); one and two options only. .plan/in-progress/ANSWERS-PR1.md" }
     },
     "playerNameTokens": ["Rover"],
+    "sample": {
+      "speaker": "Xingbai",
+      "en": "I'm wondering why the ocean is blue.",
+      "pl": "Zastanawiam się, dlaczego ocean jest niebieski.",
+      "source": "WuWa game data, text key 7380736916763937 (speaker from its dialogue node, tools/fixtures/wuwa/expected-bundle.json); the Polish is the 3.7.0 pack's text for that key"
+    },
     "notes": [
       "Regions measured 2026-11-04 on footage from six creators (WuWa 3.4-3.7) at 16:9, 16:10 (one creator, 2304x1440) and 21:9 (3440x1440). 4:3, 5:4 and Steam Deck are not measured; at 4:3 NPC text falls below any band rectangle.",
       "answer (the old band rectangle, read by nothing) holds one- and two-option menus at 16:9 and 16:10; 21:9 options sit outside the band. answers is the same area pinned to the bottom-right corner, so it follows the menu at 21:9 too; menus of three or more options are estimated (top near y 0.39 at 16:9).",

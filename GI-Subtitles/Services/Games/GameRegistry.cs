@@ -165,6 +165,10 @@ namespace GI_Subtitles.Services.Games
             return tokens != null && tokens.Length > 0 ? tokens : GameDesktop.DefaultPlayerNameTokens;
         }
 
+        /// <summary>The sample line setup shows for <paramref name="game"/> (any GameId or alias); null for an unknown game or an incomplete line.</summary>
+        public static GameSampleLine SampleLine(string game) =>
+            Current.Find(game)?.Desktop?.Sample is { IsComplete: true } sample ? sample : null;
+
         /// <summary>Whether <paramref name="game"/>'s manifest says beta (listed, its first pack may not be out yet).</summary>
         public static bool IsBeta(string game) => Current.Find(game)?.Status == GameManifest.StatusBeta;
     }

@@ -6,7 +6,7 @@
   "name": "Arknights: Endfield",
   "shortName": "Endfield",
   "publisher": "GRYPHLINE",
-  "status": "beta",
+  "status": "live",
   "order": 5,
   "aliases": ["ArknightsEndfield", "Arknights Endfield", "Arknights: Endfield", "Arknights-Endfield", "AKE"],
   "steamAppId": 4732690,
@@ -23,6 +23,12 @@
     "upstreamTextMap": "none",
     "displayModeTip": false,
     "playerNameTokens": ["Player Name"],
+    "sample": {
+      "speaker": "Perlica",
+      "en": "It's alright. I only just arrived as well.",
+      "pl": "Nic się nie stało. Też dopiero co dotarłam.",
+      "source": "Endfield 1.6 game data, text key 1005103575917690 (speaker from its dialogue node); the Polish is the 1.6 pack's text for that key (TextMapPL-1.6.json)"
+    },
     "notes": [
       "dialogue measured 2026-11-18 on gameplay footage at 16:9 (1920x1080, Endfield 1.6 and the prologue) and 21:9 (2560x1072, PC): it holds the radio speaker row (top 0.723), three dialogue rows (bottom 0.952) and the nameless cinematic line. 16:10, 4:3 and lines of four or more rows are not measured (.plan/research/s68/ENDFIELD-DESIGN.md section 5).",
       "text is that measurement in letters: radio name top 0.723, three rows ending 0.952, widest row 0.193-0.807.",
@@ -40,6 +46,8 @@
     "ogBackground": "src/assets/og/ai/endfield.jpg",
     "motif": "rails",
     "currency": "Oroberyl",
+    "guessName": "Endle",
+    "guessArt": "scene",
     "library": {
       "paper": "#ECECE6",
       "ink": "#151515",

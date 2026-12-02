@@ -218,6 +218,8 @@
                                             <TextBlock x:Name="RegionPreviewEmpty" Text="{DynamicResource shell_Region_Preview_None}"
                                                        Foreground="{StaticResource BandSubBrush}" FontSize="{StaticResource FontSizeSmall}"
                                                        TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="18,0"/>
+                                            <!-- Until the game is on screen: the picked game's real line as Kaption shows it (ShowRegionPane). -->
+                                            <shell:SampleLineFrame x:Name="RegionSample" Visibility="Collapsed"/>
                                         </Grid>
                                     </Border>
                                     <StackPanel Grid.Column="2">
@@ -260,6 +262,20 @@
                                                AutomationProperties.LiveSetting="Polite"/>
                                 </StackPanel>
                                 <TextBlock Text="{DynamicResource onb_SignIn_WaitingHint}" Style="{StaticResource BodyText}" Margin="34,6,0,16"/>
+                                <!-- Windows would not open a browser: the link to paste by hand, while the sign-in keeps waiting. -->
+                                <StackPanel x:Name="SignInManualLink" Visibility="Collapsed" Margin="34,0,0,16" MaxWidth="460" HorizontalAlignment="Left">
+                                    <TextBlock Text="{DynamicResource Login_ManualLink}" Style="{StaticResource BodyText}" Margin="0,0,0,8"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="SignInManualLinkBox" Style="{StaticResource ModernTextBox}" IsReadOnly="True" TextWrapping="Wrap"
+                                                 MaxHeight="72" AutomationProperties.Name="{DynamicResource Login_ManualLink}"/>
+                                        <Button x:Name="SignInCopyLinkButton" Grid.Column="1" Style="{StaticResource SecondaryButton}" VerticalAlignment="Top"
+                                                Content="{DynamicResource Login_CopyLink}" Margin="8,0,0,0" Click="CopyLink_Click"/>
+                                    </Grid>
+                                </StackPanel>
                                 <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource Common_Cancel}" HorizontalAlignment="Left"
                                         Margin="34,0,0,0" Click="SignInCancel_Click"/>
                             </StackPanel>

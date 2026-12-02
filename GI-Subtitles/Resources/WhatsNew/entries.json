@@ -2,6 +2,77 @@
   "schema": 1,
   "entries": [
     {
+      "id": "pack-reload-2.6.4",
+      "since": "2.6.4",
+      "order": 5,
+      "kind": "info",
+      "en": {
+        "title": "New packs without a restart",
+        "body": "When a fresh Polish pack arrives, Kaption swaps it in while you play. The old subtitles stay up until the new ones are ready, and no restart prompt pops up over the game."
+      },
+      "pl": {
+        "title": "Nowe paczki bez restartu",
+        "body": "Gdy przychodzi świeża polska paczka, Kaption podmienia ją w trakcie gry. Stare napisy zostają na ekranie, aż nowe będą gotowe, a nad grą nie wyskakuje już prośba o restart."
+      }
+    },
+    {
+      "id": "pack-download-resume-2.6.4",
+      "since": "2.6.4",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "Downloads that finish",
+        "body": "A slow connection no longer cuts a pack download off halfway. If the network drops, the download picks up where it stopped instead of starting over."
+      },
+      "pl": {
+        "title": "Pobieranie, które dochodzi do końca",
+        "body": "Wolne łącze nie przerywa już pobierania paczki w połowie. Gdy sieć się zerwie, pobieranie rusza od miejsca, w którym stanęło, a nie od zera."
+      }
+    },
+    {
+      "id": "shortcuts-in-game-2.6.4",
+      "since": "2.6.4",
+      "order": 15,
+      "kind": "info",
+      "icon": "keys",
+      "en": {
+        "title": "Shortcuts stay with the game",
+        "body": "Kaption's shortcuts work only while the game or Kaption is in front, so your browser and other apps keep theirs. Ctrl+Q still works everywhere. And starting or stopping no longer plays a Windows sound."
+      },
+      "pl": {
+        "title": "Skróty tylko w grze",
+        "body": "Skróty Kaption działają tylko wtedy, gdy na wierzchu jest gra albo Kaption, więc przeglądarka i inne programy zachowują swoje. Ctrl+Q działa wszędzie, jak dotąd. Start i stop nie wydają już dźwięku Windowsa."
+      }
+    },
+    {
+      "id": "update-first-2.6.4",
+      "since": "2.6.4",
+      "order": 85,
+      "kind": "info",
+      "en": {
+        "title": "Updates come first",
+        "body": "When a new version is out, Kaption installs it right at start, before anything else, so a fix reaches you even if something ever stops Kaption from starting."
+      },
+      "pl": {
+        "title": "Aktualizacja na start",
+        "body": "Gdy wychodzi nowa wersja, Kaption instaluje ją od razu przy uruchomieniu, zanim zrobi cokolwiek innego, więc poprawka dotrze do Ciebie nawet wtedy, gdy coś nie pozwoli mu wystartować."
+      }
+    },
+    {
+      "id": "small-fixes-2.6.4",
+      "since": "2.6.4",
+      "order": 90,
+      "kind": "info",
+      "en": {
+        "title": "Smaller fixes",
+        "body": "If your sign-in stops working, Kaption opens the sign-in at start instead of asking for a restart that never helped. Your settings are no longer replaced with defaults when the file can't be read at start. And a speaker's name no longer flashes up before the line itself."
+      },
+      "pl": {
+        "title": "Drobniejsze poprawki",
+        "body": "Gdy logowanie przestanie działać, Kaption od razu przy starcie otwiera okno logowania, zamiast prosić o ponowne uruchomienie, które nic nie dawało. Twoje ustawienia nie są już zastępowane domyślnymi, gdy przy starcie nie da się odczytać pliku. A imię postaci nie miga już na ekranie, zanim pojawi się sama kwestia."
+      }
+    },
+    {
       "id": "dialogue-frame-2.6.3",
       "since": "2.6.3",
       "order": 5,

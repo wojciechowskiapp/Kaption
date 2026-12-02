@@ -23,6 +23,31 @@ namespace GI_Test
     {
         private static readonly Size[] Windows = { new(1920, 1080), new(2560, 1080) };
 
+        // Two monitors: Kaption's window on the left (primary), the game and its translation on the right.
+        private static readonly (Rectangle Bounds, Rectangle WorkArea, bool Primary)[] TwoScreens =
+        {
+            (new Rectangle(0, 0, 1920, 1080), new Rectangle(0, 0, 1920, 1040), true),
+            (new Rectangle(1920, 0, 2560, 1440), new Rectangle(1920, 0, 2560, 1400), false),
+        };
+
+        /// <summary>Owner, 2026-11-20: the shortcut sheet showed on Kaption's monitor, not where the game and the translation are.</summary>
+        [TestMethod]
+        public void OutsideTheGame_TheCardGoesWhereTheTranslationIs()
+        {
+            Rectangle left = TwoScreens[0].WorkArea, right = TwoScreens[1].WorkArea, kaption = TwoScreens[0].Bounds;
+            var cases = new (string What, Rectangle Area, Rectangle Game, Rectangle Kaption, Rectangle Expected)[]
+            {
+                ("the dialogue area on the right, Kaption on the left", new Rectangle(2300, 1100, 1800, 260), Rectangle.Empty, kaption, right),
+                ("no area yet, the game's window on the right", Rectangle.Empty, new Rectangle(1920, 0, 2560, 1440), kaption, right),
+                ("an area that crosses both screens: the larger part", new Rectangle(1800, 900, 1000, 200), Rectangle.Empty, kaption, right),
+                ("nothing known but Kaption's window", Rectangle.Empty, Rectangle.Empty, kaption, left),
+                ("an area off every screen: the next clue", new Rectangle(-5000, 0, 100, 100), new Rectangle(1920, 0, 2560, 1440), kaption, right),
+                ("nothing at all: the primary screen", Rectangle.Empty, Rectangle.Empty, Rectangle.Empty, left),
+            };
+            foreach (var c in cases)
+                Assert.AreEqual(c.Expected, HintPlacement.ScreenOutsideGame(TwoScreens, c.Area, c.Game, c.Kaption), c.What);
+        }
+
         private static Size Dip(double width, double height, double scale) => new((int)Math.Round(width * scale), (int)Math.Round(height * scale));
         private static Size Sheet(double scale = 1) => Dip(300, 190, scale);
         /// <summary>The sheet without its header and footer.</summary>

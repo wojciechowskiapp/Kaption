@@ -74,6 +74,26 @@ namespace GI_Subtitles.Services.Update
         public Version LocalVersion { get; internal set; }
         public Version RemoteVersion { get; internal set; }
 
+        /// <summary>The feed could not be read (offline, DNS, 5xx, a corrupt feed): <see cref="Status"/> is NoUpdate
+        /// without anyone knowing whether there is one. The start's update step tries once more before a failed start ends.</summary>
+        public bool CheckFailed { get; internal set; }
+
+        /// <summary>The download of this release failed its checksum: the published package is broken, every copy fails
+        /// alike, so the start's step skips this version until a newer one is in the feed.</summary>
+        public bool PackageCorrupt { get; internal set; }
+
+        internal static UpdateCheckResult None(Version local) => new() { Status = UpdateStatus.NoUpdate, LocalVersion = local };
+
+        internal static UpdateCheckResult Failed(Version local) => new() { Status = UpdateStatus.NoUpdate, LocalVersion = local, CheckFailed = true };
+
+        /// <summary>An offer without Velopack behind it, for tests of the code that decides what to do with one.</summary>
+        internal static UpdateCheckResult ForTest(string version) => new()
+        {
+            Status = UpdateStatus.Available,
+            Info = new UpdateReleaseInfo { Version = version },
+            RemoteVersion = Version.TryParse(version, out var v) ? v : null,
+        };
+
         /// <summary>
         /// Velopack's own handle on the pending update — opaque to callers, but
         /// we have to thread it through DownloadAsync/VerifyAndInstall because
@@ -87,7 +107,7 @@ namespace GI_Subtitles.Services.Update
     /// until a method is called. Instances are intended to be long-lived (one per
     /// app lifetime).
     /// </summary>
-    public sealed class UpdateService
+    public sealed class UpdateService : IAppUpdater
     {
         /// <summary>
         /// Default feed URL. Overridable via <c>Config["UpdateFeedUrl"]</c> so
@@ -122,6 +142,24 @@ namespace GI_Subtitles.Services.Update
         // ─────────────────────────────────────────────────────────────────────
         //  Public API
         // ─────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// True when this copy runs from a Velopack install (Setup.exe or Velopack's portable zip), the only copies that can
+        /// update themselves. Reads the install folder, never the network; false for a dev build or an unpackaged exe.
+        /// </summary>
+        public bool IsInstalled
+        {
+            get
+            {
+                try { return GetOrCreateManager().IsInstalled; }
+                catch (Exception ex)
+                {
+                    Logger.Log.Info($"Update: no Velopack install detected ({ex.Message}).");
+                    return false;
+                }
+            }
+        }
+
 
         /// <summary>
         /// Kick off the version check and, on any failure, log and return a
@@ -174,6 +212,7 @@ namespace GI_Subtitles.Services.Update
             {
                 // Offline, DNS issue, 5xx, corrupt feed — log, don't surface.
                 Logger.Log.Info($"Update check failed: {ex.Message}");
+                result.CheckFailed = true;
                 return result;
             }
 
@@ -230,6 +269,8 @@ namespace GI_Subtitles.Services.Update
             return elapsed >= oneDaySeconds;
         }
 
+        public bool IsDeferred(UpdateCheckResult result) => result?.Status == UpdateStatus.Available && !ShouldNag(result);
+
         /// <summary>
         /// Persist a "skip this version, remind me tomorrow" intent.
         /// </summary>
@@ -268,7 +309,7 @@ namespace GI_Subtitles.Services.Update
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"Download failed: update manager unavailable ({ex.Message}).");
+                Logger.Log.Warn($"Download failed: update manager unavailable ({ex.Message}).");
                 return false;
             }
 
@@ -302,9 +343,18 @@ namespace GI_Subtitles.Services.Update
             {
                 throw;
             }
+            catch (Velopack.Exceptions.ChecksumFailedException ex)
+            {
+                // Every copy fails the same way: the published package is broken. A person looks at this one, and the
+                // start's step skips this version until a newer one is out.
+                result.PackageCorrupt = true;
+                Logger.Log.Error($"Update {result.Info?.Version}: the downloaded package failed its checksum: {ex.Message}");
+                return false;
+            }
             catch (Exception ex)
             {
-                Logger.Log.Error($"Update download failed: {ex}");
+                // Warn: a dropped connection or a full disk is the player's network or PC, not a fault to chase in Sentry.
+                Logger.Log.Warn($"Update {result.Info?.Version} download failed: {ex}");
                 return false;
             }
         }
@@ -319,7 +369,8 @@ namespace GI_Subtitles.Services.Update
         /// artefact at this point. A false return means the restart call itself
         /// failed (rare — permissions, antivirus, etc).
         /// </summary>
-        public bool VerifyAndInstall(UpdateCheckResult result)
+        /// <param name="restartArgs">What the new version starts with (only <c>--tray</c>, when this start had it).</param>
+        public bool VerifyAndInstall(UpdateCheckResult result, string[] restartArgs = null)
         {
             if (result?.VelopackInfo == null)
                 throw new ArgumentException("UpdateCheckResult has no pending Velopack update.", nameof(result));
@@ -331,7 +382,7 @@ namespace GI_Subtitles.Services.Update
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"Install failed: update manager unavailable ({ex.Message}).");
+                Logger.Log.Warn($"Install failed: update manager unavailable ({ex.Message}).");
                 return false;
             }
 
@@ -341,13 +392,16 @@ namespace GI_Subtitles.Services.Update
                 // spawns the Velopack updater, which waits for us to exit, then
                 // swaps files and re-launches Kaption. We return true before
                 // anything actually happens on disk.
-                mgr.ApplyUpdatesAndRestart(result.VelopackInfo);
+                // Velopack 1.x exits this process inside the call (Environment.Exit), so the line goes first.
                 Logger.Log.Info($"Update {result.Info?.Version} install+restart requested.");
+                mgr.ApplyUpdatesAndRestart(result.VelopackInfo, restartArgs);
                 return true;
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"ApplyUpdatesAndRestart failed: {ex}");
+                // Warn: a locked file or an antivirus refusal; the player gets a dialog on the banner path, and the start's
+                // own step goes on with the start.
+                Logger.Log.Warn($"ApplyUpdatesAndRestart failed: {ex}");
                 return false;
             }
         }

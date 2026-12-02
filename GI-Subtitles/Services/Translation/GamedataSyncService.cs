@@ -261,9 +261,27 @@ namespace GI_Subtitles.Services.Translation
                     ct: ct,
                     distributionKey: distKey).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The caller stopped it (a game switch, the app closing): nothing failed.
+                Logger.Log.Info("GamedataSync: download cancelled.");
+                TryDelete(tmpBundle);
+                result.Failed = true;
+                result.Message = "Cancelled.";
+                return result;
+            }
+            catch (ApiUnavailableException ex)
+            {
+                // The network, mid-download: the next sync tries again (the pack download's rule, KAPTION-DESKTOP-3).
+                Logger.Log.Warn($"GamedataSync: download failed on the network: {ex.Message}");
+                TryDelete(tmpBundle);
+                result.Failed = true;
+                result.Message = ex.Message;
+                return result;
+            }
             catch (Exception ex)
             {
-                Logger.Log.Error($"GamedataSync: download failed: {ex.Message}");
+                Logger.Log.Error($"GamedataSync: download failed: {ex.Message}", ex);
                 TryDelete(tmpBundle);
                 result.Failed = true;
                 result.Message = ex.Message;

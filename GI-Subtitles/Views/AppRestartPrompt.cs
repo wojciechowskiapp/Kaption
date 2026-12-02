@@ -25,13 +25,23 @@
 //  returns, the new process has been launched and Application.Shutdown was
 //  called, so callers should treat true as "this method is about to end the
 //  process" and not do work after).
+//
+//  Routing (Views/Shell/RestartRouting.cs): the dialog opens only while one of
+//  Kaption's windows is in front. Raised from anywhere else (a download that
+//  finished after the player went back to the game) it opens nothing: the Start
+//  card shows "restart to apply", one tray notice may follow through NoticeGate,
+//  and the dialog opens once when a Kaption window is in front again. A new pack
+//  does not need this at all: it reloads in the running process
+//  (SettingsWindow.ReloadTranslationAsync).
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Views
 {
@@ -61,38 +71,79 @@ namespace GI_Subtitles.Views
             string restartButtonText = null,
             string laterButtonText = null,
             DialogSeverity severity = DialogSeverity.Info,
-            Action onDeferred = null)
+            Action onDeferred = null,
+            Func<bool> stillApplies = null,
+            string tag = null)
         {
-            bool accepted;
+            return Router.Request(new RestartRequest
+            {
+                Title = title ?? L("Restart_Prompt_Title", "Restart to apply"),
+                Body = body ?? L("Restart_Prompt_Body", "Kaption needs to restart to apply this change."),
+                Details = details,
+                RestartText = restartButtonText ?? L("Restart_Prompt_Primary", "Restart now"),
+                LaterText = laterButtonText ?? L("Restart_Prompt_Secondary", "Later"),
+                Severity = severity,
+                OnDeferred = onDeferred,
+                StillApplies = stillApplies,
+                Tag = tag,
+                Owner = owner,
+            });
+        }
+
+        /// <summary>
+        /// The one place restart prompts are routed (see <see cref="RestartRouter"/>): a dialog only while a Kaption
+        /// window is in front, else the Start card and at most one tray notice.
+        /// </summary>
+        internal static RestartRouter Router { get; set; } = new(KaptionWindowInFront, ShowDialog, Restart);   // set only by tests
+
+        private static bool ShowDialog(RestartRequest request)
+        {
             try
             {
-                accepted = ModernDialog.Confirm(
-                    owner: owner,
-                    title: title ?? L("Restart_Prompt_Title", "Restart to apply"),
-                    body: body ?? L("Restart_Prompt_Body", "Kaption needs to restart to apply this change."),
-                    details: details,
-                    primaryText: restartButtonText ?? L("Restart_Prompt_Primary", "Restart now"),
-                    secondaryText: laterButtonText ?? L("Restart_Prompt_Secondary", "Later"),
-                    severity: severity);
+                return ModernDialog.Confirm(
+                    owner: request.Owner,
+                    title: request.Title,
+                    body: request.Body,
+                    details: request.Details,
+                    primaryText: request.RestartText,
+                    secondaryText: request.LaterText,
+                    severity: request.Severity);
             }
             catch (Exception ex)
             {
-                // ModernDialog itself threw — fall back to not restarting.
-                // Bubbling would take down whatever caller was relaying an
-                // update, which is worse than showing no prompt.
+                // ModernDialog itself threw: no answer was given. The router keeps the request on the Start card and
+                // does not run "Later"'s side effects.
                 TryLog($"AppRestartPrompt: Confirm threw — skipping: {ex.Message}");
-                return false;
+                throw;
             }
+        }
 
-            if (!accepted)
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        /// <summary>
+        /// True when the window in front is one of ours. The end-to-end mode opens windows without activating them, so
+        /// there Kaption counts as in front.
+        /// </summary>
+        private static bool KaptionWindowInFront()
+        {
+            if (Common.E2EMode.IsActive) return true;
+            try
             {
-                try { onDeferred?.Invoke(); }
-                catch (Exception ex) { TryLog($"AppRestartPrompt: onDeferred threw: {ex.Message}"); }
+                IntPtr front = GetForegroundWindow();
+                if (front == IntPtr.Zero) return false;
+                GetWindowThreadProcessId(front, out uint pid);
+                return pid == (uint)Environment.ProcessId;
+            }
+            catch (Exception ex)
+            {
+                // Unknown counts as "not ours": never open a modal dialog on a guess.
+                TryLog($"AppRestartPrompt: could not read the window in front: {ex.Message}");
                 return false;
             }
-
-            Restart();
-            return true;
         }
 
         /// <summary>

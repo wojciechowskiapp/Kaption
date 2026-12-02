@@ -6,12 +6,16 @@ Title: `type(scope): what changes, in plain words`, at most 72 characters, e.g.
 `feat(desktop): active game codes on the Start tab`. No brackets, lists or review jargon; check it with
 `python tools/review/pr_title.py "<title>"`.
 Layout: the top part is for a person and must read in under a minute (plain words, no file paths or test
-counts). Everything an agent or reviewer needs goes inside the <details> block below it.
+counts). Everything an agent or reviewer needs goes inside the <details> block below it, under about sixty lines:
+link the stream's record in `.plan/in-progress/` instead of repeating its tables, counts or file lists.
 -->
 
 ## Summary
 
-<!-- Two or three sentences: what changes for players, the owner or the team, and why. No jargon. -->
+<!-- The first sentence says what changes for players, in plain words, or "Nothing for players." Then one or two
+     sentences: for the owner or the team, and why. No jargon. -->
+
+Check it after the merge: <!-- a URL to open or one command to run, and what it should show -->
 
 ## Screenshots
 
@@ -28,7 +32,8 @@ counts). Everything an agent or reviewer needs goes inside the <details> block b
 
 ### What it's about
 
-<!-- The problem or the ask, with links to the issue, the owner's request or the earlier PR. -->
+<!-- The problem or the ask, with links to the issue, the owner's request or the earlier PR, and to the stream's
+     record (`.plan/in-progress/<NAME>.md`: its tables and measurements live there, not here). -->
 
 ### How it's implemented
 
@@ -45,16 +50,18 @@ counts). Everything an agent or reviewer needs goes inside the <details> block b
 
 ### Verification
 
-<!-- Exact commands and their counts (pass / fail / skip), rehearsal or live checks. -->
+<!-- The commands and their counts (pass / fail / skip), one line each; rehearsal or live checks. -->
 
 ### Reviews
 
 Tier: A / B / C
 <!-- Keep one letter on the line above (the merge gate reads it): A no review (plans, docs, spike results, test-only),
-     B gpt-6.1-sol only (ordinary low-risk code), C Fable 5.2 and sol with Fable's last word (deploy and release
-     scripts, CI and merge gates, auth and secrets, D1 migrations, money, production data rewrites, player notices at
-     scale, the desktop release, the autopilot gate). Then who reviewed it and the verdicts, with links to the PR
-     comments; each review names the head it read ("head: <sha>"). Outside contributors: leave this for the
-     maintainers. -->
+     B one gpt-6.2-astra review, then one more on the fixes (ordinary low-risk code), C the same GPT review at
+     `--effort xhigh`, then Fable 5.2's last word (deploy and release scripts, CI and merge gates, auth and secrets,
+     D1 migrations, money, production data rewrites, player notices at scale, the desktop release, the autopilot
+     gate). Then who reviewed it and the verdicts, with links to the PR comments; each review names the head it read
+     ("head: <sha>"). Your answer to a review is one comment: first line "Reply to round N (head: <sha>)", never the
+     model's name first, then a table: finding, "fixed in <sha>" or "declined: <reason in one line>". Outside
+     contributors: leave this for the maintainers. -->
 
 </details>

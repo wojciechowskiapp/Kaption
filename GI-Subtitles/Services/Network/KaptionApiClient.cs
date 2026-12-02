@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -618,10 +619,26 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// Shared streaming + SHA-verify + distribution-cipher decrypt
-        /// pipeline. Extracted in Session 24 so DownloadFileAsync and
-        /// DownloadGamedataAsync can share the 150-line body without
-        /// copy-paste drift. Only the URL path differs between them.
+        /// Tries per download. A network failure mid-body (a stall, a dropped connection, a timeout) resumes from the
+        /// bytes already on disk with HTTP Range, so a slow, flaky link finishes a ~100 MB pack instead of starting over;
+        /// after the last try the part file stays and the next sync resumes it.
+        /// </summary>
+        internal const int DownloadAttempts = 6;
+
+        /// <summary>The pause before try n + 2 (n from 0). Tests set it to zero.</summary>
+        internal static Func<int, TimeSpan> ResumeDelay =
+            n => TimeSpan.FromSeconds(n switch { 0 => 2, 1 => 5, 2 => 10, 3 => 20, _ => 30 });
+
+        /// <summary>No byte for this long while waiting on the network ends a try (the stall watchdog).</summary>
+        private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>No response headers for this long ends a try.</summary>
+        private static readonly TimeSpan HeadersTimeout = TimeSpan.FromSeconds(60);
+
+        /// <summary>
+        /// Shared streaming + SHA-verify + distribution-cipher decrypt pipeline for DownloadFileAsync and
+        /// DownloadGamedataAsync; only the URL path differs between them. The bytes land in a part file named after the
+        /// expected SHA-256, so a resume never continues another version's file.
         /// </summary>
         private async Task DownloadEncryptedAsync(
             string sessionJwt,
@@ -637,173 +654,290 @@ namespace GI_Subtitles.Services.Network
                 throw new ArgumentException("sessionJwt required", nameof(sessionJwt));
             if (string.IsNullOrEmpty(destinationPath))
                 throw new ArgumentException("destinationPath required", nameof(destinationPath));
+            // A listed digest that is not 64 hex characters is refused, never treated as no digest at all.
+            bool resumable = !string.IsNullOrEmpty(expectedSha256);
+            if (resumable && !(expectedSha256.Length == 64 && expectedSha256.All(Uri.IsHexDigit)))
+                throw new ApiException($"The server listed a malformed checksum for this download ({expectedSha256.Length} characters).");
 
-            string url = ResolveUrl(path);
-            string partPath = destinationPath + ".part";
-
-            using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+            // One download per destination at a time: the part and staging files are shared by name.
+            var gate = _destinationGates.GetOrAdd(Path.GetFullPath(destinationPath), _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionJwt);
+                await DownloadEncryptedLockedAsync(sessionJwt, path, expectedSha256, resumable, expectedSize,
+                    destinationPath, progress, ct, distributionKey).ConfigureAwait(false);
+            }
+            finally { gate.Release(); }
+        }
 
-                HttpResponseMessage response;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _destinationGates =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private async Task DownloadEncryptedLockedAsync(
+            string sessionJwt,
+            string path,
+            string expectedSha256,
+            bool resumable,
+            long expectedSize,
+            string destinationPath,
+            IProgress<double> progress,
+            CancellationToken ct,
+            byte[] distributionKey)
+        {
+            string url = ResolveUrl(path);
+            var parent = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+                Directory.CreateDirectory(parent);
+
+            // A well-formed digest (checked above) names the part, so a resume never continues another version's file.
+            string partPath = resumable
+                ? destinationPath + "." + expectedSha256[..12].ToLowerInvariant() + ".part"
+                : destinationPath + ".part";
+            string stagingPath = destinationPath + ".dist";
+            DropOtherParts(destinationPath, partPath);
+            TryDelete(stagingPath);
+
+            for (int attempt = 1; ; attempt++)
+            {
                 try
                 {
-                    response = await _downloadHttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                    await DownloadToPartAsync(sessionJwt, url, partPath, resumable ? expectedSha256 : null, expectedSize, progress, ct).ConfigureAwait(false);
+                    break;
+                }
+                catch (ApiUnavailableException ex) when (attempt < DownloadAttempts && !ct.IsCancellationRequested)
+                {
+                    long kept = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+                    var pause = ResumeDelay(attempt - 1);
+                    Logger.Log.Info($"Download: {ex.Message} {kept:N0} of {expectedSize:N0} bytes kept; " +
+                                    $"resuming in {pause.TotalSeconds:0} s (try {attempt + 1} of {DownloadAttempts}).");
+                    await Task.Delay(pause, ct).ConfigureAwait(false);
+                }
+            }
+
+            // Verify SHA-256 over the whole file, read back from disk: a resumed download arrived in pieces.
+            if (resumable)
+            {
+                string actualHex = await Sha256HexOfFileAsync(partPath, ct).ConfigureAwait(false);
+                if (!string.Equals(actualHex, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDelete(partPath);
+                    throw new ApiException(
+                        $"Downloaded file hash mismatch (expected {expectedSha256}, got {actualHex}).");
+                }
+            }
+
+            // Out of the part's name before the in-place decrypt: a stop after it must never leave plaintext where
+            // the next sync would append ciphertext.
+            try { File.Move(partPath, stagingPath, overwrite: true); }
+            catch (IOException ex)
+            {
+                TryDelete(partPath);
+                throw new ApiException("Could not finalize downloaded file.", ex);
+            }
+            partPath = stagingPath;
+
+            // Distribution-layer decryption. The server stores files in
+            // R2 as `.gisub-dist` (KAPD-magic container, AES-256-CBC +
+            // HMAC under the global distribution key). The SHA we just
+            // verified is over those encrypted bytes — same thing the
+            // attacker would see on the wire. Now we decrypt in place
+            // so callers see the plaintext, and downstream code (the
+            // machine-bound ServerKeyFileProtectionService, JSON consumers)
+            // doesn't need to know about this layer.
+            //
+            // If the caller didn't pass a distribution key, we assume
+            // the file is already plaintext (dev builds, future
+            // non-protected SKUs). The magic-byte check lets us
+            // distinguish the two without a separate flag.
+            if (distributionKey != null &&
+                GI_Subtitles.Services.Security.DistributionCipher.HasMagic(partPath))
+            {
+                try
+                {
+                    GI_Subtitles.Services.Security.DistributionCipher
+                        .DecryptFileInPlace(partPath, distributionKey);
+                }
+                catch (CryptographicException ex)
+                {
+                    TryDelete(partPath);
+                    throw new ApiException(
+                        "Downloaded file failed distribution-layer decryption: " + ex.Message, ex);
+                }
+            }
+
+            // Atomic move: only replace the real file if everything above succeeded.
+            try
+            {
+                // One replace: a stop between a delete and a move would leave neither file.
+                File.Move(partPath, destinationPath, overwrite: true);
+            }
+            catch (IOException ex)
+            {
+                TryDelete(partPath);
+                throw new ApiException("Could not finalize downloaded file.", ex);
+            }
+
+            progress?.Report(1.0);
+        }
+
+        /// <summary>
+        /// One try: streams the body into <paramref name="partPath"/>, continuing a part already on disk with
+        /// <c>Range: bytes=N-</c>. A network failure throws ApiUnavailableException and keeps the part; a disk failure
+        /// throws ApiException and drops it; the caller's cancellation keeps it for the next sync.
+        /// </summary>
+        private async Task DownloadToPartAsync(
+            string sessionJwt, string url, string partPath, string expectedSha256, long expectedSize,
+            IProgress<double> progress, CancellationToken ct)
+        {
+            bool resumable = expectedSha256 != null;
+            long have = 0;
+            if (File.Exists(partPath))
+            {
+                have = new FileInfo(partPath).Length;
+                // Already the whole file (a stop before its check): no request when it checks out; a wrong one is
+                // fetched again from byte zero in this sync.
+                if (resumable && expectedSize > 0 && have == expectedSize)
+                {
+                    if (string.Equals(await Sha256HexOfFileAsync(partPath, ct).ConfigureAwait(false), expectedSha256,
+                            StringComparison.OrdinalIgnoreCase)) return;
+                    TryDelete(partPath);
+                    have = 0;
+                }
+                // Not ours to continue, or longer than the file: start over.
+                if (!resumable || (expectedSize > 0 && have > expectedSize)) { TryDelete(partPath); have = 0; }
+            }
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionJwt);
+            if (have > 0) req.Headers.Range = new RangeHeaderValue(have, null);
+
+            HttpResponseMessage response;
+            // The download client has no timeout of its own (a long body is fine), so the wait for headers has one.
+            using (var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                headersCts.CancelAfter(HeadersTimeout);
+                try
+                {
+                    response = await _downloadHttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token)
                         .ConfigureAwait(false);
                 }
                 catch (HttpRequestException ex)
                 {
                     throw new ApiUnavailableException("Could not reach download server.", ex);
                 }
-                catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+                catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
                 {
                     throw new ApiUnavailableException("Download timed out.", ex);
                 }
+            }
 
-                using (response)
+            using (response)
+            {
+                bool append = false;
+                if (have > 0)
                 {
-                    await ThrowIfErrorAsync(response, ct).ConfigureAwait(false);
-
-                    long? totalBytes = response.Content.Headers.ContentLength;
-                    if (!totalBytes.HasValue && expectedSize > 0)
-                        totalBytes = expectedSize;
-
-                    // Ensure parent directory exists (user-writable folder).
-                    var parent = Path.GetDirectoryName(destinationPath);
-                    if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
-                        Directory.CreateDirectory(parent);
-
-                    // Cleanup any stale .part file from a prior interrupted download.
-                    if (File.Exists(partPath))
-                    {
-                        try { File.Delete(partPath); }
-                        catch (IOException ex) { Logger.Log.Warn($"Could not delete stale {partPath}: {ex.Message}"); }
-                    }
-
-                    // Stall watchdog: the shared download HttpClient has
-                    // Timeout.InfiniteTimeSpan because legitimate 100+ MB
-                    // downloads on slow residential connections can exceed
-                    // any single-number budget. That leaves a different
-                    // failure mode: the TCP connection stays open but no
-                    // bytes arrive (ISP flapping, Wi-Fi roam, server
-                    // backlogged). Pre-session-26 the ReadAsync call hung
-                    // indefinitely and the progress bar froze with no
-                    // recovery path — users force-quit thinking the app
-                    // crashed. Now: a linked CancellationTokenSource kicks
-                    // in if no bytes arrive for StallTimeout, aborting the
-                    // read with a clear exception.
-                    var stallTimeout = TimeSpan.FromSeconds(30);
-                    byte[] sha;
-                    using (var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                    {
-                        // Reset the stall window on each successful read.
-                        void ResetStall() { try { stallCts.CancelAfter(stallTimeout); } catch (ObjectDisposedException) { /* ct already cancelled */ } }
-                        ResetStall();
-
-                        try
-                        {
-                            using (var sourceStream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                            using (var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
-                            using (var sha256 = SHA256.Create())
-                            {
-                                var buffer = new byte[64 * 1024];
-                                long readTotal = 0;
-                                int read;
-                                while ((read = await sourceStream.ReadAsync(buffer, 0, buffer.Length, stallCts.Token).ConfigureAwait(false)) > 0)
-                                {
-                                    // Bytes arrived — restart the stall clock.
-                                    ResetStall();
-                                    await fileStream.WriteAsync(buffer, 0, read, stallCts.Token).ConfigureAwait(false);
-                                    sha256.TransformBlock(buffer, 0, read, null, 0);
-                                    readTotal += read;
-                                    if (progress != null && totalBytes.HasValue && totalBytes.Value > 0)
-                                    {
-                                        double pct = (double)readTotal / totalBytes.Value;
-                                        if (pct > 1.0) pct = 1.0;
-                                        progress.Report(pct);
-                                    }
-                                }
-                                sha256.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                                sha = sha256.Hash;
-                            }
-                        }
-                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                        {
-                            // The stall watchdog fired — the caller didn't cancel.
-                            TryDelete(partPath);
-                            throw new ApiUnavailableException(
-                                "Download stalled — no progress for " + stallTimeout.TotalSeconds + " seconds. Please try again.",
-                                new TimeoutException("download stall"));
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            // Caller cancelled — propagate cleanly.
-                            TryDelete(partPath);
-                            throw;
-                        }
-                        catch (IOException ex)
-                        {
-                            TryDelete(partPath);
-                            throw new ApiUnavailableException("Could not write downloaded file to disk.", ex);
-                        }
-                    }
-
-                    // Verify SHA-256 if provided.
-                    if (!string.IsNullOrEmpty(expectedSha256))
-                    {
-                        string actualHex = ToHex(sha);
-                        if (!string.Equals(actualHex, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                        {
-                            TryDelete(partPath);
-                            throw new ApiException(
-                                $"Downloaded file hash mismatch (expected {expectedSha256}, got {actualHex}).");
-                        }
-                    }
-
-                    // Distribution-layer decryption. The server stores files in
-                    // R2 as `.gisub-dist` (KAPD-magic container, AES-256-CBC +
-                    // HMAC under the global distribution key). The SHA we just
-                    // verified is over those encrypted bytes — same thing the
-                    // attacker would see on the wire. Now we decrypt in place
-                    // so callers see the plaintext, and downstream code (the
-                    // machine-bound ServerKeyFileProtectionService, JSON consumers)
-                    // doesn't need to know about this layer.
-                    //
-                    // If the caller didn't pass a distribution key, we assume
-                    // the file is already plaintext (dev builds, future
-                    // non-protected SKUs). The magic-byte check lets us
-                    // distinguish the two without a separate flag.
-                    if (distributionKey != null &&
-                        GI_Subtitles.Services.Security.DistributionCipher.HasMagic(partPath))
-                    {
-                        try
-                        {
-                            GI_Subtitles.Services.Security.DistributionCipher
-                                .DecryptFileInPlace(partPath, distributionKey);
-                        }
-                        catch (CryptographicException ex)
-                        {
-                            TryDelete(partPath);
-                            throw new ApiException(
-                                "Downloaded file failed distribution-layer decryption: " + ex.Message, ex);
-                        }
-                    }
-
-                    // Atomic move: only replace the real file if everything above succeeded.
-                    try
-                    {
-                        if (File.Exists(destinationPath))
-                            File.Delete(destinationPath);
-                        File.Move(partPath, destinationPath);
-                    }
-                    catch (IOException ex)
+                    // 416, or a 206 from the wrong offset: the part does not fit the file on the server.
+                    if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable ||
+                        (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != have))
                     {
                         TryDelete(partPath);
-                        throw new ApiUnavailableException("Could not finalize downloaded file.", ex);
+                        throw new ApiUnavailableException("The saved part of the download did not fit; starting over.",
+                            new HttpRequestException($"HTTP {(int)response.StatusCode} for bytes={have}-"));
                     }
-
-                    progress?.Report(1.0);
+                    // 206: carry on from the part. A 200 is the whole file (a server without Range): start the part over.
+                    append = response.StatusCode == HttpStatusCode.PartialContent;
+                    if (!append) have = 0;
                 }
+                await ThrowIfErrorAsync(response, ct).ConfigureAwait(false);
+
+                long total = expectedSize > 0 ? expectedSize : have + (response.Content.Headers.ContentLength ?? 0);
+
+                // The shared download HttpClient has no timeout (a 100+ MB pack on a slow line may take any time), so a
+                // connection that stays open with no bytes arriving needs this watchdog: it runs only while waiting on
+                // the network, never during a disk write.
+                using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                void ResetStall() { try { stallCts.CancelAfter(StallTimeout); } catch (ObjectDisposedException) { /* ct already cancelled */ } }
+                void PauseStall() { try { stallCts.CancelAfter(Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { } }
+
+                long readTotal = have;
+                try
+                {
+                    using (var sourceStream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var fileStream = new FileStream(partPath, append ? FileMode.Append : FileMode.Create,
+                               FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                    {
+                        var buffer = new byte[64 * 1024];
+                        while (true)
+                        {
+                            int read;
+                            ResetStall();
+                            // A failure here is the connection (a reset, a body that ends early); translated right at
+                            // the read, so a disk error while the file closes stays a disk error.
+                            try { read = await sourceStream.ReadAsync(buffer, 0, buffer.Length, stallCts.Token).ConfigureAwait(false); }
+                            catch (IOException ex)
+                            {
+                                throw new ApiUnavailableException("The download was cut off — the connection dropped. Please try again.", ex);
+                            }
+                            PauseStall();
+                            if (read == 0) break;
+                            // A slow disk is not a network stall: the write waits on the caller's token only.
+                            await fileStream.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
+                            readTotal += read;
+                            if (progress != null && total > 0)
+                                progress.Report(Math.Min(1.0, (double)readTotal / total));
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // The stall watchdog fired: the caller didn't cancel. The part stays for the next try.
+                    throw new ApiUnavailableException(
+                        "Download stalled — no progress for " + StallTimeout.TotalSeconds + " seconds. Please try again.",
+                        new TimeoutException("download stall"));
+                }
+                catch (IOException ex)
+                {
+                    // The disk, not the network: never "unavailable", which callers treat as a passing outage.
+                    TryDelete(partPath);
+                    throw new ApiException("Could not write downloaded file to disk.", ex);
+                }
+
+                // A body that ended cleanly but short (no Content-Length to hold it to) is a cut-off too.
+                if (expectedSize > 0 && readTotal < expectedSize)
+                    throw new ApiUnavailableException("The download was cut off — the connection dropped. Please try again.",
+                        new IOException($"body ended at {readTotal} of {expectedSize} bytes"));
+            }
+        }
+
+        private static async Task<string> Sha256HexOfFileAsync(string path, CancellationToken ct)
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
+            return ToHex(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// This destination's part files from another version (<c>.&lt;12 hex&gt;.part</c>) or an older build (<c>.part</c>);
+        /// nothing else in the folder.
+        /// </summary>
+        private static void DropOtherParts(string destinationPath, string keep)
+        {
+            try
+            {
+                string full = Path.GetFullPath(destinationPath);
+                string dir = Path.GetDirectoryName(full);
+                string name = Path.GetFileName(full);
+                foreach (string p in Directory.EnumerateFiles(dir, name + ".*"))
+                {
+                    string rest = Path.GetFileName(p)[name.Length..];   // ".part" or ".<12 hex>.part"
+                    bool ours = rest == ".part" ||
+                                (rest.Length == 18 && rest.EndsWith(".part", StringComparison.Ordinal) && rest[1..13].All(Uri.IsHexDigit));
+                    if (ours && !string.Equals(Path.GetFullPath(p), Path.GetFullPath(keep), StringComparison.OrdinalIgnoreCase))
+                        TryDelete(p);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.Log.Warn($"Download: could not clear old part files of {destinationPath}: {ex.Message}");
             }
         }
 

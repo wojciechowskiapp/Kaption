@@ -14,11 +14,18 @@ namespace GI_Subtitles.Views.Shell
     /// </summary>
     public static class DeviceKeyBootstrap
     {
-        /// <summary>Null when the key is stored; otherwise a message for the user.</summary>
-        public static async Task<string> FetchAsync(LicenseService license, string deviceSessionJwt,
-                                                   Func<string, string, string> L, CancellationToken ct = default)
+        /// <summary>What the fetch ended with: <see cref="Error"/> is null when the key is stored.</summary>
+        /// <param name="Error">A message for the user, or null on success.</param>
+        /// <param name="SessionRefused">The server refused the stored sign-in (401): only a new sign-in helps.</param>
+        public sealed record Result(string Error, bool SessionRefused = false);
+
+        public static async Task<Result> FetchAsync(LicenseService license, string deviceSessionJwt,
+                                                   Func<string, string, string> L, CancellationToken ct = default,
+                                                   KaptionApiClient api = null)
         {
             if (license == null) throw new ArgumentNullException(nameof(license));
+            // Always the server's word, never the token's exp on this PC's clock: the Worker accepts a signed token for a
+            // live, unrevoked device whatever its exp (#518, 2026-12-02). Only its 401 sends the player to the sign-in.
             int[] backoffMs = { 1000, 3000 };
             int maxAttempts = backoffMs.Length + 1;
             string lastError = null;
@@ -29,7 +36,7 @@ namespace GI_Subtitles.Views.Shell
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     cts.CancelAfter(10_000);
-                    var resp = await new KaptionApiClient().FetchFileProtectionKeyAsync(deviceSessionJwt, cts.Token).ConfigureAwait(true);
+                    var resp = await (api ?? new KaptionApiClient()).FetchFileProtectionKeyAsync(deviceSessionJwt, cts.Token).ConfigureAwait(true);
                     if (resp == null || string.IsNullOrEmpty(resp.DeviceSecretB64))
                     {
                         lastError = L("shell_Protect_Err_Generic", "Check your internet connection and try again.");
@@ -37,11 +44,11 @@ namespace GI_Subtitles.Views.Shell
                     else if (!Persist(license, resp))
                     {
                         Logger.Log.Error("DeviceKeyBootstrap: Persist returned false; the activation went missing during bootstrap.");
-                        return L("shell_Protect_Err_Store", "Couldn't save the key on this PC. Restart Kaption and sign in again.");
+                        return new Result(L("shell_Protect_Err_Store", "Couldn't save the key on this PC. Restart Kaption and sign in again."));
                     }
                     else
                     {
-                        return null;
+                        return new Result(null);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -51,18 +58,18 @@ namespace GI_Subtitles.Views.Shell
                 catch (UnauthorizedException ex)
                 {
                     Logger.Log.Warn($"DeviceKeyBootstrap: unauthorised: {ex.Message}");
-                    return L("shell_Protect_Err_Expired", "Your sign-in expired. Restart Kaption to sign in again.");
+                    return Refused(license, deviceSessionJwt, L);
                 }
                 catch (FileProtectionKeyUnavailableException ex)
                 {
                     Logger.Log.Warn($"DeviceKeyBootstrap: device not registered: {ex.Message}");
-                    return L("shell_Protect_Err_Device", "This PC isn't registered. Restart Kaption to sign in again.");
+                    return new Result(L("shell_Protect_Err_Device", "This PC isn't registered. Restart Kaption to sign in again."));
                 }
                 catch (RateLimitedException ex)
                 {
                     Logger.Log.Warn($"DeviceKeyBootstrap: rate limited (retry-after {ex.RetryAfter.TotalSeconds:N0}s)");
-                    return string.Format(L("shell_Protect_Err_Busy_Format", "The server is busy. Try again in {0} s."),
-                        Math.Max(1, (int)ex.RetryAfter.TotalSeconds));
+                    return new Result(string.Format(L("shell_Protect_Err_Busy_Format", "The server is busy. Try again in {0} s."),
+                        Math.Max(1, (int)ex.RetryAfter.TotalSeconds)));
                 }
                 catch (Exception ex)
                 {
@@ -71,7 +78,17 @@ namespace GI_Subtitles.Views.Shell
                 }
                 if (attempt + 1 < maxAttempts) await Task.Delay(backoffMs[attempt], ct).ConfigureAwait(true);
             }
-            return lastError;
+            return new Result(lastError);
+        }
+
+        /// <summary>
+        /// Kept, the refused token came back on every start and "restart to sign in" was all the player ever saw
+        /// (2026-12-02); forgotten, the sign-in follows now or at the next start.
+        /// </summary>
+        private static Result Refused(LicenseService license, string deviceSessionJwt, Func<string, string, string> L)
+        {
+            license.ForgetRefusedSession(deviceSessionJwt);
+            return new Result(L("shell_Protect_Err_Expired", "Your sign-in expired. Restart Kaption to sign in again."), SessionRefused: true);
         }
 
         private static bool Persist(LicenseService license, FileProtectionKeyResponse resp)

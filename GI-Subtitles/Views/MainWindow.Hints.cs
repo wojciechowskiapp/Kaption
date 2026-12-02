@@ -569,8 +569,9 @@ namespace GI_Subtitles.Views
         // ── Where ──────────────────────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// What the card is placed against: the game's client and everything it must keep clear of, or, for a sheet
-        /// asked for outside the game, the work area of the screen Kaption's window is on. <paramref name="fresh"/>:
+        /// What the card is placed against: the game's client and everything it must keep clear of, or, for a card shown
+        /// outside the game, the work area of the screen where the translation is: the dialogue area's screen, else the
+        /// game window's, else Kaption's window's, else the primary (HintPlacement.ScreenOutsideGame). <paramref name="fresh"/>:
         /// a card is being placed, so the parts that cost a Config read (the game's own areas, the subtitle panel's
         /// reserve) are read now; a card that is only being kept reuses them while the game's window and the dialogue
         /// area stay where they were.
@@ -587,11 +588,8 @@ namespace GI_Subtitles.Views
                     if (area.IntersectsWith(client)) dialogue = area;
                 }
             }
-            else
-            {
-                Screen screen = data?.IsVisible == true ? Screen.FromHandle(new WindowInteropHelper(data).Handle) : Screen.PrimaryScreen;
-                client = screen.WorkingArea;
-            }
+            // Outside the game: worked out when a card is placed and kept while it stays (the game window's lookup lists processes).
+            else client = fresh || _hintInGame || _hintClient.IsEmpty ? ScreenOfTheTranslation() : _hintClient;
 
             if (fresh || inGame != _hintInGame || client != _hintClient || dialogue != _hintDialogue || _hintGameAreas == null)
             {
@@ -612,7 +610,39 @@ namespace GI_Subtitles.Views
                 keepClear.AddRange(SubtitleAndPopupAreas());
                 if (!_hintReserve.IsEmpty) keepClear.Add(_hintReserve);
             }
+            else
+            {
+                // Outside the game the card may be on the game's screen: it keeps off the dialogue and the subtitles there too.
+                if (CaptureRegionValidator.TryParse(notify?.Region, out int x, out int y, out int w, out int h))
+                {
+                    var area = new Rectangle(x, y, w, h);
+                    if (area.IntersectsWith(client)) keepClear.Add(area);
+                }
+                keepClear.AddRange(SubtitleAndPopupAreas());
+            }
             return new HintScene(client, dialogue, keepClear, _hintScale);
+        }
+
+        /// <summary>The work area of the screen the translation is on, for a card shown while the game is not in front.</summary>
+        private Rectangle ScreenOfTheTranslation()
+        {
+            var screens = new List<(Rectangle Bounds, Rectangle WorkArea, bool Primary)>();
+            foreach (Screen s in Screen.AllScreens) screens.Add((s.Bounds, s.WorkingArea, s.Primary));
+            Rectangle area = CaptureRegionValidator.TryParse(notify?.Region, out int x, out int y, out int w, out int h) ? new Rectangle(x, y, w, h) : Rectangle.Empty;
+            Rectangle game = Rectangle.Empty;
+            // A saved area left on a monitor that is gone says nothing: the game's window decides then.
+            bool areaOnScreen = screens.Exists(s => s.Bounds.IntersectsWith(area));
+            if (!areaOnScreen && _lastGameRunning)
+            {
+                try
+                {
+                    if (GameWindowDetector.FindGameWindow(GameRegionProfile.Get(_hintsGame ?? Game)) is { } found)
+                        game = new Rectangle(found.GameX, found.GameY, found.GameW, found.GameH);
+                }
+                catch (Exception ex) { Logger.Log.Warn($"Hint card: the game's window could not be found: {ex.Message}"); }
+            }
+            Rectangle kaption = data?.IsVisible == true ? Screen.FromHandle(new WindowInteropHelper(data).Handle).Bounds : Rectangle.Empty;
+            return HintPlacement.ScreenOutsideGame(screens, area, game, kaption);
         }
 
         /// <summary>

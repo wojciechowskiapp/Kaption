@@ -113,6 +113,10 @@ namespace GI_Subtitles.Services.Translation
         /// <summary>The detected speaker name is a speaker the dialogue data knows. False before it loads.</summary>
         bool IsKnownSpeaker(string detectedNpcName);
 
+        /// <summary>The text is a speaker's whole name as the dialogue data has it, compared the way the matcher
+        /// normalises text (the quoted <c>"Job Rusher"</c> is <c>Job Rusher</c>), never by its first word. False before it loads.</summary>
+        bool IsSpeakerName(string text) => false;
+
         /// <summary>Explicitly set the active node and populate predictions from
         /// its successors. Used by tests and integrations with custom node
         /// resolution.</summary>

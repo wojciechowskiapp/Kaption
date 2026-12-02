@@ -21,7 +21,8 @@
     "vision": { "classifier": "accent" },
     "dialogueContext": "passthrough",
     "upstreamTextMap": "none",
-    "displayModeTip": false
+    "displayModeTip": false,
+    "sample": { "speaker": "Fixture", "en": "A fixture line.", "pl": "Linia testowa.", "source": "GI-Test fixture, not a game" }
   },
   "look": { "accent": "#7FE0A8", "accentDark": "#1F7A4D", "ambience": "fixturegame" },
   "site": {

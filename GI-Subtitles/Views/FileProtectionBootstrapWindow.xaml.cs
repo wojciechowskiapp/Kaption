@@ -34,13 +34,21 @@ namespace GI_Subtitles.Views
     {
         private readonly LicenseService _licenseService;
         private readonly string _deviceSessionJwt;
+        private readonly bool _closeWhenRefused;
         private bool _allowClose;
 
-        public FileProtectionBootstrapWindow(LicenseService licenseService, string deviceSessionJwt)
+        /// <summary>
+        /// The server refused the sign-in this window was given (401); it is already forgotten on this PC. With
+        /// <c>closeWhenRefused</c> the window closes at once so the caller can open the sign-in.
+        /// </summary>
+        public bool SessionRefused { get; private set; }
+
+        public FileProtectionBootstrapWindow(LicenseService licenseService, string deviceSessionJwt, bool closeWhenRefused = false)
         {
             InitializeComponent();
             _licenseService = licenseService ?? throw new ArgumentNullException(nameof(licenseService));
             _deviceSessionJwt = deviceSessionJwt ?? throw new ArgumentNullException(nameof(deviceSessionJwt));
+            _closeWhenRefused = closeWhenRefused;
 
             Loaded += async (s, e) =>
             {
@@ -65,14 +73,15 @@ namespace GI_Subtitles.Views
         private async Task RunFetchAsync()
         {
             ShowWorking();
-            string error = await Shell.DeviceKeyBootstrap.FetchAsync(_licenseService, _deviceSessionJwt, L).ConfigureAwait(true);
-            if (error == null)
+            var result = await Shell.DeviceKeyBootstrap.FetchAsync(_licenseService, _deviceSessionJwt, L).ConfigureAwait(true);
+            SessionRefused |= result.SessionRefused;
+            if (result.Error == null || (result.SessionRefused && _closeWhenRefused))
             {
                 _allowClose = true;
-                DialogResult = true;
+                DialogResult = result.Error == null;
                 return;
             }
-            ShowError(error);
+            ShowError(result.Error);
         }
 
         private void ShowWorking()

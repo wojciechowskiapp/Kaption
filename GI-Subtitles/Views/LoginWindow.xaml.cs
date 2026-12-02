@@ -51,6 +51,7 @@ namespace GI_Subtitles.Views
 
         private void ShowLoadingState()
         {
+            ManualLinkPanel.Visibility = Visibility.Collapsed;
             InitialPanel.Visibility = Visibility.Collapsed;
             LoadingPanel.Visibility = Visibility.Visible;
             ErrorPanel.Visibility = Visibility.Collapsed;
@@ -118,7 +119,7 @@ namespace GI_Subtitles.Views
             ActivationResult result;
             try
             {
-                result = await _licenseService.ActivateAsync(_cts.Token).ConfigureAwait(true);
+                result = await _licenseService.ActivateAsync(_cts.Token, ShowManualLink).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -142,54 +143,63 @@ namespace GI_Subtitles.Views
                 return;
             }
 
-            switch (result.FailureReason)
+            if (result.FailureReason == ActivationFailureReason.UserCancelled)
             {
-                case ActivationFailureReason.UserCancelled:
-                    // User hit Cancel. Drop back to initial so they can retry or quit.
-                    ShowInitialState();
-                    break;
+                // User hit Cancel. Drop back to initial so they can retry or quit.
+                ShowInitialState();
+                return;
+            }
+            // Always the UI language: the service's own sentences are English and stay in the log.
+            Logger.Log.Info($"LoginWindow: sign-in failed ({result.FailureReason}).");
+            var (title, message) = FailureText(result.FailureReason);
+            ShowErrorState(L(title.Key, title.Fallback), L(message.Key, message.Fallback));
+        }
 
-                case ActivationFailureReason.Timeout:
-                    ShowErrorState(
-                        L("Login_Error_Title_Timeout", "Sign-in timed out"),
-                        L("Login_Error_Timeout", "We didn't hear back from your browser in time. Please try again."));
-                    break;
+        /// <summary>The title and sentence for a failed sign-in, as string keys with English fallbacks.</summary>
+        internal static ((string Key, string Fallback) Title, (string Key, string Fallback) Message) FailureText(ActivationFailureReason reason) => reason switch
+        {
+            ActivationFailureReason.Timeout => (("Login_Error_Title_Timeout", "Sign-in timed out"),
+                ("Login_Error_Timeout", "We didn't hear back from your browser in time. Please try again.")),
+            ActivationFailureReason.NetworkError => (("Login_Error_Title_Network", "Can't reach Kaption"),
+                ("Login_Error_Network", "We couldn't reach Kaption's servers. Check your internet and try again.")),
+            ActivationFailureReason.MaxDevicesReached => (("Login_Error_Title_MaxDevices", "Device limit reached"),
+                ("Login_Error_MaxDevices", "You've reached the maximum number of devices for your account. Sign out on another device and try again.")),
+            ActivationFailureReason.ServerRejected => (("Login_Error_Title_ServerRejected", "Sign-in was rejected"),
+                ("Login_Error_ServerRejected", "Kaption's servers rejected this sign-in. Please try again.")),
+            ActivationFailureReason.ProviderError => (("Login_Error_Title_Provider", "Sign-in didn't complete"),
+                ("Login_Error_Provider", "The sign-in flow reported an error. Please try again.")),
+            _ => (("Login_Error_Title_Unknown", "Something went wrong"),
+                ("Login_Error_Generic", "Something went wrong on our end. Please try again in a moment.")),
+        };
 
-                case ActivationFailureReason.NetworkError:
-                    ShowErrorState(
-                        L("Login_Error_Title_Network", "Can't reach Kaption"),
-                        result.FailureMessage
-                        ?? L("Login_Error_Network", "We couldn't reach Kaption's servers. Check your internet and try again."));
-                    break;
+        /// <summary>The browser did not open: the link to paste by hand, while the sign-in keeps waiting for it.</summary>
+        private void ShowManualLink(string url)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => ShowManualLink(url)));
+                return;
+            }
+            ManualLinkBox.Text = url;
+            CopyLinkButton.Content = L("Login_CopyLink", "Copy");
+            ManualLinkPanel.Visibility = Visibility.Visible;
+        }
 
-                case ActivationFailureReason.MaxDevicesReached:
-                    ShowErrorState(
-                        L("Login_Error_Title_MaxDevices", "Device limit reached"),
-                        result.FailureMessage
-                        ?? L("Login_Error_MaxDevices", "You've reached the maximum number of devices for your account. Sign out on another device and try again."));
-                    break;
+        private void CopyLink_Click(object sender, RoutedEventArgs e) => CopyLink(ManualLinkBox, CopyLinkButton);
 
-                case ActivationFailureReason.ServerRejected:
-                    ShowErrorState(
-                        L("Login_Error_Title_ServerRejected", "Sign-in was rejected"),
-                        result.FailureMessage
-                        ?? L("Login_Error_ServerRejected", "Kaption's servers rejected this sign-in. Please try again."));
-                    break;
-
-                case ActivationFailureReason.ProviderError:
-                    ShowErrorState(
-                        L("Login_Error_Title_Provider", "Sign-in didn't complete"),
-                        result.FailureMessage
-                        ?? L("Login_Error_Provider", "The sign-in flow reported an error. Please try again."));
-                    break;
-
-                case ActivationFailureReason.Unknown:
-                default:
-                    ShowErrorState(
-                        L("Login_Error_Title_Unknown", "Something went wrong"),
-                        result.FailureMessage
-                        ?? L("Login_Error_Generic", "Something went wrong on our end. Please try again in a moment."));
-                    break;
+        /// <summary>Puts the link on the clipboard and says so on the button; a busy clipboard leaves the box to select by hand.</summary>
+        internal static void CopyLink(System.Windows.Controls.TextBox box, System.Windows.Controls.Button button)
+        {
+            try
+            {
+                Clipboard.SetText(box.Text ?? string.Empty);
+                button.Content = L("Login_LinkCopied", "Copied");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Sign-in link: the clipboard is busy ({ex.Message}).");
+                box.Focus();
+                box.SelectAll();
             }
         }
 

@@ -85,6 +85,21 @@ namespace GI_Subtitles.Core.Logging
         /// </summary>
         private const string CrashReportMarker = "[CRASH-REPORT:";
 
+        /// <summary>
+        /// True on this thread while a caller logs a line whose exception it reports to Sentry itself (App's
+        /// unhandled-exception handlers): one crash, one event. KAPTION-DESKTOP-4 and -5 were one crash, once each way.
+        /// </summary>
+        [ThreadStatic] private static bool _notForwarded;
+
+        /// <summary>Runs <paramref name="log"/> with this appender skipping its lines (log4net appends on the caller's thread).</summary>
+        public static void LogWithoutForwarding(Action log)
+        {
+            bool outer = _notForwarded;
+            _notForwarded = true;
+            try { log(); }
+            finally { _notForwarded = outer; }
+        }
+
         private static int _eventCount;
         private static readonly Dictionary<string, DateTime> _recentKeys =
             new Dictionary<string, DateTime>();
@@ -96,6 +111,7 @@ namespace GI_Subtitles.Core.Logging
             if (loggingEvent == null) return;
             if (loggingEvent.Level == null) return;
             if (loggingEvent.Level < Level.Error) return;
+            if (_notForwarded) return;
             if (!CrashReportingService.IsEnabled) return;
 
             try
