@@ -1,7 +1,5 @@
-# Public-mirror .gitignore. Internal-only entries from the private repo
-# (.plan/, .claude/, memory/, tools/, scripts/, backend/, landing/) are
-# intentionally absent — the publish-source.sh allowlist filters them
-# out at copy time.
+# What Git leaves out of this repository: build output, per-user files, the app's local data and anything that
+# looks like a key.
 
 # Build outputs
 bin/
@@ -40,13 +38,7 @@ Config.json
 # Game text dumps (large; redistributable from Hoyoverse, not us)
 TextMap*.json
 
-# Belt-and-braces against future internal directories sneaking in
-Kaption.AdminTools/
-.plan/
-.claude/
-memory/
-
-# Belt-and-braces against accidental secret commits
+# Keys and certificates never belong in the repository
 *.pfx
 *.p12
 *.pem

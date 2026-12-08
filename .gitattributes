@@ -1,0 +1,19 @@
+# Text files are stored with LF line endings; Git checks them out with your platform's endings (core.autocrlf).
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Pictures, fonts and the OCR models: no line-ending conversion and no text diff.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.onnx binary
+
+*.cs diff=csharp
+*.md diff=markdown

@@ -1,43 +1,27 @@
 name: Bug report
-description: Something in Kaption isn't working as expected
+description: Something in Kaption doesn't work the way it should.
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to file a bug report. The more concrete
-        you can be, the faster we can fix it.
+        Thanks for taking the time to report this. A few details help us find the problem fast.
 
-        **Security issues:** do NOT file them here. Use the private
-        disclosure flow in [SECURITY.md](https://github.com/wojciechowskiapp/Kaption/blob/main/.github/SECURITY.md).
+        - **A wrong Polish line?** You don't need an issue. Press **Ctrl+Shift+E** while Kaption runs and fix the last line you saw.
+        - **A question or a quick check?** Ask on [Discord](https://discord.gg/zUAbXEZktw). Other players are there too.
+        - **A security problem?** Please don't post it here. [Report it privately](https://github.com/wojciechowskiapp/Kaption/security/advisories/new).
+
+        Everything you write here is public. Don't paste your email address or anything that looks like a long code.
 
   - type: input
-    id: kaption-version
+    id: version
     attributes:
       label: Kaption version
-      description: From Settings → About, or the first line of `%APPDATA%\Kaption\app.log`.
-      placeholder: e.g. 2.0.23270332
+      description: You'll find it in the bottom-left corner of Kaption's window. If Kaption doesn't open, the last "Process start" line of `%APPDATA%\Kaption\app.log` names it. Write "unknown" if neither shows it.
+      placeholder: v2.6.4
     validations:
       required: true
-
-  - type: input
-    id: windows-version
-    attributes:
-      label: Windows version
-      description: Settings → System → About → Windows specifications. Build number helps.
-      placeholder: e.g. Windows 11 23H2 (22631.4317)
-    validations:
-      required: true
-
-  - type: input
-    id: gpu
-    attributes:
-      label: GPU
-      description: Whatever the OCR engine ran on. Affects DirectML vs CPU fallback.
-      placeholder: e.g. NVIDIA RTX 4070, Intel Arc A380, none (laptop iGPU)
-    validations:
-      required: false
 
   - type: dropdown
     id: game
@@ -45,50 +29,89 @@ body:
       label: Game
       options:
         - Genshin Impact
-        - Honkai Star Rail
+        - "Honkai: Star Rail"
         - Zenless Zone Zero
         - Wuthering Waves
         - "Arknights: Endfield"
         - More than one game
-        - Not game-specific (Kaption itself)
+        - Not about a game (the app itself, sign-in, updates)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: quick-checks
+    attributes:
+      label: Quick checks
+      description: Tick what is true. These two settings fix many problems on their own.
+      options:
+        - label: The game's text language is set to English.
+        - label: The game runs in Borderless or Windowed mode, not exclusive fullscreen.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead. Copy any error message word for word.
+      placeholder: |
+        I talked to a shop owner in Genshin Impact. The dialogue box showed up, but no Polish line appeared above it.
     validations:
       required: true
 
   - type: textarea
-    id: expected
+    id: steps
     attributes:
-      label: What you expected to happen
+      label: How can we see it ourselves?
+      description: The steps, if you know them. Even "it happens every time I open a shop" helps.
+      placeholder: |
+        1. Start Kaption and the game.
+        2. Talk to any shop owner.
+        3. The Polish line doesn't appear.
     validations:
-      required: true
+      required: false
 
-  - type: textarea
-    id: actual
+  - type: upload
+    id: screenshots
     attributes:
-      label: What actually happened
-      description: Include exact error messages and a screenshot if it's UI-visible.
+      label: Screenshot or short video
+      description: A picture of the game with the problem on screen helps more than anything else. You can crop out your UID and your in-game name.
     validations:
-      required: true
+      required: false
+      accept: ".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm"
 
-  - type: textarea
-    id: log-excerpt
+  - type: input
+    id: windows
     attributes:
-      label: Relevant log excerpt
-      description: |
-        Last ~200 lines of `%APPDATA%\Kaption\app.log`. Drag-and-drop the file
-        directly into the box if it's small. Redact your activation token
-        (`device_session_jwt`) if you see one — don't post it publicly.
-      render: shell
+      label: Windows version
+      description: In Windows, Settings › System › About, under "Windows specifications".
+      placeholder: Windows 11 24H2
+    validations:
+      required: false
+
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card
+      description: If you know it. Leave it empty if you don't.
+      placeholder: NVIDIA RTX 4060
     validations:
       required: false
 
   - type: textarea
-    id: reproduction
+    id: log
     attributes:
-      label: Steps to reproduce
-      placeholder: |
-        1. Launch Kaption with the cached translation pack.
-        2. Open Genshin and trigger an NPC dialogue.
-        3. Press Ctrl+Shift+S.
-        4. Observe X.
+      label: The last lines of Kaption's log (optional)
+      description: |
+        In Kaption, open **Help › Open app log** and copy the last 50 or so lines. Read them before you paste, and remove your email address and anything that looks like a long code.
+
+        Rather keep your log private? Use **Help › Report a problem** in Kaption. It makes one file with your logs and settings and removes personal details such as your Windows user name and sign-in token. Email that file to the address on [kaption.one/contact](https://kaption.one/contact/), never in a Discord channel where other players can read it, and write its support ID below.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: support-id
+    attributes:
+      label: Support ID (optional)
+      description: Shown by Kaption after Help › Report a problem, if you sent us that file.
     validations:
       required: false

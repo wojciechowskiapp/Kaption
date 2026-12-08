@@ -1,0 +1,17 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question or chat with players (Discord)
+    url: https://discord.gg/zUAbXEZktw
+    about: The quickest place for questions about setup, games and subtitles, in English or Polish.
+  - name: Setup guide and help pages
+    url: https://kaption.one/help/
+    about: First setup, Borderless mode, the dialogue frame and answers to common questions.
+  - name: A wrong Polish line in a game
+    url: https://kaption.one/community/
+    about: No issue needed. Press Ctrl+Shift+E while Kaption runs and fix the last line you saw.
+  - name: Report a security problem privately
+    url: https://github.com/wojciechowskiapp/Kaption/security/advisories/new
+    about: Please never post security problems in a public issue.
+  - name: Press, rights holders, your account or data
+    url: https://kaption.one/contact/
+    about: Every other way to reach the Kaption team.

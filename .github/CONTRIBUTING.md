@@ -1,10 +1,10 @@
 # Contributing to Kaption
 
-Thanks for helping. This page covers building Kaption, finding your way around the code and sending a change that can be merged.
+Thanks for helping. This page covers building Kaption, finding your way around the code, and what happens to an issue or a pull request you send.
 
 By opening a pull request you agree that your contribution is licensed under both of Kaption's licences, AGPL-3.0 and the commercial one (see [LICENSE](../LICENSE)). There is no CLA to sign.
 
-This repository is the Windows desktop app. The backend, the website and the translation pipeline are separate and closed, so a change that needs them is welcome as an issue but cannot be merged on its own.
+This repository is the Windows desktop app. The backend, the website and the translation pipeline are separate and closed, so a change that needs them is welcome as an issue but cannot be taken on its own.
 
 ## Prerequisites
 
@@ -49,7 +49,7 @@ With no saved settings you get the first-run setup window. Your sign-in, the sub
 | `Screenshot/` | Screen capture and region selection |
 | `GI-Test/` | MSTest suite |
 
-Each game is one entry in `Services/Detection/GameRegionProfile.cs`: process name, dialogue area, pacing and how speaker names are found. New per-game behaviour goes there as a flag on the profile, not as `if (game == ...)`.
+Each game is a manifest, `games/<id>.json` (process name, dialogue area, pacing, how speaker names are found), read into `GameRegionProfile` when Kaption starts; [games/README.md](../games/README.md) describes every key. New per-game behaviour becomes a flag in the manifest, not an `if (game == ...)` in the code.
 
 ## Rules that matter
 
@@ -60,10 +60,12 @@ Each game is one entry in `Services/Detection/GameRegionProfile.cs`: process nam
 
 ## Issues
 
-A useful bug report has the Kaption version (the chip at the bottom left, or the first line of `%APPDATA%\Kaption\app.log`), your Windows version, graphics card and game version, what you expected, what happened instead, and the last 200 lines of `app.log`. For a feature, start with what you want to do in the game.
+The bug report form asks for what helps: the Kaption version (the chip at the bottom left), the game, what you expected and what happened instead, a screenshot and, if you like, the last lines of `app.log` (Help › Open app log; read them first and remove anything personal). For a feature, start with what you want to do in the game.
 
-Found a security problem? Please don't open an issue; follow [SECURITY.md](./SECURITY.md).
+Questions go to the [Kaption Discord](https://discord.gg/zUAbXEZktw); a wrong Polish line goes through Ctrl+Shift+E in the app. Found a security problem? Please don't open an issue; follow [SECURITY.md](./SECURITY.md).
 
 ## Pull requests
 
-Branch off `main`, keep the change focused, build and run the tests, and add before and after screenshots for anything visible. Short commit subjects with the area first read best, for example `Characters: keep the reading position on redraw`.
+Pull requests are read, but none is merged here directly: every release replaces this repository's code with the released source. If we take your change, we apply it in the private repository and it ships with the next version. For anything bigger than a small fix, open an issue first, so we can agree on the approach before you spend time on it.
+
+Keep the change focused, build and run the tests, and add before and after screenshots for anything visible. Short commit subjects with the area first read best, for example `Characters: keep the reading position on redraw`.

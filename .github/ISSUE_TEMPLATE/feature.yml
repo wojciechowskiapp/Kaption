@@ -1,42 +1,44 @@
-name: Feature request
-description: Suggest a new feature or improvement
-title: "[Feature] "
+name: Feature idea
+description: Something Kaption could do for you while you play.
+title: "[Idea] "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for thinking about how to make Kaption better.
+        Thanks for the idea. Start with what you want to do in the game. We can work out the how together.
 
-        Lead with the workflow you want to enable. Pitch over implementation
-        — we will figure out the implementation together if the workflow
-        case is strong.
+        Kaption translates into Polish only for now. For a new game or a new language, please vote on the site rather than opening an issue: players vote for the [game](https://kaption.one/supported-games/#next-game) and the [language](https://kaption.one/#vote) we look at next. A vote is a plan, not a promise. Small ideas are welcome on [Discord](https://discord.gg/zUAbXEZktw) too.
 
   - type: textarea
-    id: workflow
+    id: idea
     attributes:
-      label: The workflow you want to enable
+      label: What do you want to do?
+      description: Describe the moment in the game where you miss it.
       placeholder: |
-        As a player in <game>, I want <action>, so that <outcome>.
-
-        Example: As a Genshin player streaming on Twitch, I want to disable
-        the NPC name card without disabling dialogue translation, so that
-        my chat doesn't see Polish character names while still being able to
-        follow the conversation.
+        When I stream Honkai: Star Rail, I want to hide the speaker's name in the Polish line, so my chat sees only the dialogue.
     validations:
       required: true
 
-  - type: textarea
-    id: workaround
+  - type: dropdown
+    id: games
     attributes:
-      label: How you currently work around this
+      label: Which games?
+      multiple: true
+      options:
+        - Genshin Impact
+        - "Honkai: Star Rail"
+        - Zenless Zone Zero
+        - Wuthering Waves
+        - "Arknights: Endfield"
+        - All of them
     validations:
       required: false
 
   - type: textarea
-    id: scope
+    id: today
     attributes:
-      label: Anything we should know about scope
-      description: Should this be a global toggle? A per-game profile? A keyboard shortcut?
+      label: How do you manage today?
+      description: A workaround you use now, if there is one.
     validations:
       required: false
