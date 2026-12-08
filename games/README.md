@@ -2,7 +2,79 @@
 
 One file per game, `games/<id>.json`, checked against `game.schema.json`. The file name is the wire id.
 
-Who reads them:
+## Bring a game to Kaption
+
+Kaption has two halves. This repository is the client: it reads a game's manifest, reads the screen, finds the line and
+shows the subtitle, and nothing in it is tied to one game. A server signs the player in and delivers the subtitle
+packs, and for three of today's games the game's text too; Kaption's own server serves Polish for five games today. A
+new game needs both halves.
+
+### On the client: the manifest
+
+1. **Copy the manifest of the game whose dialogue looks most like yours.** `genshin.json` or `starrail.json` if the
+   speaker's name is in an accent colour, `zzz.json` or `endfield.json` if the name is a plain narrow row above the
+   line, `wuwa.json` if the name tops a centred column of text. Save it as `games/<id>.json` and set `id` (lower case),
+   `gameId` (the same word, any case: `id` is always `gameId` lower-cased), `name`, `shortName`, `publisher`, `order`
+   (after the last game) and `"status": "beta"`.
+2. **Say how to find the game:** `detect.processNames` (the process name without `.exe`) and `detect.windowTitles`.
+   An executable name that many games share, such as Unreal's `Client-Win64-Shipping`, also needs
+   `"requireTitle": true`.
+3. **Measure the dialogue box.** Take screenshots of the game in a 16:9 window (1920x1080 borderless is easiest) on
+   lines with a speaker name and on the longest lines you can find. `desktop.dialogue` is the box round the name and
+   every row, with a margin, in fractions of the window: `x` is its left edge divided by the width, `y` its top divided
+   by the height, `w` and `h` its size divided the same way. `text` inside it is the tight box round the letters of
+   all the lines you measured. Note what you measured in `desktop.notes`.
+4. **Pick the speaker rule:** `desktop.vision.classifier` is `geometry` or `speaker-row`, or left out for the accent
+   colour (`game.schema.json` says what each one expects). A game that shows its speaker in none of these ways needs a
+   new classifier in `GI-Subtitles/Services/OCR/Classification/`.
+5. **Name the game in the app:** add `Game_<gameId>` to `GI-Subtitles/Resources/Strings.en-US.xaml` and
+   `Strings.pl-PL.xaml`; a test checks both.
+6. **Make it your game's alone.** A copied manifest brings keys that were set for the game you copied:
+   - Delete what was not measured for yours: `desktop.sample` (setup's preview line), `desktop.answers`,
+     `desktop.assist`, `desktop.staminaScreen`, `stamina` and `resets`. Publishing a pack does not bring
+     `desktop.sample` back: once your game's first pack is out, add one real line (`speaker` and `en` as the game shows
+     them, `pl` from the pack, `source` for where you took them), which a `live` game must have.
+   - Set `desktop.upstreamTextMap` to `"none"`. A copy of `genshin.json` or `starrail.json` keeps that game's value,
+     and the client would download that game's text into your game's folder; with `none` the text comes from the
+     server (below).
+   - A copy of `genshin.json` brings three more. Set `desktop.displayModeTip` to `false`: `true` holds the first start
+     until the player acknowledges a tip to play borderless or windowed, which only Genshin Impact asks for. Delete
+     `desktop.vision.dialogueEvidence` (a line shows only when the game's dialogue data vouches for it) and
+     `desktop.vision.fadedReadFilter` (a barely lit read counts as a line fading out): both filters are Genshin
+     Impact's alone so far, and left out they stay off.
+   - Point `source` at your game's text (below), give `look.accent` your game's colour, and leave `site` out: it is
+     optional, and its names, such as `site.hub` and `site.guessName`, must not repeat another game's. Keep `news` and
+     `translation` in their copied shape; they are for Kaption's server, and we fill them in with you.
+7. **Build and try it.** `dotnet build GI-Subtitles.sln -c Release`, then `dotnet test GI-Test/GI-Test.csproj -c Debug`
+   (`GameRegistryTests`, `GameProfileGoldenTests` and `GameIdNamespaceTests` load the manifests the way the app does).
+   Start the build, sign in, pick your game and open it: the Game and subtitles page should find its window and place
+   the dialogue frame where you measured it, and Ctrl+Shift+D shows the frame over the game. Starting translation
+   stops at "No subtitles loaded": the pack is the server's half.
+
+In your request, say which keys you were unsure of.
+
+### On the server: the game's text and the pack
+
+Matching needs the game's dialogue in the language players read it in, as one JSON object from line id to line
+(`TextMapEN.json` in `%APPDATA%\Kaption\<Game>\`), and the translation is a pack with the same ids: a line gets a
+subtitle when both have it, so a trial can start with one quest. Kaption
+never reads a game's files, so the text has to exist outside the game: Genshin Impact and Honkai: Star Rail use
+Dimbreath's public game data, which the client downloads itself (`GameDataUpdateService`, which knows those two
+sources only); the other three games get theirs in a bundle from Kaption's server. Record where your game's text comes
+from in the manifest's `source` (for a public repository: its host, repository and branch). The packs come from the
+server the client signs in to, encrypted for each PC, so a new game is served one of two ways:
+
+- **With us.** You bring the manifest and say where the game's text comes from; we try the game with you and, if it
+  works, Kaption's server serves its pack. Open a
+  [feature request](https://github.com/wojciechowskiapp/Kaption/issues/new?template=feature.yml) with the manifest,
+  two or three screenshots of its dialogue and the text's source, or come to the
+  [Discord](https://discord.gg/zUAbXEZktw). We can't promise a date, or that every game fits.
+- **From your own server.** A fork sets `ApiUrl` ([CONFIG](../docs/CONFIG.md)) and answers the calls the client makes,
+  all in `GI-Subtitles/Services/Network/KaptionApiClient.cs`: the activation at sign-in and the hourly check (the client
+  starts translating only for a signed-in player), the per-PC secret the packs are encrypted with, the pack list and
+  the downloads. That server is not in this repository.
+
+## Who reads the manifests
 
 - **Desktop**: embedded into Kaption.exe at build time (`GI-Subtitles.csproj`). `Services/Games/GameRegistry`
   builds the per-game profiles (detection, regions, pacing, vision), the game pickers, the dialogue strategy and the
@@ -13,6 +85,8 @@ Who reads them:
 
 After a change, build the app and run the desktop tests (`dotnet test GI-Test/GI-Test.csproj -c Debug`):
 `GameRegistryTests` and `GameProfileGoldenTests` load the embedded manifests the way the app does.
+
+## The keys
 
 Rules that keep the live games working: `id`, `gameId`, `site.hub`, `site.guideKey` and the guide paths never
 change once a game ships. `id` is always `gameId` lower-cased. A key left out of `desktop.vision` or

@@ -1,21 +1,44 @@
 # Kaption
 
-**Polish subtitles for the story in Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves and Arknights: Endfield.** A free Windows app, in open beta.
+**Kaption shows a translation over a game's dialogue as you play. It reads each line from the screen, finds it in the game's own script and shows the translation prepared for that line.** The app is not tied to one game: a game is a data file that says where its dialogue sits, and a translation is a subtitle pack keyed to the game's own lines, delivered by a server. Today Kaption's server serves Polish for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves and Arknights: Endfield, and more games can follow. A free Windows app, in open beta.
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-free-2563eb?style=for-the-badge)](https://files.kaption.one/releases/stable/Kaption-stable-Setup.exe)
 [![Questions? Join the Discord](https://img.shields.io/badge/Questions%3F-Join_the_Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/zUAbXEZktw)
 
 ![A Polish subtitle from Kaption over a Genshin Impact dialogue](./docs/screenshots/hero-dialog.jpg)
 
-You play with the game's text in English, and Kaption shows the Polish line in a small box just above the dialogue. It reads the dialogue from your screen, looks that line up in the game's own text and shows its Polish translation. It never touches the game's files or memory.
-
-You sign in once in the app with a free account (Google or Discord). Kaption then downloads the Polish subtitles for your game and updates them after each game patch. More at [kaption.one](https://kaption.one/?src=github).
-
 **Po polsku:** Kaption wyświetla polskie napisy nad dialogami w Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves i Arknights: Endfield. To darmowa aplikacja na Windowsa, na razie w otwartej becie. Pobierz ją z [kaption.one/pl](https://kaption.one/pl/?src=github), a pytania zadawaj na [Discordzie](https://discord.gg/zUAbXEZktw).
+
+**To play with it:** set the game's text to English and sign in once in the app with a free account (Google or Discord). Kaption downloads the Polish subtitles for your game, updates them after each game patch and starts by itself when the game is on screen. It never touches the game's files or memory. More at [kaption.one](https://kaption.one/?src=github).
 
 [![CI](https://github.com/wojciechowskiapp/Kaption/actions/workflows/ci.yml/badge.svg)](https://github.com/wojciechowskiapp/Kaption/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/wojciechowskiapp/Kaption/actions/workflows/codeql.yml/badge.svg)](https://github.com/wojciechowskiapp/Kaption/actions/workflows/codeql.yml)
 [![License: AGPL-3.0 OR Commercial](https://img.shields.io/badge/license-AGPL--3.0%20OR%20Commercial-blue.svg)](./LICENSE)
+
+## How it works
+
+For subtitles, Kaption looks only at the part of the screen where the game shows dialogue, and does everything on your PC. How often it looks is set per game:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+    subgraph read ["1. Read the screen"]
+        direction LR
+        A["Capture the dialogue area<br/>every 60 to 100 ms"] --> B["Wait for the text to settle<br/>2 matching frames"] --> C["Read the text on your PC<br/>graphics card or processor"]
+    end
+    subgraph show ["2. Match and show"]
+        direction LR
+        D["Split the speaker's name<br/>from the line"] --> E["Find the game's own line<br/>even with misread letters"] --> F["Show its translation<br/>redrawn every 150 ms"]
+    end
+    read --> show
+```
+
+- **The line you see is the game's own line.** Kaption never translates while you play. It finds the exact line in the game's text and shows the translation made for it, so the subtitle matches what the character said and its wording is the same every time and across a quest.
+- **Nothing in the game is touched.** Kaption never reads or changes the game's files or memory, never injects anything into it and never sends it input. It finds the game by its window and reads only what Windows shows on screen.
+- **Screen images stay on your PC.** Crash reports stay off unless you turn them on, and [docs/PRIVACY.md](./docs/PRIVACY.md) lists what the app sends and when.
+- **It never reads its own subtitle:** its windows are blacked out of every frame before the frame is read.
+
+The full walk-through for developers, with the matcher's stages, the timers and the threads: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## See it
 
@@ -44,32 +67,29 @@ You sign in once in the app with a free account (Google or Discord). Kaption the
 
 <sub>The app pictures are Kaption's own windows, rendered by its test suite in November 2026 (`GuideShotTests`, `HintCardRenderTests` and `CommunityFixWindowShotTests` in `GI-Test/`), while Arknights: Endfield was still in beta, so it is not in their lists. The in-game picture puts the card, rendered the same way, on a capture of Honkai: Star Rail with Kaption running.</sub>
 
-## How it works
+## How it compares
 
-Kaption looks only at the part of the screen where the game shows dialogue, and does everything on your PC. How often it looks is set per game:
+Tools that translate a game as you play usually send each line to a translation service, or to a model on your PC, the moment it appears. Kaption looks the line up instead. Here it is next to four tools people use for this, as each project describes itself on its own page (read in December 2026):
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
-flowchart TB
-    subgraph read ["1. Read the screen"]
-        direction LR
-        A["Capture the dialogue area<br/>every 60 to 100 ms"] --> B["Wait for the text to settle<br/>2 matching frames"] --> C["Read the text on your PC<br/>graphics card or processor"]
-    end
-    subgraph show ["2. Match and show"]
-        direction LR
-        D["Split the speaker's name<br/>from the line"] --> E["Find the game's own line<br/>even with misread letters"] --> F["Show the Polish line<br/>redrawn every 150 ms"]
-    end
-    read --> show
-```
+| Tool | Gets the text from | The translation comes from | You need | Made for | Licence |
+|---|---|---|---|---|---|
+| **Kaption** | the screen: the dialogue area for subtitles, an area you select for Ctrl+Q | a translation prepared for that line of the game's script, downloaded as a pack | a free account; the game's text in English (Japanese is also offered for Genshin Impact and Honkai: Star Rail) | any game that shows its dialogue as text, given a manifest, its script and a pack (a dialogue layout none of its speaker rules handles needs code); five are served today | AGPL-3.0 or commercial |
+| [Translumo](https://github.com/ramjke/Translumo) | the screen (Windows OCR, EasyOCR) | machine translation as the line appears: Google Translate, DeepL or Yandex | nothing for Google; an API key for DeepL or Yandex; an Nvidia GPU for EasyOCR | "PC games, but works anywhere on the screen with any application" | Apache-2.0 |
+| [LunaTranslator](https://github.com/HIllya51/LunaTranslator) | mainly a hook injected into the game's process; also the screen, and games in an emulator | "almost all translation engines, including large language model translation, offline translation" | pick the game's process and its line of text; an API key for online language models | visual novels; NS, PSP, PSV and PS2 games in an emulator | GPL-3.0 |
+| [Textractor](https://github.com/Artikash/Textractor) | a hook it injects into the game's process | none built in: extensions send the text to Google, Bing or DeepL | attach it to the game's process; a hook code for engines it does not hook by itself | video games and visual novels, on Windows 7 or later and Wine | GPL-3.0 |
+| [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator) | a plugin installed into the game | online machine translation (some services need a key), translators from other projects, or translation files you write | the plugin in the game's folder (BepInEx, MelonLoader or its own patcher) | games built on Unity | MIT |
 
-- **The line you see is the game's own line.** Kaption never translates on the fly. It finds the exact English line in the game's dialogue, so the Polish matches what the character said and stays the same across a quest.
-- **Nothing in the game is touched.** Kaption never reads or changes the game's files or memory, never injects anything into it and never sends it input. It finds the game by its window and reads only what Windows shows on screen.
-- **Screen images stay on your PC.** [docs/PRIVACY.md](./docs/PRIVACY.md) lists what the app sends and when.
-- **It never reads its own subtitle:** its windows are blacked out of every frame before the frame is read.
+**Where Kaption is different.** It never translates while you play: it finds the exact line in the game's script and shows a translation prepared for that line, so the wording is the same every time and across a quest. It reads only the screen: nothing is injected into the game and nothing is installed in its folder. (Translumo reads only the screen too, and XUnity.AutoTranslator can also use translation files written by hand.)
 
-The full walk-through for developers, with the matcher's stages, the timers and the threads: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+**Where the others are stronger.** They need no prepared script and no pack, and they work on almost any game in their range and in many language pairs at once, so a new game costs them nothing (whether they need a network or an API key depends on the translation engine you pick). For Kaption a new game costs a manifest, the game's script and a translation prepared for its lines, served from a server: that is the price of showing a prepared translation of the exact line.
 
-## Supported games
+## Games and languages
+
+This repository is the client, and it is not tied to any game: it reads a game's manifest, reads the screen, finds the line and shows the subtitle. A server signs the player in and delivers the subtitle packs, and for three of today's games the game's text too (for Genshin Impact and Honkai: Star Rail the client downloads the text itself, from Dimbreath's public game data). The client talks to the server that `ApiUrl` names ([docs/CONFIG.md](./docs/CONFIG.md)), Kaption's own unless you change it.
+
+### Served today
+
+Kaption's server serves Polish subtitle packs for five games, for players who keep the game's text in English:
 
 | Game | Publisher | Polish | Data file |
 |---|---|---|---|
@@ -79,7 +99,26 @@ The full walk-through for developers, with the matcher's stages, the timers and 
 | Wuthering Waves | Kuro Games | Live | [`wuwa.json`](./games/wuwa.json) |
 | Arknights: Endfield | GRYPHLINE | Live | [`endfield.json`](./games/endfield.json) |
 
-In Arknights: Endfield, conversations, story scenes and radio calls are translated; the dialogue choices are not yet. Each game is one data file: [games/README.md](./games/README.md) explains what a manifest holds.
+In Arknights: Endfield, conversations, story scenes and radio calls are translated; the dialogue choices are not yet.
+
+### What may come next
+
+The site runs a vote for the next game. Its list today: Where Winds Meet, Path of Exile 2, Yakuza / Like a Dragon, Neverness to Everness, Umamusume: Pretty Derby, Limbus Company and Final Fantasy XIV ([`games/candidates.json`](./games/candidates.json)). Nothing on that list is promised or dated; [vote for the game you want](https://kaption.one/supported-games/#next-game). A candidate becomes a served game the way *Add a game* below describes: a manifest on the client, the game's text and a pack on the server. The engine suits a game that draws its dialogue as text in a steady place on screen and whose lines exist as a script it can match against; this README does not say which candidates meet that.
+
+### Add a game
+
+A new game needs both halves. On the client: a manifest, `games/<id>.json` (how to find the game, where its dialogue box sits, which rule splits the speaker's name from the line), the game's name in the two string files, and a build to try it; the code asks a manifest's flags, never the game's name. On the server: the game's dialogue text in the language players read it in, and a subtitle pack keyed to the same lines. [games/README.md](./games/README.md#bring-a-game-to-kaption) walks through it in a few steps.
+
+The client takes its packs from the server it signs in to, so a new game is served one of two ways:
+
+- **With us.** You bring the manifest and say where the game's text comes from; we try the game with you and, if it works, Kaption's server serves its pack. Open a [feature request](https://github.com/wojciechowskiapp/Kaption/issues/new?template=feature.yml) or come to the [Discord](https://discord.gg/zUAbXEZktw). We can't promise a date, or that every game fits.
+- **From your own server.** A fork sets `ApiUrl` and answers the calls the client makes, all in `Services/Network/KaptionApiClient.cs`. That server is not in this repository.
+
+### Another language
+
+- **The language the game shows.** The matcher is tuned for English: it compares letters and digits in 4-character pieces, with a spelling index and a table of typical misreads (`OptimizedMatcher.cs`, `SymSpellIndex.cs` and `OcrWeightedDistance.cs` in `Services/Translation/`). Any other language goes through a plainer path: 2-character pieces, spaces ignored. The settings offer English and Japanese, and the app can download Japanese game text only for Genshin Impact and Honkai: Star Rail.
+- **The language of the subtitle.** Nothing in the matching depends on it: a pack maps the game's line ids to lines in any language, and the packs list on the Game and subtitles page shows the packs the server has for your game (the choice is `Output` in [docs/CONFIG.md](./docs/CONFIG.md)). Polish is what Kaption's server serves today.
+- **Kaption's own windows** are in English and Polish (`GI-Subtitles/Resources/Strings.en-US.xaml` and `Strings.pl-PL.xaml`). A third language is a third strings file plus the few places that list the two, such as `Views/Shell/UiLanguage.cs` and `App.xaml.cs`.
 
 ## Install
 
@@ -109,13 +148,10 @@ Older processors with SSE4.2 but no AVX2 (Intel Core 1st to 3rd generation, AMD 
 
 - **Auto-start:** Kaption starts translating when the game is on screen and stops when you close it.
 - **Subtitles you can read:** a clear typeface that stays readable over bright scenes, three looks to choose from on the Subtitle style page, with a true-scale preview.
-- **Setup in one window:** language, game, sign-in and the first subtitle download, one step after another.
 - **Ctrl+Q quick translate:** select any panel in the game and read it in Polish.
 - **Characters:** skills, builds and materials for every character in Genshin Impact, Honkai: Star Rail and Zenless Zone Zero, with game terms in English and the Polish next to them.
 - **Ctrl+Shift+E fixes a line:** your version replaces it on your PC at once and goes to the community for review.
-- **Subtitle packs for all five games**, refreshed after each game patch.
 - **English or Polish, dark or light:** the app follows your Windows theme unless you pick one.
-- **Build cards** on [kaption.one/my-build](https://kaption.one/my-build/): a shareable picture of any character from your UID, in Polish or English.
 
 ## Build from source
 
@@ -170,10 +206,6 @@ Kaption is built in a private repository, together with the website, the server 
 - **Something in the app is broken:** [open a bug report](https://github.com/wojciechowskiapp/Kaption/issues/new/choose). To share your logs privately instead, use **Help › Report a problem** in Kaption and email the file it makes to the address on [kaption.one/contact](https://kaption.one/contact/), never in a Discord channel.
 - **A security problem:** [report it privately](https://github.com/wojciechowskiapp/Kaption/security/advisories/new), never in a public issue.
 - **Anything else** (press, rights, your account): [kaption.one/contact](https://kaption.one/contact/).
-
-## Privacy
-
-Your screen is read on your own computer and screen images never leave it; subtitle packs are encrypted for your machine. Crash reports stay off unless you turn them on in Help › Privacy, and [docs/PRIVACY.md](./docs/PRIVACY.md) explains what the app sends and when.
 
 ## Licence
 

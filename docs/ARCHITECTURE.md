@@ -104,6 +104,11 @@ into `GameRegionProfile`, the one object every part of the app asks about the cu
 names, where its dialogue sits, its pacing, how it shows speaker names, and which extra checks it needs. Code asks the
 profile's capability flags, never `if (game == ...)`, so adding a game or changing one is mostly a data change.
 
+The manifest is the client's half of a game. Matching also needs the game's dialogue text in the language it is played
+in and a subtitle pack keyed by the same line ids, and those are the server's half: the text comes from Dimbreath's
+public game data (Genshin Impact and Honkai: Star Rail, `GameDataUpdateService`) or from the server, the packs from the
+server the app signs in to. [Bring a game to Kaption](../games/README.md#bring-a-game-to-kaption) walks through both.
+
 ## Kaption never reads its own line
 
 If the reader saw Kaption's Polish panel, it would try to match it and could loop. Two layers stop that:
