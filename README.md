@@ -17,6 +17,16 @@
 
 ## How it works
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=rsByQMuYKKw"><img src="https://i.ytimg.com/vi/rsByQMuYKKw/maxresdefault.jpg" width="520" alt="Watch the film on YouTube. The same frame before and after filtering for dialogue."></a>
+  <br>
+  <strong><a href="https://www.youtube.com/watch?v=rsByQMuYKKw">I Taught My Computer to Read Games</a></strong>
+  <br>
+  <sub>Woot In Prod · 27:52 · English audio · English and Polish subtitles</sub>
+</p>
+
+The film follows one line of dialogue from the screen to the subtitle. Jump to [reading pixels with OCR](https://www.youtube.com/watch?v=rsByQMuYKKw&t=369s), [searching half a million lines](https://www.youtube.com/watch?v=rsByQMuYKKw&t=822s) or [the bug that made Kaption read its own subtitles](https://www.youtube.com/watch?v=rsByQMuYKKw&t=1221s).
+
 For subtitles, Kaption looks only at the part of the screen where the game shows dialogue, and does everything on your PC. How often it looks is set per game:
 
 ```mermaid
