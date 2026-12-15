@@ -7,7 +7,7 @@ namespace GI_Test
 {
     /// <summary>
     /// The dialogue area is the game's measured block on its window, placed again when the window moves, and a box the
-    /// player drew is a hint (design `.plan/research/s68/AUTO-DIALOGUE-AREA.md` 2.4 and 2.5). These guard the rules a
+    /// player drew is a hint. These guard the rules a
     /// player meets: what is placed, what is kept, and when nothing may be touched.
     /// </summary>
     [TestClass]

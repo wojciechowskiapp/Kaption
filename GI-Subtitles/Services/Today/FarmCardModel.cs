@@ -205,7 +205,7 @@ namespace GI_Subtitles.Services.Today
             !DateTime.TryParseExact(c.ReleaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ||
             d <= now.UtcDateTime;
 
-        /// <summary>Versions with a released character, as the site counts them (versionsOut in data/today.ts).</summary>
+        /// <summary>Versions with a released character, as the site counts them (its versionsOut).</summary>
         public static IReadOnlySet<string> CatalogVersionsOut(CharacterCatalog catalog, DateTimeOffset now)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);

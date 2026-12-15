@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GI_Subtitles.Services.Assist.Table;
 using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Stamina;
 using Logger = GI_Subtitles.Common.Logger;
@@ -19,6 +20,8 @@ namespace GI_Subtitles.Services.Assist
             if (spec.Kind == GameAssistReader.KindFraction && spec.Locate == GameAssistReader.LocateSearch
                 && spec.Spec == GameAssistReader.SpecStaminaScreen && spec.Cap == GameAssistReader.CapStaminaMax)
                 return StaminaAssistReader.ForGame(game, readerId);
+            if (spec.Kind == GameAssistReader.KindTable && spec.Locate == GameAssistReader.LocateBox && spec.Pulls != null)
+                return PullHistoryReader.ForGame(game, readerId, spec);
             return null;
         }
     }

@@ -12,13 +12,13 @@ namespace GI_Subtitles.Services.Characters
     /// The character's own page on kaption.one: /pl/postacie/{game}/{slug}/ for a Polish interface,
     /// /characters/{game}/{slug}/ for any other (the site has Polish and English pages). The slug is the site's:
     /// a slug or page URL from the bundle when it carries one, else <see cref="AssignSlugs"/>, an exact port of
-    /// tools/landing-characters/transform.cjs. The hub search (?q=name) is the last resort.
+    /// the site's slug rule. The hub search (?q=name) is the last resort.
     /// </summary>
     public static class CharacterPageLink
     {
         public const string Site = "https://kaption.one";
 
-        // The site's own check for a slug (transform.cjs), also applied to slugs that come with the bundle.
+        // The site's own check for a slug, also applied to slugs that come with the bundle.
         private static readonly Regex ValidSlug = new Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly Regex NotSlug = new Regex("[^a-z0-9]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly Regex PagePath = new Regex("^/(?:pl/postacie|characters)/([a-z0-9-]+)/([a-z0-9-]+)/?$",
@@ -91,7 +91,7 @@ namespace GI_Subtitles.Services.Characters
         public static bool IsValidSlug(string slug) => !string.IsNullOrEmpty(slug) && ValidSlug.IsMatch(slug);
 
         /// <summary>
-        /// Port of transform.cjs <c>slugify</c>: '&amp;' reads as "and", accents and ligatures fold to ASCII, anything
+        /// Port of the site's <c>slugify</c>: '&amp;' reads as "and", accents and ligatures fold to ASCII, anything
         /// else becomes one hyphen, no hyphen at either end. Empty when nothing is left.
         /// </summary>
         public static string Slugify(string name)
@@ -114,7 +114,7 @@ namespace GI_Subtitles.Services.Characters
         }
 
         /// <summary>
-        /// Port of transform.cjs <c>assignSlugs</c>: by id (numeric when both are numbers), the lowest id keeps the
+        /// Port of the site's <c>assignSlugs</c>: by id (numeric when both are numbers), the lowest id keeps the
         /// plain name; later namesakes try weapon type (Star Rail: path), element, both, then the id, then -2, -3...
         /// </summary>
         public static IReadOnlyDictionary<string, string> AssignSlugs(IEnumerable<CharacterRecord> characters)
@@ -160,7 +160,7 @@ namespace GI_Subtitles.Services.Characters
             return result;
         }
 
-        // transform.cjs idOrder: numeric when both ids are numbers and differ, else plain code-unit order.
+        // The site's idOrder: numeric when both ids are numbers and differ, else plain code-unit order.
         private static int IdOrder(CharacterRecord a, CharacterRecord b)
         {
             bool na = double.TryParse(a.Id, NumberStyles.Float, CultureInfo.InvariantCulture, out double x);

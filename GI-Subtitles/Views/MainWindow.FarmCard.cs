@@ -272,8 +272,8 @@ namespace GI_Subtitles.Views
         private static void OpenFarmLink(string url)
         {
             if (!CharacterPageLink.IsSitePage(url)) return;
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception ex) { Logger.Log.Warn($"Today card: link not opened: {ex.Message}"); }
+            try { Shell.SiteUrl.Open(url); }
+            catch (Exception ex) { Logger.Log.Warn($"Today card: link not opened: {ex.GetType().Name}"); }
         }
 
         private string FarmL(string key, string fallback) => TryFindResource(key) as string ?? fallback;

@@ -19,7 +19,7 @@ namespace GI_Subtitles.Services.Hints
     }
 
     /// <summary>
-    /// When the card's buttons exist (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.7). The card itself never
+    /// When the card's buttons exist. The card itself never
     /// takes a click; the strip is a second small window that can, so it is there only on purpose: a visible pointer
     /// came to the card and rested on it. A card that appears under a parked pointer opens nothing until the pointer
     /// leaves and comes back, and a hidden pointer (the game in mouse-look) opens nothing and closes the strip at

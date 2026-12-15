@@ -12,8 +12,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// Rotation flags (session 54 round 4): a held skill, an optional input, a choice of two inputs, a step's note and a
-    /// rotation's covers, from loading to the chips. Words and orders are the site's (landing rotations.ts).
+    /// Rotation flags: a held skill, an optional input, a choice of two inputs, a step's note and a
+    /// rotation's covers, from loading to the chips. Words and orders are the site's.
     /// </summary>
     [TestClass]
     public class CharacterRotationFlagTests
@@ -314,7 +314,7 @@ namespace GI_Test
             static string D(string name, string alt, int n, string marker, bool hold, bool opt, RotationWords words) =>
                 RotationNotation.Describe(name, alt, n, marker, RotationNotation.Flags(!string.IsNullOrEmpty(alt), hold, opt, words));
 
-            // Word for word the landing's own expectations (tools/test-build-landing-characters.cjs, round 4).
+            // Word for word the site's own expectations.
             Assert.AreEqual("Elemental Skill: Binding Flame ×2 (hold)", D("Elemental Skill: Binding Flame", "", 2, "", true, false, en));
             Assert.AreEqual("Elemental Burst: Blazing Dawn (optional)", D("Elemental Burst: Blazing Dawn", "", 1, "", false, true, en));
             Assert.AreEqual("Elemental Skill: Binding Flame / Elemental Burst: Blazing Dawn (either)",

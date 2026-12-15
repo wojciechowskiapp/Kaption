@@ -24,21 +24,33 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <shell:TitleBar Title="{DynamicResource fix_Window_Title}" CanMinimize="False" CanMaximize="False"/>
 
-        <StackPanel Grid.Row="1" Margin="24,14,24,20">
+        <Grid Grid.Row="1" x:Name="HistoryBar" Margin="24,12,24,0" Visibility="Collapsed">
+            <Button x:Name="PreviousLine" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                    Content="{DynamicResource fix_Previous}" ToolTip="{DynamicResource fix_Previous_Tip}"
+                    AutomationProperties.AcceleratorKey="Alt+Left" Click="PreviousLine_Click"/>
+            <TextBlock x:Name="LinePosition" Style="{StaticResource BodyText}" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+            <Button x:Name="NextLine" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right"
+                    Content="{DynamicResource fix_Next}" ToolTip="{DynamicResource fix_Next_Tip}"
+                    AutomationProperties.AcceleratorKey="Alt+Right" Click="NextLine_Click"/>
+        </Grid>
+
+        <ScrollViewer Grid.Row="2" x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="24,14,24,20">
             <!-- The line as the overlay showed it: speaker, English, the Polish in use now. -->
             <Border Style="{StaticResource Callout}" Padding="14,12">
                 <StackPanel>
                     <TextBlock x:Name="SpeakerText" Style="{StaticResource Eyebrow}" Foreground="{DynamicResource AccentTextBrush}"
                                Margin="0,0,0,8" Visibility="Collapsed"/>
                     <TextBlock Style="{StaticResource CaptionText}" Text="{DynamicResource fix_English_Label}" Margin="0,0,0,2"/>
-                    <TextBlock x:Name="EnglishText" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextBrush}"
-                               MaxHeight="120" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="EnglishText" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextBrush}"/>
                     <TextBlock Style="{StaticResource CaptionText}" Text="{DynamicResource fix_Current_Label}" Margin="0,12,0,2"/>
-                    <TextBlock x:Name="CurrentText" Style="{StaticResource BodyText}" MaxHeight="120" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="CurrentText" Style="{StaticResource BodyText}"/>
                 </StackPanel>
             </Border>
 
@@ -48,7 +60,7 @@
                      AutomationProperties.Name="{DynamicResource fix_Yours_Label}" TextChanged="FixBox_TextChanged"/>
 
             <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource fix_Note_Label}" Margin="0,12,0,6"/>
-            <TextBox x:Name="NoteBox" Style="{StaticResource ModernTextBox}" TextWrapping="Wrap"
+            <TextBox x:Name="NoteBox" Style="{StaticResource ModernTextBox}" TextWrapping="Wrap" TextChanged="NoteBox_TextChanged"
                      AutomationProperties.Name="{DynamicResource fix_Note_Label}"/>
 
             <!-- Set in code: whether the fix also goes to review depends on the game, the language and the line. -->
@@ -64,5 +76,6 @@
                         ToolTip="{DynamicResource fix_Save_Tip}"/>
             </StackPanel>
         </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Window>

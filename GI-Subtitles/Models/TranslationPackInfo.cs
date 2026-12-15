@@ -29,7 +29,7 @@
 //  Why LocalCache replaces the old "LocalBuilt": the phrase "LocalBuilt"
 //  implied "built from something that shipped with Kaption." In practice the
 //  source JSON usually came from a third-party mirror (DimbreathBot) or was
-//  produced by `tools/translate_textmap.py` on a developer machine. The cache
+//  produced by a translation script on a developer machine. The cache
 //  itself tells us nothing about that origin — we have to sniff sibling files
 //  to know. HasLocalSource carries that extra bit.
 // ─────────────────────────────────────────────────────────────────────────────

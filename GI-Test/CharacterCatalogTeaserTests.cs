@@ -7,7 +7,7 @@ namespace GI_Test
 {
     /// <summary>
     /// A game on site.upcoming "teaser" ships a character not out yet as a record without its kit
-    /// (tools/characters/release.cjs): the desktop must load it, and every older section still loads.
+    /// (the data builder writes it so): the desktop must load it, and every older section still loads.
     /// </summary>
     [TestClass]
     public class CharacterCatalogTeaserTests

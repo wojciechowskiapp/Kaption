@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using GI_Subtitles.Services.Translation;
 
 namespace GI_Subtitles.Services.Characters
@@ -16,9 +17,16 @@ namespace GI_Subtitles.Services.Characters
         private const int NameWeight = 1;
         private const int MinKeyLength = 4;
         private const int MinFuzzyLength = 8;
+        // A level may be a separate OCR line or share the character's line. Unlabelled
+        // fractions, upgrade costs and level requirements are deliberately not stripped.
+        private static readonly Regex LevelSuffix = new(
+            @"(?:^|\s+)(?:lv\.?|level|poz\.?|poziom)\s*(?:[1-9][0-9]?|100)(?:\s*/\s*(?:[1-9][0-9]?|100))?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         private readonly Dictionary<string, CharacterRecord> _skills = new Dictionary<string, CharacterRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, CharacterSkill> _titles = new(StringComparer.Ordinal);
         private readonly Dictionary<string, CharacterRecord> _names = new Dictionary<string, CharacterRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, (CharacterRecord Owner, CharacterSkill Skill)> _labels = new(StringComparer.OrdinalIgnoreCase);
 
         public CharacterDetector(CharacterCatalog catalog)
         {
@@ -27,9 +35,18 @@ namespace GI_Subtitles.Services.Characters
             var nameOwners = new Dictionary<string, HashSet<CharacterRecord>>(StringComparer.Ordinal);
             foreach (var c in catalog.Characters)
             {
+                AddLabel(c.Name, c);
                 foreach (var s in c.Skills)
+                {
+                    AddLabel(s.Name, c, s);
+                    int colon = s.Name?.IndexOf(':') ?? -1;
+                    if (colon is > 0 and <= 32) AddLabel(s.Name[(colon + 1)..], c, s);
                     foreach (string key in Keys(s.Name))
+                    {
                         Add(skillOwners, key, c);
+                        if (!_titles.TryAdd(key, s)) _titles[key] = null;
+                    }
+                }
                 foreach (string key in Keys(c.Name))
                     Add(nameOwners, key, c);
             }
@@ -37,24 +54,77 @@ namespace GI_Subtitles.Services.Characters
             foreach (var kv in nameOwners.Where(kv => kv.Value.Count == 1)) _names[kv.Key] = kv.Value.First();
         }
 
-        public CharacterRecord Detect(IReadOnlyList<string> lines)
+        private void AddLabel(string text, CharacterRecord record, CharacterSkill skill = null)
         {
+            string label = text?.Trim();
+            if (string.IsNullOrEmpty(label) || label.Length < (skill == null ? 3 : MinKeyLength)) return;
+            if (!_labels.TryAdd(label, (record, skill))) _labels[label] = default;
+        }
+
+        // Never auto-open from a fuzzy hit, a speaker prefix, or competing characters on a party screen.
+        internal (CharacterRecord Record, bool Automatic, CharacterSkill Skill) ForPopup(IReadOnlyList<string> lines)
+        {
+            var fallback = Detect(lines?.Select(s => LevelSuffix.Replace(s?.Trim() ?? "", "")).ToArray(), out bool competing);
+            if (competing) return (fallback, false, null);
+            CharacterRecord candidate = null;
+            CharacterSkill skill = null;
+            bool otherText = false;
+            foreach (var line in lines ?? Array.Empty<string>())
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                string text = line.Trim();
+                if (!_labels.TryGetValue(text, out var label))
+                {
+                    string name = LevelSuffix.Replace(text, "");
+                    if (name.Length == 0) continue;
+                    if (name == text || !_labels.TryGetValue(name, out label))
+                    {
+                        otherText = true;
+                        continue;
+                    }
+                }
+                if (label.Owner == null || (candidate != null && label.Owner != candidate) ||
+                    (skill != null && label.Skill != null && label.Skill != skill)) return (fallback, false, null);
+                candidate = label.Owner;
+                skill ??= label.Skill;
+            }
+            if (candidate == null || (fallback != null && candidate != fallback)) return (fallback, false, null);
+            // A name above dialogue can be a speaker, not the subject of the selection.
+            if (skill == null && otherText) return (fallback, false, null);
+            return (candidate, true, skill);
+        }
+
+        public CharacterRecord Detect(IReadOnlyList<string> lines) => Detect(lines, out _);
+
+        private CharacterRecord Detect(IReadOnlyList<string> lines, out bool competing)
+        {
+            competing = false;
             if (lines == null || lines.Count == 0 || (_skills.Count == 0 && _names.Count == 0)) return null;
 
             var scores = new Dictionary<CharacterRecord, int>();
+            CharacterSkill title = null;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string line in lines)
             {
                 var keys = Keys(line).ToList();
                 if (keys.Count == 0 || !seen.Add(keys[0])) continue;
 
-                if (TryExact(_skills, keys, out var hit) || TryFuzzy(keys, out hit))
-                    Bump(scores, hit, SkillWeight);
-                else if (TryExact(_names, keys, out hit))
+                string matched = keys.FirstOrDefault(_skills.ContainsKey) ?? FuzzyTitle(keys);
+                if (matched != null)
+                {
+                    // Two aliases of one skill are fine. Two different skills from the same
+                    // kit are not a safe target for an automatic jump, even if OCR misread one.
+                    var skill = _titles[matched];
+                    competing |= skill == null || (title != null && skill != title);
+                    title ??= skill;
+                    Bump(scores, _skills[matched], SkillWeight);
+                }
+                else if (TryExact(_names, keys, out var hit))
                     Bump(scores, hit, NameWeight);
             }
 
             if (scores.Count == 0) return null;
+            competing |= scores.Count > 1;
             var ranked = scores.OrderByDescending(kv => kv.Value).ToList();
             int best = ranked[0].Value;
             int runnerUp = ranked.Count > 1 ? ranked[1].Value : 0;
@@ -100,9 +170,9 @@ namespace GI_Subtitles.Services.Characters
         }
 
         // OCR misreads ("Arr0w"): allow ~10% weighted edits on longer titles only.
-        private bool TryFuzzy(List<string> keys, out CharacterRecord hit)
+        private string FuzzyTitle(List<string> keys)
         {
-            hit = null;
+            string hit = null;
             float bestD = float.MaxValue;
             foreach (string k in keys)
             {
@@ -115,11 +185,11 @@ namespace GI_Subtitles.Services.Characters
                     if (d <= limit && d < bestD)
                     {
                         bestD = d;
-                        hit = kv.Value;
+                        hit = kv.Key;
                     }
                 }
             }
-            return hit != null;
+            return hit;
         }
 
         private static void Add(Dictionary<string, HashSet<CharacterRecord>> owners, string key, CharacterRecord c)

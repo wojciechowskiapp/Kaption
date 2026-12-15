@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace GI_Subtitles.Services.Characters
 {
     /// <summary>
-    /// How rotation inputs are written, as on the site (landing/src/data/characters/rotations.ts; keep in step): E, Q, N as
+    /// How rotation inputs are written, as on the site (keep the two in step): E, Q, N as
     /// the member's skill icon where the bundle names one, any other input a text chip ("N5", "CA ×2", "Combo", "E hold",
     /// "E / Q"); a repeat is a "×2" badge on an icon chip, a hold an "H". Pure; safe on any thread.
     /// </summary>

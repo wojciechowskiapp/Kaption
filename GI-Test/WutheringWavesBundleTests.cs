@@ -1,10 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  WutheringWavesBundleTests.cs
 //  ---------------------------------------------------------------------------
-//  The Wuthering Waves gamedata bundle (tools/build-gamedata-wuwa.cjs) through
+//  The Wuthering Waves gamedata bundle (from the private data builder) through
 //  the real install split and the passthrough dialogue context. The bundle is
-//  tools/fixtures/wuwa/expected-bundle.json: the builder's output for states cut
-//  from the 3.7.0 dump, kept in step by tools/test-build-gamedata-wuwa.cjs. Ids
+//  the builder's expected-bundle fixture: its output for states cut
+//  from the 3.7.0 dump, kept in step by the builder's own test. Ids
 //  are looked up in that file by text, so regenerating it never edits this test.
 //
 //  GameDataPaths.Root is the test run's temporary folder (TestEnvironment),
@@ -12,8 +12,8 @@
 //  name (its extension.game rewritten to match) and the folder is deleted in
 //  cleanup, as in ZenlessBundleTextMapTests.
 //
-//  The public source mirror (scripts/publish-source.sh) ships GI-Test without
-//  tools/, so there the fixture is absent and every test is inconclusive.
+//  The public source mirror ships GI-Test without
+//  the builder's fixtures, so there the fixture is absent and every test is inconclusive.
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System;

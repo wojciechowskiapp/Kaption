@@ -91,7 +91,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>Where the guide renders for the site go (KAPTION_GUIDES_DIR); landing/scripts/guide-shots.mjs turns them into public/app-*.webp.</summary>
+        /// <summary>Where the guide renders for the site go (KAPTION_GUIDES_DIR); the site's build turns them into app-*.webp.</summary>
         public static string PublishDir =>
             Environment.GetEnvironmentVariable("KAPTION_GUIDES_DIR") is { Length: > 0 } dir
                 ? dir
@@ -101,7 +101,7 @@ namespace GI_Test
 
         /// <summary>
         /// The setup and Settings pictures the site's guides use once the switch for the automatic dialogue frame is on
-        /// (landing/src/data/app-flow.ts), 1280×720, dark, Polish and English, drawn from the app's own windows with the
+        /// (1280×720, dark, Polish and English), drawn from the app's own windows with the
         /// live games and the version the next build carries (RenderFixtures). A publishing render, not a check:
         /// KAPTION_RENDER_GUIDES=1. The names carry the "-area" suffix the site's pictures for that switch have.
         /// </summary>

@@ -1,0 +1,6 @@
+{
+  "$comment": "SYNTHETIC. Item names for the pull history pages the tests draw (PullHistoryReaderTests). The names are Genshin Impact's own English item and character names with their ranks; the pages they are drawn on are made up: no layout, colour or font here is the game's. Replaced by real captures before phase 2.",
+  "5": ["Skyward Harp", "Wolf's Gravestone", "Amos' Bow", "Aquila Favonia", "Lost Prayer to the Sacred Winds", "Primordial Jade Winged-Spear", "Diluc", "Jean", "Keqing", "Mona", "Qiqi"],
+  "4": ["Favonius Sword", "Sacrificial Bow", "The Flute", "Rust", "Lion's Roar", "Dragon's Bane", "Eye of Perception", "Rainslasher", "The Widsith", "Xiangling", "Barbara", "Fischl", "Bennett", "Noelle"],
+  "3": ["Cool Steel", "Harbinger of Dawn", "Slingshot", "Raven Bow", "Black Tassel", "Bloodtainted Greatsword", "Debate Club", "Emerald Orb", "Ferrous Shadow", "Magic Guide", "Sharpshooter's Oath", "Skyrider Sword", "Thrilling Tales of Dragon Slayers"]
+}

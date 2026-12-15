@@ -7,7 +7,7 @@ namespace GI_Subtitles.Services.OCR
     /// Whether an OCR read saw text that is actually lit. OCR reads the colour frame, so it still reads a line while
     /// the dialogue box fades out; the change gate compares binarised frames (threshold 220), where that dim line is
     /// already black. Committing such a read left nothing for the gate to see change: the overlay kept the line
-    /// through the black screen and free roam that followed, until the next text (session 57).
+    /// through the black screen and free roam that followed, until the next text.
     /// </summary>
     public static class OcrReadEvidence
     {

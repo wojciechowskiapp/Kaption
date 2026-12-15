@@ -5,8 +5,8 @@ using System.Linq;
 namespace GI_Subtitles.Services.Hints
 {
     /// <summary>
-    /// What the hint card did in one run of translation, for one INFO line when the run stops
-    /// (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.9). Counts only: no text the player read, no
+    /// What the hint card did in one run of translation, for one INFO line when the run stops.
+    /// Counts only: no text the player read, no
     /// coordinates, and nothing leaves this PC.
     /// </summary>
     public sealed class HintTally

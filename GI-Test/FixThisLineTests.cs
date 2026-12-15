@@ -608,7 +608,7 @@ namespace GI_Test
             static CommunityOverlayPage Parse(string json, bool requestedFull = false) =>
                 KaptionApiClient.ParseOverlay(JsonDocument.Parse(json).RootElement.Clone(), requestedFull);
 
-            // backend lib/community.ts readLines: {game, lang, full, until, items, removed}
+            // the server's readLines: {game, lang, full, until, items, removed}
             var page = Parse("{\"game\":\"genshin\",\"lang\":\"pl\",\"full\":false,\"until\":\"2026-11-03T08:58:00.000Z\"," +
                              "\"items\":[{\"en\":\"A.\",\"target\":\"A pl.\",\"acceptedAt\":\"2026-11-03T09:00:00Z\"},{\"target\":\"no en\"}]," +
                              "\"removed\":[{\"en\":\"B.\",\"removedAt\":\"2026-11-03T09:30:00Z\"}]}");
@@ -953,6 +953,25 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void SameWordsFromDifferentSpeakers_KeepBothOccurrences()
+        {
+            var tracker = new LastShownLineTracker();
+            tracker.Record("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", "", T0);
+            tracker.Record("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", "Paimon", T0.AddSeconds(1));
+            tracker.Record("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", " Paimon ", T0.AddSeconds(2));
+            tracker.Record("Genshin", "pl", "Wait!", "Zaczekaj!", "Czekaj!", "  ", T0.AddSeconds(2));
+            tracker.Record("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", "Amber", T0.AddSeconds(3));
+            var lines = tracker.Snapshot();
+            Assert.AreEqual(2, lines.Length);
+            Assert.AreEqual("Paimon", lines[0].Speaker);
+            Assert.AreEqual("Zaczekaj!", lines[0].Pl);
+            Assert.AreEqual(T0, lines[0].At);
+            Assert.AreEqual("Amber", lines[1].Speaker);
+            Assert.AreEqual("Wait!", lines[1].PrevEn);
+            Assert.AreEqual(T0.AddSeconds(3), lines[1].At);
+        }
+
+        [TestMethod]
         public void Record_IgnoresUnmatchedFrames()
         {
             var tracker = new LastShownLineTracker();
@@ -973,6 +992,41 @@ namespace GI_Test
             tracker.TryGet(out var snapshot);
             tracker.Record("Genshin", "pl", "B.", "B pl.", "B pl.", "", T0);
             Assert.AreEqual("A.", snapshot.EnKey, "the fix window keeps the line it opened with");
+        }
+
+        [TestMethod]
+        public void RecentLines_AreBoundedChronologicalAndStableWhileBrowsing()
+        {
+            var tracker = new LastShownLineTracker();
+            Assert.AreEqual(0, tracker.Snapshot().Length);
+            for (int i = 0; i < 25; i++)
+                tracker.Record("Genshin", "pl", $"Line {i}", "Tekst", "Tekst", "", T0.AddSeconds(i));
+            tracker.Record("Genshin", "pl", "Line 24", "Poprawka", "Tekst", "Paimon", T0.AddSeconds(25));
+            var lines = tracker.Snapshot();
+            tracker.Record("Genshin", "pl", "Line 25", "Tekst", "Tekst", "", T0.AddSeconds(26));
+            CollectionAssert.AreEqual(Enumerable.Range(5, 20).Select(i => $"Line {i}").ToArray(),
+                lines.Select(line => line.EnKey).ToArray());
+            Assert.AreEqual("Line 4", lines[0].PrevEn);
+            Assert.AreEqual("Poprawka", lines[^1].Pl);
+            Assert.AreEqual("Paimon", lines[^1].Speaker);
+            Assert.AreEqual(T0.AddSeconds(24), lines[^1].At);
+        }
+
+        [TestMethod]
+        public void SwitchingGamesOrLanguages_DropsPreviousContextEvenForAnIdenticalKey()
+        {
+            var tracker = new LastShownLineTracker();
+            foreach (var (game, lang) in new[] { ("Genshin", "pl"), ("ZZZ", "pl"), ("ZZZ", "de") })
+            {
+                tracker.Record(game, lang, "Hi", "Hi", "Hi", "", T0);
+                var line = tracker.Snapshot().Single();
+                Assert.AreEqual(game, line.Game);
+                Assert.AreEqual(lang, line.Lang);
+                Assert.IsNull(line.PrevEn);
+                tracker.Record(game, lang, "Bye", "Bye", "Bye", "", T0);
+                tracker.Record(game, lang, "Hi", "Hi", "Hi", "", T0);
+                Assert.AreEqual(3, tracker.Snapshot().Length);
+            }
         }
 
         [TestMethod]

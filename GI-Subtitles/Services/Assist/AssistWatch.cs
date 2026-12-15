@@ -277,7 +277,7 @@ namespace GI_Subtitles.Services.Assist
                 if ((slot.Screen >= 0 && !s.Screens[slot.Screen].Told)
                     || area.Width <= 0 || area.Height <= 0 || (!slot.Reader.BlacksOutOwnWindows && Touches(area, own)))
                 {
-                    slot.Next = now + slot.Reader.PeriodSeconds * 1000L;
+                    slot.Next = now + slot.Reader.PeriodMs;
                     continue;
                 }
                 _plan.Add(new Item { IsScreen = false, Index = i, FirstRegion = _regionCount, Regions = 1 });
@@ -309,7 +309,7 @@ namespace GI_Subtitles.Services.Assist
                 }
                 else
                 {
-                    long period = s.Readers[item.Index].Reader.PeriodSeconds * 1000L;
+                    long period = s.Readers[item.Index].Reader.PeriodMs;
                     s.Readers[item.Index].Next = now + period;
                     freshMs = Math.Min(freshMs, period);
                 }

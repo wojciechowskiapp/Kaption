@@ -29,8 +29,7 @@ namespace GI_Test
 {
     /// <summary>
     /// Pacing precedence and the shipped per-game values, measured by the
-    /// benchmark harness over recorded gameplay (see
-    /// <c>.plan/in-progress/OCR-PACING-TUNING.md</c>).
+    /// benchmark harness over recorded gameplay.
     /// </summary>
     [TestClass]
     public class OcrPacingTests
@@ -150,7 +149,7 @@ namespace GI_Test
         /// eight scenes. These are assertions about a deliberate choice, not
         /// about arithmetic: if you change a number here, re-run
         /// <c>sweep --axis ForceOcrAfterSeconds=...</c> and update the record in
-        /// <c>.plan/in-progress/OCR-PACING-TUNING.md</c> with the new evidence.
+        /// with the new evidence.
         /// </summary>
         [TestMethod]
         [DataRow("Genshin", 100, 5, 2, 2, 0.25, "types dialogue over 1-2 s, so a shorter force timeout re-reads mid-animation")]

@@ -267,7 +267,7 @@ namespace GI_Test
         }
 
         // HSR Character Enhancement / ZZZ Potential: two switchable kits in one record.
-        private static CharacterCatalog WithVariants() => CharacterCatalog.Load(new MemoryStream(Encoding.UTF8.GetBytes(
+        internal static CharacterCatalog WithVariants() => CharacterCatalog.Load(new MemoryStream(Encoding.UTF8.GetBytes(
             CharacterCatalogTests.MinimalJson
                 .Replace(@"""id"": ""1002"", ""name"": ""Dan Heng"",", @"""id"": ""1002"", ""name"": ""Dan Heng"", ""default_variant"": ""enhanced"",")
                 .Replace(@"""role"": null, ""skills"": [], ""build"": null }",

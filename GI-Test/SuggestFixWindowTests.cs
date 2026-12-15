@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Xml.Linq;
 using GI_Subtitles.Core.Input;
@@ -70,7 +71,7 @@ namespace GI_Test
         {
             using var dir = new TempFolder();
             var layers = dir.Layers();
-            var queue = new SuggestionQueue(dir.File("community-queue.json"));
+            var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
             var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
 
             SuggestFixWindow.Apply(Decision.Save, Line(), layers, submitter, " No to w #drogę!\r\n", " brzmi naturalniej ", "Ruszajmy!", Now);
@@ -98,7 +99,7 @@ namespace GI_Test
         {
             using var dir = new TempFolder();
             var layers = dir.Layers();
-            var queue = new SuggestionQueue(dir.File("community-queue.json"));
+            var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
             var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
             var line = new ShownLine("Genshin", "pl", "Hmm... ", "Hmm...", "Hmm...", "", null, Now.UtcDateTime);
 
@@ -145,7 +146,7 @@ namespace GI_Test
         {
             using var dir = new TempFolder();
             var layers = dir.Layers();
-            var queue = new SuggestionQueue(dir.File("community-queue.json"));
+            var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
             var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
             SuggestFixWindow.Apply(Decision.Save, Line(), layers, submitter, "No to w drogę!", "", "Ruszajmy!", Now);
 
@@ -223,7 +224,7 @@ namespace GI_Test
         {
             using var dir = new TempFolder();
             var layers = dir.Layers();
-            var queue = new SuggestionQueue(dir.File("community-queue.json"));
+            var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
             var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
             string longEnglish = new string('x', SuggestionRules.MaxEnglishLength + 1);
             var line = new ShownLine("Genshin", "pl", longEnglish, "y", "y", "", null, Now.UtcDateTime);
@@ -237,7 +238,7 @@ namespace GI_Test
         {
             using var dir = new TempFolder();
             var layers = dir.Layers(lang: "de");
-            var queue = new SuggestionQueue(dir.File("community-queue.json"));
+            var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
             var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
             var line = new ShownLine("Genshin", "de", "Let's go!", "Los geht's.", "Los geht's.", "Paimon", null, Now.UtcDateTime);
             Assert.IsFalse(SuggestFixWindow.Apply(Decision.Save, line, layers, submitter, "Auf geht's.", "", "Los geht's.", Now));
@@ -305,6 +306,132 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void EarlierLine_ResolvesItsOwnFixAndProtectsEditsAndNotes()
+        {
+            RunSta(() =>
+            {
+                using var dir = new TempFolder();
+                var layers = dir.Layers();
+                layers.SaveUserFix(new UserFix("Let's go!", "W drogę!", "Ruszajmy!", "Paimon", "", Now));
+                var latest = new ShownLine("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", "", "Let's go!", Now.UtcDateTime);
+                var w = new SuggestFixWindow([Line(), latest], layers, null, IntPtr.Zero);
+                try
+                {
+                    var previous = Find<Button>(w, "PreviousLine");
+                    var next = Find<Button>(w, "NextLine");
+                    var fix = Find<TextBox>(w, "FixBox");
+                    var note = Find<TextBox>(w, "NoteBox");
+                    Assert.IsFalse(next.IsEnabled);
+                    previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.IsFalse(previous.IsEnabled);
+                    Assert.IsTrue(next.IsEnabled);
+                    Assert.AreEqual("Let's go!", Find<TextBlock>(w, "EnglishText").Text);
+                    Assert.AreEqual("Wait for me!", w.Line.PrevEn);
+                    Assert.AreEqual("W drogę!", fix.Text);
+                    Assert.IsFalse(Find<Button>(w, "BtnSave").IsEnabled);
+                    note.Text = "Note";
+                    Assert.IsFalse(next.IsEnabled);
+                    next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.AreEqual("Let's go!", w.Line.EnKey);
+                    note.Clear();
+                    fix.Text = "Chodź!";
+                    Assert.IsFalse(next.IsEnabled);
+                    Assert.IsTrue(Find<Button>(w, "BtnSave").IsEnabled);
+                    fix.Text = "W drogę!";
+                    Assert.IsTrue(next.IsEnabled);
+                    next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.AreEqual("Wait!", w.Line.EnKey);
+                    Assert.AreEqual("Czekaj!", fix.Text);
+                    Assert.IsFalse(fix.CanUndo);
+                    Assert.AreEqual(Visibility.Collapsed, Find<TextBlock>(w, "SpeakerText").Visibility);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [TestMethod]
+        public void SavingAnEarlierLine_QueuesItsOwnContextAndLeavesTheLatestAlone()
+        {
+            RunSta(() =>
+            {
+                using var dir = new TempFolder();
+                var layers = dir.Layers();
+                var queue = new SuggestionQueue(dir.File("community-queue.json"), () => Now);
+                var submitter = new SuggestionSubmitter(queue, new OfflineSender(), scheduleRetries: false);
+                var latest = new ShownLine("Genshin", "pl", "Wait!", "Czekaj!", "Czekaj!", "", "Let's go!", Now.UtcDateTime);
+                var w = new SuggestFixWindow([Line(), latest], layers, submitter, IntPtr.Zero);
+                bool closed = false;
+                w.Closed += (_, _) => closed = true;
+                try
+                {
+                    Find<Button>(w, "PreviousLine").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Find<TextBox>(w, "FixBox").Text = "No to w drogę!";
+                    Find<Button>(w, "BtnSave").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    for (int i = 0; i < 250 && !closed; i++)
+                    {
+                        DoEvents();
+                        System.Threading.Thread.Sleep(10);
+                    }
+                    Assert.IsTrue(closed);
+                    Assert.AreEqual("Let's go!", layers.UserFixes.Single().En);
+                    var queued = queue.Items.Single();
+                    Assert.AreEqual("Wait for me!", queued.ContextPrev);
+                    Assert.AreEqual("Paimon", queued.Speaker);
+                    Assert.AreEqual("Ruszajmy!", queued.CurrentText);
+                }
+                finally { if (!closed) w.Close(); }
+            });
+        }
+
+        [TestMethod]
+        public void EditorGrowth_UsesTheSpaceBelowItsTopOnTheCurrentDisplay()
+        {
+            var area = new System.Drawing.Rectangle(-1600, -900, 1600, 850);
+            Assert.AreEqual(480, SuggestFixWindow.HeightLimit(area, -650, 1.25, 420, 650));
+            Assert.AreEqual(650, SuggestFixWindow.HeightLimit(area, -900, 1.25, 420, 650));
+            Assert.AreEqual(425, SuggestFixWindow.HeightLimit(area, -900, 2, 650, 650));
+            Assert.AreEqual(420, SuggestFixWindow.HeightLimit(area, -200, 1.25, 420, 650),
+                "dragging the editor partially off screen does not collapse it");
+        }
+
+        [TestMethod]
+        public void EditorGrowth_DropsTheDragAllowanceAfterBrowsingToAShorterLine()
+        {
+            var area = new System.Drawing.Rectangle(0, 0, 1600, 1000);
+            const double top = 375, scale = 1.25, opening = 650;
+            double dragged = SuggestFixWindow.HeightLimit(area, top, scale, opening, opening);
+            Assert.AreEqual(opening, dragged, "the editor stays the same size during the drag");
+            double afterShortLine = SuggestFixWindow.HeightLimit(area, top, scale, 420, opening);
+            Assert.AreEqual(500, afterShortLine, "returning to the long line must keep Save in reach");
+            Assert.AreEqual(area.Bottom, top + afterShortLine * scale);
+        }
+
+        [TestMethod]
+        public void LongLine_ScrollsUnderTheNavigationOnAShortDisplay()
+        {
+            RunSta(() =>
+            {
+                using var dir = new TempFolder();
+                var longText = string.Join(" ", Enumerable.Repeat("Another line of dialogue.", 40));
+                var earlier = new ShownLine("Genshin", "pl", longText, "Tekst", "Tekst", "", null, Now.UtcDateTime);
+                var w = new SuggestFixWindow([earlier, Line()], dir.Layers(), null, IntPtr.Zero);
+                try
+                {
+                    var host = Host(w, "Dark", "pl-PL");
+                    host.Height = 390;
+                    Layout(host, 560);
+                    Find<Button>(w, "PreviousLine").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Layout(host, 560);
+                    var scroll = Find<ScrollViewer>(w, "EditorScroll");
+                    Assert.IsTrue(scroll.ScrollableHeight > 0);
+                    Assert.AreEqual(longText, Find<TextBlock>(w, "EnglishText").Text);
+                    Assert.IsFalse(scroll.IsAncestorOf(Find<Button>(w, "NextLine")));
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [TestMethod]
         public void RendersInBothPalettes_WithThePaletteColours()
         {
             var written = new List<string>();
@@ -317,11 +444,13 @@ namespace GI_Test
                 foreach (string palette in WindowRenderTests.Palettes)
                 foreach (string lang in new[] { "pl-PL", "en-US" })
                 {
-                    var w = new SuggestFixWindow(line, dir.Layers(), null, IntPtr.Zero);
+                    var w = new SuggestFixWindow([Line(), line], dir.Layers(), null, IntPtr.Zero);
                     Assert.AreEqual(pl, Find<TextBlock>(w, "CurrentText").Text, "the render shows a real line");
                     Assert.AreEqual(pl, Find<TextBox>(w, "FixBox").Text);
                     var host = Host(w, palette, lang);
                     Layout(host, 560);
+                    Assert.AreEqual(lang == "pl-PL" ? "← Poprzednia" : "← Previous",
+                        Find<Button>(w, "PreviousLine").Content);
                     double text = RelativeLuminance(Fg(Find<TextBlock>(w, "CurrentText").Foreground));
                     double bg = RelativeLuminance(((SolidColorBrush)host.Background).Color);
                     if (palette == "Dark") Assert.IsTrue(bg < 0.05 && text > 0.4, $"dark: bg {bg:F2}, text {text:F2}");
@@ -627,8 +756,15 @@ namespace GI_Test
                     Assert.IsFalse(open.Contains(first), "an untouched window gives way to the newer line");
                     Assert.AreEqual("Hotkey line B.", second.Line.EnKey);
                     Assert.AreEqual("Hotkey line A.", second.Line.PrevEn, "the line before goes along as context");
+                    Assert.IsFalse(second.HandleNavigation(Key.Left, Key.None, ModifierKeys.None));
+                    Assert.IsTrue(second.HandleNavigation(Key.System, Key.Left, ModifierKeys.Alt));
+                    Assert.AreEqual("Hotkey line A.", second.Line.EnKey);
+                    Assert.IsTrue(second.HandleNavigation(Key.System, Key.Right, ModifierKeys.Alt));
+                    Assert.AreEqual("Hotkey line B.", second.Line.EnKey);
 
                     ((TextBox)second.FindName("FixBox")).Text = "Linia B, poprawiona.";
+                    Assert.IsTrue(second.HandleNavigation(Key.System, Key.Left, ModifierKeys.Alt));
+                    Assert.AreEqual("Hotkey line B.", second.Line.EnKey);
                     main.LastShownLine.Record("Genshin", "pl", "Hotkey line C.", "Linia C.", "Linia C.", "", at.AddSeconds(8));
                     PressFixHotkey(main);
                     Assert.AreSame(second, Opened(), "an edit in progress is never thrown away");

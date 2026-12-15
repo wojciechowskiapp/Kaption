@@ -149,7 +149,7 @@ namespace GI_Subtitles.Services.Data
             //                  can produce one.
             //   not mirrored → the gamedata bundle carries it (ZZZ, whose
             //                  dialogue ids are minted by
-            //                  tools/build-gamedata-zzz.cjs and exist in no
+            //                  the gamedata builder and exist in no
             //                  upstream file). That bundle arrives in step 3,
             //                  so failing here would guarantee we never get it
             //                  — the exact "installs cleanly, resolves nothing"
@@ -305,7 +305,7 @@ namespace GI_Subtitles.Services.Data
 
             // ── Step 3: gamedata bundle (prediction indexes) from R2 ──
             //
-            // Session 24 (2026-04-16): replaces the DialogGraphDownloader
+            // Since 2026-04-16: replaces the DialogGraphDownloader
             // runtime-rebuild path for users whose tier gets a published
             // bundle (all tiers today). GamedataSyncService pulls the
             // latest bundle for this game, splits into the 5 per-file

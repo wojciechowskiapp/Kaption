@@ -155,15 +155,22 @@ namespace GI_Subtitles.Services.Notices
             if (farm.IsSunday) return l("DayNotice_Books_Sunday", "Sunday: every talent book Domain is open.");
             var series = farm.Books.Select(b => b.Series).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
             if (series.Count == 0) return null;
-            string open = string.Format(culture, l("DayNotice_Books_Open", "Talent books open today: {0}."), string.Join(", ", series));
-            return farm.Player == FarmPlayerState.NoUid
-                ? open + " " + l("DayNotice_Books_AddUid", "Save your UID in Kaption to see who they are for.")
-                : open;
+            // Without a UID the sentence ends with where to save one, and a weekday opens eight series: as many names
+            // as leave the whole of it on the toast, then "+N" (the card lists them all).
+            string hint = farm.Player == FarmPlayerState.NoUid ? " " + l("DayNotice_Books_AddUid", "Save your UID in Kaption to see who they are for.") : "";
+            string Open(int named) => string.Format(culture, l("DayNotice_Books_Open", "Talent books open today: {0}."),
+                string.Join(", ", series.Take(named)) + (named < series.Count ? " +" + (series.Count - named).ToString(culture) : "")) + hint;
+            int fit = series.Count;
+            while (fit > 1 && !DayNoticeBuilder.Fits(Open(fit))) fit--;
+            // "+1" would take the room of the name it hides.
+            if (fit == series.Count - 1 && fit > 1) fit--;
+            return Open(fit);
         }
 
         /// <summary>
         /// A game's stamina sentence from the Today card's own estimate, when it matters today: the pool is at its
-        /// cap by the timer, or reaches it before the game day ends. Null otherwise.
+        /// cap by the timer, or reaches it before the game day ends. Null otherwise. Kept short: after three lines
+        /// of books the toast has about one line left, and a sentence that does not fit is not said.
         /// </summary>
         public static string Stamina(TodayStamina stamina, DateTimeOffset now, DateTimeOffset dayEnds,
             Func<string, string, string> l, CultureInfo culture)
@@ -172,14 +179,14 @@ namespace GI_Subtitles.Services.Notices
             switch (stamina.State)
             {
                 case TodayStaminaState.Full:
-                    return string.Format(culture, l("DayNotice_Stamina_Full", "{0} is at the cap; it filled {1}."), stamina.PoolName,
+                    return string.Format(culture, l("DayNotice_Stamina_Full", "{0} filled {1}."), stamina.PoolName,
                         StaminaText.Moment(stamina.FullAt, now, l, culture));
                 case TodayStaminaState.FullLongAgo:
                     // The reading is older than a fill from zero: the card says so too, without a moment it cannot know.
-                    return string.Format(culture, l("DayNotice_Stamina_FullLongAgo", "{0} has been at the cap for a while."), stamina.PoolName);
+                    return string.Format(culture, l("DayNotice_Stamina_FullLongAgo", "{0}: at the cap for a while."), stamina.PoolName);
                 default:
                     if (stamina.FullAt > dayEnds) return null;
-                    return string.Format(culture, l("DayNotice_Stamina_FillsToday", "{0}: about {1}/{2}, at the cap {3}."),
+                    return string.Format(culture, l("DayNotice_Stamina_FillsToday", "{0}: ~{1}/{2}, full {3}."),
                         stamina.PoolName, stamina.Value, stamina.Max, StaminaText.Moment(stamina.FullAt, now, l, culture));
             }
         }
@@ -255,6 +262,39 @@ namespace GI_Subtitles.Services.Notices
         /// <summary>NOTIFYICONDATA: szInfoTitle holds 63 characters and szInfo 255.</summary>
         public const int MaxTitle = 63, MaxBody = 255;
 
+        /// <summary>
+        /// What a Windows toast shows of the body: four lines, then it cuts mid-word (seen on Windows 10, 2026-12-05:
+        /// a notice of 152 characters lost the end of its last sentence). Its lines held 32 to 39 characters and
+        /// refused a word that would have made 41. The font is proportional and Windows does not tell an app the
+        /// toast's width, so this is an estimate, counted three short of the longest line seen.
+        /// </summary>
+        public const int ToastLines = 4, ToastLineChars = 36;
+
+        /// <summary>The lines a toast needs for <paramref name="body"/>: wrapped at spaces, a line break kept.</summary>
+        public static int ToastLinesOf(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return 0;
+            int lines = 0;
+            foreach (string paragraph in body.Split('\n'))
+            {
+                int used = 0;
+                lines++;
+                foreach (string word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int need = used == 0 ? word.Length : used + 1 + word.Length;
+                    if (need <= ToastLineChars) { used = need; continue; }
+                    if (used > 0) lines++;
+                    // A word longer than a line is broken where the line ends.
+                    lines += (word.Length - 1) / ToastLineChars;
+                    used = (word.Length - 1) % ToastLineChars + 1;
+                }
+            }
+            return lines;
+        }
+
+        /// <summary>Inside Windows' own limit and whole on the toast.</summary>
+        public static bool Fits(string body) => body.Length <= MaxBody && ToastLinesOf(body) <= ToastLines;
+
         /// <summary>Null when no game has anything to say today.</summary>
         public static DayNoticeText Build(IReadOnlyList<DayNoticeSection> sections, DayOfWeek weekday, Func<string, string, string> l, CultureInfo culture)
         {
@@ -270,23 +310,25 @@ namespace GI_Subtitles.Services.Notices
                 ? string.Format(culture, l("DayNotice_Title_Game", "{0} today, {1}"), said[0].GameName, day)
                 : string.Format(culture, l("DayNotice_Title_Games", "Today in your games, {0}"), day);
 
-            // Whole sentences only, the first of each game before any game's second: what does not fit is on the card.
+            // The first sentence of each game before any game's second, and every sentence whole or not at all: what
+            // does not fit is on the card. Only a first sentence longer than the toast by itself is cut, at a word
+            // and visibly, rather than say nothing.
             var lines = said.Select(_ => new List<string>()).ToList();
             int depth = said.Max(s => s.Lines.Count);
+            string lead = ClipToShare(one ? "" : said[0].GameName + ": ", said[0].Lines[0], ToastLines);
             for (int round = 0; round < depth; round++)
             for (int g = 0; g < said.Count; g++)
             {
                 if (round >= said[g].Lines.Count) continue;
-                lines[g].Add(said[g].Lines[round]);
-                if (Compose(said, lines, one).Length > MaxBody) lines[g].RemoveAt(lines[g].Count - 1);
+                string sentence = said[g].Lines[round];
+                if (round == 0 && g == 0) sentence = lead;
+                lines[g].Add(sentence);
+                if (!Fits(Compose(said, lines, one))) lines[g].RemoveAt(lines[g].Count - 1);
             }
+            // Only one game had room: it gets the notice of one game, its own title and no name before its lines.
+            if (!one && lines.Count(x => x.Count > 0) == 1)
+                return Build(new[] { said[lines.FindIndex(x => x.Count > 0)] }, weekday, l, culture);
             string body = Compose(said, lines, one);
-            // One sentence alone longer than the limit: cut it, visibly, rather than say nothing.
-            if (body.Length == 0)
-            {
-                lines = said.Select((s, i) => i == 0 ? s.Lines.Take(1).ToList() : new List<string>()).ToList();
-                body = Clip(Compose(said, lines, one), MaxBody);
-            }
             // A click opens a card only when the notice really speaks about a game that has one.
             bool opensCard = said.Where((s, g) => lines[g].Count > 0).Any(s => s.HasCard);
             return new DayNoticeText(Clip(title, MaxTitle), body, opensCard);
@@ -302,6 +344,22 @@ namespace GI_Subtitles.Services.Notices
                 parts.Add(one ? text : said[g].GameName + ": " + text);
             }
             return string.Join("\n", parts);
+        }
+
+        /// <summary>
+        /// The sentence as it fits <paramref name="share"/> toast lines behind <paramref name="prefix"/>: whole, or its
+        /// longest run of whole words with "…" after it; a single word longer than that is cut.
+        /// </summary>
+        private static string ClipToShare(string prefix, string sentence, int share)
+        {
+            bool fits(string text) => prefix.Length + text.Length <= MaxBody && ToastLinesOf(prefix + text) <= share;
+            if (fits(sentence)) return sentence;
+            for (int cut = sentence.LastIndexOf(' '); cut > 0; cut = sentence.LastIndexOf(' ', cut - 1))
+            {
+                string kept = sentence.Substring(0, cut).TrimEnd(' ', ',', ';', ':', '(') + "…";
+                if (kept.Length > 1 && fits(kept)) return kept;
+            }
+            return Clip(sentence, Math.Max(2, Math.Min(MaxBody, share * ToastLineChars) - prefix.Length));
         }
 
         private static string Clip(string text, int max) =>

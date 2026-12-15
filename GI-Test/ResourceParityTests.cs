@@ -11,7 +11,7 @@ namespace GI_Test
     /// <summary>
     /// Every string key the desktop reads exists in English and Polish. en-US is always merged under the chosen
     /// language, so a key missing from pl-PL renders English in a Polish app instead of failing: only a direct
-    /// comparison of the key sets catches it (the language-restart prompt shipped that way until session 58).
+    /// comparison of the key sets catches it (the language-restart prompt once shipped that way).
     /// </summary>
     [TestClass]
     public class ResourceParityTests

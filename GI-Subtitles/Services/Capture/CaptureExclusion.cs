@@ -9,7 +9,7 @@ namespace GI_Subtitles.Services.Capture
     /// and later). Windows 10 22H2 accepts it for the see-through overlay, which it refuses to hide with
     /// WDA_EXCLUDEFROMCAPTURE. An accepted call is not proof that the reader stopped seeing the window: the picture
     /// Desktop Duplication hands out changes only where the screen is drawn again, so <see cref="OverlayReadCheck"/>
-    /// decides. Measurements: .plan/research/s68/OVERLAY-OVER-TEXT.md.
+    /// decides.
     /// </summary>
     public static class CaptureExclusion
     {

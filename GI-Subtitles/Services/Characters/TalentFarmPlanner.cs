@@ -28,8 +28,8 @@ namespace GI_Subtitles.Services.Characters
     public sealed record TalentRow(string Id, string Name, string Icon, int Level, IReadOnlyList<TalentStep> Steps, int? Best);
 
     /// <summary>
-    /// "Talents worth levelling today" (Genshin), the C# twin of landing/src/lib/today-talents.ts. Pure. Both run
-    /// tools/fixtures/talent-farm-cases.json (TalentFarmPlannerTests), so change the rule there first.
+    /// "Talents worth levelling today" (Genshin), the C# twin of the site's rule. Pure. Both run
+    /// the same shared cases (TalentFarmPlannerTests), so change the rule there first.
     /// </summary>
     public static class TalentFarmPlanner
     {

@@ -35,6 +35,7 @@ namespace GI_Subtitles.Core.UI
         ToolStripMenuItem charactersItem;
         ToolStripMenuItem fixLineItem;
         ToolStripMenuItem farmTodayItem;
+        StartWithWindowsTrayItem startWithWindowsItem;
         private TrayState _trayState = TrayState.Idle;
         private int Size = Config.Config.Get<int>("Size");
         private bool AutoStart = Config.Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
@@ -55,7 +56,7 @@ namespace GI_Subtitles.Core.UI
             // still shows readable text rather than stale Chinese defaults).
             string trayFontSize = GetLocalizedString("Tray_FontSize", "Font Size");
             string trayLanguage = GetLocalizedString("Tray_Language", "Language");
-            // Settings entry renamed to "Open Kaption" since session 32 — it
+            // Settings entry renamed to "Open Kaption" — it
             // opens the main window (which now persists instead of closing
             // the app on X). Old Tray_Settings key kept as a fallback for
             // install bases that haven't re-loaded resources yet.
@@ -151,13 +152,13 @@ namespace GI_Subtitles.Core.UI
             };
             exitItem.Click += (sender, e) => { System.Windows.Application.Current.Shutdown(); };
 
-            // Tray menu trimmed to the essentials in session 32. Font Size +
+            // Tray menu trimmed to the essentials. Font Size +
             // Language submenus were removed — both duplicate controls inside
             // the Settings window and bloat the right-click menu for a quick-
             // access that people rarely used. The ToolStripMenuItem builders
             // (fontSizeSelector / languageSelector) stay assigned in case other
             // code references them, but are not added to the visible strip.
-            // Session 50: the four things people reach for from the tray. Feedback lives under Help.
+            // What people reach for from the tray. Feedback lives under Help.
             contextMenuStrip.Items.Add(versionItem);
             contextMenuStrip.Items.Add(new ToolStripSeparator());
             contextMenuStrip.Items.Add(startStopItem);
@@ -166,6 +167,10 @@ namespace GI_Subtitles.Core.UI
             contextMenuStrip.Items.Add(farmTodayItem);
             contextMenuStrip.Items.Add(settingItem);
             contextMenuStrip.Items.Add(new ToolStripSeparator());
+            // "Start with Windows", ticked while on: one click switches it off or on, the same setting as Settings and the news card.
+            startWithWindowsItem = new StartWithWindowsTrayItem(Services.Startup.StartWithWindowsSwitch.Default,
+                () => GetLocalizedString("Config_AutoStart", "Start with Windows"));
+            contextMenuStrip.Items.Add(startWithWindowsItem.Item);
             contextMenuStrip.Items.Add(exitItem);
             contextMenuStrip.Opening += ContextMenuStrip_Opening; // The menu is opened before triggering
             contextMenuStrip.Closed += ContextMenuStrip_Closed;   // The menu is closed after triggering
@@ -349,6 +354,7 @@ namespace GI_Subtitles.Core.UI
                 if (charactersItem != null) charactersItem.Text = GetLocalizedString("shell_Tray_Characters", "Characters");
                 if (fixLineItem != null) fixLineItem.Text = GetLocalizedString("Tray_FixLine", "Fix the last subtitle…");
                 if (farmTodayItem != null) farmTodayItem.Text = TodayItemText();
+                startWithWindowsItem?.Refresh();
                 if (startStopItem != null)
                     startStopItem.Text = (data?.IsOcrRunning?.Invoke() ?? false)
                         ? GetLocalizedString("shell_Tray_Stop", "Stop translating")
@@ -666,6 +672,7 @@ namespace GI_Subtitles.Core.UI
         private void ContextMenuStrip_Opening(object sender, System.ComponentModel.CancelEventArgs e)
         {
             isContextMenuOpen = true;
+            startWithWindowsItem?.Refresh();
             if (farmTodayItem != null)
             {
                 farmTodayItem.Visible = Services.Today.TodayCardSettings.HasCard(Services.Today.TodayCardSettings.ActiveGame());

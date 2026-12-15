@@ -11,7 +11,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// Session 57: what the Genshin overlay painted with no dialogue on screen. OCR texts are verbatim reads from the
+    /// What the Genshin overlay painted with no dialogue on screen. OCR texts are verbatim reads from the
     /// benchmark scenes genshin-witch-lodge-map, genshin-moonlit-* and the 7.1 patch-test windows.
     /// </summary>
     [TestClass]

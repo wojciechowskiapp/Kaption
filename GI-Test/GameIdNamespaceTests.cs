@@ -10,7 +10,7 @@
 //    2. folder id — `ZZZ`. GameRegionProfile.GameId, which also names
 //                   %APPDATA%\Kaption\<GameId>\.
 //    3. resource  — `Game_ZZZ`. Built at RUNTIME by L("Game_" + tag, tag) and
-//                   therefore invisible to scripts/validate-xaml-resources.ps1,
+//                   therefore invisible to the XAML resource check,
 //                   which only walks literal {StaticResource ...} references.
 //
 //  Namespace 1 already has cover (StrategyUnitTests.Factory_EveryRegisteredGame_*).

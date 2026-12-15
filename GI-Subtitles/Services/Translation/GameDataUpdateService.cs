@@ -9,7 +9,7 @@
 //  so IsUpstreamMirrored and ResolveUpstream are both per-game.
 //
 //  Zenless Zone Zero has NO runtime mirror here on purpose. Its on-disk
-//  TextMapEN.json is minted by tools/build-gamedata-zzz.cjs and delivered as
+//  TextMapEN.json is minted by the gamedata builder and delivered as
 //  the gamedata bundle's `textmap_en` section (GamedataSyncService); the
 //  string-keyed file on git.mero.moe is a publish-time build input, not
 //  something this service may ever write into a game folder. See
@@ -232,12 +232,12 @@ namespace GI_Subtitles.Services.Translation
         /// human-readable strings ("Main_Chat_Chapter01_3000024_01") while the
         /// desktop reads <c>dialog_graph.h</c> as a <c>ulong</c>. Kaption's ZZZ
         /// id space is therefore synthetic — minted by
-        /// <c>tools/build-gamedata-zzz.cjs</c> and delivered in the bundle's
+        /// the gamedata builder and delivered in the bundle's
         /// <c>textmap_en</c> section — so a string-keyed upstream file dropped
         /// into that folder would resolve zero hashes while looking perfectly
         /// healthy. The upstream ZZZ TextMap is a BUILD INPUT
-        /// (<c>Kaption.PublishStudio/Profiles/ZenlessZoneZeroProfile.GetTranslationDownloads</c>
-        /// and <c>scripts/publish-gamedata.sh --textmap-base/--textmap-overwrite</c>
+        /// (the private publishing tools
+        /// and the gamedata publish script
         /// both pull it from Gitea at publish time), never a runtime
         /// download.</para>
         ///
@@ -641,7 +641,7 @@ namespace GI_Subtitles.Services.Translation
         /// want the service to complete even if one cache file is locked by
         /// an antivirus scanner.
         ///
-        /// Promoted from `private` to `internal` (Session 26) so
+        /// Promoted from `private` to `internal` so
         /// DictionarySyncService can reuse the same sweep after installing
         /// a fresh translation pack — without this, a new pack left the
         /// pre-serialized matcher index (.gsmx.gisub) pointing at the

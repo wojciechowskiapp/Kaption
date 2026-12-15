@@ -216,7 +216,6 @@ namespace GI_Subtitles.Services.Translation
             // install or flag flip with no blob yet falls through to GSMX, then to a full rebuild. Rebuild saves both
             // formats when the flag is on so the next launch hits the blob path. Any failure (mmap view, HMAC mismatch,
             // corrupt container) falls through silently to the GSMX path: users never see a hard block on the cache.
-            // See .plan/research/FST-LIBRARY-EVAL.md and ZEROCOPY-LIBRARY-EVAL.md.
             if (useMatcherBlob && matcherBlobPath != null && File.Exists(matcherBlobPath))
             {
                 bool isV3;

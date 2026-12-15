@@ -64,7 +64,7 @@ namespace GI_Subtitles.Views
     }
 
     /// <summary>
-    /// The in-game hint card (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.6 and 3.7): the sheet of
+    /// The in-game hint card: the sheet of
     /// shortcuts, or one sentence. It never takes a click or the focus from the game: the window is click-through
     /// for good and never activates. What it shows, when and where is decided elsewhere (HintPlanner, HintPlacement,
     /// MainWindow.Hints.cs); this window only draws. The constructor does nothing but load the XAML, so a test can

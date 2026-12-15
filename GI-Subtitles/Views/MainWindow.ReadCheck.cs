@@ -14,7 +14,6 @@ namespace GI_Subtitles.Views
     /// out (Services/Capture/OverlayReadProof.cs holds that). Windows saying "accepted" is never enough: the picture
     /// Desktop Duplication hands out changes only where the screen is drawn again. The placement itself and its place
     /// on the look page come with the next piece of work; until then the key has no control.
-    /// Design and measurements: .plan/research/s68/OVERLAY-OVER-TEXT.md.
     /// </summary>
     public partial class MainWindow
     {

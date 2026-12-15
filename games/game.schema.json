@@ -231,6 +231,7 @@
           "enum": ["dimbreath-genshin", "dimbreath-starrail", "none"]
         },
         "displayModeTip": { "description": "The one-time display-mode tip before the first start.", "type": "boolean" },
+        "endgameTeams": { "description": "Characters offers Endgame teams: the site's endgame feed (/data/endgame/<id>.json) matched against the saved roster. Needs site.hub and resets. Left out: no button.", "type": "boolean" },
         "playerNameTokens": {
           "description": "The player's default name as the subtitle text spells it, each replaced by the name set in Settings. Left out: Traveler and traveler, the app's behaviour before manifests.",
           "type": "array",
@@ -303,6 +304,100 @@
             "ref": { "description": "Which screens, at which sizes, and where the record is.", "type": "string", "minLength": 8, "maxLength": 300 }
           }
         }
+      }
+    },
+    "assistTable": {
+      "description": "For kind table: a paged list inside the reader's box. Every place is in canvas pixels from the box's own top-left corner. A row's rank is the colour of its name's ink, its time is recognised digit for digit, its name is never read. The page number must be on screen: without it a skipped page cannot be noticed, so no number is given.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rows", "name", "time", "page", "inkContrast", "minShare", "ranks"],
+      "properties": {
+        "periodMs": { "description": "Milliseconds between looks while the screen shows.", "type": "integer", "minimum": 200, "maximum": 5000 },
+        "rows": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["perPage", "y", "height"],
+          "properties": {
+            "perPage": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "y": { "description": "The first row's top edge.", "type": "integer", "minimum": 0, "maximum": 1080 },
+            "height": { "type": "integer", "minimum": 4, "maximum": 1080 }
+          }
+        },
+        "name": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "w"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 1920 },
+            "w": { "type": "integer", "minimum": 1, "maximum": 1920 },
+            "inkHeight": { "description": "The least and the most the name's ink may be tall; a name on two lines is taller and is refused.", "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1, "maximum": 1080 } }
+          }
+        },
+        "time": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "w", "format"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 1920 },
+            "w": { "type": "integer", "minimum": 1, "maximum": 1920 },
+            "format": { "description": "The time as the game prints it: y, M, d, H, m and s stand for one digit each, anything else for itself. It needs a year, a month and a day.", "type": "string", "pattern": "^(?=.*y)(?=.*M)(?=.*d)[yMdHms :./-]{6,32}$" }
+          }
+        },
+        "page": {
+          "description": "Where the page number shows, and its shape: n (3) or n/m (3/12).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "w", "h", "format"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 1920 },
+            "y": { "type": "integer", "minimum": 0, "maximum": 1080 },
+            "w": { "type": "integer", "minimum": 1, "maximum": 1920 },
+            "h": { "type": "integer", "minimum": 1, "maximum": 1080 },
+            "format": { "enum": ["n", "n/m"] }
+          }
+        },
+        "filter": {
+          "description": "Where the list's filter shows. It is compared as a picture: a change drops the pages read so far. No word is read.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "w", "h"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 1920 },
+            "y": { "type": "integer", "minimum": 0, "maximum": 1080 },
+            "w": { "type": "integer", "minimum": 1, "maximum": 1920 },
+            "h": { "type": "integer", "minimum": 1, "maximum": 1080 }
+          }
+        },
+        "inkContrast": { "description": "How far a pixel must be from its cell's background (any channel) to be ink.", "type": "integer", "minimum": 1, "maximum": 255 },
+        "minShare": { "description": "The share of a name's ink one rank's colour must hold. Above one half, so two ranks cannot both.", "type": "number", "exclusiveMinimum": 0.5, "maximum": 1 },
+        "minScore": { "description": "The lowest recognition score a time or a page number may have.", "type": "number", "minimum": 0.5, "maximum": 1 },
+        "ranks": {
+          "description": "Rank id to the colour of its ink: hue as OpenCV counts it (0 to 179) and saturation (0 to 255). Two ranks may not share a colour.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hue"],
+            "properties": {
+              "hue": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0, "maximum": 179 } },
+              "minSat": { "type": "integer", "minimum": 0, "maximum": 255 },
+              "maxSat": { "type": "integer", "minimum": 0, "maximum": 255 }
+            }
+          }
+        }
+      }
+    },
+    "assistPulls": {
+      "description": "For a table that is a pull history: the rank the count stops at, and what cannot happen in a real history. A cap is the pull on which that rank is certain, so that many rows without one are refused. With several banner kinds in one game, the largest cap.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "topRunMax"],
+      "properties": {
+        "top": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "next": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "topRunMax": { "type": "integer", "minimum": 2, "maximum": 1000 },
+        "nextRunMax": { "type": "integer", "minimum": 2, "maximum": 1000 },
+        "groupSizes": { "description": "How many rows one pull can add; rows that share a time come in these sizes.", "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "type": "integer", "minimum": 1, "maximum": 100 } }
       }
     },
     "assistBox": {
@@ -423,13 +518,16 @@
             "additionalProperties": false,
             "required": ["kind", "locate"],
             "properties": {
-              "kind": { "description": "fraction: value/cap. count: a bare number. names: names from a list. packText: a line of the translation pack. panel: a block of text. A kind the desktop build has no reader for stays off.", "enum": ["fraction", "count", "names", "packText", "panel"] },
+              "kind": { "description": "fraction: value/cap. count: a bare number. names: names from a list. packText: a line of the translation pack. panel: a block of text. table: the rows of a paged list. A kind the desktop build has no reader for stays off.", "enum": ["fraction", "count", "names", "packText", "panel", "table"] },
               "locate": { "description": "box: a fixed place on `screen`. search: the reader finds its own anchor, described by `spec`.", "enum": ["box", "search"] },
               "screen": { "description": "For box: the screen it is on.", "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
               "box": { "$ref": "#/$defs/assistBox" },
               "spec": { "description": "For search: the desktop block that describes the search.", "enum": ["staminaScreen"] },
               "cap": { "description": "For fraction: where the cap the number must show comes from.", "enum": ["stamina.max"] },
-              "vocabulary": { "description": "For names: the list a name must be in.", "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" }
+              "vocabulary": { "description": "For names: the list a name must be in.", "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+              "experimental": { "description": "An experiment: its switch is not on the in-game helper's card. Off by default like every reader.", "type": "boolean" },
+              "table": { "$ref": "#/$defs/assistTable" },
+              "pulls": { "$ref": "#/$defs/assistPulls" }
             }
           }
         }
@@ -470,6 +568,7 @@
         },
         "ogBackground": { "description": "Key art for generated update images, relative to landing/.", "type": "string", "pattern": "^src/assets/[A-Za-z0-9_./-]+\\.(?:jpg|jpeg|png|webp)$" },
         "mark": { "description": "The game's drawn mark on the site: an SVG of ours on a 24 unit grid, one colour, relative to landing/. Never a logo. Without it the game's initial stands on the tile.", "type": "string", "pattern": "^src/assets/game-marks/[a-z0-9]+(?:-[a-z0-9]+)*\\.svg$" },
+        "picture": { "description": "The game's picture on the site (the game switch, the tier list card): its official app icon as its store listing shows it, a 256 px PNG in landing/src/assets/game-icons/, relative to landing/. Without it the site draws the mark.", "type": "string", "pattern": "^src/assets/game-icons/[a-z0-9-]+\\.png$" },
         "motif": { "description": "The thin pattern behind the game's typographic leads on the site.", "enum": ["stars", "rails", "hatch", "waves"] },
         "guessName": { "description": "The daily guessing game's own name on the site (Gendle). Unique across games.", "type": "string", "pattern": "^[A-Z][A-Za-z]{2,23}$" },
         "guessArt": { "description": "What the game's full art shows. figure (the default when absent): a standing figure, cut out, so the guessing game gets Silhouette and Zoom. scene: a figure in a scene with no cut-out, so no Silhouette mode (its outline would be the picture's block).", "enum": ["figure", "scene"] },

@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Navigation;
 using GI_Subtitles.Common;
@@ -34,7 +33,7 @@ namespace GI_Subtitles.Views
         /// Bump this integer when the EULA or Privacy Policy change in a
         /// way that affects users' rights. Kept deliberately trivial — an
         /// int, not a semver or date — so comparisons are unambiguous and
-        /// future-Claude can't accidentally regress a user's acceptance.
+        /// a later change can't accidentally regress a user's acceptance.
         /// </summary>
         public const int CurrentEulaVersion = 1;
 
@@ -194,15 +193,11 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = e.Uri.AbsoluteUri,
-                    UseShellExecute = true,
-                });
+                Shell.SiteUrl.Open(e.Uri.AbsoluteUri);
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Could not open legal URL '{e.Uri}': {ex.Message}");
+                Logger.Log.Warn($"Could not open legal link: {ex.GetType().Name}");
                 try
                 {
                     ModernDialog.Error(

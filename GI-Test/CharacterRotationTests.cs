@@ -15,7 +15,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// Team rotations (the updater's teams[].rotations, session 54 round 3): tolerant loading, the builder (roster check,
+    /// Team rotations (the updater's teams[].rotations): tolerant loading, the builder (roster check,
     /// E and Q as the member's skill and icon, combo footnotes), the notation shared with the site, the chip rows and the
     /// icon fill. Ids, names and skills are the game's own (7.1 data).
     /// </summary>

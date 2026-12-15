@@ -11,7 +11,7 @@ namespace GI_Subtitles.Services.Stamina
     public sealed record StaminaReading(int Value, DateTimeOffset At, double NextInSeconds);
 
     /// <summary>
-    /// The stamina timer's maths, the same rules as the site's timer (landing/src/lib/stamina.ts): whole points only,
+    /// The stamina timer's maths, the same rules as the site's timer: whole points only,
     /// regeneration stops at the pool's max, a value over max stays as it is.
     /// </summary>
     public static class StaminaClock

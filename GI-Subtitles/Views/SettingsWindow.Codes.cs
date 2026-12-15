@@ -29,6 +29,7 @@ namespace GI_Subtitles.Views
         {
             if (CodesCard == null) return;
             CodesCard.OpenUrl += OpenUrlInBrowser;
+            GameShortcuts.OpenUrl += OpenUrlInBrowser;
             CodesCard.FoldChanged += folded => Config.Set(CodesCardFoldedKey, folded);
 
             var api = new KaptionApiClient();
@@ -36,6 +37,8 @@ namespace GI_Subtitles.Views
             _codesPoller = new CodesPoller(api.GetRedeemCodesAsync, CodesGameWireId, () => _codesWindowOnScreen, () => schedule);
             _codesPoller.ListRead += _ => PostCodesCardUpdate();
             _codesPoller.ReadFailed += _ => PostCodesCardUpdate();
+            // Make Home usable before Loaded starts the first network read.
+            GameShortcuts.Apply(GameRegistry.Current.Find(Config.Get("Game", "Genshin")), CodesCard, UiLanguage.Current);
 
             IsVisibleChanged += (_, __) => OnCodesWindowShown();
             StateChanged += (_, __) => OnCodesWindowShown();
@@ -105,7 +108,9 @@ namespace GI_Subtitles.Views
             TimeSpan staleAfter = _codesPoller.Schedule.StaleAfter;
             CodesCardView view = CodesCardModel.Build(game, last?.List, last?.ReadAt, now, staleAfter, UiLanguage.Current,
                 CultureInfo.CurrentUICulture, words: GameCodesCard.DateWords(L));
+            bool leavingCodes = !view.Visible && CodesCard.IsKeyboardFocusWithin;
             CodesCard.Apply(view, Config.Get(CodesCardFoldedKey, false), L, CultureInfo.CurrentUICulture);
+            GameShortcuts.Apply(game, CodesCard, UiLanguage.Current, leavingCodes);
 
             _codesDeadline?.Stop();
             DateTimeOffset? next = CodesCardModel.NextChangeAt(game, last?.List, last?.ReadAt, now, staleAfter);

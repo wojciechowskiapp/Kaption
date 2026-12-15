@@ -36,6 +36,9 @@ namespace GI_Subtitles.Services.Assist
         Disagrees,
     }
 
+    /// <summary>What a reader read beyond one number: each kind of reader has its own (a table's verdict), most have none.</summary>
+    public abstract record AssistDetail;
+
     /// <summary>
     /// One look of one reader: a typed value, or why there is none. <see cref="At"/> is the moment of the picture,
     /// not of the read.
@@ -43,6 +46,9 @@ namespace GI_Subtitles.Services.Assist
     public readonly record struct AssistReading(string GameId, string ReaderId, AssistOutcome Outcome, AssistRefusal Refusal, int Value,
         string Text, DateTimeOffset At)
     {
+        /// <summary>The rest of the reading, for a reader whose value is more than a number; null otherwise.</summary>
+        public AssistDetail Detail { get; init; }
+
         public static AssistReading Nothing(string gameId, string readerId, AssistOutcome outcome, DateTimeOffset at,
             AssistRefusal refusal = AssistRefusal.None) => new AssistReading(gameId, readerId, outcome, refusal, 0, null, at);
     }
@@ -86,6 +92,9 @@ namespace GI_Subtitles.Services.Assist
 
         /// <summary>Seconds between looks.</summary>
         int PeriodSeconds { get; }
+
+        /// <summary>The same in milliseconds, for a reader that looks more often than once a second while its screen shows.</summary>
+        int PeriodMs => PeriodSeconds * 1000;
 
         /// <summary>
         /// True: Kaption's own windows inside the area are blacked out and the look goes on. False: an area one of

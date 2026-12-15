@@ -17,6 +17,32 @@ namespace GI_Test
         private static QuickTranslateCardViewModel Build(MemorySettingsStore store) => new(store);
 
         [TestMethod]
+        public void BadGuideSettingDoesNotChangeTheExistingTimerOrFont()
+        {
+            var vm = Build(new MemorySettingsStore()
+                .With(QuickTranslateSettings.CloseModeKey, "Manual")
+                .With(QuickTranslateSettings.FontSizeKey, 20)
+                .With(QuickTranslateSettings.AutoGuideKey, new FormatException()));
+            Assert.IsTrue(vm.IsManual);
+            Assert.IsTrue(vm.AutoGuide);
+            Assert.AreEqual(20, vm.FontSize);
+        }
+
+        [TestMethod]
+        public void AutoOpenCanBeDisabledWithoutChangingTimerOrTextSize()
+        {
+            var store = new MemorySettingsStore();
+            var vm = Build(store);
+            Assert.IsTrue(vm.AutoGuide);
+            vm.AutoGuide = false;
+            Assert.AreEqual(1, store.Writes.Count);
+            Assert.IsFalse(QuickTranslateSettings.Load(store).AutoGuide);
+            Assert.IsFalse(Build(store).AutoGuide);
+            Assert.AreEqual(QuickTranslateCloseMode.Auto, vm.Mode);
+            Assert.AreEqual(QuickTranslateSettings.DefaultFontSize, vm.FontSize);
+        }
+
+        [TestMethod]
         public void NothingSaved_ShowsTheDefaults_AndWritesNothing()
         {
             var store = new MemorySettingsStore();
@@ -67,8 +93,10 @@ namespace GI_Test
         [TestMethod]
         public void AStoreThatThrows_GivesTheDefaults()
         {
-            var store = new MemorySettingsStore().With(QuickTranslateSettings.SecondsKey, new InvalidCastException("hand-edited"));
+            var store = new MemorySettingsStore().With(QuickTranslateSettings.SecondsKey, new InvalidCastException("hand-edited"))
+                .With(QuickTranslateSettings.AutoGuideKey, false);
             var vm = Build(store);
+            Assert.IsFalse(vm.AutoGuide);
 
             Assert.AreEqual(QuickTranslateCloseMode.Auto, vm.Mode);
             Assert.AreEqual(QuickTranslateSettings.DefaultSeconds, vm.Seconds);

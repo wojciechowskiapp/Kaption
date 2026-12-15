@@ -94,6 +94,7 @@ namespace GI_Subtitles.Views
             InitializeStaminaCard();
             InitializeTodayBlock();
             InitializeAssistCard();
+            InitializeExperimentsCard();
             RestoreAdvancedState();
             RefreshBuildCardMemory();
             InitializeLookPage();

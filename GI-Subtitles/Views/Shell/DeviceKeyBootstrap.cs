@@ -25,7 +25,7 @@ namespace GI_Subtitles.Views.Shell
         {
             if (license == null) throw new ArgumentNullException(nameof(license));
             // Always the server's word, never the token's exp on this PC's clock: the Worker accepts a signed token for a
-            // live, unrevoked device whatever its exp (#518, 2026-12-02). Only its 401 sends the player to the sign-in.
+            // live, unrevoked device whatever its exp (since 2026-12-02). Only its 401 sends the player to the sign-in.
             int[] backoffMs = { 1000, 3000 };
             int maxAttempts = backoffMs.Length + 1;
             string lastError = null;

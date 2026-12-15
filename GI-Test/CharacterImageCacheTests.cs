@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Services.Characters;
+using GI_Subtitles.Views;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
@@ -42,6 +43,100 @@ namespace GI_Test
 
         private static HttpResponseMessage Image(byte[] body, string type = "image/png") =>
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) { Headers = { { "Content-Type", type } } } };
+
+        [TestMethod]
+        public async Task RepairRequestAlreadyWonByAnotherGuideReusesTheReadableFileAndReleasesItsSlot()
+        {
+            const string url = "https://img.example/member.png";
+            var handler = new FakeHandler(_ => Image(Png));
+            using var client = new HttpClient(handler);
+            var cache = new CharacterImageCache(_dir, client);
+            string path = await cache.GetAsync(url);
+            bool Readable(string file) => IconImages.Load(file, OverviewImageSizes.Member) != null;
+            File.WriteAllText(path, "old");
+            Assert.IsFalse(Readable(path));
+            // Both views found it corrupt. The other view finished just before this request registered.
+            Assert.AreEqual(path, await cache.RepairPortraitAsync(url, path, Readable));
+            Assert.AreEqual(path, await cache.RepairPortraitAsync(url, path, Readable));
+            Assert.AreEqual(2, handler.Calls);
+            File.WriteAllText(path, "broken again");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+            Assert.AreEqual(path, await cache.RepairPortraitAsync(url, path, Readable));
+            Assert.AreEqual(3, handler.Calls);
+        }
+
+        [TestMethod]
+        public async Task ColdCacheRepairsTruncatedPortraitBeforeTheFirstRedraw()
+        {
+            int calls = 0;
+            var handler = new FakeHandler(_ => Image(++calls == 1 ? Png[..12] : Png));
+            using var client = new HttpClient(handler);
+            var cache = new CharacterImageCache(_dir, client);
+            var model = new CharacterOverviewModel
+            {
+                TeamHosts = [new OverviewTeamHost { IconUrl = "https://img.example/host.png" }]
+            };
+            CharacterIcons.ApplyCached(model, cache);
+            CharacterOverviewViewModel.PrepareVisuals(model);
+            Assert.IsTrue(await CharacterOverviewViewModel.FetchVisualsAsync(model, cache));
+            Assert.IsNotNull(IconImages.Load(model.TeamHosts.Single().IconPath, OverviewImageSizes.Member));
+            Assert.IsFalse(await CharacterOverviewViewModel.FetchVisualsAsync(model, cache));
+            Assert.AreEqual(2, handler.Calls);
+        }
+
+        [TestMethod]
+        public async Task CachedBrokenTeamPortrait_RedownloadsOnceForBothTeamsAndThenStaysLocal()
+        {
+            const string url = "https://img.example/member.png";
+            var h = new FakeHandler(_ => Image(Png));
+            using var client = new HttpClient(h);
+            var cache = new CharacterImageCache(_dir, client);
+            string path = await cache.GetAsync(url);
+            File.WriteAllText(path, "broken");
+            var model = new CharacterOverviewModel
+            {
+                Teams = [
+                    new OverviewTeam { Members = [new OverviewTeamMember { IconUrl = url }] },
+                    new OverviewTeam { Members = [new OverviewTeamMember { IconUrl = url }] }
+                ]
+            };
+            CharacterIcons.ApplyCached(model, cache);
+            Assert.IsNull(IconImages.Load(path, OverviewImageSizes.Member));
+            CharacterOverviewViewModel.PrepareVisuals(model);
+            var other = new CharacterOverviewModel
+            {
+                TeamHosts = [new OverviewTeamHost { IconUrl = url }],
+                TeammateCards = [new OverviewTeammate { IconUrl = url }]
+            };
+            CharacterIcons.ApplyCached(other, cache);
+            CharacterOverviewViewModel.PrepareVisuals(other);
+            Assert.AreEqual(1, other.UnreadablePortraits.Length);
+            Assert.IsTrue(await CharacterOverviewViewModel.FetchVisualsAsync(model, cache));
+            Assert.IsTrue(await CharacterOverviewViewModel.FetchVisualsAsync(other, cache));
+            Assert.IsFalse(await CharacterOverviewViewModel.FetchVisualsAsync(other, cache));
+            Assert.AreEqual(2, h.Calls);
+            foreach (var t in model.Teams)
+                Assert.IsNotNull(IconImages.Load(t.Members.Single().IconPath, OverviewImageSizes.Member));
+            CharacterOverviewViewModel.PrepareVisuals(model);
+            Assert.IsFalse(await CharacterOverviewViewModel.FetchVisualsAsync(model, cache));
+            Assert.AreEqual(2, h.Calls);
+        }
+
+        [TestMethod]
+        public async Task UndecodableReplacement_LeavesOldFileIntactAndRespectsCooldown()
+        {
+            const string url = "https://img.example/member.png";
+            var h = new FakeHandler(_ => Image(Png));
+            using var client = new HttpClient(h);
+            var cache = new CharacterImageCache(_dir, client);
+            string path = await cache.GetAsync(url);
+            File.WriteAllText(path, "old");
+            Assert.IsNull(await cache.RepairPortraitAsync(url, path, _ => false));
+            Assert.IsNull(await cache.RepairPortraitAsync(url, path, _ => true));
+            Assert.AreEqual("old", File.ReadAllText(path));
+            Assert.AreEqual(2, h.Calls);
+            Assert.AreEqual(1, Directory.GetFiles(_dir).Length);
+        }
 
         [TestMethod]
         public async Task Downloads_Once_ThenServesFromDisk()

@@ -322,7 +322,7 @@ namespace GI_Subtitles.Views.Shell
 
     public static class ReleaseNoteTitle
     {
-        /// <summary>The site's own wording (landing/src/data/release-seo.ts): "Genshin Impact 7.1 po polsku: …".</summary>
+        /// <summary>The site's own wording: "Genshin Impact 7.1 po polsku: …".</summary>
         public static string Build(string gameName, string gameVersion, string kind, string tagline,
                                    string newVersionFormat, string newVersionNoTaglineFormat, string revisionFormat)
         {

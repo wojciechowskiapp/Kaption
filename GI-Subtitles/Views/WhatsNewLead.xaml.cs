@@ -28,6 +28,9 @@ namespace GI_Subtitles.Views
                 List = list;
                 First = first;
                 _switchOn = row.FeatureOn;
+                // Drawn again (another language, back from the list) after the thing was switched off: the row says so
+                // from the start, not only when the change event arrives.
+                _done = !list && row.Entry.Action == WhatsNewActions.StartWithWindowsOff && row.HasSwitch &&!row.FeatureOn && !string.IsNullOrEmpty(row.Done);
                 TurnOnName = l("WhatsNew_TurnOn", "Turn on") + ": " + row.Title;
                 NotNowName = l("WhatsNew_NotNow", "Not now") + ": " + row.Title;
                 NeverName = l("WhatsNew_Never", "Don't ask again") + ": " + row.Title;
@@ -53,7 +56,7 @@ namespace GI_Subtitles.Views
                 {
                     if (_done == value) return;
                     _done = value;
-                    Changed(nameof(IsDone), nameof(AskVisibility), nameof(DoneVisibility));
+                    Changed(nameof(IsDone), nameof(AskVisibility), nameof(DoneVisibility), nameof(OffVisibility), nameof(BodyVisibility));
                 }
             }
 
@@ -71,7 +74,14 @@ namespace GI_Subtitles.Views
             public Visibility RuleVisibility => First ? Visibility.Collapsed : Visibility.Visible;
             public Visibility AskVisibility => !List && Row.IsAsk && !IsDone ? Visibility.Visible : Visibility.Collapsed;
             public Visibility DoneVisibility => !List && IsDone && !string.IsNullOrEmpty(Done) ? Visibility.Visible : Visibility.Collapsed;
-            public Visibility ActionVisibility => !string.IsNullOrEmpty(ActionLabel) ? Visibility.Visible : Visibility.Collapsed;
+            /// <summary>The row's action is "switch it off": a button of its own, and a line that says it is off afterwards.</summary>
+            public bool IsOffAction => Row.Entry.Action == WhatsNewActions.StartWithWindowsOff;
+            public Visibility ActionVisibility => !string.IsNullOrEmpty(ActionLabel) && !IsOffAction ? Visibility.Visible : Visibility.Collapsed;
+            /// <summary>The one-click button: on the card while the thing is on; the list has the switch itself.</summary>
+            public Visibility OffVisibility => !List && IsOffAction && !IsDone && !string.IsNullOrEmpty(ActionLabel) ? Visibility.Visible : Visibility.Collapsed;
+            /// <summary>Once switched off the row no longer says "Kaption now starts with Windows": its done line replaces the text.</summary>
+            public Visibility BodyVisibility => !List && IsOffAction && IsDone ? Visibility.Collapsed : Visibility.Visible;
+            public string OffName => ActionLabel + ": " + Title;
             public Visibility SwitchVisibility => List && Row.HasSwitch ? Visibility.Visible : Visibility.Collapsed;
 
             public event PropertyChangedEventHandler PropertyChanged;
@@ -168,6 +178,18 @@ namespace GI_Subtitles.Views
         {
             RowModel model = _rows.FirstOrDefault(r => ReferenceEquals(r.Row, row));
             if (model != null) model.SwitchOn = on;
+        }
+
+        /// <summary>
+        /// A row whose action switches a thing off shows what is true now: its button while the thing is on, its done
+        /// line once it is off, whichever place flipped it (Settings, the tray, setup).
+        /// </summary>
+        public void SyncDoneRows(Func<string, bool> featureOn)
+        {
+            if (featureOn == null) return;
+            foreach (RowModel model in _rows)
+                if (model.IsOffAction && !model.List && model.Row.HasSwitch && !string.IsNullOrEmpty(model.Done))
+                    model.IsDone = !featureOn(model.Row.Entry.Feature);
         }
 
         /// <summary>

@@ -11,7 +11,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test;
 
 /// <summary>
-/// Desktop side of the referral contract in backend/src/lib/referrals.ts and routes/referrals.ts.
+/// Desktop side of the server's referral contract.
 /// Every claim used to fail with 400 because contact_info went out as a string.
 /// </summary>
 [TestClass]

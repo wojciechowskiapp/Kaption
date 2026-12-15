@@ -6,8 +6,8 @@ using GI_Subtitles.Services.Games;
 namespace GI_Subtitles.Services.Codes
 {
     /// <summary>
-    /// Where the codes card points, all from the game's manifest. The site's rule (landing/src/data/news.ts
-    /// codesGames, redeemUrl): a game has a codes page when its news.codes is "hoyolab" with a redeem address, or
+    /// Where the codes card points, all from the game's manifest. The site's rule
+    /// is the same: a game has a codes page when its news.codes is "hoyolab" with a redeem address, or
     /// "ingame" with the menu path. Polish interface: /pl/kody/&lt;hub&gt;/, any other: /codes/&lt;hub&gt;/.
     /// </summary>
     public static class CodesLinks

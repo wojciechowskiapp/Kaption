@@ -18,7 +18,7 @@ namespace GI_Subtitles.Services.Today
     public sealed record WeekPeriod(string Game, string Kind, string Title, string Label, DateTimeOffset? StartsAt, DateTimeOffset EndsAt, string Path);
 
     /// <summary>
-    /// kaption.one/data/today/week.json (landing/src/pages/data/today/week.json.ts): the periods official posts state,
+    /// kaption.one/data/today/week.json: the periods official posts state,
     /// the same rows the site's today page lists, per language. Parsing is tolerant: a bad row is skipped, a bad file
     /// is null.
     /// </summary>

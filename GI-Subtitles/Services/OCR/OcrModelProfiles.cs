@@ -43,7 +43,7 @@ namespace GI_Subtitles.Services.OCR
     /// Resolves the configured OCR profile and its language-specific assets.
     /// PP-OCRv6 Small uses one unified 50-language recognizer for EN and JP.
     /// The compatibility profile keeps the PP-OCRv4 detector; English reads
-    /// with en_PP-OCRv5 (session 58: about half the wrong-line frames of v4 on
+    /// with en_PP-OCRv5 (about half the wrong-line frames of v4 on
     /// CPU, no slower), Japanese keeps the PP-OCRv4 Japanese recognizer.
     /// </summary>
     internal static class OcrModelProfiles

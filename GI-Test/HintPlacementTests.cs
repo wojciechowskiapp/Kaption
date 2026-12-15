@@ -174,7 +174,7 @@ namespace GI_Test
         [TestMethod]
         public void WithThePanelsWidestSizeKeptClear_ACardDoesNotMoveWhenALongLineComes()
         {
-            // The check of #341: a pinned sheet at 16:9 sat at the left and jumped to the top at the first long line.
+            // A pinned sheet at 16:9 sat at the left and jumped to the top at the first long line.
             // The window now keeps the most the subtitle panel can cover clear from the start.
             foreach (var (game, profile) in Games())
                 foreach (Size window in Windows)

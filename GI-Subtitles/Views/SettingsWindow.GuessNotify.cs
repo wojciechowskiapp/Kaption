@@ -107,7 +107,7 @@ namespace GI_Subtitles.Views
 
         private void GuessRankOpen_Click(object sender, RoutedEventArgs e)
         {
-            OpenUrlInBrowser(GuessLinks.RankedLobby(UiLanguage.Current));
+            if (!MainWindow.TryOpenGuessLobby(Shell.SiteUrl.Open)) return;
             GuessLobbyOpened?.Invoke();
             ShowGuessRankNotice(null);
         }

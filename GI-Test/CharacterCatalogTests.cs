@@ -159,7 +159,7 @@ namespace GI_Test
             }
         }
 
-        // tools/out is generated and gitignored: a fresh checkout (the release runner) has none.
+        // The character data folder is generated and not committed: a fresh checkout (the release runner) has none.
         private static string[] RealOutputFiles()
         {
             string root = FindRepoRoot();

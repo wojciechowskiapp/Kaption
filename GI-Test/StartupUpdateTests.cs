@@ -15,7 +15,6 @@ namespace GI_Test
     /// The update step at the very start (2026-12-02): a start that something later stops (a refused sign-in, a missing
     /// file key, a held settings file) must still receive the release that repairs it. Nothing here calls the network:
     /// the updater is a fake, and the attempt file lives in a folder of the test's own.
-    /// Record: .plan/in-progress/DESKTOP-UPDATE-FIRST.md.
     /// </summary>
     [TestClass]
     public class StartupUpdateTests
@@ -254,7 +253,7 @@ namespace GI_Test
             Assert.IsNull(_store.Load());
         }
 
-        // ── Round 2 of the review (PR #520) ──
+        // ── Second review round ──
 
         [TestMethod]
         public void VelopackNeverInstallsAStagedPackageOnItsOwn_TheStepDecides()
@@ -339,7 +338,7 @@ namespace GI_Test
             Assert.IsNull(_store.Load());
         }
 
-        // ── Round 1 of the review (PR #520) ──
+        // ── First review round ──
 
         [TestMethod]
         public void ALateEarlyAnswer_IsUsedByTheExitRepair_WithoutASecondRequest()

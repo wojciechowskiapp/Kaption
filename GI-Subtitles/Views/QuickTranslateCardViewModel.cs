@@ -8,7 +8,7 @@ namespace GI_Subtitles.Views
     /// <summary>
     /// Settings › Subtitle style › the Ctrl+Q popup card: how the popup closes, after how long, and its text size.
     /// Values apply to the next popup (QuickTranslateSettings.Load reads them fresh). The first Settings page on the
-    /// MVVM pattern; the rules for the next ones are in .plan/in-progress/MVVM-PILOT.md.
+    /// MVVM pattern.
     /// </summary>
     public sealed partial class QuickTranslateCardViewModel : ObservableObject
     {
@@ -22,6 +22,7 @@ namespace GI_Subtitles.Views
             Mode = saved.CloseMode;
             Seconds = saved.Seconds;
             FontSize = saved.FontSize;
+            AutoGuide = saved.AutoGuide;
             _loaded = true;
         }
 
@@ -35,6 +36,14 @@ namespace GI_Subtitles.Views
 
         [ObservableProperty]
         public partial int FontSize { get; set; }
+
+        [ObservableProperty]
+        public partial bool AutoGuide { get; set; }
+
+        partial void OnAutoGuideChanged(bool value)
+        {
+            if (_loaded) _store.Set(QuickTranslateSettings.AutoGuideKey, value);
+        }
 
         // One per radio button. A group unchecking its old choice writes false back through the binding: only a
         // true picks a mode, so one click is one change.

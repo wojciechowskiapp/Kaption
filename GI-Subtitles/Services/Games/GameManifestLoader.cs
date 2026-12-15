@@ -57,7 +57,7 @@ namespace GI_Subtitles.Services.Games
         public static GameManifest Parse(string json) =>
             JsonSerializer.Deserialize(json, GameManifestJsonContext.Default.GameManifest) ?? throw new JsonException("empty manifest");
 
-        /// <summary>What the desktop can't do without; the full contract is tools/games/validate.cjs.</summary>
+        /// <summary>What the desktop can't do without; the full contract is in games/README.md and its validator.</summary>
         public static List<string> Problems(GameManifest m)
         {
             var problems = new List<string>();

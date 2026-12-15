@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// A lost GPU device (Sentry KAPTION-DESKTOP-1, GitHub #261) failed every read until a restart. These pin how the
+    /// A lost GPU device (a crash report) failed every read until a restart. These pin how the
     /// error is recognised and the rebuild-once-then-cooldown rule, without a GPU.
     /// </summary>
     [TestClass]

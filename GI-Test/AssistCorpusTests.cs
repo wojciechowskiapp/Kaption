@@ -17,7 +17,7 @@ namespace GI_Test
     /// <summary>
     /// The in-game helper's readers over real frames. The samples are committed (Fixtures/assist-corpus/&lt;game&gt;/*.json:
     /// where a frame comes from and what must be read on it); the frames are footage and stay on the PC, fetched by
-    /// benchmark/tools/assist_frames.py into the folder KAPTION_ASSIST_FRAMES names. Every reader of the sample's
+    /// a private script into the folder KAPTION_ASSIST_FRAMES names. Every reader of the sample's
     /// game looks at the frame through the watch itself, with the real recognizer on the processor. Without samples
     /// or without the folder the test is inconclusive.
     /// </summary>

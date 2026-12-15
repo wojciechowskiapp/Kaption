@@ -10,7 +10,6 @@ namespace GI_Subtitles.Services.Translation
     /// (371k lines, 10.6 KB per line). When the PC has less free memory than that, the reload does not start and the
     /// change is applied by a restart instead (routed like any other restart prompt), rather than starving the game
     /// it runs beside.
-    /// Record: .plan/in-progress/NO-RESTART-RELOAD.md, "Measured".
     /// </summary>
     internal static class ReloadMemoryGuard
     {

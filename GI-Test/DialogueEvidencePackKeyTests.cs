@@ -25,7 +25,7 @@ namespace GI_Test
             }
         }
 
-        // Expected values are tools/merge-textmap.cjs cleanString(pickGender(s)).trim(), run on these inputs.
+        // Expected values are the pack builder's cleanString(pickGender(s)).trim(), run on these inputs.
         [TestMethod]
         [DataRow("Give my {M#sister}{F#brother} back!", "Give my sister back!")]
         [DataRow("You can <color=#00E1FFFF>swim</color> right over!", "You can swim right over!")]

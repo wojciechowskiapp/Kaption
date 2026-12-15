@@ -12,7 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// A new pack loads in the running process (.plan/in-progress/NO-RESTART-RELOAD.md): the build is the start's own
+    /// A new pack loads in the running process: the build is the start's own
     /// (TranslationStackBuilder), the running dictionary, matcher and context stay in use until the new ones are
     /// ready, and then change in one step. A real pack on disk, a real dialogue context, the real resolver.
     /// </summary>

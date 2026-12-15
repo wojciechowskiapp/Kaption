@@ -19,6 +19,12 @@ namespace GI_Test
         private const string LangKey = "UILang";
         private const string VersionKey = "ConfigMigrationVersion";
         private const string V5LogPrefix = "ConfigMigrations v5:";
+        /// <summary>The newest migration: a run from level 4 goes through v5 and everything after it.</summary>
+        private const int Tip = 6;
+        /// <summary>v6 writes this key on a profile that never chose; kept out of the other tests' way.</summary>
+        private const string AutoStartKey = "AutoStart";
+        private bool _hadAutoStart;
+        private bool _autoStart;
 
         private bool _hadLang;
         private string _lang;
@@ -32,6 +38,8 @@ namespace GI_Test
         [TestInitialize]
         public void SetUp()
         {
+            _hadAutoStart = AppConfig.Has(AutoStartKey);
+            _autoStart = AppConfig.Get(AutoStartKey, false);
             _hadLang = AppConfig.Has(LangKey);
             _lang = AppConfig.Get<string>(LangKey, null);
             _hadVersion = AppConfig.Has(VersionKey);
@@ -52,6 +60,7 @@ namespace GI_Test
             Repo.Root.RemoveAppender(_log);
             Repo.Configured = _repoWasConfigured;
             if (_hadLang) AppConfig.Set(LangKey, _lang); else AppConfig.Remove(LangKey);
+            if (_hadAutoStart) AppConfig.Set(AutoStartKey, _autoStart); else AppConfig.Remove(AutoStartKey);
             if (_hadVersion) AppConfig.Set(VersionKey, _version); else AppConfig.Remove(VersionKey);
         }
 
@@ -68,7 +77,7 @@ namespace GI_Test
             ConfigMigrations.RunAll();
 
             Assert.AreEqual("en-US", AppConfig.Get<string>(LangKey, null));
-            Assert.AreEqual(5, AppConfig.Get<int>(VersionKey, 0));
+            Assert.AreEqual(Tip, AppConfig.Get<int>(VersionKey, 0));
             CollectionAssert.AreEqual(
                 new[] { $"ConfigMigrations v5: UILang {saved} -> en-US (only Polish and English ship)." },
                 V5Lines());
@@ -82,7 +91,7 @@ namespace GI_Test
             ConfigMigrations.RunAll();
 
             Assert.AreEqual("pl-PL", AppConfig.Get<string>(LangKey, null));
-            Assert.AreEqual(5, AppConfig.Get<int>(VersionKey, 0));
+            Assert.AreEqual(Tip, AppConfig.Get<int>(VersionKey, 0));
             Assert.AreEqual(0, V5Lines().Length);
         }
 
@@ -94,7 +103,7 @@ namespace GI_Test
             ConfigMigrations.RunAll();
 
             Assert.IsFalse(AppConfig.Has(LangKey), "first launch must still pick the language from Windows");
-            Assert.AreEqual(5, AppConfig.Get<int>(VersionKey, 0));
+            Assert.AreEqual(Tip, AppConfig.Get<int>(VersionKey, 0));
             Assert.AreEqual(0, V5Lines().Length);
         }
 
@@ -105,7 +114,7 @@ namespace GI_Test
             ConfigMigrations.RunAll();
             Assert.AreEqual("en-US", AppConfig.Get<string>(LangKey, null));
 
-            // The version gate: at level 5 nothing runs again, even on a value v5 would rewrite.
+            // The version gate: at the tip nothing runs again, even on a value v5 would rewrite.
             AppConfig.Set(LangKey, "ja-JP");
             ConfigMigrations.RunAll();
             Assert.AreEqual("ja-JP", AppConfig.Get<string>(LangKey, null));
@@ -116,7 +125,7 @@ namespace GI_Test
             AppConfig.Set(VersionKey, 4);
             ConfigMigrations.RunAll();
             Assert.AreEqual("en-US", AppConfig.Get<string>(LangKey, null));
-            Assert.AreEqual(5, AppConfig.Get<int>(VersionKey, 0));
+            Assert.AreEqual(Tip, AppConfig.Get<int>(VersionKey, 0));
             Assert.AreEqual(1, V5Lines().Length);
         }
     }

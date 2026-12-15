@@ -4,6 +4,17 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.6.5](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.5)
+
+- **Start with Windows.** From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under Game and subtitles › Advanced › Startup.
+- **Read game screen, in Experiments.** Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in Help › Experiments and its button shows up on Characters.
+- **Quick translate opens the character's guide.** Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitle style.
+- **Fix a line that already went by.** The window for fixing a subtitle now keeps the last 20 lines. When the conversation moves on before you can fix one, step back with “← Previous” or Alt+←, and your version goes to the line you picked.
+- **Library, quests and codes from Home.** A new row on Home, “Game tools”, opens the Library and the active codes for your game, and in Genshin Impact the list of quests that give Primogems, each with its guide. Pages on kaption.one now open in the language Kaption is set to.
+- **Teams from the characters you have.** In a character's guide, open Teams and pick “Match my roster”. Tick who you have and the teams you can build come first, each with who is still missing. Your picks stay on this PC.
+- **Genshin Impact: endgame teams from your characters.** “Endgame teams” on Characters shows this season's Spiral Abyss, Imaginarium Theater and Stygian Onslaught: what the season asks for, the Primogems to earn, and the guide teams sorted by who you are still missing.
+- **Smaller fixes.** When your PC runs short of memory, Kaption tries the read again by itself instead of dropping the line; if it keeps happening, one notice suggests closing a few apps. When a game's subtitles are missing, the message says why and what to do. A damaged portrait in a guide is downloaded again, with the character's initials in its place until then. The daily notice no longer cuts a sentence in half.
+
 ## [2.6.4](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.4)
 
 - **New packs without a restart.** When a fresh Polish pack arrives, Kaption swaps it in while you play. The old subtitles stay up until the new ones are ready, and no restart prompt pops up over the game.

@@ -10,7 +10,7 @@ namespace GI_Subtitles.Services.OCR
     /// about pacing was to read a 200-line block interleaved with Mat pooling,
     /// window handles and dispatcher calls — and the only way to measure it was
     /// to play the game and watch. The benchmark harness
-    /// (<c>benchmark/Kaption.Benchmark</c>) drives this same class over recorded
+    /// (in the private repository) drives this same class over recorded
     /// frames, so a change to the gate is reflected in the numbers without anyone
     /// having to keep a copy in sync.</para>
     ///

@@ -71,6 +71,7 @@ namespace GI_Subtitles.Views
         private Mat _lastBinaryFrame = null;       // last frame for stability check
         private Mat _lastOcrBinaryFrame = null;    // frame at last OCR for subtitle-change check
         private volatile bool _isOcrRunning = false;
+        private readonly OcrMemoryBackoff _ocrMemoryBackoff = new();
         private volatile bool _engineReady = false;
         private int _engineInitGeneration;
         private const int OcrInferenceTimeoutSeconds = 15;
@@ -130,7 +131,7 @@ namespace GI_Subtitles.Views
         private static int StabilityWindowSize => GI_Subtitles.Services.Detection.GameOcrTuning.StabilityWindow();
         // The "should we OCR this frame?" state machine. Lives in
         // Services/OCR/OcrTriggerGate.cs so that it has one implementation:
-        // benchmark/Kaption.Benchmark replays recorded frames through this same
+        // the benchmark harness (private) replays recorded frames through this same
         // class, so a change here shows up in the benchmark numbers automatically
         // instead of needing a copy kept in sync.
         private readonly GI_Subtitles.Services.OCR.OcrTriggerGate _ocrGate =
@@ -364,7 +365,7 @@ namespace GI_Subtitles.Views
         // Drag positioning / optional input pass-through.
         private bool _clickThroughEnabled = false;
 
-        // ── OCR active-time accumulator (session 26 — referrals) ──────────────
+        // ── OCR active-time accumulator (referrals) ──────────────
         //
         // The referral program credits the inviter with bonus paid-tier days
         // only when the invitee actually uses Kaption, not just when they sign
@@ -1084,7 +1085,7 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
-        /// A read failed because Windows took the GPU device away (issue #261): the DirectML sessions never work again,
+        /// A read failed because Windows took the GPU device away: the DirectML sessions never work again,
         /// so rebuild them once (GPU, else the processor for this session; never the quarantine, the GPU is not at
         /// fault). True when <paramref name="error"/> was a device loss, which the caller then logs as Warn, not Error.
         /// </summary>
@@ -1306,6 +1307,7 @@ namespace GI_Subtitles.Views
             }
             // The game's window moved or changed size: no read until it is still and the area is placed on it again.
             if (HoldReadForDialogueArea()) return;
+            if (_ocrMemoryBackoff.Paused(Environment.TickCount64)) return;
             if (Interlocked.Exchange(ref OCR_TIMER, 1) == 0)
             {
                 if (!_engineReady) { Interlocked.Exchange(ref OCR_TIMER, 0); return; }
@@ -1614,7 +1616,15 @@ namespace GI_Subtitles.Views
                                                 : $"Subtitle eager preview ({gateDecision.StableFramesNeeded}+ stable frames), start OCR");
                                     }
                                     SetWindowPos(new WindowInteropHelper(this).Handle, -1, 0, 0, 0, 0, TopmostNoActivate);
-                                    TriggerOcrAsync(frameMat.Clone(), target, answerTarget, currentBinary.Clone());
+                                    var readFrame = frameMat.Clone();
+                                    Mat baseline;
+                                    try { baseline = currentBinary.Clone(); }
+                                    catch
+                                    {
+                                        readFrame.Dispose();
+                                        throw;
+                                    }
+                                    TriggerOcrAsync(readFrame, target, answerTarget, baseline);
                                     passedToOcr = true;
                                 }
                                 else if (debug)
@@ -1694,6 +1704,10 @@ namespace GI_Subtitles.Views
                         }
                     }
                 }
+                catch (Exception ex) when (OcrMemoryBackoff.IsAllocationFailure(ex))
+                {
+                    PauseAfterOcrAllocationFailure("capture");
+                }
                 catch (Exception ex)
                 {
                     // Per-tick catch-all. Throttled per distinct exception so a
@@ -1720,7 +1734,7 @@ namespace GI_Subtitles.Views
             // early is safe — Main window just keeps its default placement
             // until a region is configured. Without this guard, clicking
             // "Start translating" in the setup wizard before selecting a
-            // region crashed with IndexOutOfRangeException (session 21).
+            // region crashed with IndexOutOfRangeException.
             // Mirrors the same check already present in UpdateWindowHeightAndTop.
             if (notify?.Region == null || notify.Region.Length < 4) return;
 
@@ -2662,6 +2676,41 @@ namespace GI_Subtitles.Views
             return true;
         }
 
+        private void PauseAfterOcrAllocationFailure(string stage)
+        {
+            var decision = _ocrMemoryBackoff.Record(Environment.TickCount64);
+            // Retry the same region without discarding the last published dialogue.
+            lock (_ocrPipelineStateLock)
+            {
+                DropOcrFrames(ref _ocrPipelineGeneration, ref _lastBinaryFrame, ref _lastOcrBinaryFrame, _stabilityBuffer, _ocrGate);
+            }
+            Logger.Log.Warn($"OpenCV ran out of memory during {stage}. Retrying OCR in {decision.DelaySeconds}s.");
+            if (!decision.Notify) return;
+            try
+            {
+                notify?.ShowBalloonTip(
+                    LocalizedString("Notice_OcrMemory_Title", "Not enough memory to read dialogue"),
+                    LocalizedString("Notice_OcrMemory_Body", "Kaption will try again automatically. Closing unused apps may help."));
+            }
+            catch (Exception)
+            {
+                Logger.Log.Warn("Could not display the low memory notice.");
+            }
+        }
+
+        // Call under _ocrPipelineStateLock. Invalidate in-flight reads before dropping their comparison history.
+        internal static void DropOcrFrames(ref int generation, ref Mat previous, ref Mat baseline, Queue<Mat> stability, OcrTriggerGate gate)
+        {
+            Interlocked.Increment(ref generation);
+            previous?.Dispose();
+            previous = null;
+            baseline?.Dispose();
+            baseline = null;
+            while (stability.Count > 0)
+                stability.Dequeue()?.Dispose();
+            gate.Reset();
+        }
+
         /// <summary>
         /// Drops every frame-derived decision. Region/model/start-stop changes
         /// must not inherit a baseline or image hash from the previous run.
@@ -2672,16 +2721,7 @@ namespace GI_Subtitles.Views
         {
             lock (_ocrPipelineStateLock)
             {
-                Interlocked.Increment(ref _ocrPipelineGeneration);
-
-                _lastBinaryFrame?.Dispose();
-                _lastBinaryFrame = null;
-                _lastOcrBinaryFrame?.Dispose();
-                _lastOcrBinaryFrame = null;
-                while (_stabilityBuffer.Count > 0)
-                    _stabilityBuffer.Dequeue()?.Dispose();
-
-                _ocrGate.Reset();
+                DropOcrFrames(ref _ocrPipelineGeneration, ref _lastBinaryFrame, ref _lastOcrBinaryFrame, _stabilityBuffer, _ocrGate);
                 _lastOcrTime = DateTime.MinValue;
                 _nextOcrAttemptUtc = DateTime.MinValue;
                 _lastOcrWasFullyStable = false;
@@ -2706,7 +2746,7 @@ namespace GI_Subtitles.Views
         }
 
         // ══════════════════════════════════════════════════════════════════
-        //  OCR ACTIVE-TIME ACCUMULATOR (session 26 — referrals bonus-days)
+        //  OCR ACTIVE-TIME ACCUMULATOR (referrals bonus-days)
         // ══════════════════════════════════════════════════════════════════
 
         /// <summary>
@@ -3203,7 +3243,7 @@ namespace GI_Subtitles.Views
                 if (Config.Get("FullscreenTipAcknowledged", false))
                     return true;
 
-                // Session 50: no modal. The tip sits on Start with "Rozumiem"; the next start passes. New installs
+                // No modal. The tip sits on Start with "Rozumiem"; the next start passes. New installs
                 // acknowledge it in the setup window's game step and never see this.
                 Logger.Log.Info("TryGateFullscreenTip: showing the display-mode notice on Start.");
                 data?.ShowDisplayModeNotice();
@@ -4232,25 +4272,26 @@ namespace GI_Subtitles.Views
                 {
                     var catalog = await CharacterCatalogService.GetAsync(game).ConfigureAwait(false);
                     if (catalog.IsEmpty) return default;
-                    var record = DetectorFor(catalog).Detect(lines);
+                    var (record, automatic, skill) = DetectorFor(catalog).ForPopup(lines);
                     if (record == null) return default;
-                    var m = CharacterOverviewBuilder.Build(record, catalog, lookup);
+                    var m = CharacterOverviewBuilder.Build(record, catalog, lookup, skill?.Variant);
                     CharacterIcons.ApplyCached(m, icons);
                     CharacterOverviewViewModel.PrepareVisuals(m);
-                    return (model: m, record);
+                    return (model: m, record, automatic, skill);
                 });
 
                 var model = found.model;
                 if (model == null || !ReferenceEquals(popup, _quickTranslatePopup) || !popup.IsVisible) return;
                 Func<string> plain = () => model.ToPlainText(key => TryFindResource(key) as string);
-                popup.SetCharacter(new CharacterOverviewView(model), new QuickTranslateContext(model, found.record, lines), plain);
+                QuickTranslateContext Context() => new(model, found.record, lines, found.skill, tentative: !found.automatic);
+                popup.SetCharacter(new CharacterOverviewView(model), Context(), plain, found.automatic);
 
                 // Images not on disk yet: render now, swap in the full view once they arrive.
-                if (await CharacterIcons.FetchMissingAsync(model, icons))
+                if (await CharacterOverviewViewModel.FetchVisualsAsync(model, icons))
                 {
                     await Task.Run(() => CharacterOverviewViewModel.PrepareVisuals(model));
                     if (ReferenceEquals(popup, _quickTranslatePopup) && popup.IsVisible)
-                        popup.SetCharacter(new CharacterOverviewView(model), new QuickTranslateContext(model, found.record, lines), plain);
+                        popup.SetCharacter(new CharacterOverviewView(model), Context(), plain);
                 }
             }
             catch (Exception ex)
@@ -4533,6 +4574,12 @@ namespace GI_Subtitles.Views
                                 if (TryRecoverFromOcrDeviceLoss(inferenceError, readEngine, "read"))
                                 {
                                     _ocrRecoveryPolicy.RecordSuccess();
+                                }
+                                else if (OcrMemoryBackoff.IsAllocationFailure(inferenceError))
+                                {
+                                    _ocrRecoveryPolicy.RecordSuccess();
+                                    PauseAfterOcrAllocationFailure("inference");
+                                    return;
                                 }
                                 else
                                 {
@@ -5192,17 +5239,18 @@ namespace GI_Subtitles.Views
 
                 bool isSignedIn = App.LicenseService?.CurrentActivation != null;
 
-                string message = GI_Subtitles.Services.Translation.DictionaryInventoryService.ExplainMissingPack(
-                    scan, Game, OutputLanguage, isSignedIn, scan.RemoteQueryOk);
-
-                if (string.IsNullOrEmpty(message)) return; // pack present or on the way
-
-                // Marshal to UI so the ModernDialog opens on the dispatcher
-                // and centres over MainWindow (falls back to top-of-screen
-                // when no owner is known).
-                _missingPackWarned = true;
+                // On the UI thread: the message's text comes from the string dictionaries, and the ModernDialog opens on
+                // the dispatcher and centres over MainWindow (falls back to top-of-screen when no owner is known).
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    // Two checks can pass the entry guard while the dispatcher is busy; the flag is read and set here,
+                    // on the UI thread, so only the first shows the dialog.
+                    if (_missingPackWarned) return;
+                    string message = GI_Subtitles.Services.Translation.DictionaryInventoryService.ExplainMissingPack(
+                        scan, Game, OutputLanguage, isSignedIn, scan.RemoteQueryOk);
+                    if (string.IsNullOrEmpty(message)) return; // pack present or on the way
+                    _missingPackWarned = true;
+
                     // Fully-qualify Application — MainWindow's using block
                     // pulls in System.Windows.Forms, so a bare `Application`
                     // reference is ambiguous in this file.
@@ -5211,7 +5259,7 @@ namespace GI_Subtitles.Views
                         owner: wpfApp?.MainWindow == this ? this : null,
                         title: LocalizedString("Dialog_PackMissing_Title", "Translation pack missing"),
                         body: message,
-                        details: LocalizedString("Dialog_PackMissing_Details", "Subtitles will show the raw English text until a pack is available. You can change the target language in Settings \u203A Dashboard."));
+                        details: LocalizedString("Dialog_PackMissing_Details", "You can change the target language under Game and subtitles."));
                 });
             }
             catch (OperationCanceledException) { /* window closing */ }
@@ -5434,7 +5482,7 @@ namespace GI_Subtitles.Views
 
             // Optional update. Honour the 24h skip contract. (Forced-update /
             // min-supported-version path was dropped in the Velopack migration —
-            // see .plan/todo/VELOPACK-MIGRATION.md for the rationale.)
+            // Velopack's own update flow replaced it.)
             if (!_updateService.ShouldNag(result))
             {
                 Logger.Log.Info($"Update {result.Info.Version} is available but user skipped within 24h.");

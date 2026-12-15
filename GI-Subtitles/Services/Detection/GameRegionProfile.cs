@@ -186,13 +186,13 @@ namespace GI_Subtitles.Services.Detection
         /// <summary>
         /// A matcher hit is painted only when the dialogue data vouches for it (a graph line, or a known speaker saying
         /// something that reads as speech): map labels, menus and item text are TextMap keys too. Resolver only.
-        /// Genshin (session 57); off elsewhere until measured.
+        /// Genshin; off elsewhere until measured.
         /// </summary>
         public bool RequiresDialogueEvidence { get; set; } = false;
 
         /// <summary>
         /// A read whose body boxes are barely lit (OcrReadEvidence) is a line fading out and counts as an empty read,
-        /// so the fade cannot become the change gate's baseline. OCR worker only. Genshin (session 57).
+        /// so the fade cannot become the change gate's baseline. OCR worker only. Genshin.
         /// </summary>
         public bool RejectsFadedReads { get; set; } = false;
 
@@ -218,7 +218,7 @@ namespace GI_Subtitles.Services.Detection
         //
         // Built from the embedded game manifests (games/<id>.json) by Services/Games/GameRegistry: beta and live
         // games, ordered by their "order" field, which is the UI order everywhere. The measurements behind each
-        // number are in .plan/in-progress/OCR-PACING-TUNING.md (pacing) and ZZZ-SUPPORT.md (ZZZ regions, vision).
+        // number are in the project's private notes (pacing, ZZZ regions, vision).
         // GI-Test/GameProfileGoldenTests pins Genshin, Star Rail and ZZZ to their hand-written values.
 
         /// <summary>

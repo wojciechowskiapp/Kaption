@@ -129,7 +129,7 @@ namespace GI_Test
 
         /// <summary>
         /// The shortcuts sheet over a real Honkai: Star Rail dialogue, as a player first meets it in the game, for the site's
-        /// setup guide (KAPTION_RENDER_GUIDES=1; landing/scripts/guide-shots.mjs makes the WebP). The card is drawn through its
+        /// setup guide (KAPTION_RENDER_GUIDES=1; the site's build makes the WebP). The card is drawn through its
         /// own window's content like the renders above, over the scene's picture; nothing is shown on screen.
         /// </summary>
         [TestMethod]

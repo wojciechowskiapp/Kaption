@@ -95,7 +95,7 @@ namespace GI_Subtitles.Services.Games
         public static GameRegistry FromManifests(IEnumerable<GameManifest> manifests) =>
             new GameRegistry(manifests.Where(m => m != null).OrderBy(m => m.Order).ThenBy(m => m.Id, StringComparer.Ordinal).ToList());
 
-        /// <summary>Lower-case letters and digits only, as tools/games/validate.cjs compares loose names.</summary>
+        /// <summary>Lower-case letters and digits only, as the manifest validator compares loose names.</summary>
         public static string LooseKey(string name)
         {
             if (string.IsNullOrEmpty(name)) return string.Empty;
@@ -154,6 +154,13 @@ namespace GI_Subtitles.Services.Games
 
         /// <summary>Whether <paramref name="game"/> shows the one-time display-mode tip before its first start.</summary>
         public static bool ShowsDisplayModeTip(string game) => Current.Find(game)?.Desktop?.DisplayModeTip == true;
+
+        /// <summary>
+        /// The listed game with this wire id (a catalog's game) when its manifest offers Endgame teams
+        /// (desktop.endgameTeams) and names the site hub its guides live under; null otherwise.
+        /// </summary>
+        public static GameManifest EndgameTeamsGame(string wireId) =>
+            Current.FindByWireId(wireId) is { Desktop.EndgameTeams: true, Site.Hub: { Length: > 0 } } m ? m : null;
 
         /// <summary>
         /// The spellings of the player's default name in <paramref name="game"/>'s subtitles, which the name chosen in

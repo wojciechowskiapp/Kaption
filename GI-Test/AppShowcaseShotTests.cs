@@ -27,7 +27,7 @@ namespace GI_Test
     /// folder: Start while translating and while waiting for the game, Wygląd napisów, Postacie, the first setup step
     /// and the Ctrl+Q popup, Polish interface, both palettes, drawn at 200 % (a 1280×800 window is 2560×1600 px).
     /// Publishing renders, not checks (one guard on the UID row aside): they run only with KAPTION_RENDER_SHOWCASE=1 and
-    /// write PNGs to KAPTION_SHOWCASE_DIR (default %TEMP%\kaption-showcase\renders\); landing/scripts/app-shots.mjs turns
+    /// write PNGs to KAPTION_SHOWCASE_DIR (default %TEMP%\kaption-showcase\renders\); the site's build turns
     /// them into the site's JPEGs. Postacie and the popup read this machine's Genshin data and the pictures already on
     /// disk (read only, nothing is fetched), so they show what the app shows; without that data those two say so and skip.
     /// </summary>
@@ -194,7 +194,7 @@ namespace GI_Test
 
         /// <summary>
         /// Always on, unlike the renders: the shell the showcase draws holds the test UID in the build card row and nothing
-        /// else, and the test UID is none of the accounts behind the site's sample cards (tools/fetch-build-card-samples.mjs).
+        /// else; where the site's list of sample accounts is present (the private repository), the UID is none of them.
         /// </summary>
         [TestMethod]
         public void TheShowcaseShell_HoldsTestDataInTheUidRow_NeverARealUid()

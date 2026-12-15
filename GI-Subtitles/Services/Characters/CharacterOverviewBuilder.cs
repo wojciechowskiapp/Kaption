@@ -111,6 +111,8 @@ namespace GI_Subtitles.Services.Characters
     /// <summary>A team comp; <see cref="Source"/> is "official", "ai" or another provider's label.</summary>
     public sealed class OverviewTeam
     {
+        /// <summary>A truncated team is useful to read, but cannot count as a roster match.</summary>
+        public bool MissingFromCatalog { get; set; }
         public string Name { get; set; } = "";
         public string Source { get; set; } = "";
         public string Why { get; set; } = "";
@@ -256,6 +258,7 @@ namespace GI_Subtitles.Services.Characters
     /// <summary>Everything the overview view shows, already translated. No WPF types.</summary>
     public sealed class CharacterOverviewModel
     {
+        internal (string Url, string Path)[] UnreadablePortraits { get; set; } = [];
         public string CharacterId { get; set; } = "";
         /// <summary>Wire id of the game the catalog came from ("genshin", "starrail", "zzz").</summary>
         public string Game { get; set; } = "";
@@ -717,6 +720,7 @@ namespace GI_Subtitles.Services.Characters
             CharacterTeamIndex.ShownTeams(ai, catalog)
                 .Select(t => new OverviewTeam
                 {
+                    MissingFromCatalog = t.Members.Any(id => catalog.Find(id) == null),
                     Name = GameTextFormatter.StripMarkup(t.Name.Pick()),
                     Source = t.Source,
                     Why = annotate(GameTextFormatter.StripMarkup(t.Why.Pick()), -1),
@@ -887,7 +891,7 @@ namespace GI_Subtitles.Services.Characters
         private static readonly string[] SlotOrder = { "best", "budget", "alternative", "upcoming", "earlier" };
 
         // Genshin and Star Rail have no role text: the character's role in its best team stands in (slot order, then data
-        // order), as on the site (tools/landing-characters/transform.cjs teamRoleOf).
+        // order), as on the site.
         private static string TeamRole(CharacterRecord record, CharacterCatalog catalog)
         {
             if (record.Ai == null) return "";

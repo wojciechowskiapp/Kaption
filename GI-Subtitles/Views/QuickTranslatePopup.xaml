@@ -5,6 +5,7 @@
         PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseLeftButtonDown="Window_PreviewMouseLeftButtonDown"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
+        Title="{DynamicResource Settings_QuickTranslate_Card_Label}"
         SizeToContent="WidthAndHeight" MinWidth="280" Opacity="0"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
@@ -27,7 +28,7 @@
     <Border x:Name="RootBorder" Background="{DynamicResource Char_Overlay}" CornerRadius="12"
             BorderBrush="{DynamicResource Char_OverlayRing}" BorderThickness="1">
         <!-- One view, no tabs: the translation, and under it a strip when Kaption recognised the character on screen.
-             "Otwórz kartę" opens the character's page inline; the strip then heads the page (row 1, not row 3). -->
+             The guide opens inline and the strip then heads the page (row 1, not row 3). -->
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -39,12 +40,14 @@
 
             <!-- Header: drag handle, the way back from the page, actions. -->
             <Grid x:Name="HeaderBar" Grid.Row="0" Background="Transparent" Margin="12,6,6,2"
+                  KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="0"
                   MouseLeftButtonDown="HeaderBar_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="BackButton" Style="{StaticResource QtTextButton}" HorizontalAlignment="Left"
+                        AutomationProperties.Name="{DynamicResource QuickTranslate_Back}"
                         Visibility="Collapsed" Click="BackButton_Click">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M9.5,4 L5.5,8 L9.5,12" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
@@ -55,13 +58,21 @@
                 </Button>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <ToggleButton x:Name="OriginalToggle" Style="{StaticResource QtIconToggle}" Width="32"
+                                  Focusable="True" FocusVisualStyle="{DynamicResource FocusRing}"
+                                  AutomationProperties.Name="{DynamicResource QuickTranslate_Tip_ShowOriginal}"
                                   FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="11" Content="EN"
                                   ToolTip="{DynamicResource QuickTranslate_Tip_ShowOriginal}" Click="OriginalToggle_Click"/>
                     <Button x:Name="CopyButton" Style="{StaticResource QtIconButton}" Content="&#xE8C8;"
+                            Focusable="True" FocusVisualStyle="{DynamicResource FocusRing}"
+                            AutomationProperties.Name="{DynamicResource QuickTranslate_Tip_Copy}"
                             ToolTip="{DynamicResource QuickTranslate_Tip_Copy}" Click="CopyButton_Click"/>
                     <ToggleButton x:Name="PinButton" Style="{StaticResource QtIconToggle}" Content="&#xE718;"
+                                  Focusable="True" FocusVisualStyle="{DynamicResource FocusRing}"
+                                  AutomationProperties.Name="{DynamicResource QuickTranslate_Tip_Pin}"
                                   ToolTip="{DynamicResource QuickTranslate_Tip_Pin}" Click="PinButton_Click"/>
                     <Button x:Name="CloseButton" Style="{StaticResource QtIconButton}" Content="&#xE8BB;" FontSize="10"
+                            Focusable="True" FocusVisualStyle="{DynamicResource FocusRing}"
+                            AutomationProperties.Name="{DynamicResource QuickTranslate_Tip_Close}"
                             ToolTip="{DynamicResource QuickTranslate_Tip_Close}" Click="CloseButton_Click"/>
                 </StackPanel>
             </Grid>
@@ -77,10 +88,12 @@
                 </Border>
             </ScrollViewer>
             <!-- The character page scrolls itself, edge to edge, so its section tabs can stay pinned. -->
-            <ContentControl x:Name="OverviewHost" Grid.Row="2" Visibility="Collapsed" Focusable="False"/>
+            <ContentControl x:Name="OverviewHost" Grid.Row="2" Visibility="Collapsed" Focusable="False"
+                            KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2"/>
 
             <!-- The recognised character: portrait, name, rarity and element, the skill on screen with its type. -->
             <Border x:Name="ContextStrip" Grid.Row="3" Visibility="Collapsed" Margin="12,0,12,10" Padding="10,8,8,8"
+                    KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1"
                     CornerRadius="10" Background="{DynamicResource Char_CardBg}" BorderBrush="{DynamicResource Char_Ring}"
                     BorderThickness="1" SnapsToDevicePixels="True">
                 <Grid>
@@ -102,13 +115,13 @@
                         </Image>
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock TextTrimming="CharacterEllipsis" FontSize="13.5">
+                        <TextBlock TextTrimming="CharacterEllipsis" FontSize="13.5" ToolTip="{Binding Name}">
                             <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource Char_Fg}"/><Run
                                  Text=" · " Foreground="{DynamicResource Char_FgSubtle}"/><Run
                                  Text="{Binding Facts, Mode=OneWay}" Foreground="{DynamicResource Char_FgMuted}"/>
                         </TextBlock>
                         <WrapPanel Margin="0,3,0,0">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,10,0" Visibility="{Binding HasSkill, Converter={StaticResource QtBoolVis}}">
+                            <DockPanel Margin="0,0,10,0" Visibility="{Binding HasSkill, Converter={StaticResource QtBoolVis}}">
                                 <!-- Game icons are white line art: drawn in the accent through their alpha; a glyph when absent. -->
                                 <Grid Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Path Data="{Binding SkillGlyph}" Width="16" Height="16" Stretch="Uniform" StrokeThickness="1.4"
@@ -121,13 +134,15 @@
                                         </Rectangle.OpacityMask>
                                     </Rectangle>
                                 </Grid>
-                                <TextBlock Text="{Binding SkillTitle}" FontSize="12.5" Foreground="{DynamicResource Char_Fg}" VerticalAlignment="Center"/>
-                            </StackPanel>
+                                <TextBlock x:Name="SkillLabel" Text="{Binding SkillTitle}" ToolTip="{Binding SkillTitle}"
+                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="38"
+                                           FontSize="12.5" Foreground="{DynamicResource Char_Fg}" VerticalAlignment="Center"/>
+                            </DockPanel>
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M3.5,8.5 L6.5,11.5 L12.5,5" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
+                                <Path x:Name="RecognisedIcon" Data="M3.5,8.5 L6.5,11.5 L12.5,5" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
                                       Stroke="{DynamicResource Char_Accent}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                                <TextBlock Text="{DynamicResource QuickTranslate_Recognised}" FontSize="11.5"
+                                <TextBlock x:Name="Recognition" Text="{DynamicResource QuickTranslate_Recognised}" FontSize="11.5"
                                            Foreground="{DynamicResource Char_FgSubtle}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </WrapPanel>
@@ -135,6 +150,16 @@
                     <Button x:Name="OpenCardButton" Grid.Column="2" Style="{DynamicResource KLinkButton}" Margin="10,0,0,0"
                             Focusable="True" IsTabStop="True" VerticalAlignment="Center" Click="OpenCardButton_Click"
                             Content="{DynamicResource QuickTranslate_OpenCard}"/>
+                    <Button x:Name="SiteButton" Grid.Column="2" Style="{StaticResource QtTextButton}" Margin="6,0,0,0"
+                            Visibility="Collapsed" Focusable="True" IsTabStop="True" VerticalAlignment="Center"
+                            Tag="{Binding PageUrl}" ToolTip="{Binding PageUrl}" Click="SiteButton_Click"
+                            AutomationProperties.Name="{DynamicResource Char_Tips_MoreOnSite}" AutomationProperties.HelpText="{Binding PageUrl}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="kaption.one" Foreground="{DynamicResource Char_Brand}"/>
+                            <Path Data="M3,0 H10 V7 M10,0 L0,10" Stroke="{DynamicResource Char_Brand}" StrokeThickness="1.5"
+                                  VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
             </Border>
 

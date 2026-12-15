@@ -20,7 +20,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// The guess ranking notice and the Start spotlight (session 59, design section 6): the overtake rule, the gate, the
+    /// The guess ranking notice and the Start spotlight: the overtake rule, the gate, the
     /// tolerant parse, the words, the poller's 401 path, the spotlight rules, the announcement dismissals and the strings.
     /// </summary>
     [TestClass]
@@ -36,7 +36,7 @@ namespace GI_Test
                                               string period = Period, GuessNeighbour above = null, bool noAbove = false)
         {
             if (above == null && !noAbove)
-                above = new GuessNeighbour(1, "Ayvruu", null, false, Math.Max(globalPoints, genshinPoints) + 50, 50);
+                above = new GuessNeighbour(1, "Lumine", null, false, Math.Max(globalPoints, genshinPoints) + 50, 50);
             var games = new Dictionary<string, GuessBoardStanding> { ["starrail"] = null, ["zzz"] = null, ["wuwa"] = null };
             games["genshin"] = genshin is int g ? new GuessBoardStanding(g, genshinPoints, 9, above, null) : null;
             return new GuessStanding
@@ -130,7 +130,7 @@ namespace GI_Test
         {
             // Equal points: the player's own slower solve can put a tied player first. Nobody passed anyone.
             var b = GuessOvertakeRule.Evaluate(GuessBaselines.Empty, Standing(3), null).Baselines;
-            var tied = new GuessNeighbour(3, "Ayvruu", null, false, 140, 0);
+            var tied = new GuessNeighbour(3, "Lumine", null, false, 140, 0);
             var o = GuessOvertakeRule.Evaluate(b, Standing(4, above: tied), null);
             Assert.IsNull(o.Candidate);
             Assert.AreEqual(GuessCheckResult.TieBreak, o.Checks.Single().Result);
@@ -141,7 +141,7 @@ namespace GI_Test
         public void Rule_ATieBreakDrop_KeepsItsReference_SoALaterPassCountsFromIt()
         {
             var b = GuessOvertakeRule.Evaluate(GuessBaselines.Empty, Standing(3), null).Baselines;
-            var tied = new GuessNeighbour(3, "Ayvruu", null, false, 140, 0);
+            var tied = new GuessNeighbour(3, "Lumine", null, false, 140, 0);
             var o = GuessOvertakeRule.Evaluate(b, Standing(4, above: tied), null);
             Assert.AreEqual(3, o.Baselines["global"].Rank, "kept: re-based, the tied player would count as someone who was always above");
             // The tied player scores again: the same place as at the last read, but someone who was behind now has more points.
@@ -163,7 +163,7 @@ namespace GI_Test
             GuessStanding Now(int? ahead) => new()
             {
                 Period = Period,
-                Global = new GuessBoardStanding(5, 140, 9, new GuessNeighbour(4, "Ayvruu", null, false, 140, 0), null) { Ahead = ahead },
+                Global = new GuessBoardStanding(5, 140, 9, new GuessNeighbour(4, "Lumine", null, false, 140, 0), null) { Ahead = ahead },
             };
             Assert.IsNull(GuessOvertakeRule.Evaluate(b, Now(2), null).Candidate, "the same two with more points: both new players above are tie-breaks");
             Assert.IsNull(GuessOvertakeRule.Evaluate(b, Now(null), null).Candidate, "an older Worker: a tied neighbour proves nothing");
@@ -389,11 +389,11 @@ namespace GI_Test
 
         private const string Contract = @"{
             ""period"": ""2026-11"", ""closesAt"": ""2026-12-01T00:00:00Z"",
-            ""player"": { ""name"": ""Crisey"", ""tag"": null, ""hidden"": false },
+            ""player"": { ""name"": ""Wanderer"", ""tag"": null, ""hidden"": false },
             ""global"": { ""rank"": 4, ""players"": 4, ""points"": 0, ""solved"": 0, ""played"": 5,
-                          ""above"": { ""rank"": 3, ""name"": null, ""tag"": ""4eb5d1"", ""hidden"": false, ""points"": 140, ""gap"": 140 } },
+                          ""above"": { ""rank"": 3, ""name"": null, ""tag"": ""abc123"", ""hidden"": false, ""points"": 140, ""gap"": 140 } },
             ""games"": { ""genshin"": { ""rank"": 2, ""players"": 3, ""points"": 85,
-                                         ""above"": { ""rank"": 1, ""name"": ""Ayvruu"", ""tag"": null, ""hidden"": false, ""points"": 160, ""gap"": 75 },
+                                         ""above"": { ""rank"": 1, ""name"": ""Lumine"", ""tag"": null, ""hidden"": false, ""points"": 160, ""gap"": 75 },
                                          ""below"": { ""rank"": 3, ""name"": ""X"", ""hidden"": true, ""points"": 10, ""gap"": 75 } },
                          ""starrail"": null, ""zzz"": null, ""wuwa"": null, ""NewGame"": { ""rank"": 1, ""points"": 5 } },
             ""today"": { ""played"": 2, ""of"": 11, ""solved"": 1 },
@@ -407,9 +407,9 @@ namespace GI_Test
             Assert.AreEqual("2026-11", s.Period);
             Assert.AreEqual(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), s.ClosesAt);
             Assert.AreEqual(4, s.Global.Rank);
-            Assert.AreEqual("4eb5d1", s.Global.Above.Tag);
+            Assert.AreEqual("abc123", s.Global.Above.Tag);
             Assert.AreEqual(2, s.Board("genshin").Rank);
-            Assert.AreEqual("Ayvruu", s.Board("GENSHIN").Above.Name);
+            Assert.AreEqual("Lumine", s.Board("GENSHIN").Above.Name);
             Assert.IsTrue(s.Board("genshin").Below.Hidden);
             Assert.IsNull(s.Board("genshin").Below.Name, "a hidden player carries no name");
             Assert.IsNull(s.Board("starrail"));
@@ -450,12 +450,12 @@ namespace GI_Test
         [TestMethod]
         public void Text_NamesTheBoardAndThePlayerAbove()
         {
-            var n = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, "Ayvruu", null, false, 160, 20)), En);
+            var n = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, "Lumine", null, false, 160, 20)), En);
             Assert.AreEqual("Someone passed you in Gendle", n.Title);
-            Assert.AreEqual("You're now #5 on this month's Gendle board, down from #3. Just ahead of you: Ayvruu.", n.Body);
-            var g = GuessNoticeText.Build(new GuessOvertake("global", 2, 3, new GuessNeighbour(2, null, "4eb5d1", false, 140, 0)), En);
+            Assert.AreEqual("You're now #5 on this month's Gendle board, down from #3. Just ahead of you: Lumine.", n.Body);
+            var g = GuessNoticeText.Build(new GuessOvertake("global", 2, 3, new GuessNeighbour(2, null, "abc123", false, 140, 0)), En);
             Assert.AreEqual("Someone passed you in the overall ranking", g.Title);
-            StringAssert.EndsWith(g.Body, "Just ahead of you: Player 4eb5d1.");
+            StringAssert.EndsWith(g.Body, "Just ahead of you: Player abc123.");
             var hidden = GuessNoticeText.Build(new GuessOvertake("wuwa", 1, 2, new GuessNeighbour(1, null, null, true, 9, 1)), En);
             Assert.AreEqual("You're now #2 on this month's Wuwdle board, down from #1.", hidden.Body, "a hidden player is not named");
             Assert.AreEqual("You're now #2 on this month's Wuwdle board, down from #1.",
@@ -467,9 +467,9 @@ namespace GI_Test
         {
             var pl = Dictionary("Strings.pl-PL.xaml");
             string L(string k, string f) => pl.TryGetValue(k, out var v) ? v : f;
-            var n = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, null, "4eb5d1", false, 160, 20)), L);
+            var n = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, null, "abc123", false, 160, 20)), L);
             Assert.AreEqual("Ktoś Cię wyprzedził w Gendle", n.Title);
-            Assert.AreEqual("Spadasz z 3. na 5. miejsce w miesięcznym rankingu Gendle. Tuż przed Tobą: Gracz 4eb5d1.", n.Body);
+            Assert.AreEqual("Spadasz z 3. na 5. miejsce w miesięcznym rankingu Gendle. Tuż przed Tobą: Gracz abc123.", n.Body);
             var g = GuessNoticeText.Build(new GuessOvertake("global", 1, 2, null), L);
             Assert.AreEqual("Spadasz z 1. na 2. miejsce w miesięcznym rankingu ogólnym.", g.Body);
             var longName = GuessNoticeText.Build(new GuessOvertake("genshin", 1, 2, new GuessNeighbour(1, new string('x', 400), null, false, 1, 1)), L);
@@ -879,7 +879,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ToldUnder258_ThenScoredHigherTheSameDayAndPassed_IsANewPass()
         {
-            // sol S1 (2026-11-09): 2.5.8 told the player at #3 with 140 on Nov 8 and stored that place without a time.
+            // A review finding (2026-11-09): 2.5.8 told the player at #3 with 140 on Nov 8 and stored that place without a time.
             // Later that day they scored again (#1 with 200) and were passed back to #3. The first 2.5.9 read must
             // report 1 -> 3: more points after the last score than in the stored place prove a score after it.
             var told = GuessBaselines.Parse("{\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":140}}");

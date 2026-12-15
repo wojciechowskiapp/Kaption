@@ -1,4 +1,4 @@
-// Fixes for the sol review of PR #33: a refresh asked for during a read (S1), the body cap before buffering (S2),
+// Fixes from a code review: a refresh asked for during a read (S1), the body cap before buffering (S2),
 // and the card's own clock for expiry and staleness (S3).
 
 using System;

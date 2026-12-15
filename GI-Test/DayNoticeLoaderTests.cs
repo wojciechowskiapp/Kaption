@@ -326,21 +326,23 @@ namespace GI_Test
         [TestMethod]
         public async Task ASecondGameReadLately_GetsItsOwnLine_AndTheClickStillOpensTheSelectedGamesCard()
         {
-            // Star Rail's Trailblaze Power was read yesterday and has filled since; Genshin is the selected game.
+            // Star Rail's Trailblaze Power was read this morning and has filled since; Genshin is the selected game.
             GameManifest hsr = Game("starrail");
             AppConfig.Set(StaminaSettings.EnabledKey, true);
-            StaminaSettings.SaveReading("starrail", new StaminaReading(hsr.Stamina.Max - 5, Wednesday.AddHours(-20), 0));
+            StaminaSettings.SaveReading("starrail", new StaminaReading(hsr.Stamina.Max - 5, Wednesday.AddHours(-4), 0));
             var showcase = new DelayedShowcase();
             showcase.Gate.SetResult(new ShowcaseRead(FarmCardSamples.Roster(Wednesday), false));
             DayNoticeRequest request = Capture(Wednesday);
             CollectionAssert.AreEqual(new[] { "genshin", "starrail" }, request.Games.Select(g => g.Game.Id).ToList());
 
             DayNoticeText text = await Build(request, showcase.Sources);
-            Assert.AreEqual("Today in your games, Wednesday", text.Title);
-            string[] lines = text.Body.Split('\n');
-            Assert.AreEqual(2, lines.Length, text.Body);
-            StringAssert.StartsWith(lines[0], "Genshin Impact: Books for your characters: ");
-            StringAssert.StartsWith(lines[1], $"Honkai: Star Rail: {hsr.Stamina.Name} is at the cap; it filled ");
+            // Both games were asked. The books for three series fill the toast, so Star Rail's sentence stays on its
+            // card and the notice is Genshin's own: whole, under its own title, no game name before the line.
+            Assert.AreEqual("Genshin Impact today, Wednesday", text.Title);
+            StringAssert.StartsWith(text.Body, "Books for your characters: ");
+            StringAssert.EndsWith(text.Body, ".");
+            Assert.IsFalse(text.Body.Contains(hsr.Stamina.Name), text.Body);
+            Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
             Assert.IsTrue(text.OpensCard);
 
             // Star Rail selected instead (Genshin was never read on this PC, so it is not one of the player's games
@@ -350,7 +352,7 @@ namespace GI_Test
             Assert.AreEqual("starrail", other.Selected.Id);
             DayNoticeText alone = await Build(other, showcase.Sources);
             Assert.AreEqual("Honkai: Star Rail today, Wednesday", alone.Title);
-            StringAssert.StartsWith(alone.Body, hsr.Stamina.Name + " is at the cap");
+            StringAssert.StartsWith(alone.Body, hsr.Stamina.Name + " filled ");
             Assert.IsTrue(alone.OpensCard);
         }
 
@@ -369,7 +371,7 @@ namespace GI_Test
                 new StaminaReading(hsr.Stamina.Max - 5, now.AddHours(-20), 0), null, periods, Array.Empty<AssistStoredReading>(), null, "en-US"));
             DayNoticeSection section = DayNoticeContent.Section(model, hsr, opensCard: true, Fallback, En);
             Assert.AreEqual(2, section.Lines.Count, string.Join(" | ", section.Lines));
-            StringAssert.StartsWith(section.Lines[0], hsr.Stamina.Name + " is at the cap; it filled ");
+            StringAssert.StartsWith(section.Lines[0], hsr.Stamina.Name + " filled ");
             Assert.AreEqual("Last day: Castorice's banner.", section.Lines[1], "only what ends before the game day does, in this game");
             Assert.IsTrue(section.HasCard);
 

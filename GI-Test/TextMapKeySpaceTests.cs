@@ -2,16 +2,16 @@
 //  TextMapKeySpaceTests.cs
 //  ---------------------------------------------------------------------------
 //  The publish pipeline joins the EN TextMap and the target-language TextMap
-//  BY ID (tools/merge-textmap.cjs). Every game therefore has to have exactly
+//  BY ID (the pack builder). Every game therefore has to have exactly
 //  one EN key space end to end, and ZZZ is the game where that is easy to get
 //  wrong: upstream ships a string-keyed TextMap
 //  ("Main_Chat_Chapter01_3000024_01") while everything Kaption produces —
 //  the dialogue graph, the bundle's textmap_en section, the file
-//  translate_textmap_zzz.py writes — is keyed by numeric content hashes.
+//  the ZZZ translation script writes — is keyed by numeric content hashes.
 //
-//  Feed merge-textmap.cjs the wrong one and zero ids overlap. Before the
+//  Feed the pack builder the wrong one and zero ids overlap. Before the
 //  guard below, it printed "REFUSING TO WRITE" *after* fs.writeFileSync, so
-//  the empty pack was already on disk for publish-translation.sh to encrypt
+//  the empty pack was already on disk for the publish script to encrypt
 //  and upload. These tests pin both halves: the refusal, and the fact that
 //  nothing is written when it refuses.
 //
@@ -59,8 +59,8 @@ namespace GI_Test
         private static string EnglishAt(int i) => $"Line number {i} spoken by somebody in a scene.";
         private static string PolishAt(int i) => $"Kwestia numer {i} wypowiedziana przez kogos w scenie.";
 
-        /// <summary>What build-gamedata-zzz.cjs emits, and what
-        /// translate_textmap_zzz.py is fed: numeric content-hash keys.</summary>
+        /// <summary>What the ZZZ gamedata builder emits, and what
+        /// the ZZZ translation script is fed: numeric content-hash keys.</summary>
         private string WriteNumericKeyedEn()
         {
             var map = new Dictionary<string, string>();
@@ -68,7 +68,7 @@ namespace GI_Test
             return Write("TextMapEN-numeric.json", map);
         }
 
-        /// <summary>What translate_textmap_zzz.py writes: same ids, translated values.</summary>
+        /// <summary>What the ZZZ translation script writes: same ids, translated values.</summary>
         private string WriteNumericKeyedPl()
         {
             var map = new Dictionary<string, string>();
@@ -207,7 +207,7 @@ namespace GI_Test
 
         /// <summary>
         /// Walk up from the test assembly until we find the repo (identified by
-        /// tools/merge-textmap.cjs). Beats hard-coding a path that breaks the
+        /// the pack builder's script). Beats hard-coding a path that breaks the
         /// moment someone clones elsewhere.
         /// </summary>
         private static string FindRepoRoot()

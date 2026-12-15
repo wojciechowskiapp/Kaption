@@ -58,6 +58,8 @@
   "site": {
     "hub": "honkai-star-rail",
     "guideKey": "honkai",
+    "mark": "src/assets/game-marks/starrail-orbit.svg",
+    "picture": "src/assets/game-icons/starrail.png",
     "guide": { "pl": "/pl/honkai-star-rail-tlumaczenie/", "en": "/honkai-star-rail-translator/" },
     "ogBackground": "src/assets/og/ai/starrail.jpg",
     "motif": "rails",

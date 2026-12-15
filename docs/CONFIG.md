@@ -137,6 +137,15 @@ When a subtitle pack for a new game version installs (7.1 to 7.2), Kaption says 
 | `NewStory.Acknowledged` | none | Written by Kaption: per game, the highest game version whose notice you closed or opened (`"genshin/7.2"`). The "Co nowego" ("What's new") card for the same version's article then stays closed too. |
 | `NewStory.Pending` | none | Written by Kaption: lines still on Start, one per game (`"genshin/7.2@1793891896"`: the version and when it was raised). |
 
+## Experiments
+
+Things still being tried live in Pomoc › Eksperymenty (Help › Experiments), each with its name, one sentence on what it reads and its own switch. Every experiment is off until you switch it on, and while it is off nothing of it shows or runs anywhere: no button, no look at the screen, no download, no shortcut, no timer, no notice. The first time you switch one on, its row asks once what it will do, with "Włącz" ("Turn on") and "Nie teraz" ("Not now"); "Not now" leaves it off and the next switch-on asks again, "Turn on" is remembered and later switches go straight through. Today there is one experiment, "Odczyt ekranu gry" ("Read game screen"): its button on the Postacie (Characters) page opens the scan, which reads the character names (for your roster) or, in Genshin Impact, the quest in your quest log (for its guide on kaption.one) when you start a read there. A reader of the in-game helper that a game's manifest marks experimental is listed here too, with the key it always had (`Assist.Reader.<id>`); no game has one yet.
+
+| Key | Default | What it does |
+|---|---|---|
+| `Experiments.ScreenScan` | `false` (absent) | Read game screen on Characters. Off, the page has no such button, the endgame panel's "Pick your characters" is a plain list, no game window is looked for and the quest guide list is not downloaded. No migration writes it: it starts off for everyone, also on a PC that used the scan in a test build. |
+| `Experiments.Agreed` | none | Written by Kaption: the experiments whose first switch-on you confirmed (`["screen-scan"]`), so they are not asked about again. Removing an item asks again. |
+
 ## In-game helper
 
 Besides the dialogue, Kaption can read a few things off the game screen for you. Each one is a "reader" with its own switch in Ustawienia › Gra i napisy › Pomocnik w grze (Settings › Game and subtitles › In-game helper), and every reader is off until you switch it on. Readers look only while subtitles run and the game is in front, they read the frame the subtitles already captured (the app never takes a second screenshot for them), and what they read stays on this PC. Nothing is sent anywhere, no key or click is ever sent to the game, and the game's files and memory are not touched. A reader that is not sure refuses: a number outside its range, a cap that is not the game's, or a window whose shape was not measured gives no reading. Today there is one reader, the stamina timer (next section).
@@ -186,7 +195,7 @@ When translation stops, `app.log` gets one line of counts: `Hints: sheet N (welc
 
 ## New in Kaption
 
-On the first start after an update the Start page leads with the two or three new things that matter for the selected game, each in a sentence or two. Where a thing is yours to switch on (the stamina notice, starting with Windows, subtitles in recordings) the card asks: "Włącz" ("Turn on"), "Nie teraz" ("Not now") or "Nie pytaj więcej" ("Don't ask again"). Whatever you answer, Kaption does not ask about that thing again on its own, in this release or a later one; a thing that is already on is not offered at all. The card is shown once per release: after the start on which it was on screen, later starts do not lead with it, also if you closed Kaption without answering. A new install starts from the current release and is shown nothing. Started with Windows, Kaption opens no window: the tray says once that there is news, and the card waits on Start until you open the window. Help › "Pokaż nowości" ("Show what's new") opens the whole list at any time, each row with its switch, questions you left open included.
+On the first start after an update the Start page leads with the two or three new things that matter for the selected game, each in a sentence or two. Where a thing is yours to switch on (the stamina notice, subtitles in recordings) the card asks: "Włącz" ("Turn on"), "Nie teraz" ("Not now") or "Nie pytaj więcej" ("Don't ask again"). Whatever you answer, Kaption does not ask about that thing again on its own, in this release or a later one; a thing that is already on is not offered at all. Starting with Windows is the exception since 2.6.5: it is on by default, so the card announces it and offers one button, "Switch off start with Windows" (an older "Turn on" question about it, answered "not now" or "never", is still respected: the setting then stays off). The card is shown once per release: after the start on which it was on screen, later starts do not lead with it, also if you closed Kaption without answering. A new install starts from the current release and is shown nothing. Started with Windows, Kaption opens no window: the tray says once that there is news, and the card waits on Start until you open the window. Help › "Pokaż nowości" ("Show what's new") opens the whole list at any time, each row with its switch, questions you left open included.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -214,7 +223,7 @@ The per-game defaults come from `GameRegionProfile`. Override them only for spec
 
 | Key | Default | What it does |
 |---|---|---|
-| `Game` | `"Genshin"` | Active game: `"Genshin"`, `"StarRail"` or `"ZZZ"`. Also names the per-game data folder (`%APPDATA%\Kaption\ZZZ\` and so on), created with exactly this spelling. |
+| `Game` | `"Genshin"` | Active game: `"Genshin"`, `"StarRail"`, `"ZZZ"`, `"WuWa"` or `"Endfield"` (the manifests' `gameId`). Also names the per-game data folder (`%APPDATA%\Kaption\ZZZ\` and so on), created with exactly this spelling. |
 | `Input` | `"EN"` | Language the game text is read in. |
 | `Output` | `"PL"` | Language shown in the overlay. |
 | `Output2` | `""` | Second language for dual display. Empty means off. |
@@ -239,6 +248,7 @@ The per-game defaults come from `GameRegionProfile`. Override them only for spec
 | `QuickTranslateCloseMode` | `"Auto"` | How the popup closes: `"Auto"` after a reading time based on the text, `"Timed"` after a fixed time, `"Manual"` only when you close it. |
 | `QuickTranslateSeconds` | `8` | Seconds for `"Timed"`, 2 to 120. |
 | `QuickTranslateFontSize` | `16` | Popup text size, 12 to 28. |
+| `QuickTranslateAutoGuide` | `true` | Since 2.6.5: when the selected text is one character's name or an exact skill title, the popup opens that character's guide by itself, with the translation underneath. `false`: the popup shows the translation and a "Show guide" button. The box is "Open the guide when a character or skill is recognized" on the Subtitle style page. |
 | `QuickTranslateLastArea` | none | Written by Kaption: the last selected area, reused by Ctrl+Shift+Q. |
 
 ## Overlay and layout
@@ -286,7 +296,7 @@ Kaption keeps local numbers about the dialogue area per game in `%APPDATA%\Kapti
 | Key | Default | What it does |
 |---|---|---|
 | `UILang` | Windows display language | App language: `"pl-PL"` or `"en-US"`. Japanese and Chinese still load for old settings but are no longer offered. |
-| `AutoStart` | `false` | Start Kaption with Windows. Off unless you tick it: in the setup window's last step, or under Gra i napisy › Zaawansowane › Uruchamianie (Startup). On, Kaption keeps one entry named `Kaption` in your Windows start-up list (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) that starts it in the tray (`--tray`): the icon appears next to the clock, the window stays closed, and translation starts by itself when the game is on screen. The entry is checked at every start and repaired if an older version left a broken one. Off, the entry is removed at once, along with any left by older versions. |
+| `AutoStart` | `false` in code; written `true` once for a profile that never chose | Start Kaption with Windows. Since 2.6.5 a profile that never chose (the key absent, and the "New in Kaption" question not answered "not now" or "don't ask again") is switched on once (`ConfigMigrations` v6), new installs included: the setup window's last step shows the box ticked. Switching it off: one click on the button of the "New in Kaption" card that announces it; or right-click the tray icon and click the ticked "Uruchamiaj z systemem Windows"; or the box in the setup window's last step; or under Gra i napisy › Zaawansowane › Uruchamianie (Startup). All of them write this one setting; a choice made before, on or off, is kept. On, Kaption keeps one entry named `Kaption` in your Windows start-up list (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) that starts it in the tray (`--tray`): the icon appears next to the clock, the window stays closed, and translation starts by itself when the game is on screen. The entry is checked at every start and repaired if an older version left a broken one. Off, the entry is removed at once, along with any left by older versions. |
 | `SetupCompleted` | `false` | Set when the setup window has been finished. |
 | `SetupDismissed` | `false` | Left by the setup wizard of 2.4 and earlier. Like `SetupCompleted`, it keeps the setup window from opening by itself. |
 | `FullscreenTipAcknowledged` | `false` | Set once the Genshin display-mode tip has been read, in the setup window or on Start. |
@@ -346,4 +356,4 @@ The log in Pomoc › Dziennik (Help › Log) shows the values in effect at start
 
 ## What this page is not
 
-It is not a backend API reference. Forking the app is easy, running the backend is not: the app expects a `POST /api/app/file-protection-key` endpoint that issues a per-device secret, plus the licensing and subtitle-pack endpoints described in [SECURITY.md](../.github/SECURITY.md). If you need a fully self-hosted setup, open an issue and we will help.
+It is not a backend API reference. Forking the app is easy, running the backend is not: the app expects a `POST /api/app/file-protection-key` endpoint that issues a per-device secret, plus the calls in `GI-Subtitles/Services/Network/KaptionApiClient.cs`: the activation at sign-in, the hourly check that confirms it (`HeartbeatHours`), the pack list and the downloads. If you need a fully self-hosted setup, open an issue and we will help.

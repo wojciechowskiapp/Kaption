@@ -1,0 +1,46 @@
+{
+  "$comment": "A FIXTURE, not a game. An invented game the app would only help in: no translation, no dialogue area, no pack; only a reader of the in-game helper. It asks whether the framework takes such a game as data (GI-Test/HelperOnlyGameTests.cs, tools/test-games.cjs). Today the schema and the profile builder refuse it; the tests that say so are marked as the next step.",
+  "schema": 1,
+  "id": "helperonly",
+  "gameId": "HelperOnly",
+  "name": "Helper Only",
+  "shortName": "Helper",
+  "publisher": "Nobody",
+  "status": "planned",
+  "order": 99,
+  "aliases": [],
+  "steamAppId": null,
+  "look": { "accent": "#7FB8C9" },
+  "detect": { "processNames": ["HelperOnly.exe"] },
+  "desktop": {
+    "assist": {
+      "canvas": { "width": 1920, "height": 1080, "scale": "min" },
+      "checked": { "version": "0.0", "aspects": ["16:9"], "source": "Invented; nothing was measured on a game." },
+      "screens": {
+        "pull-history": { "anchors": [{ "template": "history-mark", "edge": "center", "x": -640, "y": -400, "w": 48, "h": 48, "threshold": 0.85 }] }
+      },
+      "readers": {
+        "pulls": {
+          "kind": "table", "locate": "box", "screen": "pull-history", "experimental": true,
+          "box": { "edge": "center", "x": -640, "y": -320, "w": 1280, "h": 640 },
+          "table": {
+            "periodMs": 400,
+            "rows": { "perPage": 5, "y": 70, "height": 90 },
+            "name": { "x": 40, "w": 640, "inkHeight": [10, 36] },
+            "time": { "x": 860, "w": 380, "format": "yyyy-MM-dd HH:mm:ss" },
+            "page": { "x": 540, "y": 560, "w": 200, "h": 60, "format": "n/m" },
+            "filter": { "x": 40, "y": 8, "w": 360, "h": 48 },
+            "inkContrast": 100,
+            "minShare": 0.7,
+            "ranks": {
+              "5": { "hue": [10, 25], "minSat": 90 },
+              "4": { "hue": [125, 150], "minSat": 70 },
+              "3": { "hue": [0, 179], "maxSat": 45 }
+            }
+          },
+          "pulls": { "top": "5", "next": "4", "topRunMax": 90, "nextRunMax": 10, "groupSizes": [1, 10] }
+        }
+      }
+    }
+  }
+}

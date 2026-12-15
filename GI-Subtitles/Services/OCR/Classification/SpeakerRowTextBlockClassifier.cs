@@ -19,7 +19,7 @@ namespace GI_Subtitles.Services.OCR.Classification
     /// has at most <see cref="GeometryTextBlockClassifier.MaxSpeakerNameChars"/> characters and is accent-coloured or
     /// at least <see cref="TallerNameRatio"/> times as tall as the body rows. Accent rows lower down stay in the body.
     /// Rows starting right of <see cref="SideRowStartFraction"/> of the frame are the choice panel or HUD keys:
-    /// centred text always starts left of the centre. Measurements: .plan/in-progress/WUWA-STAGE-B.md.</para>
+    /// centred text always starts left of the centre.</para>
     /// </summary>
     public sealed class SpeakerRowTextBlockClassifier : ITextBlockClassifier
     {

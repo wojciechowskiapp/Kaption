@@ -16,7 +16,7 @@ namespace GI_Test
     /// <summary>
     /// A PC whose stored sign-in the server refuses must reach the sign-in, never the same dead window on every start
     /// (2026-12-02: the device token died 30 days after its sign-in while heartbeats kept the device row and the PC's
-    /// own expiry alive; record: .plan/in-progress/SIGNIN-REFUSED-AT-START.md). The stored activation lives in the
+    /// own expiry alive). The stored activation lives in the
     /// test run's temporary data root (TestEnvironment), never the real profile.
     /// </summary>
     [TestClass]
@@ -29,7 +29,7 @@ namespace GI_Test
         [TestMethod]
         public async Task PastItsExp_TheServerStillDecides_AndTheKeyItGivesIsStored()
         {
-            // #518 (2026-12-02): the Worker accepts a signed token of a live, unrevoked device whatever its exp. The
+            // Since 2026-12-02 the Worker accepts a signed token of a live, unrevoked device whatever its exp. The
             // desktop must ask rather than send the player to the sign-in on its own clock.
             string jwt = Jwt(DateTimeOffset.UtcNow.AddDays(-20));
             ActivationStore.Save(Activation(jwt));

@@ -233,7 +233,7 @@
 
                 <!-- ═════════════════════════════════════════════════════
                      PROGRESS BARS — 15 active + 40 active reward tiers.
-                     Threshold values mirror landing/src/data/referral-tiers.mjs
+                     Threshold values mirror the site's and the server's referral tiers
                      and ReferralsWindow.xaml.cs::TierLowerFriends/TierUpperFriends.
                      ═════════════════════════════════════════════════════ -->
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
@@ -446,7 +446,7 @@
                             <ComboBox x:Name="HoyolabRegionCombo" Grid.Row="1" Grid.Column="2"
                                       Height="32"
                                       SelectionChanged="HoyolabRegion_SelectionChanged">
-                                <!-- Tags are the server's region values (backend/src/lib/referrals.ts HOYOLAB_REGIONS). -->
+                                <!-- Tags are the server's region values (its HOYOLAB_REGIONS). -->
                                 <ComboBoxItem Content="{DynamicResource Referrals_Claim_Region_Americas}" Tag="na" IsSelected="True"/>
                                 <ComboBoxItem Content="{DynamicResource Referrals_Claim_Region_Europe}" Tag="eu"/>
                                 <ComboBoxItem Content="{DynamicResource Referrals_Claim_Region_Asia}" Tag="asia"/>

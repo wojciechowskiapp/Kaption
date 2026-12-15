@@ -136,6 +136,32 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // A portrait reused in several teams needs only one read and, if damaged, one repair.
+        // Both the character page and Ctrl+Q keep their initials until a replacement decodes.
+        internal static Task<bool> FetchVisualsAsync(CharacterOverviewModel model, CharacterImageCache cache) =>
+            Task.Run(async () =>
+            {
+                static bool Readable(string path) => IconImages.Load(path, OverviewImageSizes.Member) != null;
+                bool fetched = await CharacterIcons.FetchMissingAsync(model, cache).ConfigureAwait(false);
+                // A first download can have a valid signature but be truncated. Include newly
+                // filled paths once, retaining the initial failures if another view won the race.
+                var repairs = model.UnreadablePortraits.Concat(Unreadable(model))
+                    .DistinctBy(m => m.Path)
+                    .Select(m => cache.RepairPortraitAsync(m.Url, m.Path, Readable))
+                    .ToArray();
+                var repaired = await Task.WhenAll(repairs).ConfigureAwait(false);
+                model.UnreadablePortraits = [];
+                return fetched || repaired.Any(path => path != null);
+            });
+
+        private static IEnumerable<(string Url, string Path)> Unreadable(CharacterOverviewModel model) =>
+            model.Teams.SelectMany(t => t.Members).Select(m => (m.IconUrl, m.IconPath))
+                .Concat(model.TeammateCards.Select(m => (m.IconUrl, m.IconPath)))
+                .Concat(model.TeamHosts.Select(m => (m.IconUrl, m.IconPath)))
+                .Append((model.IconUrl, model.IconPath))
+                .Where(m => m.IconPath != null).DistinctBy(m => m.IconPath)
+                .Where(m => IconImages.Load(m.IconPath, OverviewImageSizes.Member) == null && m.IconUrl != null);
+
         /// <summary>
         /// Renders the backdrop and decodes every image the overview shows, so the view builds without disk or
         /// decode work on the UI thread. Safe on any thread; hosts call it next to the model build.
@@ -150,7 +176,8 @@ namespace GI_Subtitles.Views
                 IconImages.Load(s.IconPath, SkillMarkers.IsRankKind(s.Kind) ? OverviewImageSizes.Rank : OverviewImageSizes.Skill);
             foreach (var o in model.SetGroups.SelectMany(g => g.Options)) IconImages.Load(o.IconPath, OverviewImageSizes.Set);
             foreach (var w in model.Weapons) IconImages.Load(w.IconPath, OverviewImageSizes.Weapon);
-            foreach (var m in model.Teams.SelectMany(t => t.Members)) IconImages.Load(m.IconPath, OverviewImageSizes.Member);
+            // A second open view can finish the repair before our fetch starts. Remember the initial failures.
+            model.UnreadablePortraits = Unreadable(model).ToArray();
             // Rotation portraits are the card's member images; skill chips share the skills list's decode size.
             foreach (var s in model.Teams.SelectMany(t => t.Rotations).SelectMany(r => r.Steps))
             {
@@ -161,8 +188,6 @@ namespace GI_Subtitles.Views
                     IconImages.Load(a.AltIconPath, OverviewImageSizes.Skill);
                 }
             }
-            foreach (var m in model.TeammateCards) IconImages.Load(m.IconPath, OverviewImageSizes.Member);
-            foreach (var h in model.TeamHosts) IconImages.Load(h.IconPath, OverviewImageSizes.Member);
             foreach (var h in model.Highlights) IconImages.Load(h.IconPath, OverviewImageSizes.Tip);
             foreach (var m in model.MaterialsAscension.Concat(model.MaterialsSkills)) IconImages.Load(m.IconPath, OverviewImageSizes.Material);
         }
@@ -206,6 +231,7 @@ namespace GI_Subtitles.Views
             if (string.IsNullOrEmpty(language) || string.Equals(language, _siteLanguage, StringComparison.OrdinalIgnoreCase)) return;
             _siteLanguage = language;
             Changed(nameof(PageUrl));
+            Changed(nameof(TeamUrl));
             Changed(nameof(HasPageUrl));
             // The goal values and notes are written in the interface's language too.
             StatGoals = StatGoalRow.For(Model.StatGoals, language);
@@ -380,6 +406,8 @@ namespace GI_Subtitles.Views
         public bool HasMaterials => MaterialsAscension.Count > 0 || MaterialsSkills.Count > 0;
         /// <summary>The character's own page on kaption.one in the interface's language (Polish or English).</summary>
         public string PageUrl => Model.PageUrlFor(_siteLanguage);
+        public string TeamUrl => CharacterPageLink.TryParsePageUrl(PageUrl, out string game, out string slug)
+            ? CharacterPageLink.PageUrl(game, slug, _siteLanguage) + "#team" : "";
         public bool HasPageUrl => PageUrl.Length > 0;
         public bool HasLinks => HasPageUrl || Links.Count > 0;
         public string WeaponsKey => Game.Length > 0 ? "Char_Weapons_" + Game : "Char_Weapons";

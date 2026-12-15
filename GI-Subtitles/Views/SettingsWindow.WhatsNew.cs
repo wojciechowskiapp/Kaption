@@ -75,6 +75,8 @@ namespace GI_Subtitles.Views
             StaminaSettings.Changed += OnNoticeSettingsChanged;
             // "Don't show again" on the hint card switches it off while the list may be open.
             Services.Hints.HintSettings.Changed += OnNoticeSettingsChanged;
+            // Start with Windows has five doors (setup, Settings, this card, its list, the tray): whichever was used, the rest follow.
+            StartWithWindowsSwitch.Default.Changed += OnStartWithWindowsChanged;
             UiLanguage.Changed += OnWhatsNewLanguageChanged;
             NavTabs.SelectionChanged += OnWhatsNewTabChanged;
             IsVisibleChanged += (_, __) => MarkWhatsNewPresented();
@@ -86,6 +88,7 @@ namespace GI_Subtitles.Views
                 DayNoticeSettings.Changed -= OnNoticeSettingsChanged;
                 StaminaSettings.Changed -= OnNoticeSettingsChanged;
                 Services.Hints.HintSettings.Changed -= OnNoticeSettingsChanged;
+                StartWithWindowsSwitch.Default.Changed -= OnStartWithWindowsChanged;
                 UiLanguage.Changed -= OnWhatsNewLanguageChanged;
             };
             PlanWhatsNewLead();
@@ -210,6 +213,13 @@ namespace GI_Subtitles.Views
         private void RunWhatsNewAction(WhatsNewRow row)
         {
             if (row.Entry.Action == WhatsNewActions.TodayCard) OnShowFarmCard?.Invoke();
+            else if (row.Entry.Action == WhatsNewActions.StartWithWindowsOff)
+            {
+                // One click: off, stored like Settings stores it. The change event marks the row done; this covers
+                // a window that was not listening yet.
+                SetWhatsNewFeature(WhatsNewFeatures.StartWithWindows, false, "the news card");
+                if (!WhatsNewFeatureOn(WhatsNewFeatures.StartWithWindows)) WhatsNewLeadCard.MarkDone(row);
+            }
         }
 
         private void CloseWhatsNew()
@@ -244,7 +254,7 @@ namespace GI_Subtitles.Views
         internal static bool WhatsNewFeatureOn(string feature) => feature switch
         {
             WhatsNewFeatures.StaminaNotice => StaminaSettings.Enabled && StaminaSettings.Notice,
-            WhatsNewFeatures.StartWithWindows => Config.Get(WindowsStartup.SettingKey, false),
+            WhatsNewFeatures.StartWithWindows => StartWithWindowsSwitch.Default.IsOn,
             WhatsNewFeatures.ShowInRecordings => CaptureVisibility.ShowInRecordings,
             WhatsNewFeatures.DayNotice => DayNoticeSettings.Enabled,
             WhatsNewFeatures.InGameHints => Services.Hints.HintSettings.Enabled,
@@ -263,10 +273,9 @@ namespace GI_Subtitles.Views
                     if (on) StaminaSettings.Enabled = true;
                     break;
                 case WhatsNewFeatures.StartWithWindows:
-                    Config.Set(WindowsStartup.SettingKey, on);
-                    WindowsStartup.ApplySetting(on);
-                    SyncAutoStartControls();
-                    break;
+                    // The one door; its change event brings the switch in Settings, the list and the tray along.
+                    StartWithWindowsSwitch.Default.Set(on, where);
+                    return;
                 case WhatsNewFeatures.ShowInRecordings:
                     Config.Set(CaptureVisibility.ShowInRecordingsKey, on);
                     if (Application.Current?.MainWindow is MainWindow overlay) overlay.ApplyCaptureVisibility();
@@ -316,6 +325,21 @@ namespace GI_Subtitles.Views
             if (Dispatcher.HasShutdownStarted) return;
             if (!Dispatcher.CheckAccess()) Dispatcher.BeginInvoke(new Action(SyncNoticeToggles));
             else SyncNoticeToggles();
+        }
+
+        private void OnStartWithWindowsChanged(bool on)
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            if (!Dispatcher.CheckAccess()) Dispatcher.BeginInvoke(new Action(SyncStartWithWindows));
+            else SyncStartWithWindows();
+        }
+
+        /// <summary>The switch in Settings, the card's button and the list's switch show what the setting is now.</summary>
+        private void SyncStartWithWindows()
+        {
+            SyncAutoStartControls();
+            WhatsNewLeadCard?.SyncDoneRows(WhatsNewFeatureOn);
+            SyncWhatsNewSwitches();
         }
 
         private void SyncNoticeToggles()

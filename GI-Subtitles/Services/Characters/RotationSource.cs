@@ -6,7 +6,7 @@ namespace GI_Subtitles.Services.Characters
     /// <summary>
     /// The guide page a rotation was transcribed from: an absolute https URL of at most <see cref="MaxLength"/> characters
     /// without user info, shown as the site's known name ("KQM"), never as the URL. Same host table as the site
-    /// (landing rotations.ts); keep the two in step. Pure; safe on any thread.
+    /// (the site's rotations); keep the two in step. Pure; safe on any thread.
     /// </summary>
     public static class RotationSource
     {

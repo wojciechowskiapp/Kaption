@@ -80,6 +80,29 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void Shipped_TheCardAfter265_KeepsTheWayOutAndTheExperimentsLine_BesideOneNewThing()
+        {
+            // Three rows fit on the card. For a profile ConfigMigrations v6 switched on (most players) two are taken:
+            // the one-click way out of start with Windows, and the line that says where Read game screen is. An entry
+            // sorting ahead of both for some game would push one off the card and fail nothing else.
+            var release = new WhatsNewCatalog(WhatsNewCatalog.Parse(ShippedJson(), out _).Entries.Where(e => e.Since == new Version(2, 6, 5)));
+            foreach (GameManifest game in GameRegistry.Current.Listed)
+            {
+                WhatsNewPlan plan = WhatsNewPlanner.Lead(release, new WhatsNewInputs
+                {
+                    SeenThrough = new Version(2, 6, 4),
+                    Game = game.Id,
+                    Meets = _ => true,
+                    FeatureOn = f => f is WhatsNewFeatures.StartWithWindows or WhatsNewFeatures.DayNotice or WhatsNewFeatures.InGameHints,
+                });
+                var ids = plan.Rows.Select(r => r.Id).ToList();
+                CollectionAssert.Contains(ids, "start-with-windows-on-2.6.5", game.Id);
+                CollectionAssert.Contains(ids, "screen-scan-experiment-2.6.5", game.Id);
+                Assert.AreEqual(WhatsNewPlanner.MaxRows, ids.Count, $"{game.Id}: one new thing beside the two, got {string.Join(", ", ids)}");
+            }
+        }
+
+        [TestMethod]
         public void Parse_SkipsWhatItCannotShow_AndKeepsTheRest()
         {
             const string json = """
@@ -487,7 +510,10 @@ namespace GI_Test
             FarmCardModel farm = FarmCardSamples.Model(FarmCardSamples.Wednesday, hasUid: false);
             string line = DayNoticeContent.Books(farm, Fallback, En);
             StringAssert.StartsWith(line, "Talent books open today: ");
-            foreach (FarmBook book in farm.Books) StringAssert.Contains(line, book.Series);
+            // The first series by name and the rest as a count, so the invitation after them is whole on the toast.
+            StringAssert.Contains(line, farm.Books[0].Series);
+            Assert.IsTrue(DayNoticeBuilder.Fits(line), line);
+            Assert.IsFalse(line.Contains(" +1."), line);
             StringAssert.EndsWith(line, "Save your UID in Kaption to see who they are for.");
             // A showcase that could not be read: the open books, without the invitation (the UID is there).
             string noRoster = DayNoticeContent.Books(FarmCardSamples.Model(FarmCardSamples.Wednesday, hasUid: true, emptyShowcase: true), Fallback, En);
@@ -517,12 +543,12 @@ namespace GI_Test
                 DayNoticeContent.Stamina(TodayCardBuilder.Stamina(genshin, reading, null, now, "en-US"), now, dayEnds, Fallback, En);
 
             // Full while Kaption was closed: the notice that fell due overnight was dropped, so the day's notice says it.
-            StringAssert.StartsWith(Said(new StaminaReading(resin.Max - 10, now.AddHours(-20), 0)), resin.Name + " is at the cap; it filled ");
+            StringAssert.StartsWith(Said(new StaminaReading(resin.Max - 10, now.AddHours(-20), 0)), resin.Name + " filled ");
             // Read longer ago than a fill from zero takes: at the cap, without a moment nobody can know.
-            Assert.AreEqual(resin.Name + " has been at the cap for a while.", Said(new StaminaReading(5, now.AddDays(-3), 0)));
+            Assert.AreEqual(resin.Name + ": at the cap for a while.", Said(new StaminaReading(5, now.AddDays(-3), 0)));
             // Fills before the game day ends: worth knowing now.
             StringAssert.StartsWith(Said(new StaminaReading(resin.Max - 30, now, resin.RegenSeconds)),
-                $"{resin.Name}: about {resin.Max - 30}/{resin.Max}, at the cap ");
+                $"{resin.Name}: ~{resin.Max - 30}/{resin.Max}, full ");
             // A day and more away: not today's business.
             Assert.IsNull(Said(new StaminaReading(0, now, 0)));
             // No reading, or a reading from the future (a clock that moved): nothing, never a guess.
@@ -634,11 +660,15 @@ namespace GI_Test
                 new DayNoticeSection("genshin", "Genshin Impact", new[] { longLine, "Original Resin is at the cap; it filled at 06:10." }, true),
                 new DayNoticeSection("starrail", "Honkai: Star Rail", new[] { "Trailblaze Power is at the cap." }, false),
             }, DayOfWeek.Friday, Fallback, En);
-            Assert.IsTrue(text.Body.Length <= DayNoticeBuilder.MaxBody, text.Body.Length.ToString());
-            StringAssert.Contains(text.Body, "Series11 (Name11).", "the first sentence is whole");
+            // Longer than the toast by itself: cut at a word and marked, never left for Windows to cut mid-word. No
+            // other game has room, so the notice is this game's own.
+            Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
+            Assert.AreEqual("Genshin Impact today, Friday", text.Title);
+            StringAssert.StartsWith(text.Body, "Books for your characters: Series0 (Name0), ");
+            StringAssert.EndsWith(text.Body, "…");
+            Assert.AreEqual(DayNoticeBuilder.ToastLines, DayNoticeBuilder.ToastLinesOf(text.Body));
             Assert.IsFalse(text.Body.Contains("Original Resin"), "the second sentence did not fit and is left to the card");
-            Assert.IsFalse(text.Body.Contains("Trailblaze"), "nor did the other game's, whole");
-            Assert.IsFalse(text.Body.EndsWith("…"));
+            Assert.IsFalse(text.Body.Contains("Trailblaze"), "nor did the other game's");
 
             // Both games fit when the first sentence is short: the other game's first comes before this game's second.
             var both = DayNoticeBuilder.Build(new[]
@@ -651,11 +681,144 @@ namespace GI_Test
             // One sentence longer than the limit on its own is cut, visibly.
             var cut = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { new string('y', 400) }, true) },
                 DayOfWeek.Friday, Fallback, En);
-            Assert.AreEqual(DayNoticeBuilder.MaxBody, cut.Body.Length);
+            Assert.AreEqual(DayNoticeBuilder.ToastLines * DayNoticeBuilder.ToastLineChars, cut.Body.Length);
             StringAssert.EndsWith(cut.Body, "…");
 
             var title = DayNoticeBuilder.Build(new[] { new DayNoticeSection("x", new string('G', 80), new[] { "A." }, false) }, DayOfWeek.Friday, Fallback, En);
             Assert.AreEqual(DayNoticeBuilder.MaxTitle, title.Title.Length);
+        }
+
+        [TestMethod]
+        public void Notice_IsWholeOnTheToast_TheNoticeOfDecember5()
+        {
+            RenderTestKit.RunSta(() =>
+            {
+                var pl = new CultureInfo("pl-PL");
+                var strings = RenderTestKit.Strings("pl-PL");
+                string L(string key, string fallback) => strings.Select(d => d[key] as string).LastOrDefault(s => s != null) ?? fallback;
+                // The notice a player got on 2026-12-05: Windows cut its last sentence mid-word ("... od dluzszego").
+                const string books = "Książki dla Twoich postaci: Gold (Zibai), Conflict (Ineffa), Vagrancy (Sandrone, Linnea, Flins).";
+                const string booksEn = "Books for your characters: Gold (Zibai), Conflict (Ineffa), Vagrancy (Sandrone, Linnea, Flins).";
+                string before = books + " Original Resin: limit osiągnięty już od dłuższego czasu.";
+                Assert.IsFalse(DayNoticeBuilder.Fits(before), "the old wording does not fit: the rule sees what the player saw");
+
+                string resin = string.Format(pl, L("DayNotice_Stamina_FullLongAgo", null), "Original Resin");
+                var text = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { books, resin }, true) },
+                    DayOfWeek.Saturday, L, pl);
+                Assert.AreEqual(books + " Original Resin: od dawna na limicie.", text.Body);
+                Assert.IsTrue(DayNoticeBuilder.Fits(text.Body));
+
+                // The same notice in English, as shipped, fits too.
+                var en = RenderTestKit.Strings("en-US");
+                string resinEn = string.Format(En, en.Select(d => d["DayNotice_Stamina_FullLongAgo"] as string).LastOrDefault(s => s != null), "Original Resin");
+                var textEn = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { booksEn, resinEn }, true) },
+                    DayOfWeek.Saturday, Fallback, En);
+                Assert.AreEqual(booksEn + " Original Resin: at the cap for a while.", textEn.Body);
+                Assert.IsTrue(DayNoticeBuilder.Fits(textEn.Body));
+
+                // Every stamina sentence, in both languages, at its longest moment ("yesterday at", a late hour):
+                // after that day's books (three toast lines) it is still said, and by itself it takes two lines
+                // at most for every game's pool.
+                foreach (string lang in new[] { "pl-PL", "en-US" })
+                {
+                    var culture = new CultureInfo(lang);
+                    var dict = RenderTestKit.Strings(lang);
+                    string S(string key) => dict.Select(d => d[key] as string).LastOrDefault(s => s != null);
+                    string clock = new DateTime(2026, 12, 4, 22, 40, 0).ToString("t", culture);
+                    string yesterday = string.Format(culture, S("Stamina_Yesterday"), clock), today = string.Format(culture, S("Stamina_At"), clock);
+                    string dayBooks = lang == "pl-PL" ? books : booksEn;
+                    foreach (var game in GameRegistry.Current.Listed.Where(g => g.Stamina != null))
+                    {
+                        string pool = game.Stamina.Name;
+                        string[] said =
+                        {
+                            string.Format(culture, S("DayNotice_Stamina_Full"), pool, yesterday),
+                            string.Format(culture, S("DayNotice_Stamina_Full"), pool, today),
+                            string.Format(culture, S("DayNotice_Stamina_FillsToday"), pool, game.Stamina.Max - 1, game.Stamina.Max, today),
+                            string.Format(culture, S("DayNotice_Stamina_FullLongAgo"), pool),
+                        };
+                        foreach (string line in said)
+                        {
+                            Assert.IsTrue(DayNoticeBuilder.ToastLinesOf(line) <= 2, lang + ": " + line);
+                            if (game.Id != "genshin") continue;
+                            var whole = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { dayBooks, line }, true) },
+                                DayOfWeek.Saturday, L, culture);
+                            Assert.AreEqual(dayBooks + " " + line, whole.Body, lang);
+                        }
+                    }
+                }
+            });
+        }
+
+        [TestMethod]
+        public void Notice_ForAPlayerWhoSetNothingUp_IsWholeOnTheToast_EveryDayOfTheWeek()
+        {
+            RenderTestKit.RunSta(() =>
+            {
+                foreach (string lang in new[] { "pl-PL", "en-US" })
+                {
+                    var culture = new CultureInfo(lang);
+                    var strings = RenderTestKit.Strings(lang);
+                    string L(string key, string fallback) => strings.Select(d => d[key] as string).LastOrDefault(s => s != null) ?? fallback;
+                    string hint = L("DayNotice_Books_AddUid", null);
+                    for (int day = 0; day < 7; day++)
+                    {
+                        // No UID saved: the open series and where to save one, or Sunday's one line.
+                        FarmCardModel farm = FarmCardSamples.Model(FarmCardSamples.Wednesday.AddDays(day), hasUid: false, lang: lang);
+                        string books = DayNoticeContent.Books(farm, L, culture);
+                        Assert.IsFalse(string.IsNullOrWhiteSpace(books), $"{lang} {farm.Weekday}");
+                        var text = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { books }, true) }, farm.Weekday, L, culture);
+                        Assert.AreEqual(books, text.Body, $"{lang} {farm.Weekday}: nothing is cut");
+                        Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), $"{lang} {farm.Weekday}: {text.Body}");
+                        if (farm.IsSunday) continue;
+                        StringAssert.EndsWith(text.Body, hint);
+                        StringAssert.Contains(text.Body, farm.Books[0].Series, $"{lang} {farm.Weekday}");
+                        Console.WriteLine($"{lang} {farm.Weekday}: {text.Body}");
+                    }
+                }
+            });
+            // A game with nothing to say today, or no game at all: no notice, not an empty one.
+            Assert.IsNull(DayNoticeBuilder.Build(new[] { new DayNoticeSection("wuwa", "Wuthering Waves", Array.Empty<string>(), false) }, DayOfWeek.Monday, Fallback, En));
+            Assert.IsNull(DayNoticeBuilder.Build(null, DayOfWeek.Monday, Fallback, En));
+        }
+
+        [TestMethod]
+        public void Notice_FiveGames_NoStubs_AGameWithoutRoomSaysNothing()
+        {
+            var sections = new[]
+            {
+                new DayNoticeSection("genshin", "Genshin Impact", new[] { "Books for your characters: Gold (Zibai), Conflict (Ineffa), Vagrancy (Sandrone, Linnea, Flins)." }, true),
+                new DayNoticeSection("starrail", "Honkai: Star Rail", new[] { "Trailblaze Power has been at the cap for a while." }, false),
+                new DayNoticeSection("zzz", "Zenless Zone Zero", new[] { "Battery Charge has been at the cap for a while." }, false),
+                new DayNoticeSection("wuwa", "Wuthering Waves", new[] { "Waveplates has been at the cap for a while." }, false),
+                new DayNoticeSection("endfield", "Arknights: Endfield", new[] { "Sanity has been at the cap for a while." }, false),
+            };
+            var text = DayNoticeBuilder.Build(sections, DayOfWeek.Saturday, Fallback, En);
+            // The selected game's books are whole; no other game's sentence fits beside them, so they are on their
+            // cards (never a stub of a line each) and the notice is Genshin's own.
+            Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
+            Assert.AreEqual("Genshin Impact today, Saturday", text.Title);
+            Assert.AreEqual(sections[0].Lines[0], text.Body);
+
+            // Three short ones fit whole, one line each: nobody is cut when nothing needs to be.
+            var three = DayNoticeBuilder.Build(new[]
+            {
+                new DayNoticeSection("a", "Aa", new[] { "One." }, false), new DayNoticeSection("b", "Bb", new[] { "Two." }, false),
+                new DayNoticeSection("c", "Cc", new[] { "Three." }, false),
+            }, DayOfWeek.Saturday, Fallback, En);
+            Assert.AreEqual("Aa: One.\nBb: Two.\nCc: Three.", three.Body);
+        }
+
+        [TestMethod]
+        public void ToastLines_WrapAtWords_AndKeepLineBreaks()
+        {
+            Assert.AreEqual(0, DayNoticeBuilder.ToastLinesOf(""));
+            Assert.AreEqual(1, DayNoticeBuilder.ToastLinesOf(new string('a', DayNoticeBuilder.ToastLineChars)));
+            Assert.AreEqual(2, DayNoticeBuilder.ToastLinesOf(new string('a', DayNoticeBuilder.ToastLineChars + 1)));
+            Assert.AreEqual(2, DayNoticeBuilder.ToastLinesOf(new string('a', 30) + " " + new string('b', 10)));
+            Assert.AreEqual(2, DayNoticeBuilder.ToastLinesOf("One.\nTwo."));
+            Assert.AreEqual(3, DayNoticeBuilder.ToastLinesOf("x " + new string('b', DayNoticeBuilder.ToastLineChars * 2)));
+            Assert.IsFalse(DayNoticeBuilder.Fits(string.Join("\n", Enumerable.Repeat("A.", DayNoticeBuilder.ToastLines + 1))));
         }
 
         [TestMethod]

@@ -70,7 +70,7 @@ namespace GI_Test
         // ── fixtures ─────────────────────────────────────────────────────
 
         /// <summary>
-        /// A two-node ZZZ bundle shaped exactly like build-gamedata-zzz.cjs
+        /// A two-node ZZZ bundle shaped exactly like the ZZZ gamedata builder's
         /// output: node ids and content hashes are synthetic numbers, and the
         /// only thing that can turn a hash back into English is the
         /// <c>textmap_en</c> section carried alongside them.

@@ -216,7 +216,7 @@ namespace GI_Subtitles.Services.Translation
 
         /// <summary>Chain-cache prefix-match threshold when the graph shows
         /// exactly one forward edge. Any input shorter than this is NOT
-        /// matched as a prefix — preserves the session-13 tuning that cured
+        /// matched as a prefix — preserves the early tuning that cured
         /// confident-wrong translations on typewriter openings like "I'm…".</summary>
         protected virtual int ChainPrefixThresholdSingle => 8;
 
@@ -1414,8 +1414,7 @@ namespace GI_Subtitles.Services.Translation
             // NOT calling AggressiveReclaim — that does Gen2 + LOH compact +
             // trim and blocks 300-800 ms. Reset fires on the WPF dispatcher
             // thread (subtitle fade-out Completed handler); a 300+ ms stall
-            // there is user-visible (session-35 lesson, see memory
-            // feedback_no_aggressive_reclaim_on_ui_path.md).
+            // there is user-visible (a lesson learned the hard way).
             if (evictedEntries >= 200)
             {
                 try { Core.Runtime.RamDiag.TrimWorkingSet(); }

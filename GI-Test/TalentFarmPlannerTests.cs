@@ -10,8 +10,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// The site/desktop contract for "talents worth levelling today": tools/fixtures/talent-farm-cases.json, run here
-    /// through TalentFarmPlanner and ServerDay and on the site through today-talents.ts (today-talents-fixture.test.mjs).
+    /// The site/desktop contract for "talents worth levelling today": shared cases, run here
+    /// through TalentFarmPlanner and ServerDay and on the site through its own test of the same cases.
     /// </summary>
     [TestClass]
     public class TalentFarmPlannerTests

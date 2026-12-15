@@ -22,6 +22,7 @@
     "dialogueContext": "passthrough",
     "upstreamTextMap": "dimbreath-genshin",
     "displayModeTip": true,
+    "endgameTeams": true,
     "staminaScreen": {
       "icon": "genshin",
       "search": { "x": 0.45, "y": 0.02, "w": 0.55, "h": 0.12 },
@@ -55,6 +56,8 @@
   "site": {
     "hub": "genshin-impact",
     "guideKey": "genshin",
+    "mark": "src/assets/game-marks/genshin-star.svg",
+    "picture": "src/assets/game-icons/genshin.png",
     "guide": { "pl": "/pl/genshin-impact-tlumaczenie/", "en": "/genshin-impact-translator/" },
     "ogBackground": "src/assets/og/ai/genshin.jpg",
     "motif": "stars",

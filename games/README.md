@@ -37,11 +37,12 @@ new game needs both halves.
    - Set `desktop.upstreamTextMap` to `"none"`. A copy of `genshin.json` or `starrail.json` keeps that game's value,
      and the client would download that game's text into your game's folder; with `none` the text comes from the
      server (below).
-   - A copy of `genshin.json` brings three more. Set `desktop.displayModeTip` to `false`: `true` holds the first start
+   - A copy of `genshin.json` brings four more. Set `desktop.displayModeTip` to `false`: `true` holds the first start
      until the player acknowledges a tip to play borderless or windowed, which only Genshin Impact asks for. Delete
      `desktop.vision.dialogueEvidence` (a line shows only when the game's dialogue data vouches for it) and
      `desktop.vision.fadedReadFilter` (a barely lit read counts as a line fading out): both filters are Genshin
-     Impact's alone so far, and left out they stay off.
+     Impact's alone so far, and left out they stay off. Delete `desktop.endgameTeams`: it adds an Endgame teams button
+     that reads the site's endgame guides for the game, which only Genshin Impact has.
    - Point `source` at your game's text (below), give `look.accent` your game's colour, and leave `site` out: it is
      optional, and its names, such as `site.hub` and `site.guessName`, must not repeat another game's. Keep `news` and
      `translation` in their copied shape; they are for Kaption's server, and we fill them in with you.

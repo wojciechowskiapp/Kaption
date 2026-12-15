@@ -1,5 +1,5 @@
 // The app's fixtures of the Worker API against contracts/api/*.schema.json, the schemas the Worker's own answers are
-// checked against (backend/test-workers): a sample that drifts from the real answer fails here, not in production.
+// checked against in the private repository: a sample that drifts from the real answer fails here, not in production.
 
 using System;
 using System.Collections.Concurrent;

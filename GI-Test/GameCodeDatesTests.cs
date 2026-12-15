@@ -9,7 +9,7 @@ namespace GI_Test
     /// <summary>
     /// The dates on the Start page's codes card (Services/Codes/CodeDates.cs): which codes are new or ending soon, their
     /// order, the wording in English and Polish in a given time zone, the honest line of a code without an end date,
-    /// and when the card has to redraw itself. The rules are the site's (landing/src/lib/codes-view.ts).
+    /// and when the card has to redraw itself. The rules are the site's.
     /// </summary>
     [TestClass]
     public class CodeDatesTests

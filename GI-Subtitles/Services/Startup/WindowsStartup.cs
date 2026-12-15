@@ -65,7 +65,7 @@ namespace GI_Subtitles.Services.Startup
     }
 
     /// <summary>
-    /// "Start with Windows" (Config <see cref="SettingKey"/>, off unless the player ticks it). On: one Run value named
+    /// "Start with Windows" (Config <see cref="SettingKey"/>; ConfigMigrations v6 writes it on once for a profile that never chose; every place that shows it changes it through <see cref="StartWithWindowsSwitch"/>). On: one Run value named
     /// <see cref="ValueName"/> holding the quoted executable and <c>--tray</c>, repaired at every launch. Off: no value
     /// of ours is left, the ones older builds wrote included.
     /// </summary>

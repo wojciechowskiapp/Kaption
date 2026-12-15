@@ -99,20 +99,20 @@ namespace GI_Test
         [TestMethod]
         public void Scrub_Email_KeepsDomainMasksLocalPart()
         {
-            string result = LogRedactor.Scrub("signed in as michal.wojciechowski00@gmail.com");
+            string result = LogRedactor.Scrub("signed in as player.one@example.com");
 
-            Assert.IsFalse(result.Contains("michal.wojciechowski00"));
+            Assert.IsFalse(result.Contains("player.one"));
             // The domain identifies the OAuth provider, which is worth keeping.
-            StringAssert.Contains(result, "@gmail.com");
-            StringAssert.Contains(result, "m***@gmail.com");
+            StringAssert.Contains(result, "@example.com");
+            StringAssert.Contains(result, "p***@example.com");
         }
 
         // ── Windows usernames ──────────────────────────────────────────────
 
         [TestMethod]
-        [DataRow(@"C:\Users\Crisey\AppData\Roaming\Kaption\app.log", "Crisey")]
+        [DataRow(@"C:\Users\player\AppData\Roaming\Kaption\app.log", "player")]
         [DataRow(@"D:\Users\Jan Kowalski\Desktop\thing.txt", "Kowalski")]
-        [DataRow(@"\\fileserver\Users\mwojciechowski\share", "mwojciechowski")]
+        [DataRow(@"\\fileserver\Users\akowalska\share", "akowalska")]
         public void Scrub_UserPaths_LoseTheUsername(string input, string username)
         {
             string result = LogRedactor.Scrub(input);
@@ -126,7 +126,7 @@ namespace GI_Test
         {
             // Redacting the whole path would throw away which file we were
             // touching, which is usually the point of the log line.
-            string result = LogRedactor.Scrub(@"C:\Users\Crisey\AppData\Roaming\Kaption\app.log");
+            string result = LogRedactor.Scrub(@"C:\Users\player\AppData\Roaming\Kaption\app.log");
 
             StringAssert.Contains(result, @"AppData\Roaming\Kaption\app.log");
         }

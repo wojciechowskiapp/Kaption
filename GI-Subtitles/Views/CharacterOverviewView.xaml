@@ -506,6 +506,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="TabsBack" Style="{DynamicResource KScrollChevron}" Margin="0,0,6,0" Click="TabsBack_Click"
+                        AutomationProperties.Name="{DynamicResource Char_Tabs_Back}"
                         Tag="{Binding ElementName=TabsRow}" ToolTip="{DynamicResource Char_Tabs_Back}"
                         Visibility="{Binding (local:HorizontalOverflow.CanScrollLeft), ElementName=TabsRow, Converter={StaticResource BoolVis}}">
                     <Path Data="M9.5,4 L5.5,8 L9.5,12" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
@@ -521,14 +522,16 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <RadioButton Style="{DynamicResource KSectionTab}" Tag="{Binding Key}" Click="SectionTab_Click"
+                                             AutomationProperties.Name="{Binding Text, ElementName=TabLabel}"
                                              IsChecked="{Binding IsActive, Mode=OneWay}">
-                                    <TextBlock local:Loc.Key="{Binding LabelKey}" TextTrimming="None" TextWrapping="NoWrap"/>
+                                    <TextBlock x:Name="TabLabel" local:Loc.Key="{Binding LabelKey}" TextTrimming="None" TextWrapping="NoWrap"/>
                                 </RadioButton>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
                 <Button x:Name="TabsForward" Grid.Column="2" Style="{DynamicResource KScrollChevron}" Margin="6,0,0,0" Click="TabsForward_Click"
+                        AutomationProperties.Name="{DynamicResource Char_Tabs_Forward}"
                         Tag="{Binding ElementName=TabsRow}" ToolTip="{DynamicResource Char_Tabs_Forward}"
                         Visibility="{Binding (local:HorizontalOverflow.CanScrollRight), ElementName=TabsRow, Converter={StaticResource BoolVis}}">
                     <Path Data="M6.5,4 L10.5,8 L6.5,12" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
@@ -1052,10 +1055,11 @@
                                 <TextBlock Text="{DynamicResource Char_Section_Skills}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
                             <TextBlock Text="{DynamicResource Char_Skills_NamesNote}" Style="{StaticResource Muted}" Margin="0,0,0,14"/>
-                            <ItemsControl ItemsSource="{Binding Skills}" Focusable="False">
+                            <ItemsControl x:Name="SkillCards" ItemsSource="{Binding Skills}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <ToggleButton Style="{StaticResource CardToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                                      AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Subtitle}"
                                                       IsEnabled="{Binding CanExpand}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -1096,7 +1100,7 @@
                                 <TextBlock local:Loc.Key="{Binding ProgressionKey}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
                             <Border Style="{StaticResource Card}" Padding="8,8,8,8">
-                                <ItemsControl ItemsSource="{Binding Progression}" Focusable="False">
+                                <ItemsControl x:Name="RankCards" ItemsSource="{Binding Progression}" Focusable="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Grid>
@@ -1150,6 +1154,7 @@
                                                     </Grid>
                                                 </Grid>
                                                 <ToggleButton Grid.Column="1" Style="{StaticResource Row}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                                              AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Subtitle}"
                                                               IsEnabled="{Binding CanExpand}" Margin="0,2,0,2">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
@@ -1187,7 +1192,9 @@
                             <DockPanel Style="{StaticResource SectionHead}">
                                 <TextBlock Text="{DynamicResource Char_Nav_Teams}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
-                            <ItemsControl ItemsSource="{Binding Teams}" Focusable="False"
+                            <local:TeamFinderView x:Name="Finder" Margin="0,0,0,6"
+                                                  Visibility="{Binding HasTeamCards, Converter={StaticResource BoolVis}}"/>
+                            <ItemsControl x:Name="TeamCards" ItemsSource="{Binding Teams}" Focusable="False"
                                           Visibility="{Binding HasTeamCards, Converter={StaticResource BoolVis}}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -1196,7 +1203,8 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Style="{StaticResource Card}">
+                                        <local:TeamCardBorder Style="{StaticResource Card}" Focusable="{DynamicResource Char_Focusable}"
+                                                KeyboardNavigation.IsTabStop="False" AutomationProperties.Name="{Binding Name}">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="True">
                                                     <Grid DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Top">
@@ -1241,7 +1249,7 @@
                                                                      Visibility="{Binding HasRank, Converter={StaticResource BoolVis}}"><TextBlock
                                                                      Text="{Binding RankLabel}" Style="{StaticResource RankBadgeText}"/></Border></InlineUIContainer></TextBlock>
                                                                 <TextBlock Text="{Binding Role}" FontSize="11.5" Foreground="{DynamicResource Char_FgMuted}"
-                                                                           TextAlignment="Center" TextWrapping="Wrap"
+                                                                           TextAlignment="Center" TextWrapping="Wrap" Margin="3,2,3,0"
                                                                            Visibility="{Binding Role, Converter={StaticResource EmptyCollapsed}}"/>
                                                             </StackPanel>
                                                         </DataTemplate>
@@ -1299,7 +1307,7 @@
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                             </StackPanel>
-                                        </Border>
+                                        </local:TeamCardBorder>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>

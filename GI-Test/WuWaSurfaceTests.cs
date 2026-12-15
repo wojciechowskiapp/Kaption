@@ -118,7 +118,7 @@ namespace GI_Test
         [TestMethod]
         public void DialoguePreset_CoversBothDialogueHeightsAndSkipsTheUserIdStamp()
         {
-            // Steam screenshots at 1920x1200, 1920x1080 and 1440x900 (.plan/in-progress/SESSION-55-W2-WUWA-SURFACES.md): story
+            // Steam screenshots at 1920x1200, 1920x1080 and 1440x900: story
             // text and the User ID stamp keep their distance from the bottom edge, scaled by width / 1920. Pixels at 1920 wide:
             const double nameTop = 364, lastLineBottom = 89, stampTop = 18;   // from the bottom: open-world name (seen at 1200 only), third story line
             const double lineLeft = 494, lineRight = 1420, stampLeft = 1702;  // from the left edge

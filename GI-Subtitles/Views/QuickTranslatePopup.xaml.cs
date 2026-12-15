@@ -46,11 +46,16 @@ namespace GI_Subtitles.Views
         private readonly QuickTranslateSettings _settings;
         private readonly System.Drawing.Rectangle _selectionPx;
         private readonly System.Drawing.Rectangle _workAreaPx;
+        private readonly Size _translationLimits;
+        private readonly Size _guideLimits;
         private readonly QuickTranslateDismissal _dismissal;
         private readonly DispatcherTimer _timer;
         private readonly Stopwatch _clock = new Stopwatch();
         private IntPtr _hwnd;
         private bool _userMoved;
+        private bool _dragging;
+        private bool _automaticGuide;
+        private bool _interacted;
         private bool _closing;
         private Func<string> _overviewText;
         private QuickTranslateContext _context;
@@ -75,6 +80,8 @@ namespace GI_Subtitles.Views
             MaxHeight = Math.Max(160, _workAreaPx.Height * 0.7 / scale);
             double widest = Math.Max(300, Math.Min(760, _workAreaPx.Width / scale - 16));
             MaxWidth = Math.Min(widest, Math.Max(380, selectionPx.Width / scale + 40));
+            _translationLimits = new Size(MaxWidth, MaxHeight);
+            _guideLimits = GuideLimits(_translationLimits, new Size(_workAreaPx.Width / scale, _workAreaPx.Height / scale));
 
             _dismissal = new QuickTranslateDismissal(ReadingTime.Compute(VisibleCharCount(), _settings));
             if (_dismissal.IsPinned)
@@ -90,14 +97,30 @@ namespace GI_Subtitles.Views
 
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
-            SizeChanged += (s, e) => { if (!_userMoved) Place(e.NewSize); };
-            MouseEnter += (s, e) => _dismissal.Pause();
-            MouseLeave += (s, e) => _dismissal.Resume();
+            SizeChanged += (s, e) => Place(e.NewSize);
+            MouseEnter += (_, _) => UpdateReadingState();
+            MouseLeave += (_, _) => UpdateReadingState();
+            IsKeyboardFocusWithinChanged += (_, _) => UpdateReadingState();
+            // The overlay stays non-activating over the game. Once the player enters
+            // the popup, let Tab and arrow keys reach the guide as well as the header.
+            Activated += (_, _) => OverviewHost.Resources["Char_Focusable"] = true;
+            PreviewMouseWheel += (_, _) => _interacted = true;
+            Closing += (_, _) =>
+            {
+                // A timer expiring after Alt+Tab must not pull the player back into the game.
+                if (_returnFocusTo != IntPtr.Zero && GetForegroundWindow() != _hwnd) _returnFocusTo = IntPtr.Zero;
+            };
             Closed += (s, e) =>
             {
                 _timer.Stop();
                 if (_returnFocusTo != IntPtr.Zero) SetForegroundWindow(_returnFocusTo);
             };
+        }
+
+        private void UpdateReadingState()
+        {
+            if (IsMouseOver || IsKeyboardFocusWithin) _dismissal.Pause();
+            else _dismissal.Resume();
         }
 
         /// <summary>Screen bounds in physical pixels, for masking the popup out of captures.</summary>
@@ -122,49 +145,110 @@ namespace GI_Subtitles.Views
         /// Shows the recognised character: the strip under the translation, the skill lines marked, and the page
         /// ready to open inline. Safe before or after the window is shown, and again when images arrive.
         /// </summary>
-        public void SetCharacter(CharacterOverviewView overview, QuickTranslateContext context, Func<string> plainText)
+        public void SetCharacter(CharacterOverviewView overview, QuickTranslateContext context, Func<string> plainText,
+                                 bool automatic = false)
         {
-            if (overview == null || context == null) return;
+            if (overview == null || context == null || _closing) return;
+            bool open = _context == null && automatic && !context.Tentative && _settings.AutoGuide && !_interacted;
+            if (open)
+            {
+                _automaticGuide = true;
+                context.Expand();
+            }
+            if (_interacted && _context?.IsExpanded == true) overview.RestoreSkills(_overview);
             bool redraw = _context?.IsExpanded == true; // a redraw keeps the page open, at the same place
             double offset = _overview?.VerticalOffset ?? 0;
             if (redraw) context.Expand();
+            overview.Finder.RestoreFrom(_overview?.Finder);
             _context = context;
             _overview = overview;
             _overviewText = plainText;
             overview.ShowHero = false; // the strip heads the page
+            bool restoreFocus = redraw && OverviewHost.IsKeyboardFocusWithin;
             OverviewHost.Content = overview;
+            SiteButton.DataContext = overview.DataContext;
             ContextStrip.DataContext = context;
+            RecognisedIcon.Visibility = context.Tentative ? Visibility.Collapsed : Visibility.Visible;
+            Recognition.SetResourceReference(TextBlock.TextProperty,
+                context.Tentative ? "QuickTranslate_Possible" : "QuickTranslate_Recognised");
             ContextStrip.Visibility = Visibility.Visible;
             _marks = context.MarksFor(_segments);
             RenderTranslation();
             ApplyMode();
+            if (restoreFocus && IsActive) BackButton.Focus();
+            if (open || (redraw && !_interacted)) ShowRecognizedSkill(overview, context, open || offset < 1);
             if (redraw && offset > 0)
                 Dispatcher.BeginInvoke(new Action(() => { if (overview.VerticalOffset < 1) overview.ScrollTo(offset); }),
                     DispatcherPriority.Loaded);
         }
 
-        /// <summary>Translation with the strip under it, or the character's page with the strip as its header.</summary>
+        private void ShowRecognizedSkill(CharacterOverviewView overview, QuickTranslateContext context, bool scroll)
+        {
+            if (context.Skill == null) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing && context == _context && context.IsExpanded) overview.ShowSkill(context.Skill, scroll);
+            }), DispatcherPriority.Loaded);
+        }
+
+        // A short name can be selected in a tiny rectangle. Make space for the actual guide
+        // while leaving a margin for the game, including at high display scaling.
+        internal static Size GuideLimits(Size translation, Size work) => new(
+            Math.Max(translation.Width, Math.Min(480, work.Width - 16)),
+            Math.Max(translation.Height, Math.Min(520, work.Height * .88)));
+
+        internal static Point KeepVisible(Point position, Size popup, Rect work) => new(
+            Math.Clamp(position.X, work.Left, Math.Max(work.Left, work.Right - popup.Width)),
+            Math.Clamp(position.Y, work.Top, Math.Max(work.Top, work.Bottom - popup.Height)));
+
+        /// <summary>An automatically opened card keeps the translation in a separate scrollable band.</summary>
         private void ApplyMode()
         {
             bool page = _context?.IsExpanded == true;
-            BodyScroll.Visibility = page ? Visibility.Collapsed : Visibility.Visible;
+            var limits = page ? _guideLimits : _translationLimits;
+            if (_userMoved && _hwnd != IntPtr.Zero)
+            {
+                var screen = WinForms.Screen.FromHandle(_hwnd);
+                var scale = SafeScale(screen);
+                var work = new Size(screen.WorkingArea.Width / scale, screen.WorkingArea.Height / scale);
+                var translation = new Size(Math.Min(_translationLimits.Width, Math.Max(1, work.Width - 16)), work.Height * .7);
+                limits = page ? GuideLimits(translation, work) : translation;
+            }
+            MaxWidth = limits.Width;
+            MaxHeight = limits.Height;
+            // Reserve enough height for the header, tabs and a skill row. The translation
+            // can use up to 22% of the card, capped at about five normal lines.
+            const double minHeightWithPreview = 360, maxPreviewHeight = 126, previewFraction = .22;
+            bool preview = page && _automaticGuide && MaxHeight >= minHeightWithPreview && _segments.Any(s => s.IsMatched);
+            BodyScroll.Visibility = !page || preview ? Visibility.Visible : Visibility.Collapsed;
+            OriginalToggle.Visibility = _segments.Any(s => s.IsMatched) ? BodyScroll.Visibility : Visibility.Collapsed;
+            CopyButton.IsEnabled = page || _segments.Count > 0;
+            Grid.SetRow(BodyScroll, preview ? 3 : 2);
+            BodyScroll.MaxHeight = preview ? Math.Min(MaxHeight * previewFraction, maxPreviewHeight) : double.PositiveInfinity;
             OverviewHost.Visibility = page ? Visibility.Visible : Visibility.Collapsed;
             Grid.SetRow(ContextStrip, page ? 1 : 3);
             ContextStrip.Margin = page ? new Thickness(12, 2, 12, 8) : new Thickness(12, 0, 12, 10);
             OpenCardButton.Visibility = page ? Visibility.Collapsed : Visibility.Visible;
+            SiteButton.Visibility = page && SiteButton.DataContext is CharacterOverviewViewModel { HasPageUrl: true }
+                ? Visibility.Visible : Visibility.Collapsed;
             BackButton.Visibility = page ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void SiteButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_context?.IsExpanded == true && SiteButton.Tag is string url)
+                CharacterOverviewView.OpenHttps(url);
         }
 
         private void OpenCardButton_Click(object sender, RoutedEventArgs e)
         {
             if (_context == null) return;
             PinFromInteraction();
+            _automaticGuide = false;
             _context.Expand();
             ApplyMode();
             // Open where the recognised skill is; the page lays out first.
-            string section = _context.SectionToOpen;
-            if (section != null && _overview != null)
-                Dispatcher.BeginInvoke(new Action(() => _overview.ScrollToSection(section)), DispatcherPriority.Loaded);
+            if (_overview != null) ShowRecognizedSkill(_overview, _context, true);
             if (IsActive) BackButton.Focus();
         }
 
@@ -178,6 +262,7 @@ namespace GI_Subtitles.Views
         // Esc: an open page closes first, then the popup. Tab and Enter work as in any window once it has focus.
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            _interacted = true;
             if (e.Key != Key.Escape) return;
             e.Handled = true;
             if (_context != null && _context.Escape() == PopupEscape.Collapse)
@@ -193,6 +278,7 @@ namespace GI_Subtitles.Views
         // so Tab / Enter / Esc reach it; the game gets focus back when it closes.
         private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            _interacted = true;
             if (_hwnd == IntPtr.Zero || _returnFocusTo != IntPtr.Zero || IsWithin(e.OriginalSource, CloseButton)) return;
             try
             {
@@ -207,10 +293,18 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private static bool IsWithin(object source, DependencyObject ancestor)
+        internal static bool IsWithin(object source, DependencyObject ancestor)
         {
-            for (var d = source as DependencyObject; d != null; d = VisualTreeHelper.GetParent(d))
+            for (var d = source as DependencyObject; d != null;)
+            {
                 if (ReferenceEquals(d, ancestor)) return true;
+                d = d switch
+                {
+                    ContentElement content => ContentOperations.GetParent(content) ?? LogicalTreeHelper.GetParent(content),
+                    Visual visual => VisualTreeHelper.GetParent(visual),
+                    _ => null
+                };
+            }
             return false;
         }
 
@@ -252,7 +346,7 @@ namespace GI_Subtitles.Views
         /// here, which put a popup that shrank back from the card beside the selection instead of below it.</param>
         private void Place(Size? newSize = null)
         {
-            if (_hwnd == IntPtr.Zero || _closing) return;
+            if (_hwnd == IntPtr.Zero || _closing || _dragging) return;
             try
             {
                 if (!GetWindowRect(_hwnd, out RECT r)) return;
@@ -261,6 +355,14 @@ namespace GI_Subtitles.Views
                 {
                     var toDevice = target0.TransformToDevice;
                     size = new Size(Math.Round(newSize.Value.Width * toDevice.M11), Math.Round(newSize.Value.Height * toDevice.M22));
+                }
+                if (_userMoved)
+                {
+                    var work = WinForms.Screen.FromHandle(_hwnd).WorkingArea;
+                    var point = KeepVisible(new Point(r.Left, r.Top), size, new Rect(work.X, work.Y, work.Width, work.Height));
+                    if (point.X != r.Left || point.Y != r.Top)
+                        SetWindowPos(_hwnd, HWND_TOPMOST, (int)point.X, (int)point.Y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                    return;
                 }
                 var target = PopupPlacement.Compute(
                     new Rect(_selectionPx.X, _selectionPx.Y, _selectionPx.Width, _selectionPx.Height),
@@ -322,15 +424,17 @@ namespace GI_Subtitles.Views
         private void RenderTranslation()
         {
             TranslationPanel.Children.Clear();
+            if (!_segments.Any(s => s.IsMatched)) OriginalToggle.Visibility = Visibility.Collapsed;
             bool showOriginal = OriginalToggle.IsChecked == true;
 
             if (_segments.Count == 0)
             {
-                TranslationPanel.Children.Add(Notice(L("QuickTranslate_NoText", "No text found in the selected area.")));
+                CopyButton.IsEnabled = false;
+                TranslationPanel.Children.Add(Notice("QuickTranslate_NoText"));
                 return;
             }
             if (!_segments.Any(s => s.IsMatched))
-                TranslationPanel.Children.Add(Notice(L("QuickTranslate_NoMatch", "No translation found. Showing the original text.")));
+                TranslationPanel.Children.Add(Notice("QuickTranslate_NoMatch"));
 
             for (int i = 0; i < _segments.Count; i++)
             {
@@ -396,9 +500,10 @@ namespace GI_Subtitles.Views
             return tag;
         }
 
-        private TextBlock Notice(string text)
+        private TextBlock Notice(string key)
         {
-            var t = Paragraph(text, "Char_Accent", italic: false);
+            var t = Paragraph("", "Char_Accent", italic: false);
+            t.SetResourceReference(TextBlock.TextProperty, key);
             t.FontSize = Math.Max(11, _settings.FontSize - 2);
             return t;
         }
@@ -421,9 +526,16 @@ namespace GI_Subtitles.Views
             {
                 PinFromInteraction();
                 _userMoved = true; // before DragMove: a DPI change mid-drag fires SizeChanged
+                _dragging = true;
                 DragMove();
             }
             catch (InvalidOperationException) { /* button released before the drag began */ }
+            finally
+            {
+                _dragging = false;
+                ApplyMode();
+                Place();
+            }
         }
 
         private void OriginalToggle_Click(object sender, RoutedEventArgs e)
@@ -432,10 +544,13 @@ namespace GI_Subtitles.Views
             RenderTranslation();
         }
 
+        internal string CopyText() => BodyScroll.Visibility == Visibility.Visible
+            ? TranslationPlainText() : _overviewText?.Invoke();
+
         private void CopyButton_Click(object sender, RoutedEventArgs e)
         {
             PinFromInteraction();
-            string text = _context?.IsExpanded == true ? _overviewText?.Invoke() : TranslationPlainText();
+            string text = CopyText();
             if (string.IsNullOrEmpty(text)) return;
             try
             {
@@ -461,7 +576,11 @@ namespace GI_Subtitles.Views
 
         private void CloseButton_Click(object sender, RoutedEventArgs e) => CloseNow();
 
-        private void TranslationPanel_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => CloseNow();
+        private void TranslationPanel_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_automaticGuide && _context?.IsExpanded == true) BackButton_Click(sender, e);
+            else CloseNow();
+        }
 
         private static double SafeScale(WinForms.Screen screen)
         {
@@ -476,7 +595,5 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private static string L(string key, string fallback) =>
-            Application.Current?.TryFindResource(key) as string ?? fallback;
     }
 }

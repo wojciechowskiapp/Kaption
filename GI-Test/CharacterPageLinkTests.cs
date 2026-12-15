@@ -15,13 +15,13 @@ namespace GI_Test
 {
     /// <summary>
     /// The character's own page on kaption.one (owner, 2.5.0): the site's slug rule ported from
-    /// tools/landing-characters/transform.cjs, Polish or English by the interface, the bundle's slug first, and
+    /// the site's own code, Polish or English by the interface, the bundle's slug first, and
     /// every character of the current bundles proven against the site's sitemap.
     /// </summary>
     [TestClass]
     public class CharacterPageLinkTests
     {
-        // ── the port, with the site's own cases (tools/test-build-landing-characters.cjs) ──
+        // ── the port, with the site's own cases ──
 
         [TestMethod]
         public void Slugify_FoldsToLowercaseAscii_AsTheSiteDoes()

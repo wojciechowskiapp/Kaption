@@ -29,7 +29,7 @@ namespace GI_Subtitles.Services.Hints
     public readonly record struct HintScene(Rectangle Client, Rectangle Dialogue, IReadOnlyList<Rectangle> KeepClear, double Scale);
 
     /// <summary>
-    /// Where the hint card goes (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.5). Pure. The card never lies
+    /// Where the hint card goes. Pure. The card never lies
     /// on the dialogue, on a subtitle, on the answers or on anything Kaption reads: a place where it would is
     /// refused, the short form is tried there, then the other place, and when nothing fits nothing is shown.
     /// </summary>

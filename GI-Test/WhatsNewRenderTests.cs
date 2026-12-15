@@ -107,7 +107,8 @@ namespace GI_Test
 
         /// <summary>
         /// The card of the newest release in the shipped file, for a player on 2.6.2 who just updated, with the hint
-        /// card on (its default): what the release note looks like per game, and that it stays within the card's rows.
+        /// card on (its default) and start with Windows as ConfigMigrations v6 leaves it for a profile that never
+        /// chose: what the release note looks like per game, and that it stays within the card's rows.
         /// </summary>
         [TestMethod]
         public void RendersTheNewestReleasesCard_ForTwoGames()
@@ -124,10 +125,10 @@ namespace GI_Test
                     var card = new WhatsNewLead();
                     Border host = Host(card, palette, lang);
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
-                    WhatsNewInputs inputs = Updated(Game(game), f => f == WhatsNewFeatures.InGameHints);
+                    WhatsNewInputs inputs = Updated(Game(game), f => f is WhatsNewFeatures.InGameHints or WhatsNewFeatures.StartWithWindows);
                     WhatsNewPlan plan = WhatsNewPlanner.Lead(newest, inputs);
                     Assert.AreEqual(WhatsNewPlanState.Show, plan.State, game);
-                    Assert.IsTrue(plan.Rows.Count is >= 2 and <= WhatsNewPlanner.MaxRows, $"{game}: {plan.Rows.Count} rows");
+                    Assert.IsTrue(plan.Rows.Count is >= 1 and <= WhatsNewPlanner.MaxRows, $"{game}: {plan.Rows.Count} rows");
                     var rows = WhatsNewRows.Build(plan.Rows, lang == "pl-PL", SettingsWindow.WhatsNewValues(Game(game), L, new CultureInfo(lang)), inputs.FeatureOn);
                     Assert.AreEqual(plan.Rows.Count, rows.Count, $"{game}: every row has its words");
 

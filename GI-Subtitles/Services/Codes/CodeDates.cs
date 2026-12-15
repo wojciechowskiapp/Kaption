@@ -19,7 +19,7 @@ namespace GI_Subtitles.Services.Codes
 
     /// <summary>
     /// When a code came onto the list and until when it works, as the card says it. The rules are the site's
-    /// (landing/src/lib/codes-view.ts): new for two days unless the list's first check found it, ending soon inside two
+    /// own: new for two days unless the list's first check found it, ending soon inside two
     /// days of a known end, ending-soon codes first and then the newest. Pure: the clock, the zone and the words come in.
     /// </summary>
     public static class CodeDates

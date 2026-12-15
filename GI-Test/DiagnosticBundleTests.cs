@@ -208,27 +208,27 @@ namespace GI_Test
             // The note is the one field a user can put anything into, so it is
             // the honest place to prove redaction covers generated content and
             // not just the log files.
-            const string note = "my token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln and I am at C:\\Users\\Crisey\\Desktop";
+            const string note = "my token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln and I am at C:\\Users\\player\\Desktop";
 
             using (var zip = await BuildAsync(note))
             {
                 string text = ReadEntry(zip, "user-note.txt");
                 Assert.IsFalse(text.Contains("eyJhbGci"), "A token reached the bundle.");
-                Assert.IsFalse(text.Contains("Crisey"), "A Windows username reached the bundle.");
+                Assert.IsFalse(text.Contains("player"), "A Windows username reached the bundle.");
             }
         }
 
         [TestMethod]
         public async Task Create_RedactsSecretsInsideCollectedLogs()
         {
-            WriteLog("app.log", "[INFO ] auth ok for michal@gmail.com from C:\\Users\\Crisey\\AppData");
+            WriteLog("app.log", "[INFO ] auth ok for player@example.com from C:\\Users\\player\\AppData");
 
             using (var zip = await BuildAsync())
             {
                 string text = ReadEntry(zip, "logs/app.log");
-                Assert.IsFalse(text.Contains("Crisey"), "A username survived inside a collected log.");
-                Assert.IsFalse(text.Contains("michal@"), "An email survived inside a collected log.");
-                StringAssert.Contains(text, "@gmail.com", "The domain should be kept for triage.");
+                Assert.IsFalse(text.Contains("player"), "A username survived inside a collected log.");
+                Assert.IsFalse(text.Contains("player@"), "An email survived inside a collected log.");
+                StringAssert.Contains(text, "@example.com", "The domain should be kept for triage.");
             }
         }
 

@@ -89,6 +89,19 @@ namespace GI_Subtitles.Views
 
         public bool IsFolded => FoldToggle.IsChecked != true;
 
+        internal void Reveal()
+        {
+            if (Current?.Visible != true) return;
+            if (IsFolded)
+            {
+                SetFolded(false, Text);
+                FoldChanged?.Invoke(false);
+            }
+            UpdateLayout();
+            FocusControl(FoldToggle);
+            BringIntoView();
+        }
+
         /// <summary>Shows <paramref name="view"/>, or hides the card when there is nothing to redeem.</summary>
         public void Apply(CodesCardView view, bool folded, Func<string, string, string> L, CultureInfo culture)
         {

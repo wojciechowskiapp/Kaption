@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -191,13 +190,19 @@ namespace GI_Subtitles.Views
 
         private void OpenGuessLobbyFromNotice()
         {
+            if (TryOpenGuessLobby(Shell.SiteUrl.Open)) OnGuessLobbyOpened();
+        }
+
+        internal static bool TryOpenGuessLobby(Action<string> launch)
+        {
             string url = GuessLinks.RankedLobby(UiLanguage.Current);
-            if (GuessLinks.IsSitePage(url))
+            if (!GuessLinks.IsSitePage(url)) return false;
+            try { launch(url); return true; }
+            catch (Exception ex)
             {
-                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-                catch (Exception ex) { Logger.Log.Warn($"Guess ranking: lobby not opened: {ex.Message}"); }
+                Logger.Log.Warn($"Guess ranking: lobby not opened: {ex.GetType().Name}");
+                return false;
             }
-            OnGuessLobbyOpened();
         }
 
         private string GuessL(string key, string fallback) => TryFindResource(key) as string ?? fallback;

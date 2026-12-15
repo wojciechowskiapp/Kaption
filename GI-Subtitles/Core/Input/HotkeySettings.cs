@@ -149,7 +149,7 @@ namespace GI_Subtitles.Core.Input
                     new HotkeyData
                     {
                         // Force-OCR hotkey default changed from bare backtick to
-                        // Ctrl+1 in session 26 — a lot of keyboards put backtick
+                        // Ctrl+1 — a lot of keyboards put backtick
                         // in an awkward spot (top-left above Tab) and some
                         // non-US layouts put it behind a dead-key chord, making
                         // the "hit it fast during typewriter animation" workflow

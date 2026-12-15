@@ -39,7 +39,7 @@ namespace GI_Subtitles.Services.Guess
             return string.Join(", ", names.Take(names.Count - 1)) + and + names[names.Count - 1];
         }
 
-        /// <summary>How the public board names a player: the nickname, else "Player 4eb5d1"; null when hidden or unnamed.</summary>
+        /// <summary>How the public board names a player: the nickname, else "Player abc123"; null when hidden or unnamed.</summary>
         public static string PublicName(GuessNeighbour n, Func<string, string, string> L)
         {
             if (n == null || n.Hidden) return null;

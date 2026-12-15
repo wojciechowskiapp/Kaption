@@ -27,7 +27,7 @@ namespace GI_Subtitles.Core.Config
     public static class ConfigMigrations
     {
         /// <summary>Current migration tip. Bump when adding a new case.</summary>
-        private const int CurrentVersion = 5;
+        private const int CurrentVersion = 6;
 
         private const string VersionKey = "ConfigMigrationVersion";
 
@@ -102,8 +102,12 @@ namespace GI_Subtitles.Core.Config
                     Migration5_UiLanguage_PolishOrEnglish();
                     return;
 
+                case 6:
+                    Migration6_StartWithWindows_OnUnlessChosen();
+                    return;
+
                 // Future migrations go here:
-                //   case 6: Migration6_SomethingElse(); return;
+                //   case 7: Migration7_SomethingElse(); return;
 
                 default:
                     Logger.Log.Warn($"ConfigMigrations: unknown version {version} — nothing to apply.");
@@ -239,7 +243,7 @@ namespace GI_Subtitles.Core.Config
         /// eight scenes and three games, validated against simulated hardware
         /// from 1x to 5x slower. A value hand-tuned against the OLD pipeline was
         /// tuned against different behaviour — OCR itself got 3.66x faster in
-        /// session 40, which moved every constraint the user was tuning around.
+        /// one release, which moved every constraint the user was tuning around.
         /// Keeping those pins would mean the people most likely to have tuned
         /// for a slow pipeline are the only ones who never get the fix.</para>
         ///
@@ -300,5 +304,37 @@ namespace GI_Subtitles.Core.Config
             Config.Set("UILang", normalized);
             Logger.Log.Info($"ConfigMigrations v5: UILang {saved} -> {normalized} (only Polish and English ship).");
         }
+
+        /// <summary>
+        /// Start with Windows (2026-12-05, the owner's word: on for new installs and for existing ones). The notice of
+        /// the day goes out at the first start of a game day, so it reaches a player daily only when Kaption starts
+        /// with Windows. Switched on for a profile that never chose: the key is absent (the checkbox in setup and in
+        /// Settings writes it on a click, either way) and the "New in Kaption" question about it was not answered
+        /// "not now" or "don't ask again". A player who chose keeps the choice, on or off. This also runs on a new
+        /// profile, before setup, whose last step then shows the box ticked. The Run entry itself is written by the
+        /// tray's own repair at launch, never here.
+        /// </summary>
+        private static void Migration6_StartWithWindows_OnUnlessChosen()
+        {
+            const string key = GI_Subtitles.Services.Startup.WindowsStartup.SettingKey;
+            const string feature = GI_Subtitles.Services.Notices.WhatsNew.WhatsNewFeatures.StartWithWindows;
+            bool has = Config.Has(key);
+            // Only read when it decides: a stored value of another shape would be reported as an error by Config.Get.
+            var answer = has ? null : GI_Subtitles.Services.Notices.WhatsNew.ConfigWhatsNewMemory.Default.AnswerOf(feature);
+            if (!ShouldTurnOnStartWithWindows(has, answer))
+            {
+                Logger.Log.Info(has
+                    ? "ConfigMigrations v6: start with Windows was chosen before; keeping it."
+                    : $"ConfigMigrations v6: start with Windows was declined on the news card ({answer}); staying off.");
+                return;
+            }
+            Config.Set(key, true);
+            Logger.Log.Info("ConfigMigrations v6: start with Windows switched on (never chosen before).");
+        }
+
+        /// <summary>The rule of v6, pure: on only where the player never said anything about it.</summary>
+        internal static bool ShouldTurnOnStartWithWindows(bool keyExists, GI_Subtitles.Services.Notices.WhatsNew.WhatsNewAnswer? newsCardAnswer) =>
+            !keyExists && newsCardAnswer is not (GI_Subtitles.Services.Notices.WhatsNew.WhatsNewAnswer.Later
+                or GI_Subtitles.Services.Notices.WhatsNew.WhatsNewAnswer.Never);
     }
 }

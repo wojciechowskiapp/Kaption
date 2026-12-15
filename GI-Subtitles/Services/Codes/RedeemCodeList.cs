@@ -13,14 +13,14 @@ namespace GI_Subtitles.Services.Codes
     /// <summary>An active code from <c>GET /api/app/codes?game=</c>.</summary>
     public sealed record RedeemCode(string Code, IReadOnlyList<CodeReward> Rewards, DateTimeOffset? FirstSeen, DateTimeOffset? ExpiresAt);
 
-    /// <summary>The body of <c>/api/app/codes?game=</c> was not the shape backend/src/lib/codes.ts writes.</summary>
+    /// <summary>The body of <c>/api/app/codes?game=</c> was not the shape the server writes.</summary>
     public sealed class CodesFormatException : Exception
     {
         public CodesFormatException(string message, Exception inner = null) : base(message, inner) { }
     }
 
     /// <summary>
-    /// One game's public code list (backend/src/lib/codes.ts <c>PublicCodes</c>): <c>{game, checkedAt, active, expired,
+    /// One game's public code list (the server's <c>PublicCodes</c>): <c>{game, checkedAt, active, expired,
     /// program}</c>. <see cref="CheckedAt"/> null means the codes worker never looked at this game, so an empty list
     /// says nothing about whether codes exist. Active codes keep the server's order, newest first.
     /// <see cref="ListedSince"/> is when the game's list began (<c>listedSince</c>, absent from an older server): a code
@@ -28,9 +28,9 @@ namespace GI_Subtitles.Services.Codes
     /// </summary>
     public sealed class RedeemCodeList
     {
-        /// <summary>backend lib/codes.ts CODE_RE, after its upper-casing.</summary>
+        /// <summary>The server's code shape: 4 to 40 letters A-Z or digits, after it upper-cases the code.</summary>
         private static readonly Regex CodeShape = new Regex("^[A-Z0-9]{4,40}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-        /// <summary>The server's caps (lib/codes.ts MAX_CODES, MAX_REWARDS): anything past them is not a list it wrote.</summary>
+        /// <summary>The server's caps on codes and rewards per list: anything past them is not a list it wrote.</summary>
         public const int MaxCodes = 200, MaxRewards = 20;
 
         public string Game { get; }

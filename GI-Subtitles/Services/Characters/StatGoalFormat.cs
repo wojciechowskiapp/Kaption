@@ -5,7 +5,7 @@ using System.Text;
 namespace GI_Subtitles.Services.Characters
 {
     /// <summary>
-    /// A goal's value exactly as the site writes it (landing/src/data/characters/goals.ts; keep the two in step):
+    /// A goal's value exactly as the site writes it (keep the two in step):
     /// English "2,500–3,000+", "200%+", "100–130%", "≤130%"; Polish "2 500–3 000+" with a narrow no-break space
     /// between thousands and a decimal comma. Pure; safe on any thread.
     /// </summary>

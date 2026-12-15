@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Diagnostics;
@@ -11,10 +12,11 @@ using System.Threading;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using OpenCvSharp;
-using OpenCvSharp.Dnn;
 using OpenCvSharp.Extensions;
 using CvPoint = OpenCvSharp.Point;
 using CvSize = OpenCvSharp.Size;
+// Only the alias: System.Numerics.Tensors has a Tensor<T> of its own beside ONNX Runtime's.
+using TensorPrimitives = System.Numerics.Tensors.TensorPrimitives;
 using log4net;
 
 namespace PaddleOCRSharp
@@ -708,17 +710,9 @@ namespace PaddleOCRSharp
             var resizedSize = new CvSize(resized.Width, resized.Height);
             using var padded32 = PadTo32(resized);
 
-            // Normalize
-            var inputTensor = NormalizeImage(padded32);
-
-            // Run detection model
-            var inputs = new List<NamedOnnxValue>
-            {
-                NamedOnnxValue.CreateFromTensor(session.InputNames[0], inputTensor)
-            };
-
+            // Normalize and run the detection model
             cancellationToken.ThrowIfCancellationRequested();
-            using var outputs = session.Run(inputs, session.OutputNames, runOptions);
+            using var outputs = RunOnPooledInput(session, padded32, FillDetectionInput, runOptions);
             // DirectML binds the session's fast path to the first shape it runs: remember which one that was.
             if (ReferenceEquals(session, _detSession) && Volatile.Read(ref _detectorShape) == 0)
                 Volatile.Write(ref _detectorShape, PackShape(padded32.Size()));
@@ -806,30 +800,8 @@ namespace PaddleOCRSharp
                     Cv2.Resize(channel3, content, new CvSize(contentWidth, RecImgHeight));
                 }
 
-                // Normalize to [-1, 1]
-                using var blob = CvDnn.BlobFromImage(
-                    padded,
-                    2.0 / 255.0,
-                    default,
-                    new Scalar(127.5, 127.5, 127.5),
-                    false,
-                    false);
-
-                // Get blob data
-                var blobData = new float[blob.Total()];
-                Marshal.Copy(blob.Data, blobData, 0, blobData.Length);
-
-                var inputTensor = new DenseTensor<float>(
-                    blobData,
-                    new[] { 1, padded.Channels(), padded.Rows, padded.Cols });
-
-                // Run recognition model
-                var inputs = new List<NamedOnnxValue>
-                {
-                    NamedOnnxValue.CreateFromTensor(recSession.InputNames[0], inputTensor)
-                };
-
-                using var outputs = recSession.Run(inputs, recSession.OutputNames, runOptions);
+                // Normalize to [-1, 1] and run the recognition model
+                using var outputs = RunOnPooledInput(recSession, padded, FillRecognitionInput, runOptions);
                 var output = outputs.First().AsTensor<float>();
 
                 // Decode text
@@ -862,8 +834,8 @@ namespace PaddleOCRSharp
         /// <para>320 is the plurality bucket: measured over 434 real regions,
         /// 320 accounted for 42.6%, ahead of 1600 (18.9%), 1280 (15.9%),
         /// 640 (12.4%), 960 (9.2%) and 1920 (0.9%). No bucket dominates, so a
-        /// single slot cannot cover the corpus — see
-        /// .plan/research/OCR-DIRECTML-SHAPE-BUG.md before changing this.</para>
+        /// single slot cannot cover the corpus (a DirectML shape bug).
+        /// Read up on it before changing this.</para>
         /// </summary>
         private const int WarmUpRecognitionWidth = 320;
 
@@ -1180,6 +1152,101 @@ namespace PaddleOCRSharp
             }
         }
 
+        // The recogniser's input as CvDnn.BlobFromImage(padded, 2.0 / 255.0, mean 127.5, swapRB: false) made it: planar
+        // floats (b - 127.5f) * (float)(2.0 / 255.0), one subtraction and one multiplication in single precision, the
+        // arithmetic of OpenCV 4.14's blobFromImagesNCHWImpl. GI-Test holds it to the bit for every byte value.
+        private const float RecognitionMean = 127.5f;
+        private static readonly float RecognitionScale = (float)(2.0 / 255.0);
+
+        // The detector's ImageNet normalisation over 0-255, per channel of the picture as it arrives.
+        private static readonly float[] DetectionMean = { 0.485f, 0.456f, 0.406f };
+        private static readonly float[] DetectionStd = { 0.229f, 0.224f, 0.225f };
+        private const float DetectionScale = 1.0f / 255.0f;
+
+        private delegate void InputFill(Mat image, Span<float> chw);
+
+        /// <summary>Fills <paramref name="chw"/> with the recogniser's input for an 8-bit BGR line picture.</summary>
+        internal static unsafe void FillRecognitionInput(Mat bgr, Span<float> chw)
+        {
+            int plane = CheckInput(bgr, chw);
+            int rows = bgr.Rows, cols = bgr.Cols;
+            Span<float> c0 = chw.Slice(0, plane), c1 = chw.Slice(plane, plane), c2 = chw.Slice(2 * plane, plane);
+            for (int y = 0; y < rows; y++)
+            {
+                byte* pixel = (byte*)bgr.Ptr(y);
+                for (int at = y * cols, end = at + cols; at < end; at++, pixel += 3)
+                {
+                    c0[at] = (pixel[0] - RecognitionMean) * RecognitionScale;
+                    c1[at] = (pixel[1] - RecognitionMean) * RecognitionScale;
+                    c2[at] = (pixel[2] - RecognitionMean) * RecognitionScale;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fills <paramref name="chw"/> with the detector's input for an 8-bit BGR picture. OpenCV's ConvertTo still does
+        /// the arithmetic, so its rounding stays what it was on every CPU; what CvDnn.BlobFromImage(stdMat) added was only
+        /// the planar copy, with OpenCvSharp's default swapRB = true: channel i goes to plane 2 - i.
+        /// </summary>
+        internal static unsafe void FillDetectionInput(Mat bgr, Span<float> chw)
+        {
+            int plane = CheckInput(bgr, chw);
+            Mat[] channels = bgr.Split();
+            try
+            {
+                fixed (float* start = chw)
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var target = (IntPtr)(start + (2 - i) * plane);
+                        using Mat planeMat = Mat.FromPixelData(bgr.Rows, bgr.Cols, MatType.CV_32FC1, target);
+                        channels[i].ConvertTo(planeMat, MatType.CV_32FC1, DetectionScale / DetectionStd[i], -DetectionMean[i] / DetectionStd[i]);
+                        // ConvertTo would quietly allocate a destination of another shape: it must have written here.
+                        if (planeMat.Data != target)
+                            throw new InvalidOperationException("ConvertTo did not write into the detector's input buffer.");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (Mat channel in channels) channel.Dispose();
+            }
+        }
+
+        // The plane size of an 8-bit, 3-channel picture whose planar floats fit in the buffer.
+        private static int CheckInput(Mat bgr, Span<float> chw)
+        {
+            if (bgr == null || bgr.IsDisposed || bgr.Empty() || bgr.Type() != MatType.CV_8UC3)
+                throw new ArgumentException("The OCR input must be an 8-bit, 3-channel picture.", nameof(bgr));
+            int plane = bgr.Rows * bgr.Cols;
+            if (chw.Length < 3 * plane)
+                throw new ArgumentException($"The buffer holds {chw.Length} floats; the picture needs {3 * plane}.", nameof(chw));
+            return plane;
+        }
+
+        /// <summary>
+        /// Fills a pooled buffer with the session's input for <paramref name="image"/> and runs it. Run is done with its
+        /// input when it returns, so the buffer goes back to the pool then: no new float array (most of them on the large
+        /// object heap) for every frame and every line.
+        /// </summary>
+        private static IDisposableReadOnlyCollection<DisposableNamedOnnxValue> RunOnPooledInput(
+            InferenceSession session, Mat image, InputFill fill, RunOptions runOptions)
+        {
+            int length = 3 * image.Rows * image.Cols;
+            float[] input = ArrayPool<float>.Shared.Rent(length);
+            try
+            {
+                fill(image, input.AsSpan(0, length));
+                var tensor = new DenseTensor<float>(input.AsMemory(0, length), [1, 3, image.Rows, image.Cols]);
+                var inputs = new List<NamedOnnxValue> { NamedOnnxValue.CreateFromTensor(session.InputNames[0], tensor) };
+                return session.Run(inputs, session.OutputNames, runOptions);
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(input);
+            }
+        }
+
         /// <summary>
         /// Decode recognition result
         /// </summary>
@@ -1215,16 +1282,7 @@ namespace PaddleOCRSharp
 
                 if (dense != null)
                 {
-                    var row = buffer.Slice(n * labelCount, labelCount);
-                    for (var i = 0; i < labelCount; i++)
-                    {
-                        var val = row[i];
-                        if (val > maxVal)
-                        {
-                            maxVal = val;
-                            maxIdx = i;
-                        }
-                    }
+                    maxIdx = ArgMax(buffer.Slice(n * labelCount, labelCount), out maxVal);
                 }
                 else
                 {
@@ -1263,6 +1321,36 @@ namespace PaddleOCRSharp
             }
 
             return (text.ToString(), validChars > 0 ? score / validChars : 0f);
+        }
+
+        /// <summary>
+        /// The old loop's class: first index of the largest score above float.MinValue (NaN never, ±0 equal), else 0.
+        /// IndexOfMax also keeps the first of equal maxima (11.0.1 source); its NaN, +0 > -0 and empty-row cases use the loop.
+        /// </summary>
+        internal static int ArgMax(ReadOnlySpan<float> row, out float max)
+        {
+            int index = TensorPrimitives.IndexOfMax(row);
+            if (index >= 0)
+            {
+                float value = row[index];
+                if (value > float.MinValue && value != 0f)
+                {
+                    max = value;
+                    return index;
+                }
+            }
+
+            index = 0;
+            max = float.MinValue;
+            for (int i = 0; i < row.Length; i++)
+            {
+                if (row[i] > max)
+                {
+                    max = row[i];
+                    index = i;
+                }
+            }
+            return index;
         }
 
         /// <summary>
@@ -1315,37 +1403,6 @@ namespace PaddleOCRSharp
                 32 * (int)Math.Ceiling(1.0 * size.Width / 32),
                 32 * (int)Math.Ceiling(1.0 * size.Height / 32));
             return src.CopyMakeBorder(0, newSize.Height - size.Height, 0, newSize.Width - size.Width, BorderTypes.Constant, Scalar.Black);
-        }
-
-        /// <summary>
-        /// Normalize image
-        /// </summary>
-        private Tensor<float> NormalizeImage(Mat src)
-        {
-            var mean = new[] { 0.485f, 0.456f, 0.406f };
-            var std = new[] { 0.229f, 0.224f, 0.225f };
-            var scale = 1.0f / 255.0f;
-
-            using var stdMat = new Mat();
-            var channels = src.Split();
-            try
-            {
-                for (var i = 0; i < channels.Length; i++)
-                {
-                    channels[i].ConvertTo(channels[i], MatType.CV_32FC1, scale / std[i], -mean[i] / std[i]);
-                }
-                Cv2.Merge(channels, stdMat);
-            }
-            finally
-            {
-                foreach (var channel in channels)
-                    channel.Dispose();
-            }
-
-            using var blob = CvDnn.BlobFromImage(stdMat);
-            var blobData = new float[blob.Total()];
-            Marshal.Copy(blob.Data, blobData, 0, blobData.Length);
-            return new DenseTensor<float>(blobData, new[] { 1, 3, stdMat.Rows, stdMat.Cols });
         }
 
         /// <summary>

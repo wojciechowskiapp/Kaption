@@ -44,7 +44,7 @@
 //  IS that hash and the public upstream TextMapEN.json resolves it. ZZZ keys
 //  its upstream TextMap by human-readable strings
 //  ("Main_Chat_Chapter01_3000024_01") while DialogueContextBase reads `h` as a
-//  ulong, so tools/build-gamedata-zzz.cjs mints its own numeric ids — and the
+//  ulong, so the gamedata builder mints its own numeric ids — and the
 //  only map that can resolve them is the one that same build produced.
 //
 //  Rather than publish that map as a second R2 object with its own version
@@ -218,7 +218,7 @@ namespace GI_Subtitles.Services.Translation
             var manifest = LoadManifest();
             string key = ManifestKey(game);
             // Same "compare by sha256, not by UUID" pattern as
-            // DictionarySyncService — publish-gamedata.sh UPSERTs the
+            // DictionarySyncService — the gamedata publish script UPSERTs the
             // gamedata_versions row on conflict (keeps id stable), so
             // comparing by GamedataVersionId alone would miss in-place
             // content updates. sha256 changes on every re-encrypt
@@ -355,7 +355,7 @@ namespace GI_Subtitles.Services.Translation
         /// Bundle key carrying the numeric-keyed EN TextMap that resolves
         /// <c>dialog_graph.h</c>. Optional and ZZZ-only today — see the file
         /// header. Kept as a constant so the builder, this service and
-        /// <c>tools/split-bundle-local.cjs</c> can be grepped as one unit.
+        /// the local bundle splitter can be grepped as one unit.
         /// </summary>
         internal const string TextMapEnSection = "textmap_en";
 

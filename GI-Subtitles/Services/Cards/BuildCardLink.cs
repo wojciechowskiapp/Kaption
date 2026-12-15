@@ -15,7 +15,7 @@ namespace GI_Subtitles.Services.Cards
         public const string PolishPath = "/pl/moj-build/";
         public const string EnglishPath = "/my-build/";
 
-        // The site's own rule for Genshin and Star Rail (landing/src/lib/my-build/uid.ts), and what UidReader accepts.
+        // The site's own rule for Genshin and Star Rail, and what UidReader accepts.
         private static readonly Regex UidShape = new Regex("^[1-9][0-9]{8,9}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>A UID as the reader and the page take it: 9 or 10 ASCII digits, no leading zero.</summary>

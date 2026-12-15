@@ -19,7 +19,7 @@ namespace GI_Subtitles.Services.Network
         public const int CodesReadChunkBytes = 16 * 1024;
 
         /// <summary>
-        /// GET /api/app/codes?game= (public, no session; backend/src/routes/news.ts, cached 60 s at the edge): one game's
+        /// GET /api/app/codes?game= (public, no session; cached 60 s at the edge): one game's
         /// active codes. A single attempt with no retries and no logging here; the caller (CodesPoller) logs and backs
         /// off. Throws <see cref="RateLimitedException"/> for 429, and for 503 with a Retry-After (the server's wait);
         /// <see cref="ApiUnavailableException"/> for the network, a timeout or another 5xx; <see cref="CodesFormatException"/>

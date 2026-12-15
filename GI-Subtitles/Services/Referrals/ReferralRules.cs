@@ -6,8 +6,8 @@ using GI_Subtitles.Services.Network;
 namespace GI_Subtitles.Services.Referrals;
 
 /// <summary>
-/// Client copy of the claim and attribution contract in backend/src/lib/referrals.ts
-/// (validateClaimInput) and backend/src/routes/referrals.ts. Change them together.
+/// Client copy of the server's claim and attribution contract
+/// (its claim check and its referral routes). Change them together.
 /// </summary>
 public static partial class ReferralRules
 {

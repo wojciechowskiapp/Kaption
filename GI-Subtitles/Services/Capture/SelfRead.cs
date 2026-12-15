@@ -7,8 +7,8 @@ namespace GI_Subtitles.Services.Capture
     /// Did the app just read its own subtitle? With the panel over the game's text that must never happen, and the read
     /// check (<see cref="OverlayReadCheck"/>) proves it at a start; this is the watch between checks. The text just read
     /// is compared with the line on screen: the app's own line read back was 0.97 to 1.00 like the line shown, the
-    /// game's English at most 0.26 like any Polish line (eight lines, .plan/research/s68/OVERLAY-OVER-TEXT.md,
-    /// section 11), so 0.8 leaves room on both sides. Nothing here allocates: it runs once per read.
+    /// game's English at most 0.26 like any Polish line (eight lines measured),
+    /// so 0.8 leaves room on both sides. Nothing here allocates: it runs once per read.
     /// </summary>
     public static class SelfRead
     {

@@ -66,6 +66,8 @@
   "site": {
     "hub": "wuthering-waves",
     "guideKey": "wuwa",
+    "mark": "src/assets/game-marks/wuwa-waves.svg",
+    "picture": "src/assets/game-icons/wuwa.png",
     "guide": { "pl": "/pl/wuthering-waves-tlumaczenie/", "en": "/wuthering-waves-translator/" },
     "ogBackground": "src/assets/og/ai/wuwa.jpg",
     "motif": "waves",

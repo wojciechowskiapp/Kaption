@@ -10,7 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// The stamina timer's rules without a screen: the clock (the site's timer maths, landing/src/lib/stamina.ts, case
+    /// The stamina timer's rules without a screen: the clock (the site's timer maths, case
     /// for case), what text counts as a value, when a value read off the screen is believed, the one notice per fill,
     /// the stored reading, the link to the site's timer and the Start card's texts in both languages.
     /// </summary>

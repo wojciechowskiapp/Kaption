@@ -33,56 +33,123 @@ namespace GI_Subtitles.Views
             Save,
         }
 
-        private readonly ShownLine _line;
+        private readonly ShownLine[] _lines;
+        private int _index;
         private readonly TranslationLayers _layers;
         private readonly SuggestionSubmitter _submitter;
         private readonly IntPtr _returnFocusTo;
-        private readonly string _shown;
-        private readonly string _shared;
+        private string _shown;
+        private string _shared;
         private bool _saving;
         private bool _keepFocus;
+        private double _openingHeight = double.PositiveInfinity;
 
         /// <param name="returnFocusTo">The game window the hotkey came from; it gets focus back on close.</param>
         public SuggestFixWindow(ShownLine line, TranslationLayers layers, SuggestionSubmitter submitter, IntPtr returnFocusTo)
+            : this([line], layers, submitter, returnFocusTo) { }
+
+        internal SuggestFixWindow(ShownLine[] lines, TranslationLayers layers, SuggestionSubmitter submitter, IntPtr returnFocusTo)
         {
             InitializeComponent();
-            _line = line;
+            _lines = lines;
             _layers = layers ?? throw new ArgumentNullException(nameof(layers));
             _submitter = submitter;
             _returnFocusTo = returnFocusTo;
-            // What the line reads as now: a fix saved or removed since it was shown counts, not the recorded text.
-            string pack = string.IsNullOrEmpty(line.PackPl) ? line.Pl ?? "" : line.PackPl;
-            _shown = layers.Resolve(line.EnKey, pack) ?? "";
-            _shared = layers.ResolveShared(line.EnKey, pack) ?? "";
-
-            if (!string.IsNullOrWhiteSpace(line.Speaker))
-            {
-                SpeakerText.Text = line.Speaker.Trim();
-                SpeakerText.Visibility = Visibility.Visible;
-            }
-            EnglishText.Text = line.EnKey ?? "";
-            CurrentText.Text = _shown;
-            SendHint.SetResourceReference(TextBlock.TextProperty, HintKey(layers.WireGame, layers.Lang, line.EnKey));
             FixBox.MaxLength = MaxFixLength;
             NoteBox.MaxLength = MaxNoteLength;
-            FixBox.Text = _shown;
-            UpdateSaveEnabled();
+            if (lines.Length > 1) HistoryBar.Visibility = Visibility.Visible;
+            ShowLine(lines.Length - 1);
 
             SourceInitialized += (s, e) =>
             {
+                FitEditor();
+                LocationChanged += (_, _) => FitEditor();
+                DpiChanged += (_, e) => FitEditor(e.NewDpi.DpiScaleY);
                 // Shown over the game: keep it out of the dialogue capture.
                 try { MainWindow.TryExcludeFromCapture(new WindowInteropHelper(this).Handle); }
                 catch (Exception ex) { Logger.Log.Warn($"Fix window capture exclusion: {ex.Message}"); }
             };
             Loaded += (s, e) =>
             {
+                // A longer line must not grow the centered window past the bottom of the display.
+                _openingHeight = ActualHeight;
+                FitEditor();
+                // A short line can bring a partly off-screen editor back into view without a move.
+                SizeChanged += (_, change) =>
+                {
+                    if (change.NewSize.Height < change.PreviousSize.Height) FitEditor();
+                };
                 FixBox.Focus();
                 FixBox.CaretIndex = FixBox.Text.Length;
             };
             Closed += (s, e) => ReturnFocus();
         }
 
-        internal ShownLine Line => _line;
+        internal ShownLine Line => _lines[_index];
+
+        private void FitEditor(double? scale = null)
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+            var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            double dpi = scale ?? System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleY;
+            // Before Loaded, WPF has yet to center the editor. Afterwards both positions are screen pixels.
+            double top = IsLoaded ? PointToScreen(new Point()).Y : area.Top;
+            MaxHeight = HeightLimit(area, top, dpi, ActualHeight, _openingHeight);
+        }
+
+        internal static double HeightLimit(System.Drawing.Rectangle area, double top, double dpi, double current, double opening)
+        {
+            // Limit growth without shrinking under the pointer if the player drags part of the window off screen.
+            double room = Math.Max(current, (area.Bottom - top) / dpi);
+            return Math.Min(opening, Math.Min(room, area.Height / dpi));
+        }
+
+        private void ShowLine(int index)
+        {
+            _index = index;
+            var line = Line;
+            // A fix may have been saved or removed since this subtitle was on screen.
+            string pack = string.IsNullOrEmpty(line.PackPl) ? line.Pl ?? "" : line.PackPl;
+            _shown = _layers.Resolve(line.EnKey, pack) ?? "";
+            _shared = _layers.ResolveShared(line.EnKey, pack) ?? "";
+            SpeakerText.Text = line.Speaker?.Trim() ?? "";
+            SpeakerText.Visibility = SpeakerText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            EnglishText.Text = line.EnKey ?? "";
+            CurrentText.Text = _shown;
+            SendHint.SetResourceReference(TextBlock.TextProperty, HintKey(_layers.WireGame, _layers.Lang, line.EnKey));
+            LinePosition.Text = $"{index + 1} / {_lines.Length}";
+            // Ctrl+Z must never pull in a draft belonging to another subtitle.
+            NoteBox.IsUndoEnabled = FixBox.IsUndoEnabled = false;
+            NoteBox.Clear();
+            FixBox.Text = _shown;
+            NoteBox.IsUndoEnabled = FixBox.IsUndoEnabled = true;
+            FixBox.CaretIndex = FixBox.Text.Length;
+            UpdateSaveEnabled();
+        }
+
+        private void PreviousLine_Click(object sender, RoutedEventArgs e) => MoveLine(-1);
+        private void NextLine_Click(object sender, RoutedEventArgs e) => MoveLine(1);
+        private void NoteBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateNavigation();
+
+        private void MoveLine(int step)
+        {
+            int target = _index + step;
+            if (!IsUntouched || target < 0 || target >= _lines.Length) return;
+            bool navigating = HistoryBar.IsKeyboardFocusWithin;
+            ShowLine(target);
+            if (navigating && !HistoryBar.IsKeyboardFocusWithin)
+                (PreviousLine.IsEnabled ? PreviousLine : NextLine).Focus();
+            EditorScroll.ScrollToTop();
+            var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(LinePosition);
+            peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        }
+
+        private void UpdateNavigation()
+        {
+            PreviousLine.IsEnabled = IsUntouched && _index > 0;
+            NextLine.IsEnabled = IsUntouched && _index < _lines.Length - 1;
+        }
 
         /// <summary>
         /// The line under the boxes: the fix goes to review, or it stays on this PC (the server reviews Polish only, or
@@ -163,8 +230,9 @@ namespace GI_Subtitles.Views
 
         private void UpdateSaveEnabled()
         {
-            var decision = Decide(_line.EnKey, FixBox.Text, _shown, _shared);
-            string problem = decision == FixDecision.Save ? Problem(_line.EnKey, FixBox.Text) : null;
+            UpdateNavigation();
+            var decision = Decide(Line.EnKey, FixBox.Text, _shown, _shared);
+            string problem = decision == FixDecision.Save ? Problem(Line.EnKey, FixBox.Text) : null;
             BtnSave.IsEnabled = !_saving && decision != FixDecision.Unchanged && problem == null;
             ShowError(problem);
         }
@@ -184,7 +252,7 @@ namespace GI_Subtitles.Views
 
         /// <summary>True until the player types: a newer line may then replace this one.</summary>
         internal bool IsUntouched =>
-            !_saving && FixBox.Text == _shown && string.IsNullOrWhiteSpace(NoteBox.Text);
+            !_saving && FixBox.Text == _shown && NoteBox.Text.Length == 0;
 
         /// <summary>Closes for a window with a newer line, which takes the focus instead of the game.</summary>
         internal void CloseForNewerLine()
@@ -193,9 +261,22 @@ namespace GI_Subtitles.Views
             Close();
         }
 
-        // Ctrl+Enter saves; Enter alone is a new line in the fix box.
+        internal bool HandleNavigation(Key reportedKey, Key systemKey, ModifierKeys modifiers)
+        {
+            var key = reportedKey == Key.System ? systemKey : reportedKey;
+            if (modifiers != ModifierKeys.Alt || key is not (Key.Left or Key.Right)) return false;
+            MoveLine(key == Key.Left ? -1 : 1);
+            return true;
+        }
+
+        // Alt combinations are system keys in WPF. Enter alone stays a new line in the fix box.
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (HandleNavigation(e.Key, e.SystemKey, Keyboard.Modifiers))
+            {
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0 && BtnSave.IsEnabled)
             {
                 e.Handled = true;
@@ -206,15 +287,16 @@ namespace GI_Subtitles.Views
         private async void Save_Click(object sender, RoutedEventArgs e)
         {
             if (_saving) return;
-            var decision = Decide(_line.EnKey, FixBox.Text, _shown, _shared);
+            var line = Line;
+            var decision = Decide(line.EnKey, FixBox.Text, _shown, _shared);
             if (decision == FixDecision.Unchanged) return;
-            if (decision == FixDecision.Save && Problem(_line.EnKey, FixBox.Text) != null) return;
+            if (decision == FixDecision.Save && Problem(line.EnKey, FixBox.Text) != null) return;
             string typed = FixBox.Text, note = NoteBox.Text;
             SetSaving(true);
             bool queued;
             try
             {
-                queued = await Task.Run(() => Apply(decision, _line, _layers, _submitter, typed, note, _shared, DateTimeOffset.UtcNow));
+                queued = await Task.Run(() => Apply(decision, line, _layers, _submitter, typed, note, _shared, DateTimeOffset.UtcNow));
             }
             catch (Exception ex)
             {

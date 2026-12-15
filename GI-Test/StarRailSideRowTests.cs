@@ -11,7 +11,7 @@ namespace GI_Test
     /// <summary>
     /// Star Rail's read area (x 0.10-0.90 of the screen) takes in the free-roam prompts at its right edge, the choice
     /// options above the speaker and the energy counter. Text and boxes are OCR blocks recorded at that area on 1920x1080
-    /// footage (crop 1536x252, .plan/in-progress/AUTO-AREA-1C.md); the colours are the median bright pixel of each box
+    /// footage (crop 1536x252); the colours are the median bright pixel of each box
     /// in the recorded frame: gold names, near-white body and prompts, a dim grey choice option.
     /// </summary>
     [TestClass]

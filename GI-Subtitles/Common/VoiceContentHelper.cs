@@ -125,7 +125,7 @@ namespace GI_Subtitles.Common
 
         /// <summary>
         /// Load a pre-merged { english: target } dictionary produced by
-        /// <c>tools/merge-textmap.cjs</c> and served as a <c>.gisub</c> by
+        /// the pack builder and served as a <c>.gisub</c> by
         /// DictionarySync. Applies the single runtime substitution
         /// {NICKNAME} → the user's chosen traveler name. Everything else
         /// (regex cleanups, gender-variant selection, hash-ID joining) was
@@ -179,8 +179,8 @@ namespace GI_Subtitles.Common
             // Discriminate pre-merged (english-keyed) packs from legacy
             // ID-keyed TextMaps. Legacy packs have 100% numeric string
             // keys (hash IDs like "9340"). Pre-merged packs have mostly
-            // English phrase keys — BUT the first ~20 entries of a
-            // merge-textmap.cjs output are typically numeric too, because
+            // English phrase keys — BUT the first ~20 entries of the
+            // pack builder's output are typically numeric too, because
             // HoYo puts UI enumeration strings ("0".."19") at the start
             // of TextMapEN and the merge preserves EN insertion order.
             // The old 20-key heuristic false-positived on every pack.
@@ -700,7 +700,7 @@ namespace GI_Subtitles.Common
             // v2.0.0+ fast-path: if the output file is an encrypted .gisub it
             // came from DictionarySync (R2), which since the same date ships
             // PRE-MERGED `{english_text: target_text}` dictionaries produced
-            // by tools/merge-textmap.cjs. The desktop just loads that dict
+            // by the pack builder. The desktop just loads that dict
             // straight into the matcher corpus — no ID-joining, no cache
             // rebuild. Everything the legacy path below does (stripping
             // {color}/<unbreak>/etc) is already done at publish time;

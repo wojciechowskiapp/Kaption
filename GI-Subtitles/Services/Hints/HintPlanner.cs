@@ -137,7 +137,7 @@ namespace GI_Subtitles.Services.Hints
     }
 
     /// <summary>
-    /// Decides which hint shows and when (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.4). Pure: the window
+    /// Decides which hint shows and when. Pure: the window
     /// asks <see cref="Next"/> once a second and on a key press, does what it says, calls <see cref="Shown"/> only
     /// when the card really appeared (a card with no free place is not shown), and <see cref="Stayed"/> once it has
     /// been up long enough to be read: only then is it counted.

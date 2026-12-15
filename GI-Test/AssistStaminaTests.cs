@@ -386,7 +386,8 @@ namespace GI_Test
         /// Recorded gameplay in which the number is never on screen (dialogue scenes), one frame a second, through the
         /// game's stamina reader: any read fails the test. What it read or refused is printed with the moment and
         /// kept as a small picture to look at. Set KAPTION_ASSIST_VIDEOS to <c>game=folder;game=folder</c>; every <c>*.mp4</c> under a folder
-        /// is played. Footage is never committed, so without the variable the test is inconclusive.
+        /// is played. Footage is never committed, so without the variable the test is inconclusive. The frames come from
+        /// the ffmpeg CLI (the benchmark's prerequisite): the slim OpenCV runtime the app ships has no video module.
         /// </summary>
         [TestMethod]
         [TestCategory("Diagnostics")]
@@ -394,6 +395,7 @@ namespace GI_Test
         {
             string spec = Environment.GetEnvironmentVariable("KAPTION_ASSIST_VIDEOS");
             if (string.IsNullOrWhiteSpace(spec)) Assert.Inconclusive("Set KAPTION_ASSIST_VIDEOS to game=folder;game=folder with recorded gameplay.");
+            if (!FfmpegFrames.Available()) Assert.Inconclusive("ffmpeg and ffprobe must be on PATH to play the recorded gameplay.");
             string outDir = Path.Combine(Path.GetTempPath(), "kaption-render", "assist-videos");
             Directory.CreateDirectory(outDir);
             int frames = 0, reads = 0, refused = 0, videos = 0;
@@ -405,16 +407,18 @@ namespace GI_Test
                 Assert.IsNotNull(game?.Desktop?.StaminaScreen, $"no measured stamina screen for \"{part}\"");
                 foreach (string file in Directory.EnumerateFiles(pair[1].Trim(), "*.mp4", SearchOption.AllDirectories).OrderBy(f => f))
                 {
-                    using var video = new VideoCapture(file);
-                    if (!video.IsOpened()) continue;
+                    double? probed = FfmpegFrames.Fps(file);
+                    if (probed == null) continue;
                     videos++;
-                    double fps = video.Fps > 1 ? video.Fps : 30;
-                    int step = Math.Max(1, (int)Math.Round(fps)), index = 0;
+                    double fps = probed > 1 ? probed.Value : 30;
+                    int step = Math.Max(1, (int)Math.Round(fps)), index = 0, delivered = 0;
                     using StaminaScreenReader reader = StaminaScreenReader.ForGame(game);
+                    using var video = FfmpegFrames.EveryNth(file, step);
                     using var frame = new Mat();
-                    while (video.Read(frame) && !frame.Empty())
+                    while (video.Read(frame))
                     {
-                        if (index++ % step != 0) continue;
+                        // ffmpeg hands over source frames 0, step, 2*step...; index is one past the source frame, as before.
+                        index = delivered++ * step + 1;
                         frames++;
                         var client = new Rectangle(0, 0, frame.Width, frame.Height);
                         Rectangle area = StaminaLocator.SearchArea(client, game.Desktop.StaminaScreen);

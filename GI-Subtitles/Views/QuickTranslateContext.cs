@@ -39,16 +39,21 @@ namespace GI_Subtitles.Views
         private readonly CharacterRecord _record;
         private bool _isExpanded;
 
-        public QuickTranslateContext(CharacterOverviewModel model, CharacterRecord record, IReadOnlyList<string> lines)
+        public QuickTranslateContext(CharacterOverviewModel model, CharacterRecord record, IReadOnlyList<string> lines,
+            CharacterSkill exactSkill = null, bool tentative = false)
         {
             Model = model ?? throw new ArgumentNullException(nameof(model));
             _record = record;
-            Skill = (lines ?? Array.Empty<string>())
+            Tentative = tentative;
+            if (tentative) return; // Offer the candidate without picking one of several skills.
+            Skill = exactSkill != null ? Model.Skills.FirstOrDefault(s => EnglishOf(s) == exactSkill.Name)
+                : (lines ?? Array.Empty<string>())
                 .Select(line => SkillNamed(line))
                 .FirstOrDefault(s => s != null);
         }
 
         public CharacterOverviewModel Model { get; }
+        public bool Tentative { get; }
         /// <summary>The first of the character's skills the selection shows, or null.</summary>
         public OverviewSkill Skill { get; }
 
@@ -101,6 +106,7 @@ namespace GI_Subtitles.Views
         public IReadOnlyList<LineMark> MarksFor(IReadOnlyList<QuickTranslateSegment> segments)
         {
             var marks = new LineMark[segments?.Count ?? 0];
+            if (Tentative) return marks;
             for (int i = 0; i < marks.Length; i++)
             {
                 var skill = SkillNamed(segments[i].Source);

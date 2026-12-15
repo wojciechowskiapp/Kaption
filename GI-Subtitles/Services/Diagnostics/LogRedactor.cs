@@ -131,8 +131,8 @@ namespace GI_Subtitles.Services.Diagnostics
         }
 
         /// <summary>
-        /// Keeps the first character and the domain: <c>michal@gmail.com</c>
-        /// becomes <c>m***@gmail.com</c>. Enough to tell two accounts apart in
+        /// Keeps the first character and the domain: <c>player@example.com</c>
+        /// becomes <c>p***@example.com</c>. Enough to tell two accounts apart in
         /// a support thread without publishing the address.
         /// </summary>
         private static string MaskEmail(string localPart, string domain)

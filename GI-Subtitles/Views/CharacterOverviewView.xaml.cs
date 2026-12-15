@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -14,6 +14,11 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
+    public sealed class TeamCardBorder : Border
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+    }
+
     /// <summary>
     /// Read-only character page; shared by the Ctrl+Q popup and the Characters tab. It scrolls itself so the
     /// section tabs can stay pinned once the hero has scrolled away.
@@ -26,6 +31,8 @@ namespace GI_Subtitles.Views
         public CharacterOverviewView()
         {
             InitializeComponent();
+            Finder.GuideRequested += OpenHttps;
+            Finder.TeamRequested += ShowTeamCard;
             Hero.SizeChanged += (s, e) => FitTitleRow();
             Loaded += (s, e) => SyncSiteLanguage(); // the interface language may have changed while the page was hidden
         }
@@ -143,9 +150,46 @@ namespace GI_Subtitles.Views
             return true;
         }
 
+        internal void RestoreSkills(CharacterOverviewView previous)
+        {
+            if (previous?.Vm == null || Vm == null || previous.Vm.Model != Vm.Model) return;
+            for (int i = 0; i < Vm.Skills.Count; i++) Vm.Skills[i].IsExpanded = previous.Vm.Skills[i].IsExpanded;
+            for (int i = 0; i < Vm.Progression.Count; i++) Vm.Progression[i].IsExpanded = previous.Vm.Progression[i].IsExpanded;
+        }
+
+        internal void ShowSkill(OverviewSkill skill, bool scroll)
+        {
+            if (skill == null || Vm == null) return;
+            bool rank = SkillMarkers.IsRankKind(skill.Kind);
+            int index = Vm.Model.Skills.Where(s => SkillMarkers.IsRankKind(s.Kind) == rank).ToList().IndexOf(skill);
+            if (index < 0) return;
+            var cards = rank ? RankCards : SkillCards;
+            if (index >= cards.Items.Count || cards.Items[index] is not ExpandableRow row) return;
+            row.IsExpanded = true;
+            if (!scroll || !ScrollToSection(rank ? "Ranks" : "Skills")) return;
+            UpdateLayout();
+            if (cards.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement item || !Scroller.IsAncestorOf(item)) return;
+            double top = item.TransformToAncestor(Scroller).Transform(new Point(0, 0)).Y;
+            Scroller.ScrollToVerticalOffset(Math.Max(0, Scroller.VerticalOffset + top - InlineTabs.ActualHeight - 8));
+        }
+
         private void SectionTab_Click(object sender, RoutedEventArgs e)
         {
             if ((sender as FrameworkElement)?.Tag is string key) ScrollToSection(key);
+        }
+
+        private Border _activeTeam;
+
+        internal void ShowTeamCard(int index)
+        {
+            if (TeamCards.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement card) return;
+            _activeTeam?.ClearValue(Border.BorderBrushProperty);
+            _activeTeam = Descendants<Border>(card).FirstOrDefault();
+            _activeTeam?.SetResourceReference(Border.BorderBrushProperty, "Char_Accent");
+            if (_activeTeam?.Focusable == true) _activeTeam.Focus();
+            double top = card.TransformToAncestor(Scroller).Transform(new Point(0, 0)).Y;
+            Scroller.ScrollToVerticalOffset(Math.Max(0, Scroller.VerticalOffset + top - InlineTabs.ActualHeight - 8));
+            SetActive("Teams");
         }
 
         private void TabsBack_Click(object sender, RoutedEventArgs e) =>
@@ -158,6 +202,16 @@ namespace GI_Subtitles.Views
         private void Tabs_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             var vm = Vm;
+            if (e.Key == Key.Enter && e.OriginalSource is RadioButton { Tag: "Teams" } &&
+                vm?.HasTeamCards == true && ScrollToSection("Teams"))
+            {
+                // The next Tab in document order could otherwise be in the first section.
+                var action = Finder.Expand.IsVisible ? (ButtonBase)Finder.Expand : Finder.Guide;
+                if (!action.IsVisible) return;
+                action.Focus();
+                e.Handled = true;
+                return;
+            }
             if ((e.Key != Key.Left && e.Key != Key.Right) || vm == null || vm.Sections.Count == 0) return;
             int current = Math.Max(0, IndexOfActive(vm));
             int next = Math.Max(0, Math.Min(vm.Sections.Count - 1, current + (e.Key == Key.Right ? 1 : -1)));
@@ -266,17 +320,17 @@ namespace GI_Subtitles.Views
         // A rotation's source link after its heading: the same rule, https only.
         private void Hyperlink_Click(object sender, RoutedEventArgs e) => OpenHttps((sender as FrameworkContentElement)?.Tag as string);
 
-        private static void OpenHttps(string url)
+        internal static void OpenHttps(string url)
         {
             if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
                 return;
             try
             {
-                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                Shell.SiteUrl.Open(uri.AbsoluteUri);
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Could not open {uri.Host}: {ex.Message}");
+                Logger.Log.Warn($"Could not open {uri.Host}: {ex.GetType().Name}");
             }
         }
 

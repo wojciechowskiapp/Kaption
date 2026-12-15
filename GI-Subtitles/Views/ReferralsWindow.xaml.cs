@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -31,8 +30,8 @@ namespace GI_Subtitles.Views
     /// touching UI).
     ///
     /// Threshold values are mirrored from the landing site
-    /// (landing/src/data/referral-tiers.mjs) and the backend
-    /// (backend/src/lib/referrals.ts: TIER_25_THRESHOLD / TIER_50_THRESHOLD).
+    /// and the server
+    /// (TIER_25_THRESHOLD / TIER_50_THRESHOLD).
     /// If you bump them in either of those, update <see cref="TierLowerFriends"/>
     /// and <see cref="TierUpperFriends"/> below to match.
     ///
@@ -49,16 +48,16 @@ namespace GI_Subtitles.Views
         /// <summary>
         /// Lower-tier crystal milestone threshold — # of active friends
         /// required to unlock the 1,980-crystal reward. Mirror of
-        /// landing/src/data/referral-tiers.mjs::TIER_LOWER_FRIENDS and
-        /// backend/src/lib/referrals.ts::TIER_25_THRESHOLD.
+        /// the site's TIER_LOWER_FRIENDS and
+        /// the server's TIER_25_THRESHOLD.
         /// </summary>
         private const int TierLowerFriends = 15;
 
         /// <summary>
         /// Upper-tier crystal milestone threshold — # of active friends
         /// required to unlock the 3,280-crystal reward. Mirror of
-        /// landing/src/data/referral-tiers.mjs::TIER_UPPER_FRIENDS and
-        /// backend/src/lib/referrals.ts::TIER_50_THRESHOLD.
+        /// the site's TIER_UPPER_FRIENDS and
+        /// the server's TIER_50_THRESHOLD.
         /// </summary>
         private const int TierUpperFriends = 40;
 
@@ -222,7 +221,7 @@ namespace GI_Subtitles.Views
 
         /// <summary>
         /// Activity thresholds mirrored from
-        /// <c>backend/src/lib/referrals.ts::ACTIVITY_MINUTES_REQUIRED</c> and
+        /// the server's <c>ACTIVITY_MINUTES_REQUIRED</c> and
         /// <c>ACTIVITY_DAYS_REQUIRED</c>. Shown inline on pending rows so the
         /// referrer sees "45 / 120 min · 1 / 3 days" and understands exactly
         /// what's missing. Bump these together with the server constants if
@@ -1089,15 +1088,11 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true,
-                });
+                Shell.SiteUrl.Open(url);
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Could not open URL '{url}': {ex.Message}");
+                Logger.Log.Warn($"Could not open link: {ex.GetType().Name}");
             }
         }
 
@@ -1105,16 +1100,12 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = e.Uri.AbsoluteUri,
-                    UseShellExecute = true,
-                });
+                Shell.SiteUrl.Open(e.Uri.AbsoluteUri);
                 e.Handled = true;
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Could not open referrals URL '{e.Uri}': {ex.Message}");
+                Logger.Log.Warn($"Could not open referrals link: {ex.GetType().Name}");
             }
         }
 

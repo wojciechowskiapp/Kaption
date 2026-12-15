@@ -1,0 +1,33 @@
+using System;
+using OpenCvSharp;
+
+namespace GI_Subtitles.Services.OCR
+{
+    // Owned by the OCR dispatcher. Avoid polling system memory on the capture path.
+    internal sealed class OcrMemoryBackoff
+    {
+        private int _seconds;
+        private long _lastFailure;
+        private bool _notified;
+
+        public static bool IsAllocationFailure(Exception error)
+        {
+            for (; error != null; error = error.InnerException)
+                if (error is OpenCVException { Status: ErrorCode.StsNoMem })
+                    return true;
+            return false;
+        }
+
+        public bool Paused(long now) => _seconds > 0 && now - _lastFailure < _seconds * 1000;
+
+        public (int DelaySeconds, bool Notify) Record(long now)
+        {
+            bool repeatedFailure = _seconds != 0 && now - _lastFailure < 60_000;
+            _seconds = repeatedFailure ? Math.Min(16, 2 * _seconds) : 2;
+            _lastFailure = now;
+            bool notify = !_notified && repeatedFailure;
+            _notified |= notify;
+            return (_seconds, notify);
+        }
+    }
+}

@@ -2,7 +2,7 @@
 // The OCR trigger gate decides, every tick, whether to spend an OCR inference.
 // It was extracted from MainWindow.GetOCR precisely so it could be reasoned
 // about and measured — but it shipped with no tests at all, which meant the
-// session-40 pacing sweep was re-tuning a state machine nothing pinned.
+// pacing sweep was re-tuning a state machine nothing pinned.
 //
 // Two properties in here are load-bearing and surprising enough that a future
 // "cleanup" would plausibly break them without noticing:

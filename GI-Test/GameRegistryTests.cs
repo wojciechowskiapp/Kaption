@@ -145,6 +145,18 @@ namespace GI_Test
         public void DisplayModeTip_IsGenshinsAlone(string game, bool tip) =>
             Assert.AreEqual(tip, GameRegistry.ShowsDisplayModeTip(game));
 
+        // Catalogs carry the wire id; the button follows desktop.endgameTeams, and the feed's links follow site.hub.
+        [TestMethod]
+        [DataRow("genshin", "genshin-impact")]
+        [DataRow("starrail", null)]
+        [DataRow("zzz", null)]
+        [DataRow("wuwa", null)]
+        [DataRow("endfield", null)]
+        [DataRow("notagame", null)]
+        [DataRow(null, null)]
+        public void EndgameTeams_ComeFromTheManifestFlag(string wireId, string hub) =>
+            Assert.AreEqual(hub, GameRegistry.EndgameTeamsGame(wireId)?.Site.Hub);
+
         [TestMethod]
         [DataRow("Genshin", "Traveler|traveler")]
         [DataRow("StarRail", "Traveler|traveler")]

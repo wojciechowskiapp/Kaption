@@ -332,8 +332,9 @@
                             </Grid>
                         </Border>
 
-                        <!-- The "once" stack: one-time cards and the ranking strip share row 5, so rows 6-9 keep their numbers. -->
-                        <StackPanel x:Name="StartOnceCards" Grid.Row="5">
+                        <DockPanel Grid.Row="5">
+                        <views:StartShortcuts x:Name="GameShortcuts" DockPanel.Dock="Top"/>
+                        <StackPanel x:Name="StartOnceCards">
                         <!-- New in Kaption, once per release: what the update brings this player, with the question right there
                              where a thing is theirs to switch on (SettingsWindow.WhatsNew.cs). It leads the once-cards. -->
                         <views:WhatsNewLead x:Name="WhatsNewLeadCard"/>
@@ -489,6 +490,7 @@
                             </Grid>
                         </Border>
                         </StackPanel>
+                        </DockPanel>
 
                         <!-- A shortcut Windows refused because another app holds it. -->
                         <Border x:Name="HotkeyConflictStrip" Grid.Row="6" Visibility="Collapsed" Style="{StaticResource Callout}"
@@ -1331,6 +1333,11 @@
                                     <RadioButton x:Name="QuickTranslateModeManual" GroupName="QuickTranslateMode"
                                                  Content="{DynamicResource Settings_QuickTranslate_Mode_Manual}" Margin="0,0,0,8"
                                                  IsChecked="{Binding IsManual, Mode=TwoWay}"/>
+                                    <CheckBox x:Name="QuickTranslateAutoGuide" Style="{StaticResource ModernCheckBox}" Margin="0,4,0,12"
+                                              IsChecked="{Binding AutoGuide, Mode=TwoWay}"
+                                              AutomationProperties.Name="{DynamicResource Settings_QuickTranslate_AutoGuide}">
+                                        <TextBlock Text="{DynamicResource Settings_QuickTranslate_AutoGuide}" TextWrapping="Wrap"/>
+                                    </CheckBox>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="150"/>
@@ -1652,6 +1659,10 @@
                                         Content="{DynamicResource WhatsNew_Help_Button}" Click="WhatsNewList_Click"/>
                             </Grid>
                         </Border>
+
+                        <!-- Experiments (SettingsWindow.Experiments.cs): each with its own switch, off until turned on, nothing of it
+                             anywhere while off. Here rather than on Start, whose many blocks wait for a design pass of their own. -->
+                        <views:ExperimentsCard x:Name="ExperimentsCard"/>
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>

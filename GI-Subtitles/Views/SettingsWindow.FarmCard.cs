@@ -17,7 +17,7 @@ namespace GI_Subtitles.Views
         {
             ShowCharactersPage();
             CharactersPage?.FarmBlock.Refresh(Config.Get("Game", Game) ?? "Genshin");
-            CharactersPage?.FarmBlock.OpenSettings(focusUid: true);
+            CharactersPage?.OpenFarmSettings(focusUid: true);
         }
     }
 }

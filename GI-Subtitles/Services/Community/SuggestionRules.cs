@@ -21,7 +21,7 @@ namespace GI_Subtitles.Services.Community
     }
 
     /// <summary>
-    /// The server's rules for a suggested line (backend <c>lib/community-text.ts</c>, <c>cleanSuggestion</c>): the
+    /// The server's rules for a suggested line (its <c>cleanSuggestion</c>): the
     /// same tags, {placeholders}, Star Rail number tokens and line breaks as the English, and at most 3 × English + 40
     /// characters. Checked in the fix window, so a fix the server would refuse is caught there, not dropped later.
     /// </summary>
@@ -52,7 +52,7 @@ namespace GI_Subtitles.Services.Community
 
         /// <summary>
         /// A language the community reviews for some game: the manifests' translation blocks, as the backend's
-        /// <c>COMMUNITY_LANGS</c> (backend/src/generated/games.ts comes from the same files).
+        /// <c>COMMUNITY_LANGS</c> (the server's list comes from the same files).
         /// </summary>
         public static bool TakesLanguage(string lang) => lang != null && GameRegistry.Current.CommunityLanguages.Contains(lang);
 

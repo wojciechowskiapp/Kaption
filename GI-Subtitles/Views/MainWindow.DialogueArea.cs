@@ -11,7 +11,7 @@ using Logger = GI_Subtitles.Common.Logger;
 namespace GI_Subtitles.Views
 {
     /// <summary>
-    /// The dialogue area kept right by Kaption (design `.plan/research/s68/AUTO-DIALOGUE-AREA.md` 2.4, 2.5, 2.9): in
+    /// The dialogue area kept right by Kaption: in
     /// automatic mode it is the game's measured block on the game's own window, placed when the window is first seen
     /// and again when it moves or changes size; a drawing is checked once a session and widened only when it cuts the
     /// game's text; "exactly as drawn" is never touched. Every save goes through <see cref="DialogueAreaStore"/>; this
@@ -19,7 +19,7 @@ namespace GI_Subtitles.Views
     /// </summary>
     public partial class MainWindow
     {
-        /// <summary>The probe watch while translation is off (replaces the one-time auto-fill of session 58).</summary>
+        /// <summary>The probe watch while translation is off (replaces the earlier one-time auto-fill).</summary>
         private readonly DialogueAreaWatch _areaWatch = new();
         /// <summary>The capture tick's still rule while translating.</summary>
         private readonly DialogueAreaFollow _areaFollow = new();
@@ -98,7 +98,7 @@ namespace GI_Subtitles.Views
                 if (c.Quiet)
                 {
                     // What the player's own changes get from OnCaptureRegionUserChange, minus the overlap dialog: an
-                    // overlap after a change Kaption made shows as the silent gate on the Start card (session 58).
+                    // overlap after a change Kaption made shows as the silent gate on the Start card.
                     NotifyRegionChanged();
                     ResetOcrPipelineState(clearImageCaches: true);
                     _sessionEvidence.Reset();

@@ -222,7 +222,7 @@ namespace GI_Subtitles.Services.Characters
         public bool IsEmpty => Skills.Count == 0 && Playstyle.Count == 0 && BuildNote.Length == 0 && Guide.Count == 0;
     }
 
-    /// <summary>Optional, grounded AI layer (updater, gpt-6.1-terra). Never replaces official data.</summary>
+    /// <summary>Optional, grounded AI layer from the server. Never replaces official data.</summary>
     public sealed class CharacterAi
     {
         public string Model { get; set; } = "";

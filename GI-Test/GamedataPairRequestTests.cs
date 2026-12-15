@@ -5,7 +5,7 @@
 //  DictionarySync installed (/api/license/gamedata?game=X&pair=<id>), so a
 //  release promoted between the two startup syncs can't hand the client a
 //  mismatched pair. Without a known pack the request must stay exactly what
-//  older builds sent. Design: .plan/in-progress/AUTO-TRANSLATION-UPDATER.md §6.10.
+//  older builds sent.
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System.Collections.Generic;

@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace GI_Subtitles.Services.Translation
 {
     /// <summary>
-    /// A raw TextMap string as the translation pack keys it: <c>tools/merge-textmap.cjs</c>
-    /// <c>cleanString(pickGender(s)).trim()</c> (male branch, colour tags kept as text, other placeholders and
+    /// A raw TextMap string as the translation pack keys it: the pack builder's
+    /// <c>cleanString(pickGender(s)).trim()</c> (male branch, colour tags stripped and their text kept, other placeholders and
     /// unbreak tags dropped, <c>#</c> removed, literal <c>\n</c> made a line break, <c>{NICKNAME}</c> kept).
     /// Change one and change the other.
     /// </summary>

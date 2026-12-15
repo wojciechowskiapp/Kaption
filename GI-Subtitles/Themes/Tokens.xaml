@@ -5,7 +5,7 @@
          radii, focus, the brand mark and line icons. Semantic colours (TextBrush, SurfaceBrush, ...) live in
          Palette.Dark.xaml / Palette.Light.xaml, which ThemeService swaps at app level; never redefine them in a
          dictionary a window merges, or that window stops following the theme. Keys have no dots
-         (tools/validate-xaml-resources.ps1 reads [A-Za-z0-9_] only). -->
+         (the resource key check reads [A-Za-z0-9_] only). -->
 
     <!-- ── Ramps ── -->
     <Color x:Key="Ink950">#0B0D17</Color>
@@ -51,7 +51,7 @@
     <SolidColorBrush x:Key="Ink800Brush" Color="{StaticResource Ink800}"/>
     <SolidColorBrush x:Key="Ink700Brush" Color="{StaticResource Ink700}"/>
 
-    <!-- Game accents from the site's games data (landing/src/data/games.ts); used on ink only (band edge, dots). -->
+    <!-- Game accents from the site's games data; used on ink only (band edge, dots). -->
     <Color x:Key="GameGenshinColor">#F2B84B</Color>
     <Color x:Key="GameStarRailColor">#6FD6E8</Color>
     <Color x:Key="GameZzzColor">#C9CEDC</Color>
@@ -164,7 +164,7 @@
         </Setter>
     </Style>
 
-    <!-- ── Brand mark (landing/public/favicon.svg) as a vector, sharp at any DPI. ── -->
+    <!-- ── Brand mark (the site's favicon) as a vector, sharp at any DPI. ── -->
     <DrawingImage x:Key="KaptionMark">
         <DrawingImage.Drawing>
             <DrawingGroup>

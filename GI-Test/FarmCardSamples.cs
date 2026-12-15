@@ -10,7 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// Shared inputs for the farm card tests: the site's real schedule (landing/src/data/today/genshin.json), a small
+    /// Shared inputs for the farm card tests: the site's real schedule, a small
     /// character catalog with the game's real ids, icons and books, and a showcase as the API returns it.
     /// </summary>
     internal static class FarmCardSamples

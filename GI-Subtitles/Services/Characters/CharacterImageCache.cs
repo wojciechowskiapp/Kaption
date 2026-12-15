@@ -68,12 +68,27 @@ namespace GI_Subtitles.Services.Characters
             return lazy.Value;
         }
 
-        private async Task<string> DownloadAsync(string url, string path, int maxBytes)
+        // A cached file can still exist after truncation. Never replace it with an unreadable response.
+        // The target always comes from the URL hash, never from a path supplied by a view.
+        internal Task<string> RepairPortraitAsync(string url, string cachedPath, Func<string, bool> readable)
+        {
+            string path = PathFor(url);
+            if (path == null || path != cachedPath) return Task.FromResult<string>(null);
+            if (_inFlight.TryGetValue(url, out var current)) return current.Value;
+            if (_failedAt.TryGetValue(url, out var at) && DateTime.UtcNow - at < RetryAfter) return Task.FromResult<string>(null);
+            return _inFlight.GetOrAdd(url, u => new Lazy<Task<string>>(() =>
+                DownloadAsync(u, path, MaxBytes, readable))).Value;
+        }
+
+        private async Task<string> DownloadAsync(string url, string path, int maxBytes, Func<string, bool> readable = null)
         {
             string tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
             await _parallel.WaitAsync().ConfigureAwait(false);
             try
             {
+                // A competing view may have finished its repair between the failed decode
+                // and this operation winning the URL slot. The finally still releases it.
+                if (File.Exists(path) && (readable == null || readable(path))) return path;
                 using (var cts = new CancellationTokenSource(Timeout))
                 using (var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
                 {
@@ -88,6 +103,7 @@ namespace GI_Subtitles.Services.Characters
 
                     Directory.CreateDirectory(_dir);
                     File.WriteAllBytes(tmp, body);
+                    if (readable != null && !readable(tmp)) return Fail(url, "unreadable portrait");
                     File.Move(tmp, path, overwrite: true);
                     return path;
                 }

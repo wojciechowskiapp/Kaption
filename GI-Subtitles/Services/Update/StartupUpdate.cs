@@ -1,6 +1,6 @@
 // The update step at the very start of the app (2026-12-02, owner: "updates are always first"). A start that something
 // later stops (a refused sign-in, a missing file key, a held settings file, a crash in a later step) must still receive
-// the release that repairs it. Record: .plan/in-progress/DESKTOP-UPDATE-FIRST.md.
+// the release that repairs it.
 
 using System;
 using System.Diagnostics;

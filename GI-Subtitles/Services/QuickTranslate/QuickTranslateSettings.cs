@@ -19,6 +19,7 @@ namespace GI_Subtitles.Services.QuickTranslate
         public const string CloseModeKey = "QuickTranslateCloseMode";
         public const string SecondsKey = "QuickTranslateSeconds";
         public const string FontSizeKey = "QuickTranslateFontSize";
+        public const string AutoGuideKey = "QuickTranslateAutoGuide";
 
         public const int DefaultSeconds = 8;
         public const int MinSeconds = 2;
@@ -30,6 +31,7 @@ namespace GI_Subtitles.Services.QuickTranslate
         public QuickTranslateCloseMode CloseMode { get; }
         public int Seconds { get; }
         public int FontSize { get; }
+        public bool AutoGuide { get; private init; } = true;
 
         private QuickTranslateSettings(QuickTranslateCloseMode mode, int seconds, int fontSize)
         {
@@ -38,7 +40,7 @@ namespace GI_Subtitles.Services.QuickTranslate
             FontSize = fontSize;
         }
 
-        public static QuickTranslateSettings FromValues(string mode, int seconds, int fontSize)
+        public static QuickTranslateSettings FromValues(string mode, int seconds, int fontSize, bool autoGuide = true)
         {
             if (!Enum.TryParse(mode ?? "", ignoreCase: true, out QuickTranslateCloseMode parsed) ||
                 !Enum.IsDefined(typeof(QuickTranslateCloseMode), parsed))
@@ -48,24 +50,28 @@ namespace GI_Subtitles.Services.QuickTranslate
             return new QuickTranslateSettings(
                 parsed,
                 Math.Clamp(seconds, MinSeconds, MaxSeconds),
-                Math.Clamp(fontSize, MinFontSize, MaxFontSize));
+                Math.Clamp(fontSize, MinFontSize, MaxFontSize)) { AutoGuide = autoGuide };
         }
 
         public static QuickTranslateSettings Load() => Load(ConfigSettingsStore.Instance);
 
         public static QuickTranslateSettings Load(ISettingsStore store)
         {
+            bool autoGuide;
+            try { autoGuide = store.Get(AutoGuideKey, true); }
+            catch { autoGuide = true; }
             try
             {
                 return FromValues(
                     store.Get(CloseModeKey, nameof(QuickTranslateCloseMode.Auto)),
                     store.Get(SecondsKey, DefaultSeconds),
-                    store.Get(FontSizeKey, DefaultFontSize));
+                    store.Get(FontSizeKey, DefaultFontSize),
+                    autoGuide);
             }
             catch
             {
                 // A hand-edited Config.json with the wrong value type must not break Ctrl+Q.
-                return FromValues(null, DefaultSeconds, DefaultFontSize);
+                return FromValues(null, DefaultSeconds, DefaultFontSize, autoGuide);
             }
         }
     }

@@ -48,8 +48,13 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
     {
         /// <summary>Opens the selected game's card of the day.</summary>
         public const string TodayCard = "today-card";
+        /// <summary>
+        /// Switches "Start with Windows" off in one click, and the row then says it is off (its <c>done</c> words). For
+        /// the entry that announces the setting; the list has the switch itself.
+        /// </summary>
+        public const string StartWithWindowsOff = "start-with-windows-off";
 
-        public static readonly IReadOnlyCollection<string> Known = new HashSet<string>(StringComparer.Ordinal) { TodayCard };
+        public static readonly IReadOnlyCollection<string> Known = new HashSet<string>(StringComparer.Ordinal) { TodayCard, StartWithWindowsOff };
     }
 
     /// <summary>Everything the plan reads; plain values and questions, so the rules test without a window or Config.</summary>

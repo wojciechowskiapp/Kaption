@@ -1,0 +1,68 @@
+<UserControl x:Class="GI_Subtitles.Views.ExperimentsCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed">
+    <!-- Help › Experiments (ExperimentsCard.xaml.cs, Services/Experiments): each experiment with its name, one sentence
+         on what it reads and its own switch, off until the player turns it on. A first switch-on asks once, in the row,
+         the way a question on "New in Kaption" does. Every colour, size and style is a palette or token key,
+         DynamicResource: the host supplies them (the Settings window, or a render test). -->
+    <UserControl.Resources>
+        <!-- 16-unit glyphs drawn like the tokens' own icons: a screen with lines of text, and a spark. -->
+        <Geometry x:Key="ExScreen">M2.5,3.5 H13.5 V11.5 H2.5 Z M5,6.5 H11 M5,9 H9 M6,13.5 H10</Geometry>
+        <Geometry x:Key="ExSpark">M8,2.5 V5.5 M8,10.5 V13.5 M2.5,8 H5.5 M10.5,8 H13.5 M4.3,4.3 L5.9,5.9 M10.1,10.1 L11.7,11.7 M11.7,4.3 L10.1,5.9 M5.9,10.1 L4.3,11.7</Geometry>
+    </UserControl.Resources>
+
+    <Border x:Name="Frame" Style="{DynamicResource Card}">
+        <StackPanel>
+            <TextBlock Style="{DynamicResource CardTitle}" Text="{DynamicResource Experiments_Title}" Margin="0"
+                       AutomationProperties.HeadingLevel="Level2"/>
+            <TextBlock Style="{DynamicResource HintText}" Text="{DynamicResource Experiments_Lead}" Margin="0,4,0,14"/>
+
+            <ItemsControl x:Name="Rows" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="40,12,0,12" Visibility="{Binding RuleVisibility}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <!-- First in the row's tab order: Tab goes from the switch to its question's answers. -->
+                                <CheckBox Grid.Column="2" Style="{DynamicResource ToggleSwitch}" VerticalAlignment="Top" Margin="0,4,0,0"
+                                          IsChecked="{Binding SwitchOn, Mode=OneWay}" Checked="Switch_Changed" Unchecked="Switch_Changed"
+                                          AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Sentence}"/>
+                                <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource AccentLightBrush}" VerticalAlignment="Top">
+                                    <Path Data="{Binding Icon}" Width="16" Height="16" Stretch="None" StrokeThickness="1.4"
+                                          Stroke="{DynamicResource AccentTextBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="12,0,16,0">
+                                    <TextBlock Text="{Binding Title}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Margin="0,4,0,2"/>
+                                    <TextBlock Text="{Binding Sentence}" Style="{DynamicResource HintText}" MaxWidth="600" HorizontalAlignment="Left"/>
+
+                                    <!-- A first switch-on, asked once: on, or not now (the switch stays off). -->
+                                    <Border Margin="0,10,0,2" Padding="14,12" CornerRadius="8" Background="{DynamicResource AccentLightBrush}"
+                                            Visibility="{Binding AskVisibility}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Ask}" FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextBrush}"
+                                                       TextWrapping="Wrap" MaxWidth="580" HorizontalAlignment="Left" AutomationProperties.LiveSetting="Polite"/>
+                                            <WrapPanel Margin="0,10,0,0">
+                                                <Button Style="{DynamicResource ModernButton}" Content="{DynamicResource WhatsNew_TurnOn}" Margin="0,0,8,0"
+                                                        Click="TurnOn_Click" AutomationProperties.Name="{Binding TurnOnName}"/>
+                                                <Button Style="{DynamicResource SecondaryButton}" Content="{DynamicResource WhatsNew_NotNow}"
+                                                        Click="NotNow_Click" AutomationProperties.Name="{Binding NotNowName}"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -27,7 +27,8 @@ namespace GI_Subtitles.Services.Assist
             Func<string, string, string> l, CultureInfo culture)
         {
             var model = new AssistCardModel();
-            var readers = game?.Desktop?.Assist?.Readers;
+            // An experiment has its switch elsewhere: this card lists what it listed before any experiment existed.
+            var readers = game?.Desktop?.Assist?.Readers?.Where(r => r.Value?.Experimental != true).ToDictionary(r => r.Key, r => r.Value);
             bool any = readers != null && readers.Count > 0;
             // Everything that is stored is listed, also what a reader that has since left the manifest read: the
             // delete button must be able to forget it, so the player must be able to see it.

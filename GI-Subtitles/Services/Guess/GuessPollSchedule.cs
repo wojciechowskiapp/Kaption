@@ -24,7 +24,7 @@ namespace GI_Subtitles.Services.Guess
     {
         public static readonly TimeSpan MinFirstDelay = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan MaxFirstDelay = TimeSpan.FromHours(1);
-        /// <summary>The server's bounds too (backend lib/guess.ts appPoll).</summary>
+        /// <summary>The server's bounds too (its appPoll).</summary>
         public static readonly TimeSpan MinInterval = TimeSpan.FromMinutes(15);
         public static readonly TimeSpan MaxInterval = TimeSpan.FromHours(24);
         public static readonly TimeSpan MaxIdleInterval = TimeSpan.FromHours(48);

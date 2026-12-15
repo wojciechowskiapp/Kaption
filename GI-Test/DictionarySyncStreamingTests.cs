@@ -424,7 +424,7 @@ namespace GI_Test
         }
 
         /// <summary>
-        /// Mirrors the byte layout produced by backend/scripts/encrypt-for-r2.cjs:
+        /// Mirrors the byte layout produced by the server-side encryption script:
         ///   "KAPD" + version + reserved + IV + HMAC + AES-256-CBC PKCS7 ciphertext.
         /// Key derivation matches <see cref="DistributionCipher"/> so a test
         /// blob round-trips through the streaming decrypt.

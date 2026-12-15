@@ -1,0 +1,117 @@
+<UserControl x:Class="GI_Subtitles.Views.GuideScanView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:GI_Subtitles.Views">
+    <UserControl.Resources>
+        <local:IconImageConverter x:Key="Portrait"/>
+        <local:MissingIconConverter x:Key="Fallback"/>
+        <Style x:Key="Copy" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button x:Name="Back" DockPanel.Dock="Right" Style="{DynamicResource KLinkButton}"
+                    Content="{DynamicResource Scan_Back}" Click="Back_Click"/>
+            <WrapPanel>
+                <TextBlock x:Name="Heading" Text="{DynamicResource Scan_Title}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource Char_Fg}" FontSize="21" FontWeight="SemiBold"/>
+                <Border x:Name="Badge" Background="{DynamicResource Char_Surface}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0" Padding="9,3">
+                    <TextBlock Foreground="{DynamicResource Char_Brand}" Text="{DynamicResource Scan_Beta}" FontWeight="SemiBold"/>
+                </Border>
+            </WrapPanel>
+        </DockPanel>
+        <Button x:Name="Confirm" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,8,0,0"
+                Style="{DynamicResource ModernButton}" Visibility="Collapsed" Click="Confirm_Click"/>
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,12,0">
+                <!-- Everything about reading the screen: only while the experiment is switched on (Help › Experiments). -->
+                <Border x:Name="Intro" Background="{DynamicResource Char_CardBg}" CornerRadius="14" Padding="18,16"
+                        BorderThickness="1" BorderBrush="{DynamicResource Char_RingStrong}">
+                    <StackPanel>
+                        <TextBlock x:Name="Help" Style="{StaticResource Copy}" FontSize="15" Foreground="{DynamicResource Char_Fg}"
+                                   Text="{DynamicResource Scan_Help}"/>
+                        <TextBlock Text="{DynamicResource Scan_Privacy}" Style="{StaticResource Copy}" Margin="0,8,0,0"/>
+                        <TextBlock x:Name="QuestInfo" Style="{StaticResource Copy}" Text="{DynamicResource Scan_QuestsInfo}"/>
+                        <TextBlock x:Name="WatchInfo" Style="{StaticResource Copy}" Margin="0,6,0,0" Text="{DynamicResource Scan_WatchInfo}"/>
+                        <WrapPanel x:Name="Actions" Margin="0,14,0,0">
+                            <Button x:Name="Names" Style="{DynamicResource ModernButton}" Content="{DynamicResource Scan_Names}"
+                                    Height="38" Margin="0,0,8,4" Click="Read_Click"/>
+                            <Button x:Name="Quests" Style="{DynamicResource SecondaryButton}" Content="{DynamicResource Scan_Quests}"
+                                    Height="38" Margin="0,0,8,4" Click="Read_Click"/>
+                            <Button x:Name="Watch" Style="{DynamicResource SecondaryButton}" Content="{DynamicResource Scan_Watch}"
+                                    Height="38" Margin="0,0,8,4" Click="Read_Click"/>
+                            <Button Style="{DynamicResource KLinkButton}" Content="{DynamicResource Scan_Manual}"
+                                    Height="38" Margin="0,0,0,4" Click="Manual_Click"/>
+                        </WrapPanel>
+                        <Button x:Name="Cancel" Style="{DynamicResource SecondaryButton}" Height="38" Margin="0,14,0,4"
+                                HorizontalAlignment="Left" Content="{DynamicResource Scan_Stop}" Visibility="Collapsed" Click="Cancel_Click"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Status" Style="{StaticResource Copy}" AutomationProperties.LiveSetting="Polite"
+                           Margin="0,14,0,10" Foreground="{DynamicResource Char_Fg}" FontWeight="SemiBold" FontSize="15"/>
+                <ItemsControl x:Name="Choices">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <ToggleButton Style="{DynamicResource KChipToggle}" Margin="0,0,8,8" MinHeight="42"
+                                      AutomationProperties.Name="{Binding Label}" IsEnabled="{Binding Available}"
+                                      IsChecked="{Binding Selected,Mode=TwoWay}" Click="Choice_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Grid Width="30" Height="30">
+                                        <Ellipse Fill="{DynamicResource Char_Surface}"/>
+                                        <TextBlock Text="{Binding Item.Initial}" FontWeight="SemiBold" Foreground="{DynamicResource Char_Brand}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Visibility="{Binding Item.IconPath,Converter={StaticResource Fallback}}"/>
+                                        <Image Source="{Binding Item.IconPath,Converter={StaticResource Portrait}}" Stretch="UniformToFill">
+                                            <Image.Clip><EllipseGeometry Center="15,15" RadiusX="15" RadiusY="15"/></Image.Clip>
+                                        </Image>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Label}" Margin="6,0,0,0" MaxWidth="210" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Char_Fg}"/>
+                                    <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Char_Brand}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="＋"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Value="True">
+                                                        <Setter Property="Text" Value="✓"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Available}" Value="False">
+                                                        <Setter Property="Text" Value=""/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{DynamicResource Scan_Owned}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                               Visibility="{Binding Badge}" Foreground="{DynamicResource Char_FgMuted}"/>
+                                </StackPanel>
+                            </ToggleButton>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ItemsControl x:Name="Guides">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{DynamicResource KLinkButton}" Height="Auto" Padding="12,9" Margin="0,0,0,5"
+                                    AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding Reward}"
+                                    HorizontalContentAlignment="Stretch" ToolTip="{Binding Url}" Click="Quest_Click">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Reward}" Foreground="{DynamicResource Char_Brand}"
+                                               VerticalAlignment="Center" Margin="8,0,0,0" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource Copy}" Foreground="{DynamicResource Char_Fg}"
+                                               FontWeight="SemiBold" FontSize="15"/>
+                                </DockPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="Planner" Content="{DynamicResource Scan_Planner}" Style="{DynamicResource KLinkButton}"
+                        Visibility="Collapsed" HorizontalAlignment="Left" Click="Planner_Click"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

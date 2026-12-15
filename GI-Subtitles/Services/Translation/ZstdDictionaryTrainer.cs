@@ -14,8 +14,7 @@ namespace GI_Subtitles.Services.Translation
     ///
     /// For the matcher's Polish value pool (short dialogue lines, lots of
     /// "Paimon", "Traveler", stock phrases), a trained dict gives roughly
-    /// 5-8x compression vs. 2-3x without one (see
-    /// <c>.plan/research/ZSTD-LIBRARY-EVAL.md</c>).
+    /// 5-8x compression vs. 2-3x without one.
     /// </summary>
     public static class ZstdDictionaryTrainer
     {

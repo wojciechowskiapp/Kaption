@@ -160,7 +160,8 @@ namespace GI_Test
         {
             RunSta(() =>
             {
-                string[] keys = { QuickTranslateSettings.CloseModeKey, QuickTranslateSettings.SecondsKey, QuickTranslateSettings.FontSizeKey };
+                string[] keys = { QuickTranslateSettings.CloseModeKey, QuickTranslateSettings.SecondsKey, QuickTranslateSettings.FontSizeKey, QuickTranslateSettings.AutoGuideKey };
+                AppConfig.Set(QuickTranslateSettings.AutoGuideKey, false);
                 AppConfig.Set(QuickTranslateSettings.CloseModeKey, "Timed");
                 AppConfig.Set(QuickTranslateSettings.SecondsKey, 30);
                 AppConfig.Set(QuickTranslateSettings.FontSizeKey, 20);
@@ -179,6 +180,9 @@ namespace GI_Test
                     var countdown = Find<System.Windows.FrameworkElement>(w, "QuickTranslatePreviewTimer");
                     var seconds = Find<Slider>(w, "QuickTranslateSecondsSlider");
                     var font = Find<Slider>(w, "QuickTranslateFontSlider");
+                    var autoGuide = Find<CheckBox>(w, "QuickTranslateAutoGuide");
+                    Assert.AreEqual(false, autoGuide.IsChecked);
+                    autoGuide.IsChecked = true;
                     Assert.AreEqual(true, timed.IsChecked);
                     Assert.AreEqual(false, Find<RadioButton>(w, "QuickTranslateModeAuto").IsChecked);
                     Assert.AreEqual(System.Windows.Visibility.Visible, secondsRow.Visibility);
@@ -199,6 +203,7 @@ namespace GI_Test
                     Assert.AreEqual("24", Saved()[QuickTranslateSettings.FontSizeKey], "a whole number, as before");
                     Assert.AreEqual("45", Saved()[QuickTranslateSettings.SecondsKey]);
                     var next = QuickTranslateSettings.Load();
+                    Assert.IsTrue(next.AutoGuide);
                     Assert.AreEqual((QuickTranslateCloseMode.Manual, 45, 24), (next.CloseMode, next.Seconds, next.FontSize));
                 }
                 finally

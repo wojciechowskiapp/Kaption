@@ -41,6 +41,8 @@
   "site": {
     "hub": "zenless-zone-zero",
     "guideKey": "zzz",
+    "mark": "src/assets/game-marks/zzz-chevrons.svg",
+    "picture": "src/assets/game-icons/zzz.png",
     "guide": { "pl": "/pl/zenless-zone-zero-tlumaczenie/", "en": "/zenless-zone-zero-translator/" },
     "ogBackground": "src/assets/og/ai/zzz.jpg",
     "motif": "hatch",

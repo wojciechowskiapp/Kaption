@@ -24,7 +24,7 @@ namespace GI_Test
     /// (light, at 820×760 and 1280×800 windows) and the tab's loading / empty / error states. States per sample:
     /// full data (AI notes, teams, ambience, images), no AI, no images. Output: %TEMP%\kaption-render\.
     /// Images come from the app's own cache; set KAPTION_RENDER_FETCH=1 to download missing ones first.
-    /// Inconclusive when tools/out holds no character data, except the goal-table render, which has its own fixture.
+    /// Inconclusive when there is no built character data, except the goal-table render, which has its own fixture.
     /// </summary>
     [TestClass]
     public class CharacterOverviewRenderTests
@@ -212,7 +212,7 @@ namespace GI_Test
         }
 
         /// <summary>
-        /// Goal stats and team ranks from a built-in fixture (no tools/out needed): the goal table in the build section and
+        /// Goal stats and team ranks from a built-in fixture (no built data needed): the goal table in the build section and
         /// the rank badges on the team cards and the "Gra też w drużynach" row, in the popup (dark) and on the page (light
         /// and dark), Polish and English. Writes char-goals-*.png (whole page, the table, the teams).
         /// </summary>
@@ -269,7 +269,7 @@ namespace GI_Test
         }
 
         /// <summary>
-        /// Rotations from a built-in fixture (no tools/out): Varka's card with the owner's example and a second rotation, popup
+        /// Rotations from a built-in fixture (no built data): Varka's card with the owner's example and a second rotation, popup
         /// and page, both palettes, PL and EN; Chiori's Geo card with the skill icons the app's cache holds. Writes
         /// char-rotations-*.png and a -team close-up of each; checks "ze Skirk" / "with Skirk", the headings with their tooltips and
         /// source link ("Rotacja · wg KQM ↗"), and Chiori's card with a rotation suggested from the kits (char-rotations-model-*.png).
@@ -427,7 +427,7 @@ namespace GI_Test
                 : i is System.Windows.Documents.Span s ? InlineText(s.Inlines) : ""));
 
         /// <summary>
-        /// Round 4 flags from a built-in fixture (no tools/out): held skills ("H" on the icon), optional inputs (dashed, a whole
+        /// Rotation flags from a built-in fixture (no built data): held skills ("H" on the icon), optional inputs (dashed, a whole
         /// optional turn too), choices (two icons in one pill, "N / CA" as text) and a turn's note, on Varka's card (letters on
         /// the discs) and Chiori's (the cached skill icons); popup and page, both palettes, PL and EN. Writes
         /// char-rotations-flags-*.png with a -team close-up and a -team@2x one.

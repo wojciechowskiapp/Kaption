@@ -55,12 +55,13 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                bool hasLine = _lastShownLine.TryGet(out var line);
+                var lines = _lastShownLine.Snapshot();
+                var line = lines.Length == 0 ? default : lines[^1];
                 var open = _suggestFixWindow;
                 if (open != null)
                 {
                     // A newer line replaces an untouched window; an edit in progress is never thrown away.
-                    if (!hasLine || line.EnKey == open.Line.EnKey || !open.IsUntouched)
+                    if (line.IsEmpty || line.Equals(open.Line) || !open.IsUntouched)
                     {
                         open.Activate();
                         return;
@@ -69,14 +70,14 @@ namespace GI_Subtitles.Views
                     open.CloseForNewerLine();
                 }
                 IntPtr returnTo = fromHotkey ? GetForegroundWindow() : IntPtr.Zero;
-                if (!hasLine)
+                if (line.IsEmpty)
                 {
                     TellNothingToFix(returnTo);
                     return;
                 }
                 var layers = TranslationLayerRegistry.For(line.Game, line.Lang);
                 if (!layers.IsLoaded) layers.EnsureLoaded(); // normally done in the background already
-                var window = new SuggestFixWindow(line, layers, SuggestionSubmitter.Shared, returnTo);
+                var window = new SuggestFixWindow(lines, layers, SuggestionSubmitter.Shared, returnTo);
                 window.Closed += (s, e) =>
                 {
                     if (ReferenceEquals(_suggestFixWindow, s)) _suggestFixWindow = null;

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Windows.Threading;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Guess;
@@ -109,7 +108,7 @@ namespace GI_Subtitles.Views
         internal static bool OpenNewStoryPage(NewStoryNotice notice)
         {
             string url = NewStoryText.PageUrl(LocalizedString("shell_Url_ReleaseNote_Format", "https://kaption.one/pl/aktualizacje/{0}/"), notice);
-            if (!TryOpenNewStoryPage(url, u => Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }))) return false;
+            if (!TryOpenNewStoryPage(url, Shell.SiteUrl.Open)) return false;
             NewStoryNotices.Default.Dismiss(notice);
             return true;
         }
@@ -125,7 +124,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"New story notice: page not opened: {ex.Message}");
+                Logger.Log.Warn($"New story notice: page not opened: {ex.GetType().Name}");
                 return false;
             }
         }

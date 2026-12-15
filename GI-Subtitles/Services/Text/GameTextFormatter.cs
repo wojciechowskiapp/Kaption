@@ -26,7 +26,7 @@ namespace GI_Subtitles.Services.Text
             new Regex(@"\d+(?:[.,]\d+)?", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // Inline game markup that pack values keep: HSR <u>/<icon>, Genshin <i>, link tags (some broken
-        // by translation), colour tags missing their '>'. Same rules as tools/landing-characters.
+        // by translation), colour tags missing their '>'. Same rules as the site's character pages.
         private static readonly Regex MarkupRegex = new Regex(
             @"</?(?:i|u|b)>|<icon\b[^<>]*>|</?link[^<>]*>|\{/?link[^{}<>\s]*[}>]|</color>?|<color=[^<>\s]*>?|</?(?:size|sprite|unbreak|ruby)\b[^<>]*>",
             RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);

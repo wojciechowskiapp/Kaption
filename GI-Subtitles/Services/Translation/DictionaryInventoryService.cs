@@ -171,7 +171,7 @@ namespace GI_Subtitles.Services.Translation
             //
             // Answering (b) requires sniffing sibling files — a `TextMap<Lang>.json`
             // or `TextMap<Lang>.gisub` in the same folder is strong evidence of
-            // a local build (either dev-run `tools/translate_textmap.py` or a
+            // a local build (either a dev-run translation script or a
             // successful `DownloadButton` flow that landed a plaintext JSON).
             // No sibling → the cache is "orphaned" (migrated from an older
             // install, hand-placed, or the source was pruned) and we say so.
@@ -187,7 +187,7 @@ namespace GI_Subtitles.Services.Translation
 
                 // Detect packs from BOTH .gisub and plaintext .json. The
                 // previous .gisub-only sweep missed packs that were hand-
-                // placed by install-gamedata-local.sh (dev testing) or
+                // placed by a local install script (dev testing) or
                 // that existed briefly during the startup migration window
                 // — FileProtectionHelper.MigrateExistingFiles runs *after*
                 // the first RefreshTranslationsAsync on launch, so a fresh
@@ -492,22 +492,25 @@ namespace GI_Subtitles.Services.Translation
             string langDisplay = BuildLanguageDisplay(configuredLang);
             string gameDisplay = Detection.GameRegionProfile.DisplayNameOf(configuredGame);
 
-            // Remote pack exists but requires a higher tier — tell the user
-            // exactly which tier.
+            // The server lists the pack but this account cannot download it yet. Kaption is free: the message says how
+            // to get it, never that it costs anything.
             if (pack != null && pack.Source == TranslationPackSource.RemoteLocked)
-            {
-                string tier = pack.RemoteMinTier ?? "a higher";
-                return $"{langDisplay} for {gameDisplay} is available on Kaption but requires {tier} tier. Upgrade from kaption.one/pricing to unlock it.";
-            }
+                return Format("Dialog_PackMissing_Locked",
+                    "{0} subtitles for {1} are on Kaption's server, but this account can't download them yet. Sign out and back in, or ask on the Discord.",
+                    langDisplay, gameDisplay);
 
-            // Nothing local, nothing remote, not signed in → maybe their
-            // account would have a pack.
+            // Nothing local, nothing remote, not signed in: the catalog a signed-out app sees says nothing about what an
+            // account gets, so the message asks the player to sign in and see, never promises a pack.
             if (!isSignedIn)
-                return $"No {langDisplay} translation for {gameDisplay} is installed, and Kaption isn't signed in. Sign in to see what's available for your account.";
+                return Format("Dialog_PackMissing_SignIn",
+                    "No {0} subtitles for {1} are installed, and Kaption isn't signed in. Sign in to check what's available.",
+                    langDisplay, gameDisplay);
 
             // Nothing local, catalog offline.
             if (!remoteCatalogOk)
-                return $"No {langDisplay} translation for {gameDisplay} is installed, and Kaption couldn't reach the server to check what's available. Check your internet connection and try again.";
+                return Format("Dialog_PackMissing_Offline",
+                    "No {0} subtitles for {1} are installed, and Kaption couldn't reach the server to check what's available. Check your internet connection and try again.",
+                    langDisplay, gameDisplay);
 
             // A beta game (games/<id>.json) with nothing offered: its first pack is on the way, and the Start card
             // says so (PackAvailability). No warning dialog on top of it.
@@ -515,13 +518,23 @@ namespace GI_Subtitles.Services.Translation
 
             // Nothing local, catalog accessible, nothing offered → we just
             // haven't published this pack yet. Be honest about it.
-            return $"No {langDisplay} translation for {gameDisplay} is installed, and Kaption hasn't published one for your tier yet. Until a pack ships, subtitles will show the original English text. Contact contact@kaption.one if you need Polish urgently.";
+            return Format("Dialog_PackMissing_NotPublished",
+                "No {0} subtitles for {1} are installed, and Kaption hasn't published them yet. Until it does, you'll see the game's English text. Ask on the Discord if you'd like to know when.",
+                langDisplay, gameDisplay);
+        }
+
+        // The message's text from the string dictionaries (English when they are not loaded, as in the tests). Call it on
+        // the UI thread: TryFindResource is the application's, so MainWindow asks for the message inside its dispatcher.
+        private static string Format(string key, string fallback, string language, string game)
+        {
+            string text = System.Windows.Application.Current?.TryFindResource(key) as string ?? fallback;
+            return string.Format(System.Globalization.CultureInfo.CurrentCulture, text, language, game);
         }
 
         /// <summary>
         /// For a LocalCache pack, find the most plausible source file on disk
         /// and attach its metadata. Preference order:
-        ///   1. `TextMap{Lang}.json`           (plaintext — translate_textmap.py output)
+        ///   1. `TextMap{Lang}.json`           (plaintext — a translation script's output)
         ///   2. `TextMap{Lang}.gisub`          (machine-bound encrypted — VoiceContentHelper wrote it)
         ///   3. No sibling → leave SourceFilePath null (orphan cache).
         /// The "biggest sibling" rule would misfire here because the merged
@@ -636,7 +649,7 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// Tier rank matching backend/src/types.ts TIER_RANK. Kept local so
+        /// Tier rank matching the server's TIER_RANK. Kept local so
         /// a backend rank reshuffle doesn't silently alter client gating —
         /// if ranks diverge we prefer to show "locked" and let server 403 be
         /// authoritative than to mislead users.

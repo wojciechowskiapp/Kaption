@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Threading;
@@ -208,8 +207,8 @@ namespace GI_Subtitles.Views
 
         private static void OpenStaminaTimer(string url)
         {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception ex) { Logger.Log.Warn($"Stamina timer page not opened: {ex.Message}"); }
+            try { Shell.SiteUrl.Open(url); }
+            catch (Exception ex) { Logger.Log.Warn($"Stamina timer page not opened: {ex.GetType().Name}"); }
         }
 
         private string StaminaL(string key, string fallback) => TryFindResource(key) as string ?? fallback;

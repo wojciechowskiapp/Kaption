@@ -72,7 +72,7 @@ namespace GI_Subtitles.Services.Capture
 
         /// <summary>
         /// What an install without the key gets. Off keeps what each PC does today; whether it ships on is the owner's
-        /// call (.plan/in-progress/RECORDING-MODE.md has the replay numbers and what is still untested on Windows 11).
+        /// call; Windows 11 is still untested.
         /// </summary>
         public const bool DefaultShowInRecordings = false;
 

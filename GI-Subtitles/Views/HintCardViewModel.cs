@@ -32,7 +32,7 @@ namespace GI_Subtitles.Views
     }
 
     /// <summary>
-    /// What the in-game hint card draws (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.3 and 3.6): the sheet
+    /// What the in-game hint card draws: the sheet
     /// with the player's own shortcuts, or one sentence (the answer to a key, a tip). Built from the catalog and
     /// the bindings as they are now, so a shortcut the player changed shows the new combination, and one that is
     /// not bound is left out. No window, no Config: the texts come through <c>text(key, fallback)</c>.

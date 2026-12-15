@@ -17,8 +17,8 @@ namespace GI_Test
     /// The "Fix this line" window (Ctrl+Shift+E) as the community pages on kaption.one show it: dark palette, Polish and
     /// English interface, the hub's example line (Paimon, "Let's head into town.", "Chodźmy do miasto." with the player's
     /// "Chodźmy do miasta." typed in), drawn at 200 % (the 560 px window is 1120 px wide). A publishing render, not a check:
-    /// it runs only with KAPTION_RENDER_COMMUNITY=1 and writes landing/src/assets/community/fix-window-{pl,en}.png
-    /// (FIX_WINDOW_IMAGE in landing/src/data/community.ts), or KAPTION_COMMUNITY_DIR when set.
+    /// it runs only with KAPTION_RENDER_COMMUNITY=1 and writes the site's fix-window-{pl,en}.png
+    /// pictures, or KAPTION_COMMUNITY_DIR when set.
     /// </summary>
     [TestClass]
     public class CommunityFixWindowShotTests

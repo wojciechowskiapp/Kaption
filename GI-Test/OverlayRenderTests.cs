@@ -27,7 +27,7 @@ namespace GI_Test
 
         private static string Repo => RepoRoot();
 
-        /// <summary>The bright plaza of a real Genshin frame (landing/public/en-pl-npc-dialog.jpg, above its baked-in 2.4 panel).</summary>
+        /// <summary>The bright plaza of a real Genshin frame (the site's en-pl-npc-dialog.jpg, above its baked-in 2.4 panel).</summary>
         internal static BitmapSource Plaza()
         {
             string path = Path.Combine(Repo, "landing", "public", "en-pl-npc-dialog.jpg");

@@ -1,0 +1,126 @@
+{
+  "$comment": "A FIXTURE, not a game's manifest. The table block with the layout and colours measured on real footage of one game's history panel at 1920x1080 (public videos, frames kept on the PC only; .plan/research/companion-experiments-2026-12-05/REAL-FOOTAGE.md says which and how). It is what `benchmark pull-history --manifest` reads. Video compression shifts colours: the rank thresholds are the ones that hold on video and are not yet checked on a live capture. Not embedded in the app, not read by the site.",
+  "schema": 1,
+  "id": "fixturegame",
+  "gameId": "FixtureGame",
+  "name": "Fixture Game",
+  "status": "planned",
+  "look": {
+    "accent": "#E8C468"
+  },
+  "desktop": {
+    "assist": {
+      "canvas": {
+        "width": 1920,
+        "height": 1080,
+        "scale": "min"
+      },
+      "checked": {
+        "version": "0.0",
+        "aspects": [
+          "16:9"
+        ],
+        "source": "Measured on frames of public videos (1920x1080 and one 2340x1080); no live capture yet."
+      },
+      "screens": {
+        "pull-history": {
+          "anchors": [
+            {
+              "template": "history-mark",
+              "edge": "center",
+              "x": -854,
+              "y": -447,
+              "w": 48,
+              "h": 48,
+              "threshold": 0.85
+            }
+          ]
+        }
+      },
+      "readers": {
+        "pulls": {
+          "kind": "table",
+          "locate": "box",
+          "screen": "pull-history",
+          "experimental": true,
+          "box": {
+            "edge": "center",
+            "x": -734,
+            "y": -327,
+            "w": 1470,
+            "h": 765
+          },
+          "table": {
+            "periodMs": 400,
+            "rows": {
+              "perPage": 5,
+              "y": 184,
+              "height": 67
+            },
+            "name": {
+              "x": 264,
+              "w": 526,
+              "inkHeight": [
+                10,
+                40
+              ]
+            },
+            "time": {
+              "x": 990,
+              "w": 460,
+              "format": "yyyy-MM-dd HH:mm:ss"
+            },
+            "page": {
+              "x": 660,
+              "y": 690,
+              "w": 150,
+              "h": 66,
+              "format": "n/m"
+            },
+            "filter": {
+              "x": 390,
+              "y": 10,
+              "w": 1060,
+              "h": 64
+            },
+            "inkContrast": 60,
+            "minShare": 0.7,
+            "ranks": {
+              "5": {
+                "hue": [
+                  15,
+                  30
+                ],
+                "minSat": 120
+              },
+              "4": {
+                "hue": [
+                  130,
+                  150
+                ],
+                "minSat": 35
+              },
+              "3": {
+                "hue": [
+                  0,
+                  179
+                ],
+                "maxSat": 28
+              }
+            }
+          },
+          "pulls": {
+            "top": "5",
+            "next": "4",
+            "topRunMax": 80,
+            "nextRunMax": 10,
+            "groupSizes": [
+              1,
+              10
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -19,7 +19,7 @@ namespace GI_Subtitles.Views
     }
 
     /// <summary>
-    /// The hint card's buttons (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.7): a second, tiny window, because
+    /// The hint card's buttons: a second, tiny window, because
     /// the card itself never takes a click. It can be clicked and still never becomes the active window, so the
     /// game keeps the keyboard. MainWindow.Hints.cs shows it only after a visible pointer rested on the card
     /// (HintInteractivity). The constructor only loads the XAML.

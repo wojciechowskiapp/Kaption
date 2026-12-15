@@ -11,7 +11,7 @@ namespace GI_Test
     /// <summary>
     /// Wuthering Waves' speaker/body split (<see cref="SpeakerRowTextBlockClassifier"/>) and the opt-in junk filter on
     /// the accent path. Text and boxes are OCR blocks recorded from gameplay footage at the measured region
-    /// (.plan/in-progress/WUWA-STAGE-B.md); the colours are painted: pale gold for a name the gate sees, warm orange
+    /// size; the colours are painted: pale gold for a name the gate sees, warm orange
     /// for a body row over sunlit scenery (it passes the gate), near-white for a name over pale art (it does not).
     /// </summary>
     [TestClass]

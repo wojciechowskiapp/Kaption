@@ -319,7 +319,7 @@ namespace GI_Subtitles.Services.Translation
             catch (ForbiddenException ex)
             {
                 // 403 is NOT a session problem — the user's tier just doesn't
-                // grant access to the requested files. Prior to session 26 we
+                // grant access to the requested files. Earlier versions
                 // routed this through UnauthorizedException and fired the
                 // re-login dialog, which terrified free-tier users for no
                 // reason. Log quietly and show a neutral message.
@@ -638,7 +638,7 @@ namespace GI_Subtitles.Services.Translation
             // the old (possibly empty) dict — so FindClosestMatch silently
             // returns "" for every lookup, even though HOT CACHE (which
             // consults contentDict directly) still works. That exact
-            // failure mode ate hours in Session 26; don't regress.
+            // failure mode once ate hours; don't regress.
             //
             // preserveTargetGisub:true keeps TextMap<Lang>.gisub we just
             // wrote. Everything else (paired merged-cache, serialized
@@ -764,7 +764,7 @@ namespace GI_Subtitles.Services.Translation
             /// signal — see DictionarySyncService.SyncOneAsync for rationale
             /// (UPSERT keeps FileVersionId stable, so content-addressed sha
             /// is what catches re-publishes). Null on manifests written by
-            /// builds older than Session 26 — treated as "force re-download".
+            /// older builds — treated as "force re-download".
             /// </summary>
             public string FileSha256 { get; set; }
             public string LocalPath { get; set; }

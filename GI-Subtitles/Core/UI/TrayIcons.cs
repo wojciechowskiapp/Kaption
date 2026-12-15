@@ -23,7 +23,7 @@ namespace GI_Subtitles.Core.UI
     {
         private static readonly Dictionary<(TrayState, int), Icon> Cache = new();
 
-        // The K of landing/public/favicon.svg on its 32×32 grid.
+        // The K of the site's favicon on its 32×32 grid.
         private static readonly PointF[] Glyph =
         {
             new(9, 7), new(12, 7), new(12, 14.2f), new(17.6f, 7), new(21.2f, 7), new(15.4f, 15), new(21.8f, 25),

@@ -21,7 +21,7 @@ namespace GI_Subtitles.Services.Security
     /// encrypted blobs — an attacker would additionally need to compromise
     /// the Worker's Secrets to recover the distribution key.
     ///
-    /// Format (matches backend/scripts/encrypt-for-r2.cjs byte-for-byte):
+    /// Format (matches the server-side encryption script byte-for-byte):
     ///   [4 B]  Magic "KAPD"
     ///   [1 B]  Version (1)
     ///   [1 B]  Reserved (0)

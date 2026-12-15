@@ -73,7 +73,7 @@ namespace GI_Subtitles.Services.Security
     public sealed class LicenseService : IDisposable
     {
         // Heartbeat every hour when active. Tweakable via Config key "HeartbeatHours".
-        // Tightened from 6h in session 21 — 1h bounds the window between a
+        // Tightened from 6h — 1h bounds the window between a
         // server-side revocation and the desktop noticing it. Combined with
         // opportunistic EnsureFreshAsync on OCR-start entry points, effective
         // noticing time is typically <1 minute of activity.
@@ -182,7 +182,7 @@ namespace GI_Subtitles.Services.Security
                     if (_current == null) return false;
                     var now = DateTime.UtcNow;
                     if (now >= _current.ExpiresAtUtc) return false;
-                    // Never the token's own exp: the server decides whether a token still works (#518), and only its
+                    // Never the token's own exp: the server decides whether a token still works, and only its
                     // 401 (key fetch or heartbeat) sends the player to the sign-in.
                     // Clock rollback: if "now" is before the activation was stored
                     // (minus a small NTP-skew allowance), the user has wound the
@@ -425,7 +425,7 @@ namespace GI_Subtitles.Services.Security
                 return ActivationResult.Fail(ActivationFailureReason.ServerRejected, ex.Message);
             }
             catch (ApiValidationException ex) when (
-                // H-4 fix (session 21 review): server emits "too_many_activations".
+                // A review fix: the server emits "too_many_activations".
                 // Accept both spellings so a server-side rename doesn't break the UX
                 // branch — the desktop owns the user-facing copy either way.
                 string.Equals(ex.Error?.Error, "too_many_activations", StringComparison.Ordinal) ||
@@ -459,7 +459,7 @@ namespace GI_Subtitles.Services.Security
                     "Something went wrong on our end. Please try again in a moment.");
             }
 
-            // C-1 fix (session 21): response shape is now nested (ActivationBlob + User)
+            // A review fix: the response shape is now nested (ActivationBlob + User)
             // instead of flat. All reads below go through response.User.* /
             // response.ActivationBlob.* / response.DeviceSessionToken etc.
             if (response == null
@@ -619,7 +619,7 @@ namespace GI_Subtitles.Services.Security
                 lock (_stateLock)
                 {
                     if (_current == null) return false;
-                    // C-3 fix (session 21 review): server emits soft_expires_at +
+                    // A review fix: the server emits soft_expires_at +
                     // hard_expires_at. Write the HARD expiry (that's what gates
                     // offline use). Previously we read a non-existent `expires_at`
                     // field which left ExpiresAtUnix = 0 after every heartbeat and

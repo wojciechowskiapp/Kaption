@@ -1,6 +1,6 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- ═══ W26 2.6 refinement: subtitle look, Start, status bar (keys added in session 50) ═══ -->
+    <!-- ═══ Subtitle look, Start, status bar ═══ -->
     <sys:String x:Key="look_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">This is how the Polish subtitles will look in the game. Drag them in the preview to move them.</sys:String>
     <sys:String x:Key="look_Preview_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Drag the subtitles or move them with the arrow keys, faster with Shift.</sys:String>
     <sys:String x:Key="look_Preview_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle preview. Drag the subtitles or use the arrow keys to move them.</sys:String>
@@ -72,13 +72,20 @@
     <sys:String x:Key="state_Logs_Empty" xmlns:sys="clr-namespace:System;assembly=mscorlib">The log fills up once translation runs.</sys:String>
     <sys:String x:Key="state_OpenAppLog" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the app log</sys:String>
     <sys:String x:Key="state_ScanFailed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Could not check the packs. The log has the details.</sys:String>
-    <!-- ═══ W15 app shell, onboarding, auto-start and pages (keys added in session 50) ═══ -->
+    <!-- ═══ App shell, onboarding, auto-start and pages ═══ -->
     <sys:String x:Key="shell_Caption_Minimize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Minimize</sys:String>
     <sys:String x:Key="shell_Caption_Maximize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Maximize</sys:String>
     <sys:String x:Key="shell_Caption_Restore" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restore</sys:String>
     <sys:String x:Key="shell_Caption_Close" xmlns:sys="clr-namespace:System;assembly=mscorlib">Close</sys:String>
     <sys:String x:Key="shell_Nav_Name" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sections</sys:String>
     <sys:String x:Key="shell_Nav_Home" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Home</sys:String>
+    <sys:String x:Key="start_Tools_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game tools</sys:String>
+    <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Library</sys:String>
+    <sys:String x:Key="start_Tools_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Quests and Primogems</sys:String>
+    <sys:String x:Key="start_Tools_Codes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Codes</sys:String>
+    <sys:String x:Key="start_Tools_Active" xmlns:sys="clr-namespace:System;assembly=mscorlib">Active codes</sys:String>
+    <sys:String x:Key="start_Tools_Browser" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open kaption.one in your browser</sys:String>
+    <sys:String x:Key="start_Tools_Reveal" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show the codes list on Home</sys:String>
     <sys:String x:Key="shell_Nav_Regions" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Regions</sys:String>
     <sys:String x:Key="shell_Nav_Appearance" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Appearance</sys:String>
     <sys:String x:Key="shell_Nav_General" xmlns:sys="clr-namespace:System;assembly=mscorlib">_General</sys:String>
@@ -183,7 +190,7 @@
     <sys:String x:Key="shell_Page_Game_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game and subtitles</sys:String>
     <sys:String x:Key="shell_Page_Game_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Which game Kaption reads, in which language, and where on the screen the dialogue sits.</sys:String>
     <sys:String x:Key="shell_Page_Look_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle style</sys:String>
-    <sys:String x:Key="shell_Page_Look_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">How the Polish line looks over the game, and how the Ctrl+Q window behaves.</sys:String>
+    <sys:String x:Key="shell_Page_Look_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Customize in-game subtitles and the quick translation popup.</sys:String>
     <sys:String x:Key="shell_Page_Hotkeys_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Shortcuts</sys:String>
     <sys:String x:Key="shell_Page_Help_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Help</sys:String>
     <sys:String x:Key="shell_Page_Help_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Guides, reporting a problem, the log and everything for advanced users.</sys:String>
@@ -801,7 +808,11 @@
     <sys:String x:Key="Dialog_AreaOffScreen_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">The game's window is partly off the screen</sys:String>
     <sys:String x:Key="Dialog_AreaOffScreen_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Move it back onto the screen and Kaption will set the dialogue frame.</sys:String>
     <sys:String x:Key="Dialog_PackMissing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translation pack missing</sys:String>
-    <sys:String x:Key="Dialog_PackMissing_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles stay in English until the pack is out. You can change the target language under Game and subtitles.</sys:String>
+    <sys:String x:Key="Dialog_PackMissing_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">You can change the target language under Game and subtitles.</sys:String>
+    <sys:String x:Key="Dialog_PackMissing_Locked" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} subtitles for {1} are on Kaption's server, but this account can't download them yet. Sign out and back in, or ask on the Discord.</sys:String>
+    <sys:String x:Key="Dialog_PackMissing_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">No {0} subtitles for {1} are installed, and Kaption isn't signed in. Sign in to check what's available.</sys:String>
+    <sys:String x:Key="Dialog_PackMissing_Offline" xmlns:sys="clr-namespace:System;assembly=mscorlib">No {0} subtitles for {1} are installed, and Kaption couldn't reach the server to check what's available. Check your internet connection and try again.</sys:String>
+    <sys:String x:Key="Dialog_PackMissing_NotPublished" xmlns:sys="clr-namespace:System;assembly=mscorlib">No {0} subtitles for {1} are installed, and Kaption hasn't published them yet. Until it does, you'll see the game's English text. Ask on the Discord if you'd like to know when.</sys:String>
     <sys:String x:Key="Dialog_UpdateDownloadFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">The update couldn't be downloaded. Please check your internet connection and try again later.</sys:String>
     <sys:String x:Key="Dialog_UpdateRestartFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">The update downloaded successfully but the restart couldn't be queued. Please try again later.</sys:String>
     <sys:String x:Key="Dialog_UpdateInstallFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">We couldn't finish updating Kaption. Try again later; if the problem persists, please reinstall.</sys:String>
@@ -816,6 +827,8 @@
     <sys:String x:Key="Update_AtStart_Skip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skip</sys:String>
     <sys:String x:Key="Update_AtStart_Skip_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skip it and Kaption starts without the update. It offers it again later.</sys:String>
     <!-- Tray notice shown once when Kaption quarantines the GPU for OCR. -->
+    <sys:String x:Key="Notice_OcrMemory_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Not enough memory to read dialogue</sys:String>
+    <sys:String x:Key="Notice_OcrMemory_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption will try again automatically. Closing unused apps may help.</sys:String>
     <sys:String x:Key="Notice_GpuFallback_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption switched to the processor</sys:String>
     <sys:String x:Key="Notice_GpuFallback_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your graphics card couldn't read the dialogue reliably, so Kaption is using the processor instead. Translation keeps working.</sys:String>
 
@@ -1063,7 +1076,7 @@
     <sys:String x:Key="Hotkey_Invalid_MustContain_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">"{0}" must include Ctrl or Shift.</sys:String>
     <sys:String x:Key="Hotkey_InvalidKey_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Invalid key</sys:String>
     <sys:String x:Key="Hotkey_InvalidKey_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">"{0}" must be bound to a letter or a supported special key.</sys:String>
-    <!-- Hotkey_Duplicate_* moved below with the session-31 copy (uses {0}
+    <!-- Hotkey_Duplicate_* moved below with the newer copy (uses {0}
          placeholder for the conflicting binding's description). -->
     <sys:String x:Key="Hotkey_Saved_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Save successful</sys:String>
     <sys:String x:Key="Hotkey_Saved_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Hotkey settings saved.</sys:String>
@@ -1109,7 +1122,7 @@ Error details:
 Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Dash_AnswerRegion_Status_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Answer region: {0},{1} {2}x{3}</sys:String>
 
-    <!-- Settings tabs / Dashboard cards / Regions — added session 26 -->
+    <!-- Settings tabs / Dashboard cards / Regions -->
     <sys:String x:Key="Tab_Regions" xmlns:sys="clr-namespace:System;assembly=mscorlib">Regions</sys:String>
     <sys:String x:Key="Tab_Appearance" xmlns:sys="clr-namespace:System;assembly=mscorlib">Appearance</sys:String>
     <sys:String x:Key="Tab_Settings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Settings</sys:String>
@@ -1256,9 +1269,10 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Tip_Footer_Discord" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open our Discord in your browser.</sys:String>
     <sys:String x:Key="Tip_Footer_X" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open our X (Twitter) page in your browser.</sys:String>
     <sys:String x:Key="QuickTranslate_Tab_Translation" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translation</sys:String>
-    <sys:String x:Key="QuickTranslate_OpenCard" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the card</sys:String>
+    <sys:String x:Key="QuickTranslate_OpenCard" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show guide</sys:String>
     <sys:String x:Key="QuickTranslate_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">Back to the translation</sys:String>
     <sys:String x:Key="QuickTranslate_Recognised" xmlns:sys="clr-namespace:System;assembly=mscorlib">recognised</sys:String>
+    <sys:String x:Key="QuickTranslate_Possible" xmlns:sys="clr-namespace:System;assembly=mscorlib">possible match</sys:String>
     <sys:String x:Key="QuickTranslate_FromCard" xmlns:sys="clr-namespace:System;assembly=mscorlib">from the character card</sys:String>
     <sys:String x:Key="QuickTranslate_NoMatch" xmlns:sys="clr-namespace:System;assembly=mscorlib">No translation found. Here's the original text.</sys:String>
     <sys:String x:Key="QuickTranslate_NoText" xmlns:sys="clr-namespace:System;assembly=mscorlib">No text found in the selected area.</sys:String>
@@ -1272,6 +1286,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Card_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">How long the quick translation stays on screen. Hover over it to pause the countdown, or pin it to keep it open.</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatically, based on text length</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Timed" xmlns:sys="clr-namespace:System;assembly=mscorlib">After a set time</sys:String>
+    <sys:String x:Key="Settings_QuickTranslate_AutoGuide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the guide when a character or skill is recognized</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Only when I close it</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Seconds_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Time</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_FontSize_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text size</sys:String>
@@ -1327,7 +1342,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Char_Empty_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">No characters yet</sys:String>
     <sys:String x:Key="Char_Empty_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">They come with the next game data update. Update Kaption, then restart it.</sys:String>
     <sys:String x:Key="Char_Select_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick a character from the list.</sys:String>
-    <sys:String x:Key="Char_Page_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ctrl+Q on a skill screen opens this card in game.</sys:String>
+    <sys:String x:Key="Char_Page_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">For an in-game guide, press {0} and select a character or skill name.</sys:String>
     <sys:String x:Key="Char_Section_Tips" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tips</sys:String>
     <sys:String x:Key="Char_Tip_Set" xmlns:sys="clr-namespace:System;assembly=mscorlib">Best set</sys:String>
     <sys:String x:Key="Char_Tip_MainStats" xmlns:sys="clr-namespace:System;assembly=mscorlib">Main stats</sys:String>
@@ -1344,9 +1359,70 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Char_Tips_ReadMore" xmlns:sys="clr-namespace:System;assembly=mscorlib">Full guide on kaption.one</sys:String>
     <sys:String x:Key="Char_Tips_MoreOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">More on kaption.one</sys:String>
     <sys:String x:Key="Char_SiteLocale" xmlns:sys="clr-namespace:System;assembly=mscorlib">en</sys:String>
-    <!-- Character page: sections, at a glance, teams, list states (W8, session 50) -->
+    <!-- Character page: sections, at a glance, teams, list states -->
     <sys:String x:Key="Char_Nav_Glance" xmlns:sys="clr-namespace:System;assembly=mscorlib">At a glance</sys:String>
     <sys:String x:Key="Char_Nav_Teams" xmlns:sys="clr-namespace:System;assembly=mscorlib">Teams</sys:String>
+    <sys:String x:Key="Scan_Watch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Watch quests · 45s</sys:String>
+    <sys:String x:Key="Scan_WatchInfo" xmlns:sys="clr-namespace:System;assembly=mscorlib">Watch mode lasts up to 45 seconds with at least 5 seconds between reads. To stop, switch windows or click Cancel scan at the bottom right of the game.</sys:String>
+    <sys:String x:Key="Scan_WatchTick" xmlns:sys="clr-namespace:System;assembly=mscorlib">Quests · {0}s · Found: {1}</sys:String>
+    <sys:String x:Key="Scan_WatchEnded" xmlns:sys="clr-namespace:System;assembly=mscorlib">Watch ended.</sys:String>
+    <sys:String x:Key="Scan_WatchUnavailable" xmlns:sys="clr-namespace:System;assembly=mscorlib">The Cancel scan button must stay visible while watching quests. Use windowed mode on one monitor or try a single scan.</sys:String>
+    <sys:String x:Key="Scan_WatchInterrupted" xmlns:sys="clr-namespace:System;assembly=mscorlib">The last scan failed. Earlier results are still available.</sys:String>
+    <sys:String x:Key="Scan_Planner" xmlns:sys="clr-namespace:System;assembly=mscorlib">Plan Primogems on kaption.one</sys:String>
+    <sys:String x:Key="Scan_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Read game screen</sys:String>
+    <sys:String x:Key="Scan_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">What’s on your game screen?</sys:String>
+    <sys:String x:Key="Scan_Beta" xmlns:sys="clr-namespace:System;assembly=mscorlib">Experimental</sys:String>
+    <sys:String x:Key="Scan_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">Back to characters</sys:String>
+    <sys:String x:Key="Scan_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the character list or quest log. Choose a scan and switch back to the game before the 6-second countdown ends. Keep the game in front on one monitor.</sys:String>
+    <sys:String x:Key="Scan_HelpNames" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the character list. Choose a scan and switch back to the game before the 6-second countdown ends. Keep the game in front on one monitor.</sys:String>
+    <sys:String x:Key="Scan_Privacy" xmlns:sys="clr-namespace:System;assembly=mscorlib">Keep other windows clear of the game. Kaption reads the visible game area except the bottom strip. It never saves or sends the image or text. Only confirmed characters are saved locally.</sys:String>
+    <sys:String x:Key="Scan_QuestsInfo" xmlns:sys="clr-namespace:System;assembly=mscorlib">Scanning a quest downloads the Genshin Impact guide list from kaption.one.</sys:String>
+    <sys:String x:Key="Scan_Names" xmlns:sys="clr-namespace:System;assembly=mscorlib">Scan names</sys:String>
+    <sys:String x:Key="Scan_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Find quest</sys:String>
+    <sys:String x:Key="Scan_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose characters manually</sys:String>
+    <sys:String x:Key="Scan_Count" xmlns:sys="clr-namespace:System;assembly=mscorlib">Switch to the game. Scanning in {0}s.</sys:String>
+    <sys:String x:Key="Scan_Stop" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cancel scan</sys:String>
+    <sys:String x:Key="Scan_Reading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reading visible text…</sys:String>
+    <sys:String x:Key="Scan_NoGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the selected game on one monitor and bring it to the front before the countdown ends.</sys:String>
+    <sys:String x:Key="Scan_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">The reader isn’t ready yet. Try again in a moment.</sys:String>
+    <sys:String x:Key="Scan_Fail" xmlns:sys="clr-namespace:System;assembly=mscorlib">The scan didn’t finish. Try again or choose characters manually.</sys:String>
+    <sys:String x:Key="Scan_QuestFail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Could not read the quest. Show its title or objective and try again.</sys:String>
+    <sys:String x:Key="Scan_NoFeed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t load the guide list. Try again in a moment.</sys:String>
+    <sys:String x:Key="Scan_Wait" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading the guide list…</sys:String>
+    <sys:String x:Key="Scan_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">No names recognized. Show full names or choose characters manually.</sys:String>
+    <sys:String x:Key="Scan_NoneQuest" xmlns:sys="clr-namespace:System;assembly=mscorlib">No match. Show the full title or objective. Some quests have no guide yet.</sys:String>
+    <sys:String x:Key="Scan_Choose" xmlns:sys="clr-namespace:System;assembly=mscorlib">Select only characters you own. A name on the screen doesn’t confirm ownership.</sys:String>
+    <sys:String x:Key="Scan_Select" xmlns:sys="clr-namespace:System;assembly=mscorlib">Select characters to add to your roster.</sys:String>
+    <sys:String x:Key="Scan_Confirm" xmlns:sys="clr-namespace:System;assembly=mscorlib">Add selected ({0})</sys:String>
+    <sys:String x:Key="Scan_Saved" xmlns:sys="clr-namespace:System;assembly=mscorlib">Selection saved. Open Teams in a character guide to see which lineups you can build.</sys:String>
+    <sys:String x:Key="Scan_QuestChoice" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose a guide to open on kaption.one.</sys:String>
+    <sys:String x:Key="Scan_Unknown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Primogems unknown</sys:String>
+    <sys:String x:Key="Scan_Reward" xmlns:sys="clr-namespace:System;assembly=mscorlib">Primogems: {0}</sys:String>
+    <sys:String x:Key="Scan_Step" xmlns:sys="clr-namespace:System;assembly=mscorlib">step {0}</sys:String>
+    <sys:String x:Key="Scan_Stopped" xmlns:sys="clr-namespace:System;assembly=mscorlib">Scan cancelled.</sys:String>
+    <sys:String x:Key="Scan_Owned" xmlns:sys="clr-namespace:System;assembly=mscorlib">Already on your roster</sys:String>
+    <sys:String x:Key="Scan_SaveFail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t save your selection. Try again.</sys:String>
+    <sys:String x:Key="Experiments_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Experiments</sys:String>
+    <sys:String x:Key="Experiments_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Things we are still trying out. Each one stays off until you switch it on, and while it is off nothing of it shows or runs.</sys:String>
+    <sys:String x:Key="Experiment_ScreenScan_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Read game screen</sys:String>
+    <sys:String x:Key="Experiment_ScreenScan_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reads the character names on your game screen, and in Genshin Impact your quest log, only when you start a read on Characters, and never presses anything in the game or keeps the picture.</sys:String>
+    <sys:String x:Key="Experiment_ScreenScan_Ask" xmlns:sys="clr-namespace:System;assembly=mscorlib">A Read game screen button will show up on Characters. Kaption looks at the game only when you start a read there, forgets the picture straight away and saves only the characters you confirm. Turn it on?</sys:String>
+    <sys:String x:Key="Experiments_AskReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption will read this off the game screen while subtitles run and keep what it reads on this PC. Turn it on?</sys:String>
+    <sys:String x:Key="Char_Finder_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Match my roster</sys:String>
+    <sys:String x:Key="Char_Finder_Guide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Team guide on kaption.one</sys:String>
+    <sys:String x:Key="Char_Finder_Pick" xmlns:sys="clr-namespace:System;assembly=mscorlib">Which characters do you have?</sys:String>
+    <sys:String x:Key="Char_Finder_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick anyone in these teams, including the featured character. Kaption saves your picks on this device. Ranks and equipment are separate.</sys:String>
+    <sys:String x:Key="Char_Finder_Clear" xmlns:sys="clr-namespace:System;assembly=mscorlib">Clear picks from this guide</sys:String>
+    <sys:String x:Key="Char_Finder_Confirm" xmlns:sys="clr-namespace:System;assembly=mscorlib">Clear these characters</sys:String>
+    <sys:String x:Key="Char_Finder_Cancel" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cancel</sys:String>
+    <sys:String x:Key="Char_Finder_Ready" xmlns:sys="clr-namespace:System;assembly=mscorlib">You have a full lineup. Choose a team for details.</sys:String>
+    <sys:String x:Key="Char_Finder_Closest" xmlns:sys="clr-namespace:System;assembly=mscorlib">Closest matches. Choose a team for details.</sys:String>
+    <sys:String x:Key="Char_Finder_Missing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Still needed</sys:String>
+    <sys:String x:Key="Char_Finder_Complete" xmlns:sys="clr-namespace:System;assembly=mscorlib">You have every character</sys:String>
+    <sys:String x:Key="Char_Finder_More" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show all matches</sys:String>
+    <sys:String x:Key="Char_Finder_Jump" xmlns:sys="clr-namespace:System;assembly=mscorlib">Go to team details</sys:String>
+    <sys:String x:Key="Char_Finder_SaveError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Could not save your picks. Check that the game folder is writable.</sys:String>
+    <sys:String x:Key="Char_Finder_ReadError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Could not read your picks. Close and reopen the roster to try again.</sys:String>
     <sys:String x:Key="Char_Nav_Materials" xmlns:sys="clr-namespace:System;assembly=mscorlib">Materials</sys:String>
     <sys:String x:Key="Char_Fact_Role" xmlns:sys="clr-namespace:System;assembly=mscorlib">Role</sys:String>
     <sys:String x:Key="Char_Fact_Signature" xmlns:sys="clr-namespace:System;assembly=mscorlib">Signature skill</sys:String>
@@ -1406,11 +1482,15 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Char_Kind_tune_break" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tune Break</sys:String>
     <sys:String x:Key="Char_Kind_sequence" xmlns:sys="clr-namespace:System;assembly=mscorlib">Resonance Chain</sys:String>
     <sys:String x:Key="Char_Tab_sequence" xmlns:sys="clr-namespace:System;assembly=mscorlib">Resonance Chain</sys:String>
-    <!-- ═══ Fix this line (S55): hotkey 9007, the fix window, the tray entry, My fixes on Game & subtitles ═══ -->
+    <!-- ═══ Fix this line: hotkey 9007, the fix window, the tray entry, My fixes on Game & subtitles ═══ -->
     <sys:String x:Key="Hotkey_9007_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">Fix the last subtitle</sys:String>
-    <sys:String x:Key="Hotkey_9007_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opens a small window with the last translated line so you can write a better one. Your version works on this PC right away and goes to the community for review.</sys:String>
+    <sys:String x:Key="Hotkey_9007_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Fix the latest subtitle or use Alt+← and Alt+→ to find an earlier line. Your version works on this PC right away and goes to the community for review.</sys:String>
     <sys:String x:Key="Tray_FixLine" xmlns:sys="clr-namespace:System;assembly=mscorlib">Fix the last subtitle…</sys:String>
     <sys:String x:Key="fix_Window_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Fix this line</sys:String>
+    <sys:String x:Key="fix_Previous" xmlns:sys="clr-namespace:System;assembly=mscorlib">← Previous</sys:String>
+    <sys:String x:Key="fix_Previous_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Previous subtitle (Alt+←)</sys:String>
+    <sys:String x:Key="fix_Next" xmlns:sys="clr-namespace:System;assembly=mscorlib">Next →</sys:String>
+    <sys:String x:Key="fix_Next_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Next subtitle (Alt+→)</sys:String>
     <sys:String x:Key="fix_English_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">English</sys:String>
     <sys:String x:Key="fix_Current_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Current translation</sys:String>
     <sys:String x:Key="fix_Yours_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your version</sys:String>
@@ -1504,7 +1584,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="FarmCard_UnknownUid" xmlns:sys="clr-namespace:System;assembly=mscorlib">No player has this UID. Check it in Settings › Characters.</sys:String>
     <sys:String x:Key="FarmCard_CheckUid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check UID</sys:String>
     <sys:String x:Key="FarmCard_CatalogMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your characters will show once Kaption has downloaded the character data.</sys:String>
-    <!-- Session 58: language restart, pack sync lines, sign-in and download dialogs, dialogue-area auto-fill, status chips, startup and crash dialogs -->
+    <!-- Language restart, pack sync lines, sign-in and download dialogs, dialogue-area auto-fill, status chips, startup and crash dialogs -->
     <sys:String x:Key="Dialog_DownloadFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Download failed</sys:String>
     <sys:String x:Key="Dialog_DownloadFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn't download {0} for {1}. Check your connection and try again.</sys:String>
     <sys:String x:Key="Dialog_SignInRequired_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign in required</sys:String>
@@ -1581,6 +1661,8 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Assist_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">There is nothing to read in {0} yet.</sys:String>
     <sys:String x:Key="Assist_Reader_stamina_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} timer</sys:String>
     <sys:String x:Key="Assist_Reader_stamina_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reads the {0} number beside its icon at the top of the game screen (like 121/{1}) and keeps a timer for you. Nothing else is read there.</sys:String>
+    <sys:String x:Key="Assist_Reader_pulls_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pull counter</sys:String>
+    <sys:String x:Key="Assist_Reader_pulls_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reads the rows of your pull history while you have it open in the game, and counts your pulls since the last top-rarity one. Nothing is kept after you close it.</sys:String>
     <sys:String x:Key="Assist_Read_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">What Kaption has read</sys:String>
     <sys:String x:Key="Assist_Read_Line" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}: {1}, read {2}</sys:String>
     <sys:String x:Key="Assist_Read_Nothing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nothing yet.</sys:String>
@@ -1679,9 +1761,9 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="DayNotice_Books_Sunday" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sunday: every talent book Domain is open.</sys:String>
     <sys:String x:Key="DayNotice_Books_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Talent books open today: {0}.</sys:String>
     <sys:String x:Key="DayNotice_Books_AddUid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Save your UID in Kaption to see who they are for.</sys:String>
-    <sys:String x:Key="DayNotice_Stamina_Full" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} is at the cap; it filled {1}.</sys:String>
-    <sys:String x:Key="DayNotice_Stamina_FillsToday" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}: about {1}/{2}, at the cap {3}.</sys:String>
-    <sys:String x:Key="DayNotice_Stamina_FullLongAgo" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} has been at the cap for a while.</sys:String>
+    <sys:String x:Key="DayNotice_Stamina_Full" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} filled {1}.</sys:String>
+    <sys:String x:Key="DayNotice_Stamina_FillsToday" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}: ~{1}/{2}, full {3}.</sys:String>
+    <sys:String x:Key="DayNotice_Stamina_FullLongAgo" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}: at the cap for a while.</sys:String>
     <sys:String x:Key="DayNotice_Ends_Today" xmlns:sys="clr-namespace:System;assembly=mscorlib">Last day: {0}.</sys:String>
     <!-- The in-game hint card (Services/Hints/HintCatalog.cs): the shortcut sheet, the answers to a key, the tips, the strip. {0} is the player's own shortcut. -->
     <sys:String x:Key="Hint_Sheet_Header" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption · shortcuts</sys:String>
@@ -1710,4 +1792,43 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Hints_Setting_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">In-game hints</sys:String>
     <sys:String x:Key="Hints_Setting_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">A short list of shortcuts and one sentence when something is not working. It shows only over the game.</sys:String>
     <sys:String x:Key="Hints_Setting_ShowNow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show it now</sys:String>
+    <!-- Characters, seasonal challenges -->
+    <sys:String x:Key="Endgame_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Endgame teams</sys:String>
+    <sys:String x:Key="Endgame_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">Back to characters</sys:String>
+    <sys:String x:Key="Endgame_Refresh" xmlns:sys="clr-namespace:System;assembly=mscorlib">Refresh seasons</sys:String>
+    <sys:String x:Key="Endgame_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading seasons…</sys:String>
+    <sys:String x:Key="Endgame_Unavailable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t load the seasons. Try again.</sys:String>
+    <sys:String x:Key="Endgame_Empty" xmlns:sys="clr-namespace:System;assembly=mscorlib">No published seasons to show.</sys:String>
+    <sys:String x:Key="Endgame_Cached" xmlns:sys="clr-namespace:System;assembly=mscorlib">Refresh failed. Showing the last season data loaded in this view.</sys:String>
+    <sys:String x:Key="Endgame_Mode" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game mode</sys:String>
+    <sys:String x:Key="Endgame_Boss" xmlns:sys="clr-namespace:System;assembly=mscorlib">Boss</sys:String>
+    <sys:String x:Key="Endgame_Guide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Season guide ↗</sys:String>
+    <sys:String x:Key="Endgame_Active" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ends {0} · {1} left</sys:String>
+    <sys:String x:Key="Endgame_Days" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} d {1} h</sys:String>
+    <sys:String x:Key="Endgame_Hours" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} h {1} min</sys:String>
+    <sys:String x:Key="Endgame_Upcoming" xmlns:sys="clr-namespace:System;assembly=mscorlib">Starts {0}</sys:String>
+    <sys:String x:Key="Endgame_Ended" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ended {0}</sys:String>
+    <sys:String x:Key="Endgame_Estimated" xmlns:sys="clr-namespace:System;assembly=mscorlib">Estimated end</sys:String>
+    <sys:String x:Key="Endgame_Gems" xmlns:sys="clr-namespace:System;assembly=mscorlib">Up to {0} Primogems</sys:String>
+    <sys:String x:Key="Endgame_Teams" xmlns:sys="clr-namespace:System;assembly=mscorlib">Teams needed · {0}</sys:String>
+    <sys:String x:Key="Endgame_Theater" xmlns:sys="clr-namespace:System;assembly=mscorlib">Each character needs an allowed element or a place among the opening cast or guests.</sys:String>
+    <sys:String x:Key="Endgame_Elements" xmlns:sys="clr-namespace:System;assembly=mscorlib">Elements</sys:String>
+    <sys:String x:Key="Endgame_Guests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Guests</sys:String>
+    <sys:String x:Key="Endgame_Opening" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opening cast</sys:String>
+    <sys:String x:Key="Endgame_Healers" xmlns:sys="clr-namespace:System;assembly=mscorlib">Optional healers</sys:String>
+    <sys:String x:Key="Endgame_Advantage" xmlns:sys="clr-namespace:System;assembly=mscorlib">At least one character with an advantage</sys:String>
+    <sys:String x:Key="Endgame_Reaction" xmlns:sys="clr-namespace:System;assembly=mscorlib">Superconduct requires both Cryo and Electro.</sys:String>
+    <sys:String x:Key="Endgame_NoRule" xmlns:sys="clr-namespace:System;assembly=mscorlib">There’s no confirmed team filter for this challenge.</sys:String>
+    <sys:String x:Key="Endgame_Matches" xmlns:sys="clr-namespace:System;assembly=mscorlib">Teams from character guides</sys:String>
+    <sys:String x:Key="Endgame_How" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sorted by missing characters in your saved roster. Each team is a separate option. Check levels, gear and availability in the game.</sys:String>
+    <sys:String x:Key="Endgame_MissingRoster" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick the characters you have and these teams will sort by who’s missing.</sys:String>
+    <sys:String x:Key="Endgame_Pick" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick your characters</sys:String>
+    <sys:String x:Key="Endgame_PickBack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Back to endgame teams</sys:String>
+    <sys:String x:Key="Endgame_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">No matching guide team includes a character from your roster.</sys:String>
+    <sys:String x:Key="Endgame_Filter" xmlns:sys="clr-namespace:System;assembly=mscorlib">Include {0}</sys:String>
+    <sys:String x:Key="Endgame_More" xmlns:sys="clr-namespace:System;assembly=mscorlib">More teams</sys:String>
+    <sys:String x:Key="Endgame_View" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open team</sys:String>
+    <sys:String x:Key="Endgame_Server" xmlns:sys="clr-namespace:System;assembly=mscorlib">Server time</sys:String>
+    <sys:String x:Key="Endgame_Future" xmlns:sys="clr-namespace:System;assembly=mscorlib">Team matches will appear when the season starts on your server.</sys:String>
+    <sys:String x:Key="Endgame_Closed" xmlns:sys="clr-namespace:System;assembly=mscorlib">This season has ended on your server. Refresh to check for a new one.</sys:String>
 </ResourceDictionary>

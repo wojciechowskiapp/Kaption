@@ -183,7 +183,7 @@ namespace GI_Subtitles.Views
         /// so a broken DirectML install doesn't re-fail the same way.</summary>
         public Action<bool> OnRetryEngineLoad;
 
-        // ── Engine status (L vs R design, session 33) ─────────────────────
+        // ── Engine status (L vs R design) ─────────────────────
         // Engine init happens on a background Task.Run kicked off from
         // MainWindow_Loaded. The Dashboard + overlay both need to know where
         // it's at: amber "Loading" while the ONNX sessions spin up, green
@@ -244,7 +244,7 @@ namespace GI_Subtitles.Views
         /// yet. DirectML compiles a fast path for only the first input shape a
         /// session runs, so warming the shape this region actually produces is
         /// what decides whether every later frame takes the fast or the slow
-        /// path. See .plan/research/OCR-DIRECTML-SHAPE-BUG.md.
+        /// path (a DirectML shape bug).
         /// </summary>
         private static OpenCvSharp.Size? GetConfiguredCaptureSize()
         {
@@ -444,7 +444,7 @@ namespace GI_Subtitles.Views
             // Schannel. Keeping the old line was a no-op at best, and net10
             // started flagging it as obsolete.
             //
-            // C-6 (session 21 review): previously `ServerCertificateValidationCallback += (...) => true;`
+            // A review fix: previously `ServerCertificateValidationCallback += (...) => true;`
             // which disabled TLS validation process-wide. That MITM'd every subsequent
             // KaptionApiClient/UpdateService/R2 call once SettingsWindow was constructed.
             // Removed. If any legacy feature needs a self-signed mirror, scope the
@@ -912,7 +912,7 @@ namespace GI_Subtitles.Views
             else if (Game == "ZZZ")
             {
                 // Deliberately blank. ZZZ's on-disk TextMaps are keyed by ids
-                // that tools/build-gamedata-zzz.cjs mints; they arrive in the
+                // that the gamedata builder mints; they arrive in the
                 // gamedata bundle's `textmap_en` section, not from any mirror.
                 // The upstream ZenlessData TextMap is string-keyed, so pasting
                 // it into %APPDATA%\Kaption\ZZZ\ (which is exactly what the
@@ -1420,7 +1420,7 @@ namespace GI_Subtitles.Views
             IProgress<(int percent, string message)> engineProgress)
         {
             var engine = GameDialogueContextFactory.Create(game);
-            // Session 24+: graph files ship as machine-bound `.gisub` via GamedataSyncService (R2-delivered bundle).
+            // GamedataSyncService downloads the shared bundle and stores its graph files here as machine-bound `.gisub`.
             // The real protection helper lets the engine resolve both those and legacy plaintext `.json` files; without
             // it `GraphExists` only saw `.json`, missed GamedataSync's output and fell through to DialogGraphDownloader's
             // GitHub fallback on every launch (127 MB of bandwidth, and it overwrote the R2 bundle with plaintext).
@@ -2407,7 +2407,7 @@ namespace GI_Subtitles.Views
         // Modify the SaveButton_Click method, add the function to save to the file
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
-            // Verify each hotkey. As of session 31, bare keys (no modifier)
+            // Verify each hotkey. Bare keys (no modifier)
             // are permitted -- some users want a single-key global shortcut
             // while gaming. Only the key itself has to be A-Z / 0-9 / `.
             foreach (var hotkey in _hotkeys)
@@ -2528,6 +2528,8 @@ namespace GI_Subtitles.Views
             var refused = HotkeyScope.Refused(refusedBefore, attempts);
             bool changed = !refused.SetEquals(_hotkeysRefused);
             _hotkeysRefused = refused;
+            if (CharactersPage?.IsVisible == true)
+                CharactersPage.ShowShortcut(((ICharacterPageHost)this).QuickTranslateShortcut);
             // Alt+Tab passes through other windows: only a change in what is refused is news for the page and the card.
             if (!forceNotify && !changed) return;
             SetHotkeyConflicts(_hotkeys.Where(h => refused.Contains(h.Id)).Select(h => h.DisplayText).ToList());
@@ -3030,7 +3032,7 @@ namespace GI_Subtitles.Views
         /// <summary>
         /// "Change" button on the Dashboard's Active-translation card.
         /// Jumps to the Translations tab — which is now the sole editor
-        /// for Game / Input / Output in the session-21 redesign.
+        /// for Game / Input / Output since the redesign.
         /// </summary>
         private void DashChangeTranslation_Click(object sender, RoutedEventArgs e)
         {
@@ -3811,9 +3813,8 @@ namespace GI_Subtitles.Views
         {
             if (!IsUserChange) return;
             bool on = AutoStartCheckBox.IsChecked == true;
-            Config.Set(Services.Startup.WindowsStartup.SettingKey, on);
-            // Now, not at the next launch: unticking must leave nothing in the Run key.
-            Services.Startup.WindowsStartup.ApplySetting(on);
+            // The one door the tray, the news card and setup use too: stored and applied at once, the other places follow.
+            Services.Startup.StartWithWindowsSwitch.Default.Set(on, "Gra i napisy");
         }
 
         private void EnableAnswerTranslationCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -3984,8 +3985,8 @@ namespace GI_Subtitles.Views
                 };
                 link.RequestNavigate += (s, args) =>
                 {
-                    try { Process.Start(new ProcessStartInfo(args.Uri.AbsoluteUri) { UseShellExecute = true }); }
-                    catch (Exception ex) { Logger.Log.Warn($"Announcement link open failed: {ex.Message}"); }
+                    try { Shell.SiteUrl.Open(args.Uri.AbsoluteUri); }
+                    catch (Exception ex) { Logger.Log.Warn($"Announcement link open failed: {ex.GetType().Name}"); }
                     args.Handled = true;
                 };
                 panel.Children.Add(new System.Windows.Controls.TextBlock(link)
@@ -4139,15 +4140,11 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = e.Uri.AbsoluteUri,
-                    UseShellExecute = true // Must be true to open in the default browser
-                });
+                Shell.SiteUrl.Open(e.Uri.AbsoluteUri);
             }
             catch (Exception ex)
             {
-                Logger.Log.Error(ex);
+                Logger.Log.Warn($"Could not open link ({ex.GetType().Name})");
             }
             e.Handled = true;
         }
@@ -4539,7 +4536,7 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
-        /// Sink for tab-wide status text. Session-32 dissolved the header
+        /// Sink for tab-wide status text. A redesign dissolved the header
         /// summary card, so the TextBlock the old x:Name pointed at is gone;
         /// we keep the method so existing callers inside the scan / sync /
         /// download pipeline still compile and log useful breadcrumbs.
@@ -4601,16 +4598,12 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true,
-                });
+                Shell.SiteUrl.Open(url);
             }
             catch (Exception ex)
             {
                 // Logged without the query: the build card's carries the player's UID.
-                Logger.Log.Warn($"OpenUrlInBrowser('{url?.Split('?')[0]}') failed: {ex.Message}");
+                Logger.Log.Warn($"OpenUrlInBrowser failed: {ex.GetType().Name}");
             }
         }
 
@@ -4631,7 +4624,7 @@ namespace GI_Subtitles.Views
         // ────────────────────────────────────────────────────────────────
         //  Segmented-pill pickers (Game + Input) + row-click selection.
         //  This tab is the sole editor for Config["Game"] / ["Input"] /
-        //  ["Output"] as of session 21 — Dashboard still reads these but
+        //  ["Output"] — Dashboard still reads these but
         //  no longer writes them. Handlers below translate a pill click
         //  into a Config write + inventory refresh + (for output target
         //  switches) an automatic DictionarySync if the chosen pack
@@ -4909,7 +4902,7 @@ namespace GI_Subtitles.Views
             // Debounce: if a download for this exact (game, lang) pair is
             // already running, no-op. Prevents the "rapid-click rows"
             // pathology where each click fires another SyncAsync — the
-            // log from session 21 showed 8 concurrent calls within 2s.
+            // log once showed 8 concurrent calls within 2s.
             // Key is lowercased so "Genshin"+"PL" (from row click) and
             // "genshin"+"pl" (from already-stored backend row) collapse.
             string dedupeKey = $"{(pack.Game ?? "").ToLowerInvariant()}/{(pack.Language ?? "").ToLowerInvariant()}";
@@ -5079,7 +5072,7 @@ namespace GI_Subtitles.Views
         // X button hides the Settings window — the app itself lives in the
         // tray and the subtitle overlay. Only the tray "Exit" menu actually
         // shuts the app down, which now goes through RealClose() → REAL_CLOSE
-        // flag. Before session 32 this handler called Application.Shutdown()
+        // flag. Earlier this handler called Application.Shutdown()
         // on X, which made sense when ShowDialog was the only entry point but
         // crashed the user's flow once the update-balloon click started
         // opening Settings non-modally: close with X → whole app exits.

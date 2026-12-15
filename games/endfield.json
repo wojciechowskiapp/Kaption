@@ -42,6 +42,8 @@
   "site": {
     "hub": "arknights-endfield",
     "guideKey": "endfield",
+    "mark": "src/assets/game-marks/endfield-pylon.svg",
+    "picture": "src/assets/game-icons/endfield.png",
     "guide": { "pl": "/pl/arknights-endfield-tlumaczenie/", "en": "/arknights-endfield-translator/" },
     "ogBackground": "src/assets/og/ai/endfield.jpg",
     "motif": "rails",

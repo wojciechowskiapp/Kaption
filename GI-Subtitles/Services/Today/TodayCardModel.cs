@@ -86,7 +86,7 @@ namespace GI_Subtitles.Services.Today
     /// <summary>The card's sections, one pure builder each, and the model they make together.</summary>
     public static class TodayCardBuilder
     {
-        /// <summary>The week "ending soon" looks ahead (landing/src/data/whats-on.ts WEEK_DAYS).</summary>
+        /// <summary>The week "ending soon" looks ahead, as on the site.</summary>
         public static readonly TimeSpan Week = TimeSpan.FromDays(7);
         public const int MaxEnding = 3;
         public const int MaxSeen = 4;

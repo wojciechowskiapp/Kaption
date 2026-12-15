@@ -279,8 +279,7 @@ namespace GI_Test
                 // live in the OS page cache instead of the managed
                 // heap, but GC.GetTotalMemory can't see that at small
                 // scale. The hard savings number lives in the pre-ship
-                // RSS smoke test documented in
-                // .plan/research/ZEROCOPY-LIBRARY-EVAL.md.
+                // RSS smoke test from the library evaluation.
                 double ratio = (double)mmapDelta / Math.Max(1, heapDelta);
                 Assert.IsTrue(ratio <= 1.15,
                     $"Mmap load heap footprint must not exceed heap-resident ctor by >15% " +

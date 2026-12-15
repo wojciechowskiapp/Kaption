@@ -39,9 +39,9 @@ namespace GI_Test
                     var rows = SpotlightRules.Rows(new SpotlightInputs { SetupCompleted = true, WuWaPolishListed = true, WuWaGameVersion = "3.7" });
                     Assert.IsTrue(SettingsWindow.ApplySpotlightTo(Find, rows, "Gendle", Art("wuwa"), Art("genshin"), L, B("GameWuWaBrush"),
                         B("GameGenshinBrush")), "both rows show");
-                    var notice = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, "Ayvruu", null, false, 160, 20)), L);
+                    var notice = GuessNoticeText.Build(new GuessOvertake("genshin", 3, 5, new GuessNeighbour(4, "Lumine", null, false, 160, 20)), L);
                     Assert.IsTrue(SettingsWindow.ApplyGuessRankStripTo(Find, notice));
-                    StringAssert.Contains(((TextBlock)Find("GuessRankStripText")).Text, "Ayvruu");
+                    StringAssert.Contains(((TextBlock)Find("GuessRankStripText")).Text, "Lumine");
                     StringAssert.Contains(((TextBlock)Find("SpotlightWuWaBody")).Text, "3.7");
                     StringAssert.StartsWith(((TextBlock)Find("SpotlightGuessTitle")).Text, "Gendle:");
 

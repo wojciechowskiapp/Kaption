@@ -35,7 +35,7 @@
 
     <!-- MSTest discovery: the SDK sets IsTestProject based on
          Microsoft.NET.Test.Sdk PackageReference. We don't use that here
-         (vstest.console.exe is invoked directly per CLAUDE.md), so leave
+         (vstest.console.exe is invoked directly), so leave
          it off. -->
   </PropertyGroup>
 
@@ -50,17 +50,18 @@
 
   <ItemGroup>
     <!-- ApiContractTests: the app's fixtures of the Worker API against contracts/api/*.schema.json (2020-12). -->
-    <PackageReference Include="JsonSchema.Net" Version="9.7.0" />
+    <PackageReference Include="JsonSchema.Net" Version="9.7.3" />
     <PackageReference Include="log4net" Version="3.6.0" />
     <!-- Microsoft.NET.Test.Sdk is required for `dotnet test` discovery on
          net8+ (MSTest alone doesn't surface the VSTest console host).
          Adds IsTestProject=true implicitly. -->
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
-    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
+    <!-- The app's slim runtime (GI-Subtitles.csproj): no video module, so recorded gameplay is read through ffmpeg. -->
+    <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />
     <!-- System.Drawing.Common dropped: in-box on net10. -->
 
     <!-- DROPPED (in-box on net8): System.Buffers, System.Memory,
@@ -74,7 +75,7 @@
     <ProjectReference Include="..\GI-Subtitles\GI-Subtitles.csproj" />
     <ProjectReference Include="..\PaddleOCRSharp\PaddleOCRSharp.csproj" />
     <!-- Publish Studio's source helpers (commit-pinned URLs, version checks) are tested here too. The public source
-         mirror has no Publish Studio (scripts/publish-source.sh), so there the reference and its tests drop out. -->
+         mirror has no Publish Studio, so there the reference and its tests drop out. -->
     <ProjectReference Include="..\Kaption.PublishStudio\Kaption.PublishStudio.csproj" Condition="Exists('..\Kaption.PublishStudio\Kaption.PublishStudio.csproj')" />
   </ItemGroup>
 

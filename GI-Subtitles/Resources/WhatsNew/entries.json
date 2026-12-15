@@ -2,6 +2,129 @@
   "schema": 1,
   "entries": [
     {
+      "id": "team-match-2.6.5",
+      "since": "2.6.5",
+      "order": 5,
+      "kind": "info",
+      "games": ["genshin", "starrail", "zzz"],
+      "en": {
+        "title": "Teams from the characters you have",
+        "body": "In a character's guide, open Teams and pick “Match my roster”. Tick who you have and the teams you can build come first, each with who is still missing. Your picks stay on this PC."
+      },
+      "pl": {
+        "title": "Drużyny z postaci, które masz",
+        "body": "W poradniku postaci otwórz Drużyny i kliknij „Dopasuj do moich postaci”. Zaznacz, kogo masz, a składy, które da się złożyć, wskoczą na górę, razem z informacją, kogo jeszcze brakuje. Twoje wybory zostają na tym komputerze."
+      }
+    },
+    {
+      "id": "start-with-windows-on-2.6.5",
+      "since": "2.6.5",
+      "order": 10,
+      "kind": "info",
+      "feature": "start-with-windows",
+      "icon": "power",
+      "action": "start-with-windows-off",
+      "en": {
+        "title": "Start with Windows",
+        "body": "From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under Game and subtitles › Advanced › Startup.",
+        "action": "Switch off start with Windows",
+        "done": "Switched off: Kaption will not start with Windows. You can turn it back on in the menu of the tray icon by the clock, or under Game and subtitles › Advanced › Startup."
+      },
+      "pl": {
+        "title": "Start z Windows",
+        "body": "Od tej wersji Kaption domyślnie startuje razem z Windows i czeka po cichu w zasobniku przy zegarze: przy logowaniu nie otwiera się żadne okno. Działa już, gdy włączasz grę, a powiadomienie dnia, jeśli je zostawisz, dociera bez otwierania czegokolwiek. Wolisz nie? Wyłączysz to tutaj, w menu ikony przy zegarze (Uruchamiaj z systemem Windows) albo w Gra i napisy › Zaawansowane › Uruchamianie.",
+        "action": "Wyłącz start z Windows",
+        "done": "Wyłączone: Kaption nie będzie startował z Windows. Włączysz to z powrotem w menu ikony przy zegarze albo w Gra i napisy › Zaawansowane › Uruchamianie."
+      }
+    },
+    {
+      "id": "screen-scan-experiment-2.6.5",
+      "since": "2.6.5",
+      "order": 20,
+      "kind": "info",
+      "icon": "frame",
+      "en": {
+        "title": "Read game screen, in Experiments",
+        "body": "Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in Help › Experiments and its button shows up on Characters."
+      },
+      "pl": {
+        "title": "Odczyt ekranu gry w Eksperymentach",
+        "body": "Kaption potrafi odczytać imiona postaci z ekranu gry i dodać je do Twojej listy, a w Genshin Impact znaleźć poradnik do otwartego zadania. To eksperyment, więc na start jest wyłączony: włączysz go w Pomoc › Eksperymenty, a jego przycisk pojawi się w Postaciach."
+      }
+    },
+    {
+      "id": "quick-guide-2.6.5",
+      "since": "2.6.5",
+      "order": 25,
+      "kind": "info",
+      "icon": "keys",
+      "en": {
+        "title": "Quick translate opens the character's guide",
+        "body": "Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitle style."
+      },
+      "pl": {
+        "title": "Szybkie tłumaczenie otwiera poradnik postaci",
+        "body": "Zaznacz szybkim tłumaczeniem (domyślnie Ctrl+Q) imię postaci albo nazwę umiejętności, a poradnik otworzy się sam, przy umiejętności od razu na jej opisie, z tłumaczeniem pod spodem. „Wróć do tłumaczenia” zamyka poradnik. Wolisz otwierać go kliknięciem? Odznacz „Otwórz poradnik po rozpoznaniu postaci lub umiejętności” w zakładce Wygląd napisów."
+      }
+    },
+    {
+      "id": "earlier-subtitle-2.6.5",
+      "since": "2.6.5",
+      "order": 30,
+      "kind": "info",
+      "en": {
+        "title": "Fix a line that already went by",
+        "body": "The window for fixing a subtitle now keeps the last 20 lines. When the conversation moves on before you can fix one, step back with “← Previous” or Alt+←, and your version goes to the line you picked."
+      },
+      "pl": {
+        "title": "Popraw kwestię, która już minęła",
+        "body": "Okno poprawiania napisu pamięta teraz 20 ostatnich kwestii. Gdy rozmowa pójdzie dalej, zanim zdążysz coś poprawić, cofnij się przyciskiem „← Poprzednia” albo skrótem Alt+←, a Twoja wersja trafi do wybranej kwestii."
+      }
+    },
+    {
+      "id": "endgame-teams-2.6.5",
+      "since": "2.6.5",
+      "order": 35,
+      "kind": "info",
+      "games": ["genshin"],
+      "en": {
+        "title": "Genshin Impact: endgame teams from your characters",
+        "body": "“Endgame teams” on Characters shows this season's Spiral Abyss, Imaginarium Theater and Stygian Onslaught: what the season asks for, the Primogems to earn, and the guide teams sorted by who you are still missing."
+      },
+      "pl": {
+        "title": "Genshin Impact: drużyny na endgame z Twoich postaci",
+        "body": "„Drużyny na endgame” w Postaciach pokazują bieżący sezon Spiral Abyss, Imaginarium Theater i Stygian Onslaught: czego wymaga sezon, ile Primogemów jest do zdobycia i drużyny z poradników ułożone według tego, kogo Ci jeszcze brakuje."
+      }
+    },
+    {
+      "id": "home-tools-2.6.5",
+      "since": "2.6.5",
+      "order": 40,
+      "kind": "info",
+      "en": {
+        "title": "Library, quests and codes from Home",
+        "body": "A new row on Home, “Game tools”, opens the Library and the active codes for your game, and in Genshin Impact the list of quests that give Primogems, each with its guide. Pages on kaption.one now open in the language Kaption is set to."
+      },
+      "pl": {
+        "title": "Biblioteka, zadania i kody prosto ze Startu",
+        "body": "Nowy rząd „Dla gracza” na ekranie Start otwiera Bibliotekę i aktywne kody do Twojej gry, a w Genshin Impact listę zadań, które dają Primogemy, razem z poradnikami. Strony kaption.one otwierają się teraz w języku, który ma ustawiony Kaption."
+      }
+    },
+    {
+      "id": "small-fixes-2.6.5",
+      "since": "2.6.5",
+      "order": 90,
+      "kind": "info",
+      "en": {
+        "title": "Smaller fixes",
+        "body": "When your PC runs short of memory, Kaption tries the read again by itself instead of dropping the line; if it keeps happening, one notice suggests closing a few apps. When a game's subtitles are missing, the message says why and what to do. A damaged portrait in a guide is downloaded again, with the character's initials in its place until then. The daily notice no longer cuts a sentence in half."
+      },
+      "pl": {
+        "title": "Drobniejsze poprawki",
+        "body": "Gdy komputerowi zabraknie pamięci, Kaption sam ponawia odczyt, zamiast pominąć kwestię, a jeśli to się powtarza, jedno powiadomienie podpowie, żeby zamknąć kilka programów. Gdy brakuje napisów do gry, komunikat mówi dlaczego i co z tym zrobić. Uszkodzony portret w poradniku pobiera się ponownie, a do tego czasu widać inicjały postaci. Powiadomienie dnia nie urywa już zdania w połowie."
+      }
+    },
+    {
       "id": "pack-reload-2.6.4",
       "since": "2.6.4",
       "order": 5,

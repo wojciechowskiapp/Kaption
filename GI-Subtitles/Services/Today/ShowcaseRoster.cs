@@ -12,7 +12,7 @@ namespace GI_Subtitles.Services.Today
 
     /// <summary>
     /// The player's showcase for the farm card: read from GET /api/cards/genshin/&lt;uid&gt; (roster schema 2,
-    /// backend/docs/cards-api.md) and kept slim in %APPDATA%\Kaption\Genshin\showcase.json. Tolerant: a bad character
+    /// the server's cards API) and kept slim in %APPDATA%\Kaption\Genshin\showcase.json. Tolerant: a bad character
     /// is skipped, a bad document is null.
     /// </summary>
     public sealed class ShowcaseRoster

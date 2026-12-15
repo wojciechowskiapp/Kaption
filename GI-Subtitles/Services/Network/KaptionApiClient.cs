@@ -224,7 +224,7 @@ namespace GI_Subtitles.Services.Network
         /// Throws <see cref="UnauthorizedException"/> when the session is revoked
         /// or expired.
         ///
-        /// <paramref name="activeSeconds"/> (session 26) carries the cumulative
+        /// <paramref name="activeSeconds"/> carries the cumulative
         /// OCR-active seconds since the previous successful heartbeat. Used by
         /// the referral system to credit the user's referrer with bonus-days for
         /// real usage, not just signup. Pass <c>null</c> (or 0) when OCR hasn't
@@ -452,7 +452,7 @@ namespace GI_Subtitles.Services.Network
         }
 
         // ───────────────────────────────────────────────────────────────────
-        //  Referrals (session 26)
+        //  Referrals
         // ───────────────────────────────────────────────────────────────────
 
         /// <summary>
@@ -576,7 +576,7 @@ namespace GI_Subtitles.Services.Network
             byte[] distributionKey = null)
         {
             if (metadata == null) throw new ArgumentNullException(nameof(metadata));
-            // Session 21 C-1 fix: FileMetadata no longer carries a `url` field —
+            // A review fix: FileMetadata no longer carries a `url` field —
             // the backend's FileVersionPublic doesn't send one. Derive the path
             // from the file_version_id, which is always present.
             return DownloadEncryptedAsync(

@@ -21,7 +21,7 @@ using Logger = GI_Subtitles.Common.Logger;
 namespace GI_Subtitles.Views
 {
     /// <summary>
-    /// The in-game hint card's seat in the app (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, Part B): it reads
+    /// The in-game hint card's seat in the app: it reads
     /// what the app knows once a second (and at once on a key), asks <see cref="HintPlanner"/> what to do, finds a
     /// place with <see cref="HintPlacement"/>, and shows or hides the two windows. It also answers the Start card's
     /// check, which asks here before it sends its tray balloon. The card never takes a click or the focus from the

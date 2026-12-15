@@ -2,7 +2,7 @@
 //  StrategyUnitTests.cs
 //  ---------------------------------------------------------------------------
 //  Pure-function unit tests for the default dialogue-engine strategies
-//  introduced in the session-32 template-method refactor.
+//  introduced in the template-method refactor.
 //
 //  Unlike DialoguePredictionTests (which loads a real graph from AppData),
 //  these run against hand-built IDialogueGraphAccessor mocks so CI executes

@@ -8,9 +8,8 @@
          LTS (Nov 2025 → Nov 2028 support), vs net8 LTS ending Nov 2026.
          net9 was deliberately skipped because dotnet/sdk#43461 excluded
          PresentationCore from publish; net10 resolves that path.
-         net10.0-windows → net11.0-windows on 2026-11-12 (session 65), two
-         days after .NET 11 GA (STS, supported to 2028-11-14). Record:
-         .plan/in-progress/DOTNET-11-ROUND.md.
+         net10.0-windows → net11.0-windows on 2026-11-12, two
+         days after .NET 11 GA (STS, supported to 2028-11-14).
 
          Key carry-overs:
            * Workstation GC + DATAS explicitly disabled via runtimeconfig
@@ -109,8 +108,9 @@
     <SelfContained>true</SelfContained>
     <!-- Pin self-contained Release artifacts to the latest serviced .NET 11
          runtime even when an older feature-band SDK performs the publish
-         (scripts/check-runtime-pin.mjs tells when a patch is out). -->
-    <RuntimeFrameworkVersion Condition="'$(Configuration)' == 'Release'">11.0.0</RuntimeFrameworkVersion>
+         (a check in the private repository tells when a patch is out, and
+         the release stops until this line names it). 11.0.1: 2026-12-08. -->
+    <RuntimeFrameworkVersion Condition="'$(Configuration)' == 'Release'">11.0.1</RuntimeFrameworkVersion>
     <PublishTrimmed>false</PublishTrimmed>
     <!-- Only the satellite resources of languages the UI ships (EN, PL): the self-contained runtime otherwise brings
          WPF/WinForms framework messages in 13 languages (~18 MB on disk). The app's own strings are XAML dictionaries. -->
@@ -154,7 +154,7 @@
     <!-- Framework references that net48 carried by name ("System.Web",
          "System.Management", etc.) are not available as framework refs on
          net8. Replacements for the ones we actually use move to NuGet. -->
-    <PackageReference Include="System.Management" Version="11.0.0" />
+    <PackageReference Include="System.Management" Version="11.0.1" />
     <!-- System.Web dropped: LoopbackAuthListener.cs's HttpUtility.ParseQueryString +
          HttpUtility.HtmlEncode calls rewritten to System.Net.WebUtility +
          a 20-line ParseQueryString replacement. System.Web.HttpUtility as
@@ -171,7 +171,7 @@
     <!-- AI ambience art (Start state card per game, welcome backdrop), q78 JPEG, at most 220 KB each. -->
     <Resource Include="Assets\Ambience\*.jpg" />
     <!-- Subtitle overlay faces (OFL-1.1): Source Sans 3 Semibold/Bold unmodified, Inter Tight 600/700 cut to Latin and
-         Latin Extended (tools/fonts/build_overlay_fonts.py). Resolved by Services/Rendering/OverlayFonts. -->
+         Latin Extended. Resolved by Services/Rendering/OverlayFonts. -->
     <Resource Include="Assets\Fonts\*.ttf" />
     <!-- Stamina icon templates (Services/Stamina/StaminaLocator): one small PNG per game named in a manifest's
          desktop.staminaScreen.icon, as a 1920x1080 client draws it. -->
@@ -205,8 +205,12 @@
          dictionary-trained per-value compression of the matcher's
          Polish value pool. -->
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+    <!-- Lucene.Net, J2N and ZstdSharp serve only the opt-in matcher blob (UseMatcherBlob, off by default): their
+         ReadyToRun code cost 5.4 MB on disk and 2.7 MB of download for a path few players run. They ship as IL and
+         are compiled the first time that path runs. -->
+    <PublishReadyToRunExclude Include="Lucene.Net.dll;J2N.dll;ZstdSharp.dll" />
     <!-- CommunityToolkit.Mvvm (MIT, .NET Foundation): source-generated INotifyPropertyChanged and commands for the
-         Settings view models (.plan/in-progress/MVVM-PILOT.md). No runtime reflection, no DI container. -->
+         Settings view models. No runtime reflection, no DI container. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!-- OnnxRuntime.DirectML 1.24 transitively pulls Microsoft.AI.DirectML
          1.15.4 — but we still explicit-reference below to pin the version
@@ -225,22 +229,17 @@
     <PackageReference Include="Sentry" Version="7.1.0" />
     <!-- Velopack: moved from 0.0.1298 by hand after the update lab showed
          0.0.1298 installs take 1.x packages (delta, delta chain, full,
-         portable; .plan/in-progress/VELOPACK-1X-SPIKE.md). Every bump changes
+         portable). Every bump changes
          the updater players run: repeat that lab, never a Dependabot merge.
          The release workflow and build-release.bat read the vpk version from
          this line. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <!-- OpenCvSharp4.Windows is the metapackage — it pulls Core +
-         Extensions + runtime.win transitively. -->
-    <!-- OpenCvSharp 4.13 patch (2026-06-27). Unblocked by the net10 TFM jump: 4.13
-         transitively requires System.Drawing.Common 10.0.3 via
-         OpenCvSharp4.WpfExtensions, which was a cross-major error on net8 but
-         is in-TFM on net10. Native OpenCvSharpExtern.dll upgraded; dropped x86
-         support (we're x64 only). No API changes required in our Mat/Cv2
-         usage. -->
+    <!-- OpenCV's slim runtime (same version): no dnn, ml, video, videoio, highgui or contrib, 56 MB instead of 69 MB,
+         no FFmpeg plugin; the app calls none of them. PaddleOCRSharp, GI-Test and the benchmark take the same runtime:
+         both packages ship OpenCvSharpExtern.dll. -->
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
-    <PackageReference Include="OpenCvSharp4.Windows" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />
 
     <!-- DROPPED on net10 (in-box, NU1510-flagged as unnecessary):
          - System.Drawing.Common (was 8.0.11)
@@ -301,16 +300,6 @@
     <Delete Files="@(_KaptionDirectMLExtras)" ContinueOnError="true" />
   </Target>
 
-  <!-- OpenCV's FFmpeg videoio plugin (27 MB, LGPL) is only loaded by VideoCapture/VideoWriter, which Kaption
-       never uses. Removing it from the copy-local items, not deleting the file afterwards, also keeps it out
-       of Kaption.deps.json, so the host never looks for it. GI-Test and the benchmark keep their own copy. -->
-  <Target Name="DropOpenCvFfmpegPlugin" AfterTargets="ResolvePackageAssets">
-    <ItemGroup>
-      <_KaptionFfmpegPlugin Include="@(NativeCopyLocalItems)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
-      <NativeCopyLocalItems Remove="@(_KaptionFfmpegPlugin)" />
-    </ItemGroup>
-  </Target>
-
   <!-- Microsoft.AI.DirectML copies DirectML.dll only when PlatformTarget is x64. Debug is AnyCPU and
        runs 64-bit, so it loaded the 2021 inbox DirectML.dll and fell back to CPU without a word.
        A plain copy into this project's output only, so test hosts keep their current provider. -->
@@ -332,7 +321,7 @@
        (that project re-invokes Build during markup compilation, and
        running the scanner twice on every rebuild adds nothing).
        Skips when the validator script is absent — the script lives in
-       tools/ which is intentionally not part of the public source mirror,
+       the private repository only, not in the public source mirror,
        so a public-mirror checkout builds without it. -->
   <Target Name="ValidateXamlResources"
           BeforeTargets="BeforeBuild"

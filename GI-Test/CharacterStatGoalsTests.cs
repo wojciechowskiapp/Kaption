@@ -236,7 +236,7 @@ namespace GI_Test
             Assert.AreEqual("0", StatGoalFormat.Number(0, "en"));
             Assert.AreEqual("70", StatGoalFormat.Number(70.0, "pl"), "no trailing zeros");
             Assert.AreEqual("0.33", StatGoalFormat.Number(1.0 / 3, "en"), "two decimals at most");
-            // The site's own rounding (goals.ts): cents = round(n * 100) half away from zero, then floor and remainder.
+            // The site's own rounding: cents = round(n * 100) half away from zero, then floor and remainder.
             Assert.AreEqual("0.13", StatGoalFormat.Number(0.125, "en"), "half away from zero");
             Assert.AreEqual("2.68", StatGoalFormat.Number(2.675, "en"), "2.675 * 100 is 267.5 in binary64, as in JS");
             Assert.AreEqual("1", StatGoalFormat.Number(1.005, "en"), "1.005 * 100 is 100.4999..., as in JS");

@@ -1429,11 +1429,11 @@ namespace GI_Subtitles
                     severity: GI_Subtitles.Views.DialogSeverity.Error);
                 if (open)
                 {
-                    Process.Start(new ProcessStartInfo(L("Dialog_AppControlBlocked_Url",
-                        "https://kaption.one/security/#smart-app-control")) { UseShellExecute = true });
+                    Views.Shell.SiteUrl.Open(L("Dialog_AppControlBlocked_Url",
+                        "https://kaption.one/security/#smart-app-control"));
                 }
             }
-            catch (Exception dialogEx) { Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.Message}"); }
+            catch (Exception dialogEx) { Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.GetType().Name}"); }
             EndFailedStart(4);
         }
 

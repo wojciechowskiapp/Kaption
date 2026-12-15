@@ -7,7 +7,7 @@ namespace GI_Test
 {
     /// <summary>
     /// Where the app looks for Wuthering Waves' dialogue choices, from the manifest as shipped, against where the
-    /// footage shows them (.plan/in-progress/ANSWERS-PR1.md). The rectangles are the measured ink of the option text
+    /// footage shows them. The rectangles are the measured ink of the option text
     /// and of the "F" prompt beside the selected option, in window pixels; the box itself is never pinned.
     /// </summary>
     [TestClass]

@@ -14,7 +14,7 @@ namespace GI_Subtitles.Services.Today
 
     /// <summary>
     /// A game server's day: it turns over at the daily reset, in server time. The C# twin of serverDay in
-    /// landing/src/data/today.ts; both run the day cases in tools/fixtures/talent-farm-cases.json. The servers'
+    /// the site's today page; both run the same shared day cases. The servers'
     /// offsets, the reset hour and the weekly day are data: the game manifest's <c>resets</c> block.
     /// </summary>
     public readonly record struct ServerDay(DayOfWeek Weekday, DateTimeOffset Start, DateTimeOffset Reset)

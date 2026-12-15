@@ -14,7 +14,7 @@ namespace GI_Test
     /// <summary>
     /// A beta game whose first pack the server does not list yet: the app says the subtitles are on the way (Start card,
     /// start gate, setup window) instead of telling players to download a pack that does not exist. A live game with
-    /// nothing listed, or a beta game before any listing, keeps the old wording. WuWa is live since session 59; the beta
+    /// nothing listed, or a beta game before any listing, keeps the old wording. WuWa is live now; the beta
     /// path is still checked on it, marked beta for the test (<see cref="WuWaAsBeta"/>).
     /// </summary>
     [TestClass]
@@ -91,7 +91,7 @@ namespace GI_Test
                 var nothing = new DictionaryInventoryResult();
                 Assert.IsNull(DictionaryInventoryService.ExplainMissingPack(nothing, "WuWa", "PL", isSignedIn: true, remoteCatalogOk: true),
                     "the Start card says the pack is on the way");
-                StringAssert.Contains(DictionaryInventoryService.ExplainMissingPack(nothing, "Genshin", "PL", true, true), "hasn't published one",
+                StringAssert.Contains(DictionaryInventoryService.ExplainMissingPack(nothing, "Genshin", "PL", true, true), "hasn't published them",
                     "a live game keeps the honest warning");
                 StringAssert.Contains(DictionaryInventoryService.ExplainMissingPack(nothing, "WuWa", "PL", true, false), "couldn't reach the server",
                     "offline is still offline");
@@ -116,6 +116,43 @@ namespace GI_Test
                 Assert.AreEqual(System.Windows.Visibility.Collapsed, ((Button)window.FindName("DashToggleOcrButton")).Visibility,
                     "no button that asks for a download");
             });
+        }
+
+        [TestMethod]
+        public void NoPackMissingMessage_HintsAtAPaidPlan()
+        {
+            // Kaption is free: whatever the reason a pack is missing, the message never speaks of tiers, plans or prices,
+            // in the English fallback or in either string dictionary.
+            string[] paid = { "tier", "upgrade", "pricing", "plan ", "plans", "premium", "unlock", "subscription", "pakiet", "abonament", "cennik", "wykup" };
+            var locked = new DictionaryInventoryResult();
+            locked.Packs.Add(new GI_Subtitles.Models.TranslationPackInfo
+            {
+                Game = "Genshin", Language = "PL", Source = GI_Subtitles.Models.TranslationPackSource.RemoteLocked, RemoteMinTier = "pro",
+            });
+            var nothing = new DictionaryInventoryResult();
+            var messages = new[]
+            {
+                DictionaryInventoryService.ExplainMissingPack(locked, "Genshin", "PL", true, true),
+                DictionaryInventoryService.ExplainMissingPack(nothing, "Genshin", "PL", false, true),
+                DictionaryInventoryService.ExplainMissingPack(nothing, "Genshin", "PL", true, false),
+                DictionaryInventoryService.ExplainMissingPack(nothing, "Genshin", "PL", true, true),
+            };
+            foreach (string message in messages)
+            {
+                Assert.IsFalse(string.IsNullOrEmpty(message));
+                StringAssert.Contains(message, "Genshin Impact", "the game is named");
+                foreach (string word in paid)
+                    Assert.IsFalse(message.Contains(word, StringComparison.OrdinalIgnoreCase), $"'{word}' in: {message}");
+            }
+            foreach (string file in new[] { "Strings.en-US.xaml", "Strings.pl-PL.xaml" })
+            {
+                var xaml = System.Xml.Linq.XDocument.Load(System.IO.Path.Combine(RepoRoot(), "GI-Subtitles", "Resources", file));
+                var texts = xaml.Descendants().Where(e => ((string)e.Attribute(System.Xml.Linq.XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml")) ?? "").StartsWith("Dialog_PackMissing_", StringComparison.Ordinal)).ToList();
+                Assert.AreEqual(6, texts.Count, $"{file}: the title, the details and the four reasons");
+                foreach (var e in texts)
+                    foreach (string word in paid)
+                        Assert.IsFalse(e.Value.Contains(word, StringComparison.OrdinalIgnoreCase), $"{file}: '{word}' in {e.Value}");
+            }
         }
     }
 }

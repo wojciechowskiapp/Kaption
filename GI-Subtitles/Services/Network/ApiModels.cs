@@ -37,7 +37,7 @@ namespace GI_Subtitles.Services.Network
     /// <summary>
     /// Body of POST /api/license/activate.
     /// JSON field names match the server contract in
-    /// <c>backend/src/routes/license.ts</c> (session 21 review C-2 fix —
+    /// the server's license route (a review fix —
     /// previously used `device_activation_jwt` + `machine_fingerprint` which
     /// caused every activation to 400 at the server).
     /// </summary>
@@ -156,8 +156,8 @@ namespace GI_Subtitles.Services.Network
 
     /// <summary>
     /// Successful response from POST /api/license/activate.
-    /// Shape matches <c>backend/src/types.ts#ActivationResponse</c> (session 21
-    /// review C-1 fix — fields were flat + misnamed before, leaving every
+    /// Shape matches the server's <c>ActivationResponse</c> (a
+    /// review fix — fields were flat + misnamed before, leaving every
     /// property null after JSON deserialize).
     /// </summary>
     public sealed class ActivateResponse
@@ -212,7 +212,7 @@ namespace GI_Subtitles.Services.Network
 
     /// <summary>
     /// Body of POST /api/license/heartbeat. The heartbeat used to be a bodyless
-    /// POST; session 26 added an optional <c>active_seconds</c> so the server can
+    /// POST; a later version added an optional <c>active_seconds</c> so the server can
     /// credit the user's referrer with bonus-days for actual usage. The field is
     /// only included in the wire payload when &gt;0 (null-skipped by
     /// <c>JsonDefaults.IgnoreNulls</c>). The server caps the
@@ -271,7 +271,7 @@ namespace GI_Subtitles.Services.Network
     /// <c>c.json({ items })</c>, so on the wire the response looks like
     /// <c>{"items":[...]}</c> rather than a bare array. Deserialising the
     /// raw array directly throws `Cannot deserialize JSON object into List&lt;T&gt;`
-    /// — see backend/src/routes/license.ts.
+    /// (the server's license route).
     /// </summary>
     internal sealed class ApiListEnvelope<T>
     {
@@ -375,7 +375,7 @@ namespace GI_Subtitles.Services.Network
     /// <summary>
     /// One item returned by GET /api/announcements/active. The server
     /// filters by tier + time-window; the desktop just renders what it
-    /// receives. See backend/src/routes/announcements.ts for the wire
+    /// receives. The server's announcements route owns the wire
     /// contract. `severity` is lowercase: info | warn | critical.
     /// </summary>
     public sealed class AnnouncementPublic
@@ -483,7 +483,7 @@ namespace GI_Subtitles.Services.Network
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    //  Referrals (session 26)
+    //  Referrals
     // ═══════════════════════════════════════════════════════════════════════
 
     /// <summary>
@@ -521,7 +521,7 @@ namespace GI_Subtitles.Services.Network
 
     /// <summary>
     /// One reward row from <c>/api/referrals/me</c>. Matches
-    /// <c>backend/src/types.ts#ReferralReward</c>.
+    /// the server's <c>ReferralReward</c>.
     /// </summary>
     public sealed class ReferralReward
     {

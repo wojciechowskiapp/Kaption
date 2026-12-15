@@ -16,7 +16,7 @@ namespace GI_Subtitles.Services.Translation
     /// Downloads raw game data from Dimbreath/animegamedata2 and builds
     /// compact preprocessed dialogue graph files for the prediction engine.
     ///
-    /// (It replaced tools/build_dialogue_graph.py, deleted on 2026-11-09.)
+    /// (It replaced an offline graph script, deleted on 2026-11-09.)
     /// Runs on first launch (when DialogGraph.json doesn't exist) and
     /// downloads ~93MB of raw dialog data, processes it into ~25MB of
     /// compact files, then saves them alongside the TextMap files.
@@ -60,7 +60,7 @@ namespace GI_Subtitles.Services.Translation
         /// Downloads DialogExcelConfigData.json (~93MB), NpcExcelConfigData.json
         /// (~14MB), and TalkExcelConfigData files (~127MB total).
         ///
-        /// Session 24 (2026-04-16): this path is now a FALLBACK. The preferred
+        /// Since 2026-04-16 this path is now a FALLBACK. The preferred
         /// source is <see cref="GamedataSyncService"/>, which pulls a prebuilt
         /// bundle from Kaption R2 (version-locked to the translation pack, so
         /// there's no drift between graph and pack). The bundle sync runs in

@@ -112,6 +112,8 @@ namespace GI_Subtitles.Services.Games
         public string DialogueContext { get; set; }
         public string UpstreamTextMap { get; set; }
         public bool DisplayModeTip { get; set; }
+        /// <summary>Characters offers Endgame teams from the site's feed for this game (desktop.endgameTeams).</summary>
+        public bool EndgameTeams { get; set; }
         /// <summary>The player's default name as the text spells it ("Rover"); null keeps <see cref="DefaultPlayerNameTokens"/>.</summary>
         public string[] PlayerNameTokens { get; set; }
         /// <summary>Where the game draws its stamina number and how to read it; null until measured on real frames.</summary>
@@ -159,8 +161,10 @@ namespace GI_Subtitles.Services.Games
         public string GuideKey { get; set; }
         /// <summary>The daily guess game's name on the site ("Gendle", "Wuwdle"): site.guessName.</summary>
         public string GuessName { get; set; }
-        /// <summary>The site's drawn mark for the game (site.mark, a path under landing/); the app does not draw it.</summary>
+        /// <summary>The site's drawn mark for the game (site.mark, a path in the site's files); the app does not draw it.</summary>
         public string Mark { get; set; }
+        /// <summary>The site's picture of the game, its app icon (site.picture, a path in the site's files); the app does not draw it.</summary>
+        public string Picture { get; set; }
         /// <summary>The site's pattern behind the game's typographic leads (site.motif); the app does not draw it.</summary>
         public string Motif { get; set; }
     }
@@ -344,7 +348,8 @@ namespace GI_Subtitles.Services.Games
 
     public sealed class GameAssistReader
     {
-        public const string KindFraction = "fraction", KindCount = "count", KindNames = "names", KindPackText = "packText", KindPanel = "panel";
+        public const string KindFraction = "fraction", KindCount = "count", KindNames = "names", KindPackText = "packText", KindPanel = "panel",
+            KindTable = "table";
         public const string LocateBox = "box", LocateSearch = "search";
         public const string SpecStaminaScreen = "staminaScreen", CapStaminaMax = "stamina.max";
 
@@ -359,6 +364,86 @@ namespace GI_Subtitles.Services.Games
         public string Cap { get; set; }
         /// <summary>The list a name must be in.</summary>
         public string Vocabulary { get; set; }
+        /// <summary>An experiment: its switch is not on the in-game helper's card, and it is off like every reader.</summary>
+        public bool Experimental { get; set; }
+        /// <summary>For "table": the rows, columns and colours inside <see cref="Box"/>.</summary>
+        public GameAssistTable Table { get; set; }
+        /// <summary>For a table that is a pull history: which rank the count stops at and what cannot happen.</summary>
+        public GameAssistPulls Pulls { get; set; }
+    }
+
+    /// <summary>
+    /// A paged list inside a reader's box. Every place is in canvas pixels from the box's own top-left corner. Rows
+    /// are told apart by position, their rank by the colour of the name's ink, their time by recognition; the name
+    /// is never read. The page number must be on screen: without it a skipped page cannot be noticed.
+    /// </summary>
+    public sealed class GameAssistTable
+    {
+        /// <summary>Milliseconds between looks while the screen shows.</summary>
+        public int PeriodMs { get; set; }
+        public GameAssistTableRows Rows { get; set; }
+        public GameAssistTableColumn Name { get; set; }
+        public GameAssistTableColumn Time { get; set; }
+        public GameAssistTableCell Page { get; set; }
+        /// <summary>Where the list's filter shows; compared as a picture, so a change is noticed and no word is read. Optional.</summary>
+        public GameAssistTableCell Filter { get; set; }
+        /// <summary>How far a pixel must be from the cell's background (any channel, 0 to 255) to be ink.</summary>
+        public int InkContrast { get; set; }
+        /// <summary>The share of a name's ink one rank's colour must hold; above one half, so two ranks cannot both.</summary>
+        public double MinShare { get; set; }
+        /// <summary>The lowest recognition score a time or a page number may have.</summary>
+        public double MinScore { get; set; }
+        public System.Collections.Generic.Dictionary<string, GameAssistRank> Ranks { get; set; }
+    }
+
+    public sealed class GameAssistTableRows
+    {
+        public int PerPage { get; set; }
+        /// <summary>The first row's top edge.</summary>
+        public int Y { get; set; }
+        public int Height { get; set; }
+    }
+
+    public sealed class GameAssistTableColumn
+    {
+        public int X { get; set; }
+        public int W { get; set; }
+        /// <summary>For the time column: its digits and separators, with y, M, d, H, m and s standing for one digit each.</summary>
+        public string Format { get; set; }
+        /// <summary>For the name column: the least and the most its ink may be tall; a name on two lines is taller.</summary>
+        public int[] InkHeight { get; set; }
+    }
+
+    public sealed class GameAssistTableCell
+    {
+        public const string FormatNumber = "n", FormatNumberOfTotal = "n/m";
+
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int W { get; set; }
+        public int H { get; set; }
+        /// <summary>For the page number: "n" (3) or "n/m" (3/12).</summary>
+        public string Format { get; set; }
+    }
+
+    /// <summary>A rank's ink colour: hue as OpenCV counts it (0 to 179) and how saturated it may be (0 to 255).</summary>
+    public sealed class GameAssistRank
+    {
+        public int[] Hue { get; set; }
+        public int MinSat { get; set; }
+        public int? MaxSat { get; set; }
+    }
+
+    public sealed class GameAssistPulls
+    {
+        /// <summary>The rank the count stops at, and the one the game promises every few pulls (optional).</summary>
+        public string Top { get; set; }
+        public string Next { get; set; }
+        /// <summary>The pull on which a top row is certain: that many rows without one are refused.</summary>
+        public int TopRunMax { get; set; }
+        public int NextRunMax { get; set; }
+        /// <summary>How many rows one pull can add (1 and 10): rows that share a time come in these sizes.</summary>
+        public int[] GroupSizes { get; set; }
     }
 
     /// <summary>

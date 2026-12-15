@@ -65,7 +65,7 @@ namespace GI_Subtitles.Services.Hints
     }
 
     /// <summary>
-    /// Everything the in-game hint card says (.plan/research/s68/HINTS-AND-MORE-TRANSLATION.md, 3.3 and 3.6): the
+    /// Everything the in-game hint card says: the
     /// sheet's rows, the echoes, the tips and the strip's buttons. Local, no network. The card's view reads each text
     /// with its key and falls back to the English here.
     /// </summary>

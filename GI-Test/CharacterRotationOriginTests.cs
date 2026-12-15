@@ -9,7 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GI_Test
 {
     /// <summary>
-    /// A rotation's origin (session 54 round 5): "guide" (transcribed from a page; also when absent) or "model" (composed from
+    /// A rotation's origin: "guide" (transcribed from a page; also when absent) or "model" (composed from
     /// the members' kits, headed "Suggested rotation"), and a guide rotation's source folded into its heading ("Rotacja · wg
     /// KQM ↗"). Loading, the host table, the heading and its tooltip per origin and language, the strings.
     /// </summary>

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -99,9 +98,11 @@ namespace GI_Subtitles.Views
             SkipAutoStartCheck.IsChecked = !Config.Get(SettingsWindow.AutoStartTranslationKey, true);
             ApplyLocalizedInlineText();
             UiLanguage.Changed += OnLanguageChanged;
+            Services.Startup.StartWithWindowsSwitch.Default.Changed += OnStartWithWindowsChanged;
             Closed += (_, __) =>
             {
                 UiLanguage.Changed -= OnLanguageChanged;
+                Services.Startup.StartWithWindowsSwitch.Default.Changed -= OnStartWithWindowsChanged;
                 DictionarySyncService.DownloadProgress -= OnDownloadProgress;
                 _signInCts?.Cancel();
             };
@@ -280,8 +281,8 @@ namespace GI_Subtitles.Views
         private static void OpenUrl(string url)
         {
             if (string.IsNullOrEmpty(url)) return;
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception ex) { Logger.Log.Warn($"Setup: opening {url} failed: {ex.Message}"); }
+            try { Shell.SiteUrl.Open(url); }
+            catch (Exception ex) { Logger.Log.Warn($"Setup: opening a link failed: {ex.GetType().Name}"); }
         }
 
         // ── 2 · Gra ─────────────────────────────────────────────────────────
@@ -812,9 +813,16 @@ namespace GI_Subtitles.Views
         private void StartWithWindows_Click(object sender, RoutedEventArgs e)
         {
             bool on = StartWithWindowsCheck.IsChecked == true;
-            Config.Set(Services.Startup.WindowsStartup.SettingKey, on);
-            Services.Startup.WindowsStartup.ApplySetting(on);
-            Logger.Log.Info($"Setup: start with Windows turned {(on ? "on" : "off")}.");
+            // The one door the tray, the news card and Settings use too (it logs which one).
+            Services.Startup.StartWithWindowsSwitch.Default.Set(on, "setup");
+        }
+
+        /// <summary>Switched elsewhere (the tray, the news card) while setup is open: the box shows what is true.</summary>
+        private void OnStartWithWindowsChanged(bool on)
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            if (!Dispatcher.CheckAccess()) Dispatcher.BeginInvoke(new Action(() => StartWithWindowsCheck.IsChecked = on));
+            else StartWithWindowsCheck.IsChecked = on;
         }
 
         private void EnterDone()
@@ -834,7 +842,7 @@ namespace GI_Subtitles.Views
             DoneStartText.Text = L(auto ? "onb_Done_AutoStart" : "onb_Done_Manual", "");
             DoneIndexText.Text = Mode == OnboardingMode.FirstRun ? L(auto ? "onb_Done_Index" : "onb_Done_IndexManual", "") : string.Empty;
             DoneIndexText.Visibility = Vis(Mode == OnboardingMode.FirstRun);
-            // Shows the saved choice (off unless the player ticked it before); setup never ticks it for them.
+            // Shows the saved value: on for a profile that never chose (ConfigMigrations v6), else the player's choice.
             StartWithWindowsCheck.IsChecked = Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
             DoneHotkeys.ItemsSource = HotkeyRows();
             if (Mode == OnboardingMode.FirstRun)

@@ -16,7 +16,7 @@ namespace GI_Subtitles.Views
     /// A new pack (or a refreshed TextMap) takes effect without a restart. The build is the start's own
     /// (<see cref="TranslationStackBuilder"/>); what is new here is that the running dictionary, matcher and dialogue
     /// context stay in use until the new ones are ready, and then change together between two ticks of the reading
-    /// loop. Record: .plan/in-progress/NO-RESTART-RELOAD.md.
+    /// loop.
     /// </summary>
     public partial class SettingsWindow
     {
