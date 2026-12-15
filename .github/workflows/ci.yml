@@ -1,6 +1,5 @@
-# Minimal public CI for the Kaption desktop source mirror. Builds and
-# runs the test suite on every push and pull request. Release / deploy
-# automation lives in the private repo.
+# Builds the solution and runs the test suite on every push and pull request, and writes a short summary
+# (the build's result, the tests passed, skipped and failed) on the run's page.
 name: CI
 
 on:
@@ -8,19 +7,57 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
       - name: Build
+        id: build
         run: dotnet build GI-Subtitles.sln -c Release --nologo
 
       - name: Test
-        run: dotnet test GI-Test/GI-Test.csproj -c Debug --nologo --logger "console;verbosity=normal"
+        id: test
+        run: >-
+          dotnet test GI-Test/GI-Test.csproj -c Debug --nologo
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: Summary
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          $lines = @('## Build and tests', '', "Release build: **$env:BUILD**", '')
+          $trx = Get-ChildItem TestResults -Filter *.trx -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($trx) {
+            [xml]$x = Get-Content -Raw $trx.FullName
+            $c = $x.TestRun.ResultSummary.Counters
+            # dotnet test's trx counts a skipped test as total minus executed (its notExecuted stays 0).
+            $skipped = [int]$c.total - [int]$c.executed
+            $failed = [int]$c.failed + [int]$c.error + [int]$c.timeout + [int]$c.aborted
+            $lines += '| Tests | Passed | Skipped | Failed |', '|---:|---:|---:|---:|'
+            $lines += "| $($c.total) | $($c.passed) | $skipped | $failed |"
+            $lines += '', 'A test is skipped when data it needs is not on the runner (recorded game text, video samples).'
+          } else {
+            $lines += "Tests: **$env:TEST** (no results file)."
+          }
+          $lines -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
