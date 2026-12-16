@@ -76,6 +76,9 @@ namespace GI_Test
             var qt = merged.Hotkeys.Single(h => h.Id == 9005);
             Assert.IsTrue(qt.IsAlt);
             Assert.AreEqual('T', qt.SelectedKey);
+
+            const int chat = HotkeySettingsManager.PlayerChatHotkeyId;
+            Assert.IsTrue(merged.EditableHotkeys().Any(h => h.Id == chat));
         }
 
         [TestMethod]

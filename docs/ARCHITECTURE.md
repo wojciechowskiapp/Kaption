@@ -4,6 +4,9 @@ This page is for developers who want to read or change the code. It follows one 
 window to the Polish subtitle, then covers the timing, the per-game data, the threads and where to start reading.
 For building and running the tests, see the [README](../README.md#build-from-source).
 
+Read [what deserves an automated test](#what-deserves-an-automated-test) before adding coverage.
+The website can publish guides and tools for any game. The Windows app has its own list of supported games and verified subtitle packs.
+
 Kaption is a .NET 11 WPF app for 64-bit Windows. The solution has four projects:
 
 | Project | What it is |
@@ -134,6 +137,19 @@ screen. Screen images stay on your PC; [PRIVACY](./PRIVACY.md) lists everything 
 - The interface is English and Polish. Every string the player sees is a key in
   `GI-Subtitles/Resources/Strings.en-US.xaml` and `Strings.pl-PL.xaml`, and a test checks that both files have the
   same keys.
+
+## What deserves an automated test
+
+**Protect critical behaviour.** Before adding a test, name the player task, business rule or
+data guarantee that would break and the consequence of that failure. For example, a player
+chooses a team, resumes a puzzle with the same progress or receives the right subtitle.
+Access controls, data integrity, accessibility of essential actions and safe updates also qualify.
+
+Extend an existing test at the simplest layer that can catch the failure. Reserve browser tests
+for behaviour that depends on the browser. A change to a caption, CSS class, exact spacing or
+internal helper should pass without rewriting tests unless that detail is itself the contract.
+When a brittle check gets in the way, keep the assertion that protects the outcome and remove
+the incidental one. A visual comparison usually covers purely cosmetic changes.
 
 ## Where to start reading
 

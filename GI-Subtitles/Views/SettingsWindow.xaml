@@ -1851,6 +1851,17 @@
                                           Content="{DynamicResource CrashReporting_Setting_Label}" ToolTip="{DynamicResource Tip_Settings_CrashReports}"
                                           Checked="CrashReportingCheckBox_Changed" Unchecked="CrashReportingCheckBox_Changed"/>
                                 <TextBlock Text="{DynamicResource CrashReporting_Setting_Description}" Style="{StaticResource HintText}" Margin="28,4,0,0"/>
+                                <Border Background="{DynamicResource HairlineBrush}" Height="1" Margin="0,14,0,8"/>
+                                <CheckBox x:Name="PlayerChatToggle" Style="{StaticResource ToggleSwitch}"
+                                          Content="{DynamicResource Chat_WindowTitle}" Click="PlayerChatPrivacy_Click"/>
+                                <TextBlock x:Name="PlayerChatNotice" Style="{StaticResource HintText}" Margin="28,4,0,0" TextWrapping="Wrap"/>
+                                <CheckBox x:Name="SubtitleUsageToggle" Style="{StaticResource ToggleSwitch}" Margin="0,6,0,0"
+                                          Click="PlayerChatPrivacy_Click" AutomationProperties.Name="{DynamicResource Chat_Track}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Chat_Track}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{DynamicResource Chat_Private}" Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
                             </StackPanel>
                         </Border>
 
@@ -1957,6 +1968,11 @@
                 <!-- Right: Discord, then "Więcej" (Informacje, Zgłoś problem, kaption.one, Język). The setup guide, X and the
                      same links stay on Pomoc. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="BarChatButton" Style="{StaticResource BarIconButton}" Tag="{DynamicResource Chat_Open}" Click="PlayerChat_Click"
+                            ToolTip="{DynamicResource Chat_OpenTip}" ToolTipOpening="PlayerChatHelp_Opening" AutomationProperties.Name="{DynamicResource Chat_Open}">
+                        <Path Data="{StaticResource NavIconChat}" Width="18" Height="16" Stretch="Uniform" StrokeThickness="1.6"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round"/>
+                    </Button>
                     <Button x:Name="BarDiscordButton" Style="{StaticResource BarIconButton}" Tag="{DynamicResource shell_Bar_Discord}" Click="CommunityDiscord_Click"
                             ToolTip="{DynamicResource shell_Bar_Discord}" AutomationProperties.Name="{DynamicResource shell_Bar_Discord}">
                         <Path Data="{StaticResource BrandDiscord}" Width="18" Height="18" Stretch="Uniform"

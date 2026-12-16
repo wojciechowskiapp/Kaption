@@ -53,8 +53,10 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
         /// the entry that announces the setting; the list has the switch itself.
         /// </summary>
         public const string StartWithWindowsOff = "start-with-windows-off";
+        /// <summary>Opens the chat's switch under Help › Privacy.</summary>
+        public const string ChatSettings = "chat-settings";
 
-        public static readonly IReadOnlyCollection<string> Known = new HashSet<string>(StringComparer.Ordinal) { TodayCard, StartWithWindowsOff };
+        public static readonly IReadOnlyCollection<string> Known = new HashSet<string>(StringComparer.Ordinal) { TodayCard, StartWithWindowsOff, ChatSettings };
     }
 
     /// <summary>Everything the plan reads; plain values and questions, so the rules test without a window or Config.</summary>
@@ -115,8 +117,11 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
             // A player who skipped a release may find two entries asking about one feature: only the newest asks
             // (the catalog is newest first), so the card never puts the same question twice.
             var asked = new HashSet<string>(StringComparer.Ordinal);
+            // The one-click way out of a setting an update switched on stays on the card when newer news would fill it
+            // (a player who skipped that release); OrderBy is stable, so the rest keep the catalog's order.
             var rows = catalog.Entries.Where(e => e.Since > seen && Offered(e, i))
-                .Where(e => e.Kind != WhatsNewKind.Ask || asked.Add(e.Feature)).Take(MaxRows).ToList();
+                .Where(e => e.Kind != WhatsNewKind.Ask || asked.Add(e.Feature))
+                .OrderBy(e => e.Action == WhatsNewActions.StartWithWindowsOff ? 0 : 1).Take(MaxRows).ToList();
             return rows.Count == 0
                 ? new WhatsNewPlan(WhatsNewPlanState.Retire, level, rows)
                 : new WhatsNewPlan(WhatsNewPlanState.Show, level, rows);

@@ -19,6 +19,14 @@ namespace GI_Test
     {
         private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+        // The owner's rule: Home shows one row of links at the default window size, no second line.
+        private static void AssertOneLine(StartShortcuts row, params Button[] links)
+        {
+            foreach (var link in links)
+                Assert.AreEqual(links[0].TranslatePoint(new Point(), row).Y, link.TranslatePoint(new Point(), row).Y, 0.5,
+                    $"{link.Name} wrapped to a second line");
+        }
+
         [TestMethod]
         public void TheRealHomeWindowHasLinksBeforeStartingTheReader()
         {
@@ -88,6 +96,9 @@ namespace GI_Test
                     Assert.IsTrue(row.Quests.Focus());
                     row.Apply(CodesSamples.Game("starrail"), card, "en-US");
                     Assert.IsTrue(row.Library.IsKeyboardFocused);
+                    Assert.IsTrue(row.AllTools.Focus());
+                    row.Apply(null, card, "en-US");
+                    Assert.IsTrue(row.Library.IsKeyboardFocused);
                 }
                 finally { InputManager.Current.PopMenuMode(source); }
             });
@@ -118,7 +129,8 @@ namespace GI_Test
                         row.Apply(game, card, lang);
                         Layout(host, 960, 640);
                         opened.Clear();
-                        foreach (var link in new[] { row.Quests, row.Library, row.OnlineCodes })
+                        var links = new[] { row.OnlineCodes, row.Quests, row.Library, row.AllTools };
+                        foreach (var link in links)
                         {
                             Assert.AreEqual(Visibility.Visible, link.Visibility);
                             Assert.IsTrue(link.IsTabStop && link.Focusable && link.FocusVisualStyle != null);
@@ -126,19 +138,24 @@ namespace GI_Test
                             Assert.IsTrue(link.ActualWidth >= link.DesiredSize.Width - link.Margin.Left - link.Margin.Right - 1);
                             Click(link);
                         }
+                        AssertOneLine(row, links);
                         Assert.AreEqual(Visibility.Collapsed, row.LocalCodes.Visibility);
                         CollectionAssert.AreEqual(new[] {
+                            pl ? "https://kaption.one/pl/kody/genshin-impact/" : "https://kaption.one/codes/genshin-impact/",
                             pl ? "https://kaption.one/pl/questy/genshin-impact/#primogems" : "https://kaption.one/quests/genshin-impact/#primogems",
                             pl ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/",
-                            pl ? "https://kaption.one/pl/kody/genshin-impact/" : "https://kaption.one/codes/genshin-impact/"
+                            pl ? "https://kaption.one/pl/gry/genshin-impact/" : "https://kaption.one/games/genshin-impact/"
                         }, opened);
                     }
                     Save(Snapshot(host), $"start-tools-{lang}-{palette}.png");
                     row.Width = 280;
                     Layout(host, 960, 640);
                     Assert.IsTrue(row.ActualHeight > 64, "At a narrow width, links wrap rather than clip");
-                    foreach (var link in new[] { row.Quests, row.Library, row.OnlineCodes })
+                    foreach (var link in new[] { row.Quests, row.Library, row.OnlineCodes, row.AllTools })
                         Assert.IsTrue(link.TranslatePoint(new Point(link.ActualWidth, 0), row).X <= row.Width);
+                    Assert.IsTrue(row.OnlineCodes.TranslatePoint(new Point(), row).Y < row.OnlineCodes.ActualHeight,
+                        "Codes stays on the first line at 280 DIPs.");
+                    row.ClearValue(FrameworkElement.WidthProperty);
                     row.Apply(game, card, pl ? "en-US" : "pl-PL");
                     Click(row.Library);
                     StringAssert.EndsWith(opened[^1], pl ? "/library/" : "/pl/biblioteka/");
@@ -146,8 +163,11 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Collapsed, row.Quests.Visibility);
                     Click(row.OnlineCodes);
                     StringAssert.EndsWith(opened[^1], "/honkai-star-rail/");
+                    Click(row.AllTools);
+                    Assert.AreEqual(pl ? "https://kaption.one/pl/gry/honkai-star-rail/" : "https://kaption.one/games/honkai-star-rail/", opened[^1]);
                     row.Apply(null, card, lang);
                     Assert.AreEqual(Visibility.Collapsed, row.OnlineCodes.Visibility);
+                    Assert.AreEqual(Visibility.Collapsed, row.AllTools.Visibility);
                     Assert.AreEqual(Visibility.Visible, row.Library.Visibility);
                 }
             });
@@ -179,7 +199,14 @@ namespace GI_Test
                 Layout(host, 960, 640);
                 Assert.AreEqual(Visibility.Visible, row.LocalCodes.Visibility);
                 Assert.AreEqual(Visibility.Collapsed, row.OnlineCodes.Visibility);
+                AssertOneLine(row, row.LocalCodes, row.Quests, row.Library, row.AllTools);
                 Save(Snapshot(host), "start-tools-ready.png");
+                row.Width = 280;
+                Layout(host, 960, 640);
+                Assert.IsTrue(row.LocalCodes.TranslatePoint(new Point(), row).Y < row.LocalCodes.ActualHeight,
+                    "Active codes stays on the first line at 280 DIPs.");
+                row.ClearValue(FrameworkElement.WidthProperty);
+                Layout(host, 960, 640);
                 Click(row.LocalCodes);
                 Assert.AreEqual(card.FindName("FoldToggle"), focus);
                 Assert.IsFalse(card.IsFolded);

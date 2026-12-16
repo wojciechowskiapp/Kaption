@@ -44,11 +44,13 @@
     <WrapPanel Margin="0,4,0,0">
         <TextBlock Text="{DynamicResource start_Tools_Title}" Foreground="{DynamicResource TextSecondaryBrush}"
                    FontWeight="SemiBold" FontSize="{DynamicResource FontSizeSmall}" Margin="0,4,10,0" VerticalAlignment="Center"/>
-        <Button x:Name="Quests" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Quests}" Click="Open_Click"/>
-        <Button x:Name="Library" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Library}" Click="Open_Click"/>
+        <!-- Codes first: on a narrow window the row wraps and the codes stay on its first line. -->
         <Button x:Name="OnlineCodes" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Codes}" Click="Open_Click"/>
         <Button x:Name="LocalCodes" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Active}"
                 ToolTip="{DynamicResource start_Tools_Reveal}" AutomationProperties.HelpText="{DynamicResource start_Tools_Reveal}"
                 Click="LocalCodes_Click"/>
+        <Button x:Name="Quests" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Quests}" Click="Open_Click"/>
+        <Button x:Name="Library" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Library}" Click="Open_Click"/>
+        <Button x:Name="AllTools" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_All}" Click="Open_Click"/>
     </WrapPanel>
 </UserControl>

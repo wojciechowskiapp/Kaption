@@ -33,6 +33,7 @@ namespace GI_Subtitles.Core.UI
         ToolStripMenuItem exitItem;
         ToolStripMenuItem startStopItem;
         ToolStripMenuItem charactersItem;
+        ToolStripMenuItem playerChatItem;
         ToolStripMenuItem fixLineItem;
         ToolStripMenuItem farmTodayItem;
         StartWithWindowsTrayItem startWithWindowsItem;
@@ -81,6 +82,8 @@ namespace GI_Subtitles.Core.UI
             settingItem = new ToolStripMenuItem(GetLocalizedString("shell_Tray_Settings", trayOpenApp));
             startStopItem = new ToolStripMenuItem(GetLocalizedString("shell_Tray_Start", "Start translating"));
             charactersItem = new ToolStripMenuItem(GetLocalizedString("shell_Tray_Characters", "Characters"));
+            playerChatItem = new ToolStripMenuItem(GetLocalizedString("Chat_Open", "Player chat"));
+            playerChatItem.Click += (_, _) => (System.Windows.Application.Current?.MainWindow as Views.MainWindow)?.ShowPlayerChat();
             // Same gated path as the Start button and Ctrl+Shift+S.
             startStopItem.Click += (sender, e) =>
             {
@@ -163,6 +166,7 @@ namespace GI_Subtitles.Core.UI
             contextMenuStrip.Items.Add(new ToolStripSeparator());
             contextMenuStrip.Items.Add(startStopItem);
             contextMenuStrip.Items.Add(charactersItem);
+            contextMenuStrip.Items.Add(playerChatItem);
             contextMenuStrip.Items.Add(fixLineItem);
             contextMenuStrip.Items.Add(farmTodayItem);
             contextMenuStrip.Items.Add(settingItem);
@@ -352,6 +356,7 @@ namespace GI_Subtitles.Core.UI
                 settingItem.Text = GetLocalizedString("shell_Tray_Settings", "Settings");
                 exitItem.Text = GetLocalizedString("shell_Tray_Exit", "Quit Kaption");
                 if (charactersItem != null) charactersItem.Text = GetLocalizedString("shell_Tray_Characters", "Characters");
+                if (playerChatItem != null) playerChatItem.Text = GetLocalizedString("Chat_Open", "Player chat");
                 if (fixLineItem != null) fixLineItem.Text = GetLocalizedString("Tray_FixLine", "Fix the last subtitle…");
                 if (farmTodayItem != null) farmTodayItem.Text = TodayItemText();
                 startWithWindowsItem?.Refresh();

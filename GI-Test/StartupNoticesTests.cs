@@ -103,6 +103,28 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void Shipped_APlayerWhoSkipped265_StillGetsTheOneClickWayOutOfStartWithWindows()
+        {
+            // Migration v6 switches start with Windows on at the first start of 2.6.5 or later. Newer news sorts first,
+            // so without the way-out rule a player coming from 2.6.4 would never be told, nor offered the one click.
+            var release = new Version(2, 6, 6);
+            var catalog = new WhatsNewCatalog(WhatsNewCatalog.Parse(ShippedJson(), out _).Entries.Where(e => e.Since <= release));
+            foreach (GameManifest game in GameRegistry.Current.Listed)
+            {
+                WhatsNewPlan plan = WhatsNewPlanner.Lead(catalog, new WhatsNewInputs
+                {
+                    SeenThrough = new Version(2, 6, 4),
+                    Game = game.Id,
+                    Meets = _ => true,
+                    FeatureOn = f => f is WhatsNewFeatures.StartWithWindows or WhatsNewFeatures.DayNotice or WhatsNewFeatures.InGameHints,
+                });
+                var ids = plan.Rows.Select(r => r.Id).ToList();
+                CollectionAssert.Contains(ids, "start-with-windows-on-2.6.5", game.Id);
+                Assert.IsTrue(plan.Rows.Any(r => r.Since == release), $"{game.Id}: 2.6.6's news is on the card too, got {string.Join(", ", ids)}");
+            }
+        }
+
+        [TestMethod]
         public void Parse_SkipsWhatItCannotShow_AndKeepsTheRest()
         {
             const string json = """

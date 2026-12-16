@@ -174,10 +174,12 @@ namespace GI_Subtitles.Views
                 SettingsNavigation.SectionAdvanced => GameAdvancedExpander,
                 SettingsNavigation.SectionCommunity => CommunityReferralsButton,
                 SettingsNavigation.SectionLog => LogCard,
+                SettingsNavigation.SectionChat => PlayerChatToggle,
                 _ => null,
             };
             if (target is Expander ex) ex.IsExpanded = true;
             target?.BringIntoView();
+            if (target == PlayerChatToggle) PlayerChatToggle.Focus();
         }
 
         private void GoToHotkeys_Click(object sender, RoutedEventArgs e) => SelectTabByTag(SettingsNavigation.Hotkeys);

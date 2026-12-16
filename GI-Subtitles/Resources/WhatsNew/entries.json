@@ -2,6 +2,52 @@
   "schema": 1,
   "entries": [
     {
+      "id": "tavern-2.6.6",
+      "since": "2.6.6",
+      "order": 5,
+      "kind": "info",
+      "action": "chat-settings",
+      "en": {
+        "title": "The Tavern, right over your game",
+        "body": "Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.",
+        "action": "Chat settings"
+      },
+      "pl": {
+        "title": "Tawerna nad Twoją grą",
+        "body": "Pogadaj z innymi graczami na kanale Ogólny albo znajdź drużynę w Party, bez wychodzenia z gry: naciśnij Ctrl+K (domyślnie) w grze albo użyj przycisku czatu na dolnym pasku Kaption lub menu ikony przy zegarze. Czat jest włączony, ale nic się nie łączy, dopóki nie otworzysz jego okna. Potrzebujesz konta Kaption, a do pisania także potwierdzonego adresu e-mail. Wolisz nie? Wyłączysz go w Ustawieniach czatu albo przełącznikiem Czat u góry okna czatu.",
+        "action": "Ustawienia czatu"
+      }
+    },
+    {
+      "id": "subtitle-time-2.6.6",
+      "since": "2.6.6",
+      "order": 20,
+      "kind": "info",
+      "icon": "hourglass",
+      "en": {
+        "title": "Your subtitle time, counted on this PC",
+        "body": "Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. The totals stay on this PC, nothing is sent, and only you see them, in your Tavern profile. Rather not? Switch off “Track subtitle time on this PC” under Help › Privacy."
+      },
+      "pl": {
+        "title": "Twój czas z napisami, liczony na tym komputerze",
+        "body": "Kaption liczy teraz, jak długo działały napisy, gdy gra była na pierwszym planie, i przez ile dni w tym roku. Wyniki zostają na tym komputerze, nic nie jest wysyłane, a widzisz je tylko Ty, w swoim profilu w Tawernie. Wolisz nie? Wyłącz „Licz czas z napisami na tym PC” w Pomoc › Prywatność."
+      }
+    },
+    {
+      "id": "all-tools-2.6.6",
+      "since": "2.6.6",
+      "order": 30,
+      "kind": "info",
+      "en": {
+        "title": "All of your game's tools from Start",
+        "body": "The Game tools row on Start now ends with “All tools”: one click opens your game's page on kaption.one, with its guides and the rest of the tools. Codes come first in the row, so they stay in view when the window is narrow."
+      },
+      "pl": {
+        "title": "Wszystkie narzędzia do gry ze Startu",
+        "body": "Rząd „Dla gracza” na ekranie Start kończy się teraz przyciskiem „Wszystkie narzędzia”: jedno kliknięcie otwiera stronę Twojej gry na kaption.one, z poradnikami i resztą narzędzi. Kody są na początku rzędu, więc nie znikają z widoku w wąskim oknie."
+      }
+    },
+    {
       "id": "team-match-2.6.5",
       "since": "2.6.5",
       "order": 5,

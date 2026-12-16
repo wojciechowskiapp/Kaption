@@ -1,0 +1,21 @@
+<Window x:Class="GI_Subtitles.Views.PlayerChatWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
+        xmlns:views="clr-namespace:GI_Subtitles.Views"
+        Title="{DynamicResource Chat_WindowTitle}" Style="{DynamicResource KaptionWindow}"
+        Icon="../Resources/kaption.ico" Topmost="True" ShowInTaskbar="True"
+        WindowStartupLocation="Manual" Width="410" Height="558" MinWidth="352" MinHeight="414"
+        PreviewKeyDown="ChatKeyDown">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Resources/ModernStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel>
+        <shell:TitleBar Title="{DynamicResource Chat_WindowTitle}" DockPanel.Dock="Top" CanMinimize="False" CanMaximize="False"/>
+        <views:PlayerChatView x:Name="Panel"/>
+    </DockPanel>
+</Window>

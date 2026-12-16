@@ -125,6 +125,7 @@ namespace GI_Subtitles.Views
         private const uint MOD_SHIFT = 0x0004;
 
         private IntPtr _windowHandle;
+        private HotkeySettings _loadedHotkeys;
         private ObservableCollection<HotkeyViewModel> _hotkeys;
         private bool REAL_CLOSE = false;
         public OptimizedMatcher Matcher;
@@ -270,6 +271,8 @@ namespace GI_Subtitles.Views
             _version = version;
             InitializeComponent();
             InitGamePickers();
+            RefreshPlayerChatPrivacy();
+            Activated += (_, __) => RefreshPlayerChatPrivacy();
             // Keep the Dashboard reactive to the initial dictionary sync kicked
             // off from App.OnStartup. While it's running the Start button shows
             // a "Downloading translations…" status and stays disabled; the moment
@@ -2345,7 +2348,7 @@ namespace GI_Subtitles.Views
         public void InitializeHotkeys()
         {
             // Load the hotkeys from the settings
-            var settings = HotkeySettingsManager.LoadSettings();
+            _loadedHotkeys = HotkeySettingsManager.LoadSettings();
 
             // Create the available key list (A-Z + 0-9 + special keys).
             // Digits are required: Force-OCR (id 9004) defaults to Ctrl+1, and
@@ -2355,7 +2358,7 @@ namespace GI_Subtitles.Views
 
             // Initialize the hotkey collection, prefer localized descriptions by Id
             _hotkeys = new ObservableCollection<HotkeyViewModel>(
-                settings.Hotkeys.Select(h =>
+                _loadedHotkeys.EditableHotkeys().Select(h =>
                 {
                     string localizedDescription = null;
                     string info = null;
@@ -2425,7 +2428,7 @@ namespace GI_Subtitles.Views
 
             // Check for duplicates
             var hotkeyTexts = _hotkeys.Select(h => h.GetHotkeyText()).ToList();
-            if (hotkeyTexts.GroupBy(t => t).Any(g => g.Count() > 1))
+            if (hotkeyTexts.GroupBy(t => t, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
             {
                 GI_Subtitles.Views.ModernDialog.Warn(
                     owner: this,
@@ -2434,21 +2437,7 @@ namespace GI_Subtitles.Views
                 return;
             }
 
-            // Save the settings
-            var settings = new HotkeySettings
-            {
-                Hotkeys = _hotkeys.Select(h => new HotkeyData
-                {
-                    Id = h.Id,
-                    Description = h.Description,
-                    IsCtrl = h.IsCtrl,
-                    IsShift = h.IsShift,
-                    SelectedKey = h.SelectedKey
-                }).ToList()
-            };
-
-            HotkeySettingsManager.SaveSettings(settings);
-            RegisterAllHotkeys();
+            PersistAndReRegisterHotkeys();
 
             System.Windows.MessageBox.Show("Hotkey settings saved.", "Save successful",
                             MessageBoxButton.OK, MessageBoxImage.Information);
@@ -2507,9 +2496,17 @@ namespace GI_Subtitles.Views
             ApplyHotkeyPlan(_hotkeysRefused, forceNotify: false);
         }
 
+        /// <summary>The chat switch changed: Ctrl+K is held only while chat is on.</summary>
+        public void RefreshChatShortcut()
+        {
+            if (GI_Subtitles.Common.E2EMode.IsActive || _windowHandle == IntPtr.Zero || _hotkeys == null) return;
+            ApplyHotkeyPlan(_hotkeysRefused, forceNotify: false);
+        }
+
         private void ApplyHotkeyPlan(HashSet<int> refusedBefore, bool forceNotify)
         {
-            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive);
+            bool chatOn = GI_Subtitles.Services.Chat.PlayerChatClient.SwitchedOn;
+            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive, chatOn);
             foreach (int id in unregister)
             {
                 UnregisterHotKey(_windowHandle, id);
@@ -2526,6 +2523,8 @@ namespace GI_Subtitles.Views
                 if (ok) _hotkeysHeld.Add(id);
             }
             var refused = HotkeyScope.Refused(refusedBefore, attempts);
+            // A key Kaption no longer wants (chat switched off) is no conflict to show.
+            refused.RemoveWhere(id => !HotkeyScope.IsWanted(id, chatOn));
             bool changed = !refused.SetEquals(_hotkeysRefused);
             _hotkeysRefused = refused;
             if (CharactersPage?.IsVisible == true)
@@ -2692,7 +2691,7 @@ namespace GI_Subtitles.Views
                 {
                     if (ReferenceEquals(other, vm)) continue;
                     if (other.IsCtrl == ctrl && other.IsShift == shift &&
-                        other.IsAlt == alt && other.SelectedKey == ch.Value)
+                        other.IsAlt == alt && char.ToUpperInvariant(other.SelectedKey) == ch.Value)
                     {
                         GI_Subtitles.Views.ModernDialog.Warn(
                             owner: this,
@@ -2724,26 +2723,14 @@ namespace GI_Subtitles.Views
         /// <summary>
         /// Persists the current in-memory hotkey list to AppData XML and
         /// re-registers every binding with the Win32 RegisterHotKey API.
-        /// Called from auto-save after capture and from the Reset handler.
+        /// Called from auto-save after capture and from the Save handler.
         /// </summary>
         private void PersistAndReRegisterHotkeys()
         {
             if (_hotkeys == null) return;
             try
             {
-                var settings = new HotkeySettings
-                {
-                    Hotkeys = _hotkeys.Select(h => new HotkeyData
-                    {
-                        Id = h.Id,
-                        Description = h.Description,
-                        IsCtrl = h.IsCtrl,
-                        IsShift = h.IsShift,
-                        IsAlt = h.IsAlt,
-                        SelectedKey = h.SelectedKey
-                    }).ToList()
-                };
-                HotkeySettingsManager.SaveSettings(settings);
+                HotkeySettingsManager.SaveSettings(_loadedHotkeys.WithEdits(_hotkeys));
                 RegisterAllHotkeys();
                 RefreshHotkeysCard();
             }

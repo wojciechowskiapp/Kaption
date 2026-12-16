@@ -21,7 +21,7 @@ namespace GI_Subtitles.Views.Shell
             { "Dashboard", "Regions", "Appearance", "General", "Hotkeys", "Translations", "Characters", "Community", "Logs" };
 
         public const string SectionPacks = "Packs", SectionRegion = "Region", SectionAdvanced = "Advanced",
-                            SectionCommunity = "Community", SectionLog = "Log";
+                            SectionCommunity = "Community", SectionLog = "Log", SectionChat = "Chat";
 
         private static readonly Dictionary<string, (string Page, string Section)> Map = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -38,6 +38,7 @@ namespace GI_Subtitles.Views.Shell
             [Help] = (Help, null),
             ["Community"] = (Help, SectionCommunity),
             ["Logs"] = (Help, SectionLog),
+            [SectionChat] = (Help, SectionChat),
         };
 
         /// <summary>Page and optional section for a page id or an old tab id; null page when unknown.</summary>

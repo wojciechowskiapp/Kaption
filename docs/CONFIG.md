@@ -146,6 +146,19 @@ Things still being tried live in Pomoc › Eksperymenty (Help › Experiments), 
 | `Experiments.ScreenScan` | `false` (absent) | Read game screen on Characters. Off, the page has no such button, the endgame panel's "Pick your characters" is a plain list, no game window is looked for and the quest guide list is not downloaded. No migration writes it: it starts off for everyone, also on a PC that used the scan in a test build. |
 | `Experiments.Agreed` | none | Written by Kaption: the experiments whose first switch-on you confirmed (`["screen-scan"]`), so they are not asked about again. Removing an item asks again. |
 
+## Tavern chat and subtitle time (2.6.6)
+
+The Tavern (Ogólny and Party) opens over the game with Ctrl+K, the chat button on the status bar or the tray icon's menu. Chat is on unless you switch it off (the Czat switch at the top of its window, or Pomoc › Prywatność / Help › Privacy, which the 2.6.6 news card's "Ustawienia czatu" button opens), and it sends nothing until its window is open. Off, Kaption sends no chat request and does not hold Ctrl+K. Reading needs a signed-in Kaption account; writing and listing yourself in Party need a verified email address.
+
+| Key | Default | What it does |
+|---|---|---|
+| `PlayerChatEnabled` | `true` (absent) | The chat switch. On, the chat window reads its room every 5 seconds while it is open (nothing before it is opened), and the chat shortcut (`Ctrl+K`, id 9008 in the shortcut settings) is held while the game or Kaption is in front. |
+| `PlayerChatIntroSeen` | none | Written by Kaption the first time the chat window opens: the line on who reads the chat, shown beside the message field that once. |
+| `PlayerChatLowPower` | `false` | Low power mode in the chat profile: avatars stay still and the room is read every 30 seconds instead of 5. |
+| `PlayerChatAnimations` | `true` | Avatar animations in the chat. |
+| `PlayerChatPosition` | none | Written by Kaption: where you left the chat window, as the centre's share of the monitor's work area. |
+| `TrackSubtitleUsage` | `true` | "Track subtitle time on this PC": counts the time subtitles run while the game is in front, per account and year, in `usage/v1` under the data folder. Nothing is sent; the totals show only in your chat profile. Off keeps the totals already counted. |
+
 ## In-game helper
 
 Besides the dialogue, Kaption can read a few things off the game screen for you. Each one is a "reader" with its own switch in Ustawienia › Gra i napisy › Pomocnik w grze (Settings › Game and subtitles › In-game helper), and every reader is off until you switch it on. Readers look only while subtitles run and the game is in front, they read the frame the subtitles already captured (the app never takes a second screenshot for them), and what they read stays on this PC. Nothing is sent anywhere, no key or click is ever sent to the game, and the game's files and memory are not touched. A reader that is not sure refuses: a number outside its range, a cap that is not the game's, or a window whose shape was not measured gives no reading. Today there is one reader, the stamina timer (next section).

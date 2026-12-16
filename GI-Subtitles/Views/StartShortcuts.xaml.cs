@@ -26,6 +26,10 @@ namespace GI_Subtitles.Views
             Quests.Tag = polish ? "https://kaption.one/pl/questy/genshin-impact/#primogems"
                 : "https://kaption.one/quests/genshin-impact/#primogems";
             Quests.Visibility = game?.Id == "genshin" ? Visibility.Visible : Visibility.Collapsed;
+            // The game's page on the site groups its other tools (puzzle, banners, guides, planner).
+            bool hub = game?.IsListed == true && CharacterPageLink.IsValidSlug(game.Site?.Hub);
+            AllTools.Tag = hub ? $"{CharacterPageLink.Site}/{(polish ? "pl/gry" : "games")}/{game.Site.Hub}/" : null;
+            AllTools.Visibility = hub ? Visibility.Visible : Visibility.Collapsed;
 
             bool active = card?.Current?.Visible == true && card.Current.Game == game?.Id;
             OnlineCodes.Tag = CodesLinks.AllCodesUrl(game, language);
@@ -34,7 +38,7 @@ namespace GI_Subtitles.Views
             Visibility = Visibility.Visible;
             // Return a lost tab stop when a focused code expires. Background refreshes
             // must never activate the window or take focus from an unrelated control.
-            if (focused == Quests && Quests.Visibility == Visibility.Collapsed) Library.Focus();
+            if ((focused == Quests || focused == AllTools) && focused.Visibility == Visibility.Collapsed) Library.Focus();
             else if (leavingCodes || ((focused == LocalCodes || focused == OnlineCodes) &&
                      focused.Visibility == Visibility.Collapsed))
             {

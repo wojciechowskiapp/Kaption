@@ -18,6 +18,28 @@ namespace GI_Subtitles.Core.Input
         [XmlArray("Hotkeys")]
         [XmlArrayItem("Hotkey")]
         public List<HotkeyData> Hotkeys { get; set; } = new List<HotkeyData>();
+
+        // Only actions offered in this build participate in editing and duplicate checks.
+        internal List<HotkeyData> EditableHotkeys() => Hotkeys.FindAll(h => HotkeyScope.IsAvailable(h.Id));
+
+        internal HotkeySettings WithEdits(IEnumerable<HotkeyViewModel> edited)
+        {
+            var settings = new HotkeySettings();
+            foreach (var h in edited)
+            {
+                settings.Hotkeys.Add(new HotkeyData
+                {
+                    Id = h.Id,
+                    Description = h.Description,
+                    IsCtrl = h.IsCtrl,
+                    IsShift = h.IsShift,
+                    IsAlt = h.IsAlt,
+                    SelectedKey = h.SelectedKey
+                });
+            }
+            // Keep bindings hidden in this build unless the player reassigned their combination.
+            return HotkeySettingsManager.MergeMissingDefaults(settings, this);
+        }
     }
 
     /// <summary>
@@ -171,6 +193,11 @@ namespace GI_Subtitles.Core.Input
                     {
                         Id = FixLineHotkeyId, IsCtrl = true, IsShift = true, SelectedKey = 'E',
                         Description = GetLocalizedString("Hotkey_9007_Description", "Fix the last subtitle")
+                    },
+                    new HotkeyData
+                    {
+                        Id = PlayerChatHotkeyId, IsCtrl = true, SelectedKey = 'K',
+                        Description = GetLocalizedString("Hotkey_9008_Description", "Open or close player chat")
                     }
                 }
             };
@@ -178,6 +205,7 @@ namespace GI_Subtitles.Core.Input
 
         /// <summary>"Fix this line": opens the fix window for the last subtitle shown.</summary>
         public const int FixLineHotkeyId = 9007;
+        public const int PlayerChatHotkeyId = 9008;
 
         /// <summary>Keys a hotkey can use in Settings: A-Z, 0-9 and the backtick.</summary>
         public static List<char> AvailableKeys()
@@ -209,6 +237,7 @@ namespace GI_Subtitles.Core.Input
         /// </summary>
         public static string DescribeBinding(int id)
         {
+            if (!HotkeyScope.IsWanted(id, GI_Subtitles.Services.Chat.PlayerChatClient.SwitchedOn)) return null;
             lock (RegistrationGate)
             {
                 if (NotRegistered.Contains(id)) return null;

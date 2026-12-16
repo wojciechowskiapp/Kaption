@@ -4,6 +4,12 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.6.6](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.6)
+
+- **The Tavern, right over your game.** Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.
+- **Your subtitle time, counted on this PC.** Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. The totals stay on this PC, nothing is sent, and only you see them, in your Tavern profile. Rather not? Switch off “Track subtitle time on this PC” under Help › Privacy.
+- **All of your game's tools from Start.** The Game tools row on Start now ends with “All tools”: one click opens your game's page on kaption.one, with its guides and the rest of the tools. Codes come first in the row, so they stay in view when the window is narrow.
+
 ## [2.6.5](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.5)
 
 - **Start with Windows.** From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under Game and subtitles › Advanced › Startup.

@@ -66,6 +66,13 @@
     <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}"/>
     <SolidColorBrush x:Key="BorderHoverBrush" Color="#9CA3AF"/>
     <SolidColorBrush x:Key="BorderFocusBrush" Color="{StaticResource BorderFocusColor}"/>
+    <!-- Gaming chat handles, in the same order as the web lounge. High contrast uses system text. -->
+    <SolidColorBrush x:Key="TextChat0Brush" Color="#4745BF"/>
+    <SolidColorBrush x:Key="TextChat1Brush" Color="#096455"/>
+    <SolidColorBrush x:Key="TextChat2Brush" Color="#95421B"/>
+    <SolidColorBrush x:Key="TextChat3Brush" Color="#A12E5C"/>
+    <SolidColorBrush x:Key="TextChat4Brush" Color="#086489"/>
+    <SolidColorBrush x:Key="TextChat5Brush" Color="#7338AF"/>
     <SolidColorBrush x:Key="TextBrush" Color="{StaticResource TextColor}"/>
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}"/>
     <SolidColorBrush x:Key="TextTertiaryBrush" Color="{StaticResource TextTertiaryColor}"/>

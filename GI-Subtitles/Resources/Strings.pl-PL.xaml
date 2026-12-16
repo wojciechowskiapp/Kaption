@@ -82,6 +82,7 @@
     <sys:String x:Key="shell_Nav_Home" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Start</sys:String>
     <sys:String x:Key="start_Tools_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dla gracza</sys:String>
     <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Biblioteka</sys:String>
+    <sys:String x:Key="start_Tools_All" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wszystkie narzędzia</sys:String>
     <sys:String x:Key="start_Tools_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zadania i Primogemy</sys:String>
     <sys:String x:Key="start_Tools_Codes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kody</sys:String>
     <sys:String x:Key="start_Tools_Active" xmlns:sys="clr-namespace:System;assembly=mscorlib">Aktywne kody</sys:String>
@@ -1699,4 +1700,102 @@
     <sys:String x:Key="Endgame_Server" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czas serwera</sys:String>
     <sys:String x:Key="Endgame_Future" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dopasowane składy pojawią się po starcie sezonu na Twoim serwerze.</sys:String>
     <sys:String x:Key="Endgame_Closed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ten sezon już się skończył na Twoim serwerze. Odśwież listę, aby sprawdzić, czy jest nowy sezon.</sys:String>
+    <!-- Player chat -->
+    <sys:String x:Key="Hotkey_9008_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz lub zamknij czat graczy</sys:String>
+    <sys:String x:Key="Chat_WindowTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tawerna</sys:String>
+    <sys:String x:Key="Chat_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat graczy</sys:String>
+    <sys:String x:Key="Chat_OpenTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Porozmawiaj z graczami lub znajdź drużynę</sys:String>
+    <sys:String x:Key="Chat_Switch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat</sys:String>
+    <sys:String x:Key="Chat_General" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ogólny</sys:String>
+    <sys:String x:Key="Chat_Party" xmlns:sys="clr-namespace:System;assembly=mscorlib">Party</sys:String>
+    <sys:String x:Key="Chat_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat jest wyłączony.</sys:String>
+    <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa tylko wtedy, gdy czat jest włączony. Przełącznik czatu jest u góry okna czatu i w Pomoc › Prywatność.</sys:String>
+    <sys:String x:Key="Chat_OpenError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć czatu. Spróbuj ponownie uruchomić Kaption.</sys:String>
+    <sys:String x:Key="Chat_Public" xmlns:sys="clr-namespace:System;assembly=mscorlib">Inni gracze na kanałach Ogólny i Party mogą czytać, co wyślesz, pod pseudonimem nadanym przez Kaption. Czat łączy się z Twoim kontem tylko wtedy, gdy jego okno jest otwarte. Wyłączysz go przełącznikiem Czat u góry okna czatu albo w Pomoc › Prywatność.</sys:String>
+    <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz lub wyłącz czat. Po wyłączeniu Kaption przestaje czytać czat, a Ctrl+K znów jest wolny.</sys:String>
+    <sys:String x:Key="Chat_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się do Kaption, aby korzystać z czatu.</sys:String>
+    <sys:String x:Key="Chat_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie wiadomości…</sys:String>
+    <sys:String x:Key="Chat_EmptyGeneral" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma jeszcze wiadomości.</sys:String>
+    <sys:String x:Key="Chat_EmptyParty" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szukasz drużyny? Podaj grę i serwer.</sys:String>
+    <sys:String x:Key="Chat_Closed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat jest teraz zamknięty. Otwórz okno ponownie, żeby sprawdzić dostęp.</sys:String>
+    <sys:String x:Key="Chat_Games" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gry</sys:String>
+    <sys:String x:Key="Chat_Offline" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma połączenia z czatem. Ponawiam próbę…</sys:String>
+    <sys:String x:Key="Chat_Forbidden" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat jest niedostępny na tym koncie.</sys:String>
+    <sys:String x:Key="Chat_You" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ty</sys:String>
+    <sys:String x:Key="Chat_Options" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opcje wiadomości</sys:String>
+    <sys:String x:Key="Chat_Mute" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wycisz do zamknięcia czatu</sys:String>
+    <sys:String x:Key="Chat_Block" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zablokuj gracza</sys:String>
+    <sys:String x:Key="Chat_Report" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zgłoś wiadomość</sys:String>
+    <sys:String x:Key="Chat_Reported" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zgłoszenie wysłane.</sys:String>
+    <sys:String x:Key="Chat_Hidden" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyciszeni i zablokowani gracze</sys:String>
+    <sys:String x:Key="Chat_Unmute" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cofnij wyciszenie</sys:String>
+    <sys:String x:Key="Chat_Unblock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odblokuj</sys:String>
+    <sys:String x:Key="Chat_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wróć do czatu</sys:String>
+    <sys:String x:Key="Chat_Type" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisz na czacie publicznym…</sys:String>
+    <sys:String x:Key="Chat_Send" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyślij wiadomość</sys:String>
+    <sys:String x:Key="Chat_NotSent" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się wysłać wiadomości. Spróbuj ponownie.</sys:String>
+    <sys:String x:Key="Chat_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się wykonać tej czynności. Spróbuj ponownie.</sys:String>
+    <sys:String x:Key="Chat_SlowDown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Poczekaj chwilę i spróbuj ponownie.</sys:String>
+    <sys:String x:Key="Chat_Invalid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Do 240 znaków w jednym wierszu, bez linków i danych kontaktowych.</sys:String>
+    <sys:String x:Key="Chat_EditProfile" xmlns:sys="clr-namespace:System;assembly=mscorlib">Edytuj profil</sys:String>
+    <sys:String x:Key="Chat_Profile" xmlns:sys="clr-namespace:System;assembly=mscorlib">Twój profil</sys:String>
+    <sys:String x:Key="Chat_MemberSince" xmlns:sys="clr-namespace:System;assembly=mscorlib">W Kaption od</sys:String>
+    <sys:String x:Key="Chat_Track" xmlns:sys="clr-namespace:System;assembly=mscorlib">Licz czas z napisami na tym PC</sys:String>
+    <sys:String x:Key="Chat_Private" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tylko Ty widzisz te statystyki. Po wyłączeniu licznika dotychczasowe wyniki zostaną na tym komputerze.</sys:String>
+    <sys:String x:Key="Chat_Still" xmlns:sys="clr-namespace:System;assembly=mscorlib">Bez animacji</sys:String>
+    <sys:String x:Key="Chat_Power" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tryb oszczędny</sys:String>
+    <sys:String x:Key="Chat_PowerTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyłącza animacje awatarów i odświeża czat co 30 sekund zamiast co 5.</sys:String>
+    <sys:String x:Key="Chat_Face" xmlns:sys="clr-namespace:System;assembly=mscorlib">Awatar</sys:String>
+    <sys:String x:Key="Chat_Accessory" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dodatek</sys:String>
+    <sys:String x:Key="Chat_Fox" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lisek</sys:String>
+    <sys:String x:Key="Chat_Panda" xmlns:sys="clr-namespace:System;assembly=mscorlib">Panda</sys:String>
+    <sys:String x:Key="Chat_Frog" xmlns:sys="clr-namespace:System;assembly=mscorlib">Żabka</sys:String>
+    <sys:String x:Key="Chat_Cat" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kotek</sys:String>
+    <sys:String x:Key="Chat_Owl" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sowa</sys:String>
+    <sys:String x:Key="Chat_Axolotl" xmlns:sys="clr-namespace:System;assembly=mscorlib">Aksolotl</sys:String>
+    <sys:String x:Key="Chat_Bunny" xmlns:sys="clr-namespace:System;assembly=mscorlib">Królik</sys:String>
+    <sys:String x:Key="Chat_Puppy" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szczeniak</sys:String>
+    <sys:String x:Key="Chat_Dragon" xmlns:sys="clr-namespace:System;assembly=mscorlib">Smok</sys:String>
+    <sys:String x:Key="Chat_Bat" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nietoperz</sys:String>
+    <sys:String x:Key="Chat_Ghost" xmlns:sys="clr-namespace:System;assembly=mscorlib">Duszek</sys:String>
+    <sys:String x:Key="Chat_Penguin" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pingwin</sys:String>
+    <sys:String x:Key="Chat_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brak</sys:String>
+    <sys:String x:Key="Chat_Bow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Różowa kokarda</sys:String>
+    <sys:String x:Key="Chat_Star" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pastelowa gwiazdka</sys:String>
+    <sys:String x:Key="Chat_Wings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skrzydła nietoperza</sys:String>
+    <sys:String x:Key="Chat_Crown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wianek z ciemnych róż</sys:String>
+    <sys:String x:Key="Chat_Verify" xmlns:sys="clr-namespace:System;assembly=mscorlib">Potwierdź adres e-mail, aby wysyłać wiadomości.</sys:String>
+    <sys:String x:Key="Chat_Muted" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wysyłanie wiadomości jest tymczasowo zablokowane.</sys:String>
+    <sys:String x:Key="Chat_ReportLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Limit zgłoszeń wyczerpany. Spróbuj później.</sys:String>
+    <sys:String x:Key="Chat_BlockLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odblokuj jednego gracza, zanim zablokujesz kolejnego.</sys:String>
+    <sys:String x:Key="Chat_Random" xmlns:sys="clr-namespace:System;assembly=mscorlib">Losuj wygląd</sys:String>
+    <sys:String x:Key="Chat_Frame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramka</sys:String>
+    <sys:String x:Key="Chat_Circuit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Obwód</sys:String>
+    <sys:String x:Key="Chat_Arcade" xmlns:sys="clr-namespace:System;assembly=mscorlib">Arcade</sys:String>
+    <sys:String x:Key="Chat_Lunar" xmlns:sys="clr-namespace:System;assembly=mscorlib">Księżycowa</sys:String>
+    <sys:String x:Key="Chat_Ember" xmlns:sys="clr-namespace:System;assembly=mscorlib">Żar</sys:String>
+    <sys:String x:Key="Chat_Champion" xmlns:sys="clr-namespace:System;assembly=mscorlib">Mistrzowska</sys:String>
+    <sys:String x:Key="Chat_Watch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Oglądaj razem</sys:String>
+    <sys:String x:Key="Chat_Players" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gracze</sys:String>
+    <sys:String x:Key="Chat_Messages" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wiadomości</sys:String>
+    <sys:String x:Key="Chat_Looking" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szukam drużyny</sys:String>
+    <sys:String x:Key="Chat_AnyGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Każda gra</sys:String>
+    <sys:String x:Key="Chat_Game" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wybierz grę</sys:String>
+    <sys:String x:Key="Chat_GameTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Filtruj listę graczy. Zmiana gry tutaj nie zmienia Twojego zgłoszenia.</sys:String>
+    <sys:String x:Key="Chat_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dołącz do listy</sys:String>
+    <sys:String x:Key="Chat_RosterLoading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie listy graczy…</sys:String>
+    <sys:String x:Key="Chat_Reply" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odpowiedz publicznie na kanale Party</sys:String>
+    <sys:String x:Key="Chat_ReplyLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skróć wiadomość, żeby zmieścić pseudonim.</sys:String>
+    <sys:String x:Key="Chat_Stop" xmlns:sys="clr-namespace:System;assembly=mscorlib">Stop</sys:String>
+    <sys:String x:Key="Chat_StopTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Usuń mnie z listy szukających drużyny</sys:String>
+    <sys:String x:Key="Chat_LookingTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przez godzinę inni gracze będą widzieć, że szukasz drużyny w wybranej grze.</sys:String>
+    <sys:String x:Key="Chat_OnlyLooking" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tylko wiadomości od osób szukających drużyny w wybranej grze</sys:String>
+    <sys:String x:Key="Chat_LookingBadge" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szuka drużyny</sys:String>
+    <sys:String x:Key="Chat_Roster" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szukają drużyny</sys:String>
+    <sys:String x:Key="Chat_NoPlayers" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nikt jeszcze nie szuka.</sys:String>
+    <sys:String x:Key="Chat_EmptyFilter" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brak wiadomości od graczy szukających drużyny.</sys:String>
+    <sys:String x:Key="Chat_Duration" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na godzinę</sys:String>
+    <sys:String x:Key="Chat_Until" xmlns:sys="clr-namespace:System;assembly=mscorlib">Do</sys:String>
+    <sys:String x:Key="Chat_Lfg" xmlns:sys="clr-namespace:System;assembly=mscorlib">LFG</sys:String>
+    <sys:String x:Key="Chat_Latest" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przejdź do najnowszej wiadomości</sys:String>
 </ResourceDictionary>

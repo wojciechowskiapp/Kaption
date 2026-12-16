@@ -28,7 +28,7 @@ namespace GI_Test
         public void OutOfScope_OnlyQuickTranslateStaysRegistered()
         {
             var held = new HashSet<int>(Ids);
-            var (register, unregister) = HotkeyScope.Plan(Ids, held, inScope: false);
+            var (register, unregister) = HotkeyScope.Plan(Ids, held, inScope: false, chatOn: true);
             Assert.AreEqual(0, register.Count);
             CollectionAssert.AreEquivalent(Ids.Where(id => id is not (9005 or 9006)).ToArray(), unregister,
                 "Ctrl+1, Ctrl+Shift+S/R/H/D/E go back to the program in front");
@@ -38,15 +38,27 @@ namespace GI_Test
         public void BackInScope_EveryKeyIsRegisteredAgain()
         {
             var held = new HashSet<int> { 9005, 9006 };
-            var (register, unregister) = HotkeyScope.Plan(Ids, held, inScope: true);
+            // 9099 stands for an action a newer build saved: this build cannot run it, so it holds no key for it.
+            var (register, unregister) = HotkeyScope.Plan(Ids.Append(9099), held, inScope: true, chatOn: true);
             Assert.AreEqual(0, unregister.Count);
             CollectionAssert.AreEquivalent(Ids.Where(id => id is not (9005 or 9006)).ToArray(), register);
         }
 
         [TestMethod]
+        public void ChatOff_CtrlKGoesBackToTheGameAndOtherPrograms()
+        {
+            // A player who switched chat off keeps Ctrl+K everywhere, the game included, and gets it back at once.
+            const int chat = HotkeySettingsManager.PlayerChatHotkeyId;
+            var (register, _) = HotkeyScope.Plan(Ids, new HashSet<int> { 9005, 9006 }, inScope: true, chatOn: false);
+            CollectionAssert.DoesNotContain(register, chat);
+            var (_, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(Ids), inScope: true, chatOn: false);
+            CollectionAssert.AreEqual(new[] { chat }, unregister);
+        }
+
+        [TestMethod]
         public void AtStart_OutOfScope_QuickTranslateIsRegistered()
         {
-            var (register, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(), inScope: false);
+            var (register, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(), inScope: false, chatOn: true);
             CollectionAssert.AreEquivalent(new[] { 9005, 9006 }, register, "quick translate works on any window from the start");
             Assert.AreEqual(0, unregister.Count);
         }
@@ -61,7 +73,7 @@ namespace GI_Test
             var after = HotkeyScope.Refused(refused, new Dictionary<int, bool> { [9001] = true, [9000] = false });
             CollectionAssert.AreEquivalent(new[] { 9000 }, after.ToArray());
             // A refused key is not held, so the next plan tries it again.
-            var (register, _) = HotkeyScope.Plan(Ids, new HashSet<int> { 9005, 9006 }, inScope: true);
+            var (register, _) = HotkeyScope.Plan(Ids, new HashSet<int> { 9005, 9006 }, inScope: true, chatOn: true);
             CollectionAssert.Contains(register, 9000);
         }
 

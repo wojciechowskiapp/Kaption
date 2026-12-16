@@ -621,6 +621,7 @@ namespace GI_Subtitles.Views
             InitAutoStart();
             InitFarmCard();
             InitGuessNotify();
+            InitSubtitleUsage();
             InitStamina();
             InitAssist();
             InitOverlayReadCheck();
@@ -2346,6 +2347,8 @@ namespace GI_Subtitles.Views
             List<System.Drawing.Rectangle> areas = SubtitleAndPopupAreas(withoutPanel: throughCaptureBackend && PanelProvenOutOfReads);
             // The hint card and its strip, only while a read can show them (each window keeps Windows' own answer).
             areas.AddRange(HintAreasInFrame());
+            // A one-off screen copy has no guarantee that Windows hid the conversation or draft.
+            AddChatAreas(areas, throughCaptureBackend);
             return areas;
         }
 
@@ -5081,6 +5084,11 @@ namespace GI_Subtitles.Views
                     OpenSuggestFix(fromHotkey: true);
                     handled = true;
                 }
+                else if (wParam.ToInt32() == Core.Input.HotkeySettingsManager.PlayerChatHotkeyId)
+                {
+                    ShowPlayerChat(fromHotkey: true);
+                    handled = true;
+                }
             }
             return IntPtr.Zero;
         }
@@ -5766,11 +5774,20 @@ namespace GI_Subtitles.Views
             || CaptureVisibility.MasksOverlay(_showInRecordings, _windowsHideAnswer, _captureBackend is DxgiScreenCapture)
             || Environment.TickCount64 < _maskWhileHidingSettlesUntil;
 
-        /// <summary>
-        /// Whether any of Kaption's windows can be in a frame the app reads: the subtitle overlay by its own answer
-        /// above, or the hint card by the answer Windows gave that window. With no card up this is the overlay's alone.
-        /// </summary>
-        private bool OwnWindowsCanBeInFrame => OverlayCanBeInFrame || HintWindowsCanBeInFrame();
+        private bool ChatCanBeInFrame(bool throughCaptureBackend) =>
+            _playerChat?.CanBeInFrame(throughCaptureBackend && _captureBackend is DxgiScreenCapture) == true;
+
+        private void AddChatAreas(List<System.Drawing.Rectangle> areas, bool throughCaptureBackend)
+        {
+            if (_playerChat is not { } window) return;
+            if (ChatCanBeInFrame(throughCaptureBackend) && window.PhysicalBounds is { Width: > 0, Height: > 0 } chat)
+                areas.Add(chat);
+            if (window.Panel.PrivatePopupBounds is { Width: > 0, Height: > 0 } tip) areas.Add(tip);
+        }
+
+        // Each window has its own capture exclusion result.
+        private bool ChatNeedsMask => ChatCanBeInFrame(true) || _playerChat?.Panel.HasPrivatePopup == true;
+        private bool OwnWindowsCanBeInFrame => OverlayCanBeInFrame || HintWindowsCanBeInFrame() || ChatNeedsMask;
 
         /// <summary>
         /// What a read through the capture backend blacks out (the tick's reads and the screen watch, which copies
@@ -5778,8 +5795,15 @@ namespace GI_Subtitles.Views
         /// blacked out on the hint card's account, nor the other way round; and the subtitle panel alone is left out
         /// while the read check's proof holds for that reader.
         /// </summary>
-        private IReadOnlyList<System.Drawing.Rectangle> OwnAreasInFrame() =>
-            OverlayCanBeInFrame ? OverlayScreenAreas(throughCaptureBackend: true) : HintAreasInFrame();
+        private IReadOnlyList<System.Drawing.Rectangle> OwnAreasInFrame()
+        {
+            if (OverlayCanBeInFrame) return OverlayScreenAreas(throughCaptureBackend: true);
+            var hints = HintAreasInFrame();
+            if (!ChatNeedsMask) return hints;
+            var areas = new List<System.Drawing.Rectangle>(hints);
+            AddChatAreas(areas, true);
+            return areas;
+        }
 
         /// <summary>What a screen recording shows right now, for the line under the setting.</summary>
         internal CaptureStatus CaptureStatus => CaptureVisibility.Status(_showInRecordings, _windowsHideAnswer);

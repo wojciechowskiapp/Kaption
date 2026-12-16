@@ -193,8 +193,10 @@ namespace GI_Test
         [TestMethod]
         public void ExperimentsOff_NoNewHotkeyAndNoNotice()
         {
-            // The shortcuts a player has are the eight the app always had; an experiment brings none of its own.
-            CollectionAssert.AreEquivalent(Enumerable.Range(9000, 8).ToArray(),
+            // Only regular actions may claim shortcuts. An experiment brings none of its own.
+            int[] approved = [9000, 9001, 9002, 9003, 9004, 9005, 9006,
+                HotkeySettingsManager.FixLineHotkeyId, HotkeySettingsManager.PlayerChatHotkeyId];
+            CollectionAssert.AreEquivalent(approved,
                 HotkeySettingsManager.GetDefaultSettings().Hotkeys.Select(h => h.Id).ToArray());
             // Nor does the scan register a key or send a tray notice anywhere in its code. (The watch's stop window may
             // read Windows' quiet hours through GuessNoticeGate: a question, never a notice.)
@@ -230,7 +232,8 @@ namespace GI_Test
                 CollectionAssert.IsSubsetOf(confirmed, saved.ToArray());
                 foreach (GameManifest game in GameRegistry.Current.Listed)
                 {
-                    WhatsNewPlan plan = WhatsNewPlanner.Lead(WhatsNewCatalog.Default,
+                    // The 2.6.5 card, the first release after the test builds.
+                    WhatsNewPlan plan = WhatsNewPlanner.Lead(new WhatsNewCatalog(WhatsNewCatalog.Default.Entries.Where(e => e.Since <= new Version(2, 6, 5))),
                         new WhatsNewInputs { SeenThrough = new Version(2, 6, 4), Game = game.Id });
                     Assert.AreEqual(WhatsNewPlanState.Show, plan.State, game.Id);
                     Assert.IsTrue(plan.Rows.Any(r => r.Id == "screen-scan-experiment-2.6.5"), game.Id);
