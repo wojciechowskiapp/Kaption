@@ -2523,8 +2523,12 @@ namespace GI_Subtitles.Views
                 if (ok) _hotkeysHeld.Add(id);
             }
             var refused = HotkeyScope.Refused(refusedBefore, attempts);
-            // A key Kaption no longer wants (chat switched off) is no conflict to show.
-            refused.RemoveWhere(id => !HotkeyScope.IsWanted(id, chatOn));
+            // A key Kaption no longer wants (chat switched off) is no conflict to show, here or in the shortcut sheet.
+            foreach (int id in refused.Where(id => !HotkeyScope.IsWanted(id, chatOn)).ToList())
+            {
+                refused.Remove(id);
+                HotkeySettingsManager.ReportRegistration(id, true);
+            }
             bool changed = !refused.SetEquals(_hotkeysRefused);
             _hotkeysRefused = refused;
             if (CharactersPage?.IsVisible == true)

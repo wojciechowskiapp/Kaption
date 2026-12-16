@@ -1711,8 +1711,11 @@
     <sys:String x:Key="Chat_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat jest wyłączony.</sys:String>
     <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa tylko wtedy, gdy czat jest włączony. Przełącznik czatu jest u góry okna czatu i w Pomoc › Prywatność.</sys:String>
     <sys:String x:Key="Chat_OpenError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć czatu. Spróbuj ponownie uruchomić Kaption.</sys:String>
-    <sys:String x:Key="Chat_Public" xmlns:sys="clr-namespace:System;assembly=mscorlib">Inni gracze na kanałach Ogólny i Party mogą czytać, co wyślesz, pod pseudonimem nadanym przez Kaption. Czat łączy się z Twoim kontem tylko wtedy, gdy jego okno jest otwarte. Wyłączysz go przełącznikiem Czat u góry okna czatu albo w Pomoc › Prywatność.</sys:String>
-    <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz lub wyłącz czat. Po wyłączeniu Kaption przestaje czytać czat, a Ctrl+K znów jest wolny.</sys:String>
+    <sys:String x:Key="Chat_OnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Tawernę na kaption.one</sys:String>
+    <sys:String x:Key="Chat_Arena" xmlns:sys="clr-namespace:System;assembly=mscorlib">Arena</sys:String>
+    <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Utwórz pokój na kaption.one i zaproś graczy do zgadywania postaci</sys:String>
+    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dołącz na stronie</sys:String>
+    <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz lub wyłącz czat. Po wyłączeniu Kaption przestaje czytać czat i zwalnia skrót czatu.</sys:String>
     <sys:String x:Key="Chat_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się do Kaption, aby korzystać z czatu.</sys:String>
     <sys:String x:Key="Chat_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie wiadomości…</sys:String>
     <sys:String x:Key="Chat_EmptyGeneral" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma jeszcze wiadomości.</sys:String>

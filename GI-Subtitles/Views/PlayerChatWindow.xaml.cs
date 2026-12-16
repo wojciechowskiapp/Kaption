@@ -25,12 +25,12 @@ public partial class PlayerChatWindow : Window
     private IntPtr _returnTo;
     private readonly PlayerChatViewModel _model;
     private IntPtr _handle;
-    private WindowsHideAnswer _hideAnswer;
-    private long _hiddenSince;
 
     internal Rectangle PhysicalBounds => HintWindowHost.Bounds(_handle);
+    // The chat shows in screenshots and recordings (owner, 16 December), so every frame Kaption reads may hold it:
+    // its area is masked from the dialogue reader (MainWindow.AddChatAreas). Never asked to hide, never in the dialogue.
     internal bool CanBeInFrame(bool honoursHiding) =>
-        HintWindowHost.CanBeInFrame(_hideAnswer, _hiddenSince, honoursHiding);
+        HintWindowHost.CanBeInFrame(WindowsHideAnswer.NotAsked, 0, honoursHiding);
 
     internal PlayerChatWindow(IPlayerChatClient client, IntPtr returnTo, Screen target = null,
         PlayerChatViewModel.Cooldowns limits = null)
@@ -46,8 +46,6 @@ public partial class PlayerChatWindow : Window
         {
             var handle = new WindowInteropHelper(this).Handle;
             _handle = handle;
-            _hideAnswer = HintWindowHost.AskToStayOutOfCapture(handle);
-            _hiddenSince = Environment.TickCount64;
             target ??= Screen.FromHandle(handle);
             Place(target);
             HwndSource.FromHwnd(handle)?.AddHook(RememberPosition);
@@ -192,7 +190,6 @@ public partial class SettingsWindow
     private void RefreshPlayerChatPrivacy()
     {
         PlayerChatToggle.IsChecked = PlayerChatClient.SwitchedOn;
-        PlayerChatNotice.SetResourceReference(TextBlock.TextProperty, "Chat_Public");
         SubtitleUsageToggle.IsChecked = Config.Get(PlayerChatClient.TrackUsageKey, true);
     }
 

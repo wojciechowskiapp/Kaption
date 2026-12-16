@@ -49,13 +49,27 @@ public sealed record ChatSnapshot(string Room, string Me, ChatMessage[] Messages
     ChatProfile Profile = null, string MemberSince = null, long LookingUntil = 0, PartyMember[] Party = null,
     string PartyGame = null, bool CanWatch = false);
 public sealed record ChatMessage(long Id, string Author, string Text, DateTimeOffset CreatedAt, bool Mine,
-    int? Avatar = null, int Accessory = 0, int Frame = 0, long LookingUntil = 0, string PartyGame = null) : ChatParticipant;
+    int? Avatar = null, int Accessory = 0, int Frame = 0, long LookingUntil = 0, string PartyGame = null) : ChatParticipant
+{
+    /// <summary>A puzzle room the message invites to (the site's Tavern draws it as a card); null for plain text.</summary>
+    public ChatAction Action { get; init; }
+    public bool IsInvitation => Action != null;
+    // The site's statuses (backend/src/lib/duel.ts): only a waiting or playing room can still be opened.
+    public bool InvitationOpen => Action?.Status is "waiting" or "playing";
+    public string InvitationLine => Action == null ? null : $"Arena · {Action.Count}/{Action.Capacity}";
+}
+
+public sealed record ChatAction(string Kind, string Id, string Game, int Count, int Capacity, string Status)
+{
+    // Only a well-formed room becomes a link; anything else is shown as the plain message.
+    internal static ChatAction Checked(ChatAction a) =>
+        a is { Kind: "duel", Id: { Length: 32 } id, Capacity: >= 2 and <= 4 } && a.Count >= 0 && a.Count <= a.Capacity
+        && !id.AsSpan().ContainsAnyExcept("0123456789abcdef") ? a : null;
+}
 
 public interface IPlayerChatClient
 {
     bool IsSignedIn { get; }
-    /// <summary>The player has been shown who reads the chat (the first time its window opened).</summary>
-    bool IntroSeen { get => true; set { } }
     long SessionVersion => 0;
     bool Animations { get => true; set { } }
     bool TrackUsage { get => true; set { } }
@@ -93,7 +107,6 @@ internal sealed class PlayerChatClient : IPlayerChatClient
     internal const string EnabledKey = "PlayerChatEnabled";
     // On unless the player switched it off; on still sends nothing until the chat window is opened.
     internal static bool SwitchedOn => Config.Get(EnabledKey, true);
-    internal const string IntroSeenKey = "PlayerChatIntroSeen";
     internal const string TrackUsageKey = "TrackSubtitleUsage";
     private static readonly HttpClient Transport = new(new SocketsHttpHandler
     {
@@ -116,11 +129,6 @@ internal sealed class PlayerChatClient : IPlayerChatClient
         => (_http, _session, _enabled, _save) = (http, session, enabled, save);
 
     public bool Enabled { get => _enabled(); set => _save(value); }
-    public bool IntroSeen
-    {
-        get => Config.Get(IntroSeenKey, false);
-        set => Config.Set(IntroSeenKey, value);
-    }
     public bool LowPower
     {
         get => Config.Get("PlayerChatLowPower", false);
@@ -189,7 +197,8 @@ internal sealed class PlayerChatClient : IPlayerChatClient
             || data.Messages.Length > 50 || data.Blocked.Length > 100 || !ValidParty(room, data.Party))
             throw new ChatException("unavailable");
         // Never repeat rejected text, but keep the rest of the room readable.
-        var messages = data.Messages.Where(m => m is { Id: > 0 } && !string.IsNullOrEmpty(m.Author) && ChatText.IsValid(m.Text));
+        var messages = data.Messages.Where(m => m is { Id: > 0 } && !string.IsNullOrEmpty(m.Author) && ChatText.IsValid(m.Text))
+            .Select(m => m.Action == null ? m : m with { Action = ChatAction.Checked(m.Action) });
         return data with { Messages = [.. messages] };
     }
 

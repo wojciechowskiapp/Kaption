@@ -161,9 +161,12 @@
                                 BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,1,0"
                                 AutomationProperties.Name="{DynamicResource shell_Nav_Name}">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                                <StackPanel x:Name="HeaderPanel" IsItemsHost="True" Margin="8,12"
-                                            KeyboardNavigation.TabNavigation="Once"
-                                            KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                <StackPanel Margin="8,12">
+                                    <StackPanel x:Name="HeaderPanel" IsItemsHost="True"
+                                                KeyboardNavigation.TabNavigation="Once"
+                                                KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    <ContentPresenter Content="{Binding Path=(shell:NavRail.Footer), RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </StackPanel>
                             </ScrollViewer>
                         </Border>
                         <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Column="1" ContentSource="SelectedContent"
@@ -251,6 +254,52 @@
             <Trigger Property="shell:NavRail.IsCompact" Value="True">
                 <Setter Property="ToolTip"
                         Value="{Binding Header, RelativeSource={RelativeSource Self}, Converter={StaticResource AccessKeyText}}"/>
+                <Setter Property="ToolTipService.Placement" Value="Right"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- A rail entry that opens a window rather than a page: drawn like a page item, never selected. -->
+    <Style x:Key="RailButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingInset}"/>
+        <Setter Property="AutomationProperties.Name" Value="{Binding Content, RelativeSource={RelativeSource Self}}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="root" MinHeight="40" Margin="0,0,0,2" Background="Transparent" Cursor="Hand" SnapsToDevicePixels="True">
+                        <Border x:Name="bg" CornerRadius="8" Background="Transparent"/>
+                        <Grid x:Name="row" Margin="14,0,10,0" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Path x:Name="icon" Width="20" Height="20" Stretch="Uniform" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Stroke="{DynamicResource TextSecondaryBrush}" SnapsToDevicePixels="False"
+                                  Data="{Binding Path=(shell:NavRail.Icon), RelativeSource={RelativeSource TemplatedParent}}"/>
+                            <ContentPresenter x:Name="label" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                                              TextElement.FontSize="{StaticResource FontSizeLarge}" TextElement.FontWeight="Medium"
+                                              TextElement.Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Grid>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bg" Property="Background" Value="{DynamicResource SurfaceSunkenBrush}"/>
+                            <Setter TargetName="label" Property="TextElement.Foreground" Value="{DynamicResource TextBrush}"/>
+                            <Setter TargetName="icon" Property="Stroke" Value="{DynamicResource TextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="shell:NavRail.IsCompact" Value="True">
+                            <Setter TargetName="label" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="row" Property="Margin" Value="0"/>
+                            <Setter TargetName="row" Property="HorizontalAlignment" Value="Center"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="shell:NavRail.IsCompact" Value="True">
+                <Setter Property="ToolTip" Value="{Binding Content, RelativeSource={RelativeSource Self}}"/>
                 <Setter Property="ToolTipService.Placement" Value="Right"/>
             </Trigger>
         </Style.Triggers>

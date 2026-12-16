@@ -153,7 +153,6 @@ The Tavern (Ogólny and Party) opens over the game with Ctrl+K, the chat button 
 | Key | Default | What it does |
 |---|---|---|
 | `PlayerChatEnabled` | `true` (absent) | The chat switch. On, the chat window reads its room every 5 seconds while it is open (nothing before it is opened), and the chat shortcut (`Ctrl+K`, id 9008 in the shortcut settings) is held while the game or Kaption is in front. |
-| `PlayerChatIntroSeen` | none | Written by Kaption the first time the chat window opens: the line on who reads the chat, shown beside the message field that once. |
 | `PlayerChatLowPower` | `false` | Low power mode in the chat profile: avatars stay still and the room is read every 30 seconds instead of 5. |
 | `PlayerChatAnimations` | `true` | Avatar animations in the chat. |
 | `PlayerChatPosition` | none | Written by Kaption: where you left the chat window, as the centre's share of the monitor's work area. |

@@ -64,7 +64,8 @@ namespace GI_Subtitles.Views
         public bool TouchControls { get; } = Tablet.TabletDevices.Cast<TabletDevice>().Any(d => d.Type == TabletDeviceType.Touch);
         internal ScrollViewer History => Transcript.Template?.FindName("History", Transcript) as ScrollViewer;
 
-        // WPF hosts a tooltip in its own HWND. Protect it separately, including the part outside chat.
+        // WPF hosts a tooltip in its own HWND: it shows in screenshots like the chat, and its area is masked from
+        // Kaption's own reads while it is open (PrivatePopupBounds), including the part outside chat.
         private ToolTip _openTip;
         private volatile IntPtr _tipHandle;
         internal bool HasPrivatePopup => _tipHandle != IntPtr.Zero;
@@ -81,21 +82,9 @@ namespace GI_Subtitles.Views
             if (_openTip != null && _openTip != tip) _openTip.IsOpen = false;
             _openTip = tip;
             _tipHandle = source.Handle;
-            bool listing = ReferenceEquals(tip.Style, Resources["PrivateTip"]);
-            if (ExcludeFromCapture(_tipHandle))
-            {
-                // A listing tooltip opens fully transparent and shows its details only once Windows keeps it out of capture.
-                if (listing) Reveal(tip, true);
-                return;
-            }
-            if (!listing) return; // A public profile stays open, masked only from Kaption's own reads.
-            // Windows would show a listing's details in a recording or stream: it never paints, and it closes.
-            // The handle stays masked until Closed.
-            ShowWindow(_tipHandle, 0);
-            tip.IsOpen = false;
+            // The listing style opens transparent; it paints once its handle is tracked for the mask.
+            if (ReferenceEquals(tip.Style, Resources["PrivateTip"])) Reveal(tip, true);
         }
-
-        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
 
         private static void Reveal(ToolTip tip, bool shown)
         {
@@ -109,8 +98,6 @@ namespace GI_Subtitles.Views
             tip.ClearValue(IsHitTestVisibleProperty);
         }
 
-        internal Func<IntPtr, bool> ExcludeFromCapture { get; set; } = MainWindow.TryExcludeFromCapture;
-
         private void PrivateTip_Closed(object sender, RoutedEventArgs e)
         {
             // The next open starts transparent again, whatever Windows answers then.
@@ -123,7 +110,12 @@ namespace GI_Subtitles.Views
         public PlayerChatView()
         {
             InitializeComponent();
-            SizeChanged += (_, e) => SwitchLabel.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
+            SizeChanged += (_, e) =>
+            {
+                // A narrow window keeps the rooms and the switch: the site door waits for the default width.
+                var wide = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
+                SwitchLabel.Visibility = OnSite.Visibility = wide;
+            };
             _poll.Tick += async (_, _) => { if (_model != null) await _model.PollAsync(); };
             _expiry.Tick += (_, _) => { _expiry.Stop(); _model?.ExpireStatuses(); ScheduleExpiry(); };
             DataContextChanged += (_, e) =>
@@ -236,19 +228,39 @@ namespace GI_Subtitles.Views
             Composer.Focus();
         }
 
-        internal static string LoungeUrl(string culture) => culture == UiLanguage.Polish
-            ? "https://kaption.one/pl/spolecznosc/salon/#watch" : "https://kaption.one/community/lounge/#watch";
+        // The site's Tavern (landing/src/data/tavern.ts). The app opens it only on a click and never hands it a session.
+        internal static string TavernUrl(string culture) => culture == UiLanguage.Polish
+            ? "https://kaption.one/pl/spolecznosc/salon/" : "https://kaption.one/community/lounge/";
+        internal static string LoungeUrl(string culture) => TavernUrl(culture) + "#watch";
+        // #play opens the site's room picker once (duels.ts); a room page takes its id in the fragment.
+        internal static string ArenaUrl(string culture) => TavernUrl(culture) + "#play";
+        internal static string RoomUrl(string culture, string id) =>
+            TavernUrl(culture) + (culture == UiLanguage.Polish ? "pojedynek/" : "duel/") + "#duel=" + id;
 
-        private void Watch_Click(object sender, RoutedEventArgs e)
+        private void OpenOnSite(string url)
         {
-            _model?.RefreshSession();
-            if (_model?.CanWatch != true) return;
-            try { SiteUrl.Open(LoungeUrl(UiLanguage.Current)); }
+            try { SiteUrl.Open(url); }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
             {
                 Notice.SetResourceReference(TextBlock.TextProperty, "Eula_LinkError_Title");
                 Notice.Visibility = Visibility.Visible;
             }
+        }
+
+        private void Watch_Click(object sender, RoutedEventArgs e)
+        {
+            _model?.RefreshSession();
+            if (_model?.CanWatch != true) return;
+            OpenOnSite(LoungeUrl(UiLanguage.Current));
+        }
+
+        private void Site_Click(object sender, RoutedEventArgs e) => OpenOnSite(TavernUrl(UiLanguage.Current));
+        private void Arena_Click(object sender, RoutedEventArgs e) => OpenOnSite(ArenaUrl(UiLanguage.Current));
+
+        private void Join_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is ChatMessage { Action: { } room })
+                OpenOnSite(RoomUrl(UiLanguage.Current, room.Id));
         }
 
         private void Edit_Click(object sender, RoutedEventArgs e) => _model?.EditProfile();

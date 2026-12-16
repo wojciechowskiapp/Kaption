@@ -2,6 +2,51 @@
   "schema": 1,
   "entries": [
     {
+      "id": "tavern-on-start-2.6.7",
+      "since": "2.6.7",
+      "order": 5,
+      "kind": "info",
+      "action": "chat-settings",
+      "en": {
+        "title": "The Tavern, one click away",
+        "body": "Tavern now sits in the menu on the left, under Help, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Switch chat off in Chat settings: that also frees its shortcut.",
+        "action": "Chat settings"
+      },
+      "pl": {
+        "title": "Tawerna na jedno kliknięcie",
+        "body": "Tawerna jest teraz w menu po lewej, pod Pomocą, a dolny pasek Kaption ma przy ikonie czatu podpis Tawerna. Ctrl+K w grze działa jak dotąd. Wolisz nie? Wyłącz czat w Ustawieniach czatu, to zwolni też jego skrót.",
+        "action": "Ustawienia czatu"
+      }
+    },
+    {
+      "id": "chat-in-screenshots-2.6.7",
+      "since": "2.6.7",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "The chat shows in your screenshots",
+        "body": "Lightshot, Print Screen and recordings now catch the chat window and its tooltips like any other window. Kaption still never takes chat for game dialogue."
+      },
+      "pl": {
+        "title": "Czat widać na zrzutach ekranu",
+        "body": "Lightshot, Print Screen i nagrania łapią teraz okno czatu i jego podpowiedzi jak każde inne okno. Kaption nadal nie myli czatu z dialogami z gry."
+      }
+    },
+    {
+      "id": "arena-on-site-2.6.7",
+      "since": "2.6.7",
+      "order": 15,
+      "kind": "info",
+      "en": {
+        "title": "Arena and the site, from the chat",
+        "body": "Arena by the message field opens kaption.one with a puzzle room ready to set up, and the button at the top of the chat opens the Tavern on the site. A room invitation in the chat shows its game and seats, with Join on the site."
+      },
+      "pl": {
+        "title": "Arena i strona prosto z czatu",
+        "body": "Przycisk Arena przy polu wiadomości otwiera kaption.one z gotowym do ustawienia pokojem zagadek, a przycisk u góry czatu otwiera Tawernę na stronie. Zaproszenie do pokoju widać w czacie z grą i liczbą miejsc, a „Dołącz na stronie” zabiera Cię prosto do niego."
+      }
+    },
+    {
       "id": "tavern-2.6.6",
       "since": "2.6.6",
       "order": 5,
@@ -9,12 +54,12 @@
       "action": "chat-settings",
       "en": {
         "title": "The Tavern, right over your game",
-        "body": "Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.",
+        "body": "Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.",
         "action": "Chat settings"
       },
       "pl": {
         "title": "Tawerna nad Twoją grą",
-        "body": "Pogadaj z innymi graczami na kanale Ogólny albo znajdź drużynę w Party, bez wychodzenia z gry: naciśnij Ctrl+K (domyślnie) w grze albo użyj przycisku czatu na dolnym pasku Kaption lub menu ikony przy zegarze. Czat jest włączony, ale nic się nie łączy, dopóki nie otworzysz jego okna. Potrzebujesz konta Kaption, a do pisania także potwierdzonego adresu e-mail. Wolisz nie? Wyłączysz go w Ustawieniach czatu albo przełącznikiem Czat u góry okna czatu.",
+        "body": "Pogadaj z innymi graczami na kanale Ogólny albo znajdź drużynę w Party, bez wychodzenia z gry: naciśnij Ctrl+K (domyślnie) w grze albo użyj przycisku czatu na dolnym pasku Kaption lub menu ikony przy zegarze. Czat jest domyślnie włączony, ale nic się nie łączy, dopóki nie otworzysz jego okna. Potrzebujesz konta Kaption, a do pisania także potwierdzonego adresu e-mail. Wolisz nie? Wyłączysz go w Ustawieniach czatu albo przełącznikiem Czat u góry okna czatu.",
         "action": "Ustawienia czatu"
       }
     },

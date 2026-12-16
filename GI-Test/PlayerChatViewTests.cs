@@ -24,7 +24,6 @@ namespace GI_Test
         {
             public bool IsSignedIn { get; set; } = true;
             public bool Enabled { get; set; } = true;
-            public bool IntroSeen { get; set; } = true;
             public long SessionVersion { get; set; }
             public int Reads;
             public CancellationToken LastToken;
@@ -148,19 +147,16 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public async Task OnByDefault_NothingIsReadUntilTheWindowOpens_AndWhoReadsIsSaidOnce()
+        public async Task OnByDefault_NothingIsReadUntilTheWindowOpens()
         {
             // Chat is on for every player who never chose, so only opening the window may start the first read.
-            var client = new Client { IntroSeen = false };
+            var client = new Client();
             var vm = new PlayerChatViewModel(client);
             await vm.PollAsync();
             Assert.AreEqual(0, client.Reads);
             vm.SetVisible(true);
             Assert.AreEqual(1, client.Reads, "opening the window reads General once");
-            Assert.IsTrue(vm.ShowIntro);
-            Assert.IsTrue(client.IntroSeen);
             vm.SetVisible(false);
-            Assert.IsFalse(new PlayerChatViewModel(client).ShowIntro, "the next window opens without it");
         }
 
         [TestMethod]
@@ -613,15 +609,17 @@ namespace GI_Test
             });
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
-
         [TestMethod]
-        public void PrivateTipStaysClosedWhenWindowsWillNotHideItFromRecordings()
+        public void ChatShowsInScreenshots_AndKaptionsReadingMasksItAndItsTooltips()
         {
             RunSta(() =>
             {
+                // The window never asks Windows to hide it, so every frame Kaption reads may hold it: it is masked.
+                var chat = new PlayerChatWindow(new Client(), IntPtr.Zero);
+                Assert.IsTrue(chat.CanBeInFrame(honoursHiding: true) && chat.CanBeInFrame(honoursHiding: false));
+                chat.Close();
+
                 var view = new PlayerChatView();
-                IntPtr asked = IntPtr.Zero;
                 var target = new Border { Width = 40, Height = 20 };
                 var window = new Window
                 {
@@ -641,34 +639,17 @@ namespace GI_Test
                 try
                 {
                     window.Show();
-                    var tip = new ToolTip { Style = (Style)view.Resources["PrivateTip"], Content = "Party", PlacementTarget = target };
-                    double opacityWhenAsked = -1;
-                    view.ExcludeFromCapture = handle => { asked = handle; opacityWhenAsked = tip.Opacity; return false; };
-                    tip.IsOpen = true;
-                    DoEvents();
-                    Assert.AreNotEqual(IntPtr.Zero, asked);
-                    Assert.AreEqual(0, opacityWhenAsked, "a listing tooltip paints nothing until Windows keeps it out of capture");
-                    Assert.AreEqual(0, tip.Opacity, "a refused listing tooltip is never revealed");
-                    Assert.IsFalse(IsWindowVisible(asked), "a listing Windows would show in a recording is hidden at once, fade included");
-                    Assert.IsFalse(tip.IsOpen);
-                    WaitForClose();
-                    // A public profile is public: it stays open and is masked only from Kaption's own reads.
-                    var profile = new ToolTip { Style = (Style)view.Resources["PublicProfileTip"], PlacementTarget = target };
-                    profile.IsOpen = true;
-                    DoEvents();
-                    Assert.IsTrue(profile.IsOpen && view.HasPrivatePopup);
-                    Assert.AreEqual(1, profile.Opacity);
-                    profile.IsOpen = false;
-                    WaitForClose();
-                    view.ExcludeFromCapture = _ => true;
-                    tip.IsOpen = true;
-                    DoEvents();
-                    Assert.IsTrue(tip.IsOpen);
-                    Assert.IsTrue(view.HasPrivatePopup);
-                    Assert.AreEqual(1, tip.Opacity, "shown once Windows keeps it out of capture");
-                    tip.IsOpen = false;
-                    WaitForClose();
-                    Assert.AreEqual(0, tip.Opacity, "the next open starts transparent again");
+                    foreach (string style in new[] { "PrivateTip", "PublicProfileTip" })
+                    {
+                        var tip = new ToolTip { Style = (Style)view.Resources[style], Content = "Party", PlacementTarget = target };
+                        tip.IsOpen = true;
+                        DoEvents();
+                        Assert.IsTrue(tip.IsOpen, style);
+                        Assert.AreEqual(1, tip.Opacity, $"{style} paints, like the chat, in a screenshot too");
+                        Assert.IsTrue(view.HasPrivatePopup && view.PrivatePopupBounds is { Width: > 0, Height: > 0 }, $"{style} is masked while open");
+                        tip.IsOpen = false;
+                        WaitForClose();
+                    }
                 }
                 finally { window.Close(); }
             });
@@ -710,7 +691,7 @@ namespace GI_Test
                         CollectionAssert.Contains(details, GameRegistry.Current.FindByWireId(id).ShortName);
                     SaveReview(Snapshot(tip), $"chat/{output}-public.png");
                     Assert.IsTrue(vm.Rows[1].Continued);
-                    var option = Descendants<Button>(view.Transcript).Single(b => b.DataContext is ChatMessage { Id: 2 });
+                    var option = Descendants<Button>(view.Transcript).Single(b => b.Name == "Options" && b.DataContext is ChatMessage { Id: 2 });
                     Assert.AreEqual(Visibility.Visible, option.Visibility);
                     Assert.AreEqual(240, view.Composer.MaxLength);
                     Assert.AreEqual(Visibility.Visible, view.Watch.Visibility);
@@ -857,7 +838,7 @@ namespace GI_Test
                     var hidden = vm.Hidden.ToArray();
                     var original = vm.Messages.Last(m => !m.Mine);
                     var next = vm.Messages.First(m => !m.Mine && m.Author != original.Author);
-                    var button = Descendants<Button>(view.Transcript).Single(b => ReferenceEquals(b.DataContext, original));
+                    var button = Descendants<Button>(view.Transcript).Single(b => b.Name == "Options" && ReferenceEquals(b.DataContext, original));
                     var menu = button.ContextMenu;
                     menu.PlacementTarget = button;
                     foreach (var dictionary in Strings(language)) menu.Resources.MergedDictionaries.Add(dictionary);

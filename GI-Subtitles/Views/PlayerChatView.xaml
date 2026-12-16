@@ -183,6 +183,10 @@
                     <Path Style="{StaticResource Glyph}" Width="19" Height="19"
                           Data="M3,3 H17 Q19,3 19,5 V15 Q19,17 17,17 H3 Q1,17 1,15 V5 Q1,3 3,3 Z M8,7 L13,10 L8,13 Z"/>
                 </Button>
+                <Button x:Name="OnSite" Click="Site_Click" Style="{StaticResource ChatTool}"
+                        ToolTip="{DynamicResource Chat_OnSite}" AutomationProperties.Name="{DynamicResource Chat_OnSite}">
+                    <Path Style="{StaticResource Glyph}" Width="17" Height="17" Data="M8,3 H3 V17 H17 V12 M11,3 H17 V9 M17,3 L9,11"/>
+                </Button>
                 <Button x:Name="HiddenPlayers" Click="Manage_Click" Style="{StaticResource ChatTool}"
                         ToolTip="{DynamicResource Chat_Hidden}" AutomationProperties.Name="{DynamicResource Chat_Hidden}"
                         Visibility="{Binding HasHidden, Converter={StaticResource Show}}">
@@ -430,7 +434,44 @@
                                                        Foreground="{DynamicResource TextTertiaryBrush}"/>
                                         </WrapPanel>
                                         <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15" LineHeight="22"
-                                                   AutomationProperties.HelpText="{Binding Author}"/>
+                                                   AutomationProperties.HelpText="{Binding Author}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsInvitation}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <!-- A room invitation is a card with one real button, never a link or the stored text. -->
+                                        <Border Visibility="{Binding IsInvitation, Converter={StaticResource Show}}" Margin="0,4,0,2"
+                                                Padding="10,8" CornerRadius="10" Background="{DynamicResource SurfaceSunkenBrush}"
+                                                HorizontalAlignment="Left" MaxWidth="300">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding InvitationOpen}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.55"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <DockPanel>
+                                                <Image Style="{StaticResource GameCover}" Source="{Binding Icon, ElementName=RoomGame}"
+                                                       Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource ModernButton}" MinWidth="0" MinHeight="32"
+                                                        Padding="12,0" Margin="10,0,0,0" VerticalAlignment="Center" Click="Join_Click"
+                                                        Content="{DynamicResource Chat_JoinOnSite}"
+                                                        Visibility="{Binding InvitationOpen, Converter={StaticResource Show}}"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <local:PlayerChatGame x:Name="RoomGame" GameId="{Binding Action.Game}" FontWeight="SemiBold"
+                                                                          TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding InvitationLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
                                     </StackPanel>
                                     <Button x:Name="Options" Grid.Column="2" VerticalAlignment="Top" Margin="2,-5,0,-5"
                                             Height="32" MinWidth="32" Width="32" Style="{StaticResource ChatTool}" Click="Options_Click" Opacity="0"
@@ -516,18 +557,6 @@
                 </StackPanel>
                 <TextBlock x:Name="State" FontSize="15" FontWeight="SemiBold" TextAlignment="Center"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                <TextBlock Text="{DynamicResource Chat_Public}" TextAlignment="Center" Margin="0,6,0,0">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Enabled}" Value="False">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
             </StackPanel>
             <DockPanel Grid.Row="1" Background="{DynamicResource BgBrush}" Visibility="{Binding RosterOpen, Converter={StaticResource Show}}">
                 <TextBlock DockPanel.Dock="Top" Text="{DynamicResource Chat_Roster}" Style="{StaticResource CardTitle}" Margin="14,12,14,4"/>
@@ -647,12 +676,8 @@
 
         <ContentControl Grid.Row="1" x:Name="ProfileHost" Visibility="Collapsed" Focusable="False"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-        <StackPanel Grid.Row="2">
-            <TextBlock x:Name="Intro" Text="{DynamicResource Chat_Public}" Margin="14,8,14,0" TextWrapping="Wrap" FontSize="12"
-                       Foreground="{DynamicResource TextSecondaryBrush}" Visibility="{Binding ShowIntro, Converter={StaticResource Show}}"/>
-            <TextBlock x:Name="Notice" Margin="14,5,14,7" TextWrapping="Wrap" FontSize="13"
-                       Foreground="{DynamicResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
-        </StackPanel>
+        <TextBlock Grid.Row="2" x:Name="Notice" Margin="14,5,14,7" TextWrapping="Wrap" FontSize="13"
+                   Foreground="{DynamicResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
         <Border x:Name="InputSurface" Grid.Row="3" Padding="8,7" Margin="12,8,12,12" CornerRadius="15"
                 BorderThickness="1" Background="{DynamicResource SurfaceBrush}">
             <Border.Style>
@@ -709,6 +734,9 @@
                         </ControlTemplate>
                     </Button.Template>
                 </Button>
+                <Button x:Name="Arena" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" MinWidth="0" Height="38"
+                        Padding="10,0" Margin="8,0,0,0" Click="Arena_Click" Content="{DynamicResource Chat_Arena}"
+                        AutomationProperties.HelpText="{DynamicResource Chat_ArenaTip}"/>
                 <TextBlock x:Name="Counter" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11" Margin="6,0,0,0"
                            Text="{Binding Draft.Length, StringFormat={}{0}/240}" Visibility="{Binding NearLimit, Converter={StaticResource Show}}">
                     <TextBlock.Style>

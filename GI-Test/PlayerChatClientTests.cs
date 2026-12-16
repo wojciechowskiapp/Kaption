@@ -108,6 +108,31 @@ public sealed class PlayerChatClientTests
     }
 
     [TestMethod]
+    public async Task OnlyAWellFormedRoomBecomesAJoinButton()
+    {
+        // The card's button opens kaption.one with this id in the address: nothing else may get there.
+        const string room = "0123456789abcdef0123456789abcdef";
+        var endpoint = new Endpoint { Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { room = "general", me = "Player-000000000001", blocked = Array.Empty<string>(),
+                messages = new object[] {
+                    new { id = 1, author = "Player-000000000002", text = "Classic · 4 · genshin", createdAt = "2026-12-16T00:01:01Z",
+                        action = new { kind = "duel", id = room, game = "genshin", count = 2, capacity = 4, status = "waiting" } },
+                    new { id = 2, author = "Player-000000000002", text = "Classic · 4 · genshin", createdAt = "2026-12-16T00:01:02Z",
+                        action = new { kind = "duel", id = "../../evil", game = "genshin", count = 2, capacity = 4, status = "waiting" } },
+                    new { id = 3, author = "Player-000000000002", text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:03Z",
+                        action = new { kind = "duel", id = room, game = "zzz", count = 2, capacity = 2, status = "expired" } } } })
+        }};
+        using var http = new HttpClient(endpoint);
+        var messages = (await new PlayerChatClient(http, () => "fixture", () => true, _ => { }).ReadAsync("general", default)).Messages;
+        Assert.IsTrue(messages[0].IsInvitation && messages[0].InvitationOpen);
+        Assert.AreEqual("https://kaption.one/community/lounge/duel/#duel=" + room,
+            GI_Subtitles.Views.PlayerChatView.RoomUrl("en-US", messages[0].Action.Id));
+        Assert.IsFalse(messages[1].IsInvitation, "a malformed room stays plain text");
+        Assert.IsTrue(messages[2].IsInvitation && !messages[2].InvitationOpen, "an ended room is greyed, without a button");
+    }
+
+    [TestMethod]
     public async Task RateLimitIsRespectedWithoutReplayingWrites()
     {
         var endpoint = new Endpoint { Respond = request => {

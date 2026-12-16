@@ -126,6 +126,12 @@
              in SettingsNavigation, so every SelectTabByTag caller still lands.
              ═══════════════════════════════════════════════════════════ -->
         <TabControl x:Name="NavTabs" Grid.Row="1" Style="{StaticResource RailTabControl}">
+            <!-- The Tavern opens the chat window: a button under Pomoc, not a page (the pages are SettingsNavigation.Pages). -->
+            <shell:NavRail.Footer>
+                <Button x:Name="NavTavernButton" Style="{StaticResource RailButton}" Content="{DynamicResource Chat_WindowTitle}"
+                        shell:NavRail.Icon="{StaticResource NavIconChat}" Click="PlayerChat_Click"
+                        AutomationProperties.HelpText="{DynamicResource Chat_OpenTip}" Margin="0,6,0,0"/>
+            </shell:NavRail.Footer>
 
             <!-- ═══ START ═══ -->
             <TabItem Header="{DynamicResource shell_Nav_Home}" Tag="Dashboard" Style="{StaticResource RailTabItem}"
@@ -1854,7 +1860,6 @@
                                 <Border Background="{DynamicResource HairlineBrush}" Height="1" Margin="0,14,0,8"/>
                                 <CheckBox x:Name="PlayerChatToggle" Style="{StaticResource ToggleSwitch}"
                                           Content="{DynamicResource Chat_WindowTitle}" Click="PlayerChatPrivacy_Click"/>
-                                <TextBlock x:Name="PlayerChatNotice" Style="{StaticResource HintText}" Margin="28,4,0,0" TextWrapping="Wrap"/>
                                 <CheckBox x:Name="SubtitleUsageToggle" Style="{StaticResource ToggleSwitch}" Margin="0,6,0,0"
                                           Click="PlayerChatPrivacy_Click" AutomationProperties.Name="{DynamicResource Chat_Track}">
                                     <StackPanel>
@@ -1968,10 +1973,13 @@
                 <!-- Right: Discord, then "Więcej" (Informacje, Zgłoś problem, kaption.one, Język). The setup guide, X and the
                      same links stay on Pomoc. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button x:Name="BarChatButton" Style="{StaticResource BarIconButton}" Tag="{DynamicResource Chat_Open}" Click="PlayerChat_Click"
+                    <Button x:Name="BarChatButton" Style="{StaticResource BarTextButton}" Click="PlayerChat_Click"
                             ToolTip="{DynamicResource Chat_OpenTip}" ToolTipOpening="PlayerChatHelp_Opening" AutomationProperties.Name="{DynamicResource Chat_Open}">
-                        <Path Data="{StaticResource NavIconChat}" Width="18" Height="16" Stretch="Uniform" StrokeThickness="1.6"
-                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource NavIconChat}" Width="18" Height="16" Stretch="Uniform" StrokeThickness="1.6" VerticalAlignment="Center"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round" Margin="0,0,6,0"/>
+                            <TextBlock Text="{DynamicResource Chat_WindowTitle}" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </Button>
                     <Button x:Name="BarDiscordButton" Style="{StaticResource BarIconButton}" Tag="{DynamicResource shell_Bar_Discord}" Click="CommunityDiscord_Click"
                             ToolTip="{DynamicResource shell_Bar_Discord}" AutomationProperties.Name="{DynamicResource shell_Bar_Discord}">

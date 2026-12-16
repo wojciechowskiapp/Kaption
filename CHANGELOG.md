@@ -4,9 +4,15 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.6.7](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.7)
+
+- **The Tavern, one click away.** Tavern now sits in the menu on the left, under Help, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Switch chat off in Chat settings: that also frees its shortcut.
+- **The chat shows in your screenshots.** Lightshot, Print Screen and recordings now catch the chat window and its tooltips like any other window. Kaption still never takes chat for game dialogue.
+- **Arena and the site, from the chat.** Arena by the message field opens kaption.one with a puzzle room ready to set up, and the button at the top of the chat opens the Tavern on the site. A room invitation in the chat shows its game and seats, with Join on the site.
+
 ## [2.6.6](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.6)
 
-- **The Tavern, right over your game.** Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.
+- **The Tavern, right over your game.** Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.
 - **Your subtitle time, counted on this PC.** Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. The totals stay on this PC, nothing is sent, and only you see them, in your Tavern profile. Rather not? Switch off “Track subtitle time on this PC” under Help › Privacy.
 - **All of your game's tools from Start.** The Game tools row on Start now ends with “All tools”: one click opens your game's page on kaption.one, with its guides and the rest of the tools. Codes come first in the row, so they stay in view when the window is narrow.
 

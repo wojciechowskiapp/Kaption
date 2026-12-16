@@ -38,9 +38,6 @@ namespace GI_Subtitles.Views
         private CancellationTokenSource _session;
         private bool _visible, _signedIn, _reading;
         private bool _enabled = client.Enabled;
-        private readonly bool _firstOpen = !client.IntroSeen;
-        /// <summary>The first chat window shows who reads what the player sends, beside the message field.</summary>
-        public bool ShowIntro => _firstOpen && Enabled;
         private long _sessionVersion;
         private int _revision;
         private Dictionary<Request, DateTimeOffset> _retryAt = [];
@@ -271,7 +268,6 @@ namespace GI_Subtitles.Views
         {
             if (_visible == visible) return;
             _visible = visible;
-            if (visible && _firstOpen && !client.IntroSeen) client.IntroSeen = true;
             ResetSession();
         }
 
@@ -299,7 +295,6 @@ namespace GI_Subtitles.Views
             _signedIn = client.IsSignedIn;
             _sessionVersion = client.SessionVersion;
             OnPropertyChanged(nameof(Enabled));
-            OnPropertyChanged(nameof(ShowIntro));
             Restart();
         }
 
