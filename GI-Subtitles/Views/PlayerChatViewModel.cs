@@ -36,7 +36,7 @@ namespace GI_Subtitles.Views
             }
         }
         private CancellationTokenSource _session;
-        private bool _visible, _signedIn, _reading;
+        private bool _visible, _paused, _signedIn, _reading;
         private bool _enabled = client.Enabled;
         private long _sessionVersion;
         private int _revision;
@@ -264,9 +264,34 @@ namespace GI_Subtitles.Views
             if (NoticeKey is "Chat_Invalid" or "Chat_NotSent" or "Chat_Reported" or "Chat_SlowDown" or "Chat_ReplyLimit") NoticeKey = null;
         }
 
+        // A tab switch or minimize pauses reads without ending the conversation. A write the player
+        // already requested may still finish (and clear the draft on success), but cannot trigger a read.
+        public void Pause()
+        {
+            if (!_visible || _paused) return;
+            _paused = true;
+            if (_session != null && !Busy)
+            {
+                CancelSession();
+                _session = new CancellationTokenSource();
+            }
+        }
+
         public void SetVisible(bool visible)
         {
+            if (visible && _paused)
+            {
+                _paused = false;
+                if (SessionChanged) ResetSession();
+                else
+                {
+                    ExpireStatuses();
+                    _ = PollAsync();
+                }
+                return;
+            }
             if (_visible == visible) return;
+            _paused = false;
             _visible = visible;
             ResetSession();
         }
@@ -365,7 +390,7 @@ namespace GI_Subtitles.Views
 
         public async Task PollAsync()
         {
-            if (!_visible) return;
+            if (!_visible || _paused) return;
             if (SessionChanged) { ResetSession(); return; }
             if (_session == null || _reading || Busy || Editing || CoolingDown(Request.Read)) return;
 

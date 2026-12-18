@@ -1182,11 +1182,14 @@ namespace GI_Subtitles.Views
             return resolved;
         }
 
+        private volatile IntPtr _foregroundGameForChat;
         private GI_Subtitles.Services.Detection.ForegroundTarget GetForegroundTarget()
         {
             IntPtr fg = GetForegroundWindow();
             _foregroundWindow = fg;
-            return ClassifyForegroundWindow(fg);
+            var target = ClassifyForegroundWindow(fg);
+            _foregroundGameForChat = target == GI_Subtitles.Services.Detection.ForegroundTarget.Game ? fg : IntPtr.Zero;
+            return target;
         }
 
         /// <summary>The game, Kaption or something else, for a window in front (UI thread: shares the memo and buffer).</summary>
@@ -5775,18 +5778,27 @@ namespace GI_Subtitles.Views
             || Environment.TickCount64 < _maskWhileHidingSettlesUntil;
 
         private bool ChatCanBeInFrame(bool throughCaptureBackend) =>
-            _playerChat?.CanBeInFrame(throughCaptureBackend && _captureBackend is DxgiScreenCapture) == true;
+            _chatPanel?.HasVisibleHost == true &&
+            (_playerChat?.CanBeInFrame(throughCaptureBackend && _captureBackend is DxgiScreenCapture) ?? true);
 
         private void AddChatAreas(List<System.Drawing.Rectangle> areas, bool throughCaptureBackend)
         {
-            if (_playerChat is not { } window) return;
-            if (ChatCanBeInFrame(throughCaptureBackend) && window.PhysicalBounds is { Width: > 0, Height: > 0 } chat)
-                areas.Add(chat);
-            if (window.Panel.PrivatePopupBounds is { Width: > 0, Height: > 0 } tip) areas.Add(tip);
+            if (_chatPanel is not { } panel) return;
+            if (ChatCanBeInFrame(throughCaptureBackend) && panel.HostBounds is { Width: > 0, Height: > 0 } chat)
+            {
+                // Classification uses UI-thread state. Other readers can reuse a known foreground
+                // game only while it still has focus. Otherwise keep masking the entire host.
+                var game = _foregroundGameForChat;
+                var client = System.Drawing.Rectangle.Empty;
+                if (game != IntPtr.Zero && game == GetForegroundWindow() && panel.BehindGame(game))
+                    GI_Subtitles.Services.Detection.GameWindowDetector.TryGetClientArea(game, out client);
+                PlayerChatView.AddReadMask(areas, chat, client, panel.IsFloating);
+            }
+            if (panel.PrivatePopupBounds is { Width: > 0, Height: > 0 } tip) areas.Add(tip);
         }
 
         // Each window has its own capture exclusion result.
-        private bool ChatNeedsMask => ChatCanBeInFrame(true) || _playerChat?.Panel.HasPrivatePopup == true;
+        private bool ChatNeedsMask => ChatCanBeInFrame(true) || _chatPanel?.HasPrivatePopup == true;
         private bool OwnWindowsCanBeInFrame => OverlayCanBeInFrame || HintWindowsCanBeInFrame() || ChatNeedsMask;
 
         /// <summary>

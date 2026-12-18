@@ -81,6 +81,7 @@
     <sys:String x:Key="shell_Nav_Home" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Home</sys:String>
     <sys:String x:Key="start_Tools_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game tools</sys:String>
     <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Library</sys:String>
+    <sys:String x:Key="start_Tools_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Learn</sys:String>
     <sys:String x:Key="start_Tools_All" xmlns:sys="clr-namespace:System;assembly=mscorlib">All tools</sys:String>
     <sys:String x:Key="start_Tools_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Quests and Primogems</sys:String>
     <sys:String x:Key="start_Tools_Codes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Codes</sys:String>
@@ -1837,6 +1838,8 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Chat_WindowTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tavern</sys:String>
     <sys:String x:Key="Chat_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Player chat</sys:String>
     <sys:String x:Key="Chat_OpenTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Chat with players or find a party</sys:String>
+    <sys:String x:Key="Chat_PopOutTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the Tavern in a separate window</sys:String>
+    <sys:String x:Key="Chat_Dock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Move to Kaption</sys:String>
     <sys:String x:Key="Chat_Switch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Chat</sys:String>
     <sys:String x:Key="Chat_General" xmlns:sys="clr-namespace:System;assembly=mscorlib">General</sys:String>
     <sys:String x:Key="Chat_Party" xmlns:sys="clr-namespace:System;assembly=mscorlib">Party</sys:String>
@@ -1844,9 +1847,13 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Works only while chat is on. Chat’s switch is at the top of the chat window and under Help › Privacy.</sys:String>
     <sys:String x:Key="Chat_OpenError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t open chat. Try restarting Kaption.</sys:String>
     <sys:String x:Key="Chat_OnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the Tavern on kaption.one</sys:String>
-    <sys:String x:Key="Chat_Arena" xmlns:sys="clr-namespace:System;assembly=mscorlib">Arena</sys:String>
-    <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Create a puzzle room on kaption.one and invite players to guess the character</sys:String>
-    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Join on the site</sys:String>
+    <sys:String x:Key="Chat_Actions" xmlns:sys="clr-namespace:System;assembly=mscorlib">More actions</sys:String>
+    <sys:String x:Key="Chat_Browser" xmlns:sys="clr-namespace:System;assembly=mscorlib">In your browser</sys:String>
+    <sys:String x:Key="Chat_Arena" xmlns:sys="clr-namespace:System;assembly=mscorlib">Games</sys:String>
+    <sys:String x:Key="Chat_Build" xmlns:sys="clr-namespace:System;assembly=mscorlib">Build card</sys:String>
+    <sys:String x:Key="Chat_Characters" xmlns:sys="clr-namespace:System;assembly=mscorlib">Characters</sys:String>
+    <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open Tavern games on kaption.one in your browser</sys:String>
+    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open on site ↗</sys:String>
     <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn chat on or off. Off, Kaption stops reading chat and lets go of the chat shortcut.</sys:String>
     <sys:String x:Key="Chat_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign in to Kaption to use chat.</sys:String>
     <sys:String x:Key="Chat_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading messages…</sys:String>

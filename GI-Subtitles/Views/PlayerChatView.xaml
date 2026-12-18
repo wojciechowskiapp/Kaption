@@ -132,6 +132,42 @@
                 <Setter Property="Width" Value="16"/>
                 <Setter Property="Height" Value="16"/>
             </Style>
+            <Style x:Key="MenuAction" TargetType="Button">
+                <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="MinHeight" Value="38"/>
+                <Setter Property="Padding" Value="10,5"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingInset}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Hit" CornerRadius="8" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Hit" Property="Background" Value="{DynamicResource SurfacePressedBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Hit" Property="Background" Value="{DynamicResource AccentLightBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="ChatMenu" TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource Surface2Brush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource HairlineBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="14"/>
+                <Setter Property="MaxWidth" Value="300"/>
+                <Setter Property="KeyboardNavigation.TabNavigation" Value="Cycle"/>
+                <Setter Property="KeyboardNavigation.DirectionalNavigation" Value="Cycle"/>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -152,6 +188,25 @@
                 </Style>
             </Border.Style>
             <DockPanel LastChildFill="False">
+                <Button x:Name="MoveChat" DockPanel.Dock="Right" Style="{StaticResource ChatTool}" Click="Move_Click"
+                        ToolTip="{DynamicResource Chat_PopOutTip}" AutomationProperties.Name="{DynamicResource Chat_PopOutTip}">
+                    <Path x:Name="MoveIcon" Style="{StaticResource Glyph}" Width="17" Height="17" Data="{StaticResource IconExternal}"/>
+                </Button>
+                <!-- The plus menu is inside the composer. The website stays reachable while it is hidden. -->
+                <Button DockPanel.Dock="Right" Click="Site_Click" ToolTip="{DynamicResource Chat_OnSite}"
+                        AutomationProperties.Name="{DynamicResource Chat_OnSite}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource ChatTool}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Visibility, ElementName=InputSurface}" Value="Collapsed">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Path Style="{StaticResource Glyph}" Width="17" Height="17" Data="{StaticResource NavIconGlobe}"/>
+                </Button>
                 <CheckBox x:Name="ChatSwitch" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
                           AutomationProperties.Name="{DynamicResource Chat_Switch}" ToolTip="{DynamicResource Chat_SwitchTip}"
                           AutomationProperties.HelpText="{DynamicResource Chat_SwitchTip}"
@@ -177,16 +232,6 @@
                         </RadioButton>
                     </StackPanel>
                 </Border>
-                <Button x:Name="Watch" Click="Watch_Click" Style="{StaticResource ChatTool}"
-                        Visibility="{Binding CanWatch, Converter={StaticResource Show}, FallbackValue=Collapsed}"
-                        ToolTip="{DynamicResource Chat_Watch}" AutomationProperties.Name="{DynamicResource Chat_Watch}">
-                    <Path Style="{StaticResource Glyph}" Width="19" Height="19"
-                          Data="M3,3 H17 Q19,3 19,5 V15 Q19,17 17,17 H3 Q1,17 1,15 V5 Q1,3 3,3 Z M8,7 L13,10 L8,13 Z"/>
-                </Button>
-                <Button x:Name="OnSite" Click="Site_Click" Style="{StaticResource ChatTool}"
-                        ToolTip="{DynamicResource Chat_OnSite}" AutomationProperties.Name="{DynamicResource Chat_OnSite}">
-                    <Path Style="{StaticResource Glyph}" Width="17" Height="17" Data="M8,3 H3 V17 H17 V12 M11,3 H17 V9 M17,3 L9,11"/>
-                </Button>
                 <Button x:Name="HiddenPlayers" Click="Manage_Click" Style="{StaticResource ChatTool}"
                         ToolTip="{DynamicResource Chat_Hidden}" AutomationProperties.Name="{DynamicResource Chat_Hidden}"
                         Visibility="{Binding HasHidden, Converter={StaticResource Show}}">
@@ -445,7 +490,7 @@
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
-                                        <!-- A room invitation is a card with one real button, never a link or the stored text. -->
+                                        <!-- Only the checked invitation can open a page. Raw chat text is never a link. -->
                                         <Border Visibility="{Binding IsInvitation, Converter={StaticResource Show}}" Margin="0,4,0,2"
                                                 Padding="10,8" CornerRadius="10" Background="{DynamicResource SurfaceSunkenBrush}"
                                                 HorizontalAlignment="Left" MaxWidth="300">
@@ -458,19 +503,22 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
-                                            <DockPanel>
-                                                <Image Style="{StaticResource GameCover}" Source="{Binding Icon, ElementName=RoomGame}"
-                                                       Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                                                <Button DockPanel.Dock="Right" Style="{StaticResource ModernButton}" MinWidth="0" MinHeight="32"
-                                                        Padding="12,0" Margin="10,0,0,0" VerticalAlignment="Center" Click="Join_Click"
-                                                        Content="{DynamicResource Chat_JoinOnSite}"
-                                                        Visibility="{Binding InvitationOpen, Converter={StaticResource Show}}"/>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <local:PlayerChatGame x:Name="RoomGame" GameId="{Binding Action.Game}" FontWeight="SemiBold"
-                                                                          TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding InvitationLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Margin="0,3,10,3">
+                                                    <Image Style="{StaticResource GameCover}" Source="{Binding Icon, ElementName=RoomGame}"
+                                                           Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                        <Image.Clip><RectangleGeometry Rect="0,0,32,32" RadiusX="7" RadiusY="7"/></Image.Clip>
+                                                    </Image>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <local:PlayerChatGame x:Name="RoomGame" GameId="{Binding Action.Game}" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="{Binding InvitationLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                    </StackPanel>
                                                 </StackPanel>
-                                            </DockPanel>
+                                                <Button Style="{StaticResource ModernButton}" MinWidth="0" MinHeight="32"
+                                                        Padding="10,0" Margin="0,3" VerticalAlignment="Center" Click="OpenRoom_Click"
+                                                        Content="{DynamicResource Chat_JoinOnSite}" AutomationProperties.HelpText="{Binding Text, ElementName=RoomGame}"
+                                                        Visibility="{Binding InvitationOpen, Converter={StaticResource Show}}"/>
+                                            </WrapPanel>
                                         </Border>
                                     </StackPanel>
                                     <Button x:Name="Options" Grid.Column="2" VerticalAlignment="Top" Margin="2,-5,0,-5"
@@ -708,6 +756,15 @@
                         </Border>
                     </Grid>
                 </Button>
+                <Button x:Name="MoreActions" Click="Actions_Click" Style="{StaticResource ChatTool}"
+                        Width="38" Height="38" Margin="0,0,6,0" AutomationProperties.Name="{DynamicResource Chat_Actions}"
+                        ToolTip="{DynamicResource Chat_Actions}" IsEnabled="{Binding CanAct}">
+                    <Grid Width="26" Height="26">
+                        <Ellipse Fill="{DynamicResource AccentLightBrush}"/>
+                        <Path Style="{StaticResource Glyph}" Width="14" Height="14" Data="M2,8 H14 M8,2 V14"
+                              StrokeThickness="2" Stroke="{DynamicResource AccentTextBrush}"/>
+                    </Grid>
+                </Button>
                 <Button x:Name="Send" DockPanel.Dock="Right" Width="38" Height="38" MinWidth="0" Margin="8,0,0,0" Padding="0"
                         IsEnabled="{Binding CanSend}" Click="Send_Click" Cursor="Hand" FocusVisualStyle="{StaticResource FocusRing}"
                         ToolTip="{DynamicResource Chat_Send}" AutomationProperties.Name="{DynamicResource Chat_Send}">
@@ -734,9 +791,6 @@
                         </ControlTemplate>
                     </Button.Template>
                 </Button>
-                <Button x:Name="Arena" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" MinWidth="0" Height="38"
-                        Padding="10,0" Margin="8,0,0,0" Click="Arena_Click" Content="{DynamicResource Chat_Arena}"
-                        AutomationProperties.HelpText="{DynamicResource Chat_ArenaTip}"/>
                 <TextBlock x:Name="Counter" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11" Margin="6,0,0,0"
                            Text="{Binding Draft.Length, StringFormat={}{0}/240}" Visibility="{Binding NearLimit, Converter={StaticResource Show}}">
                     <TextBlock.Style>
@@ -782,5 +836,64 @@
                 </Grid>
             </DockPanel>
         </Border>
+
+        <!-- Kept in the chat's own visual tree. The game reader already masks this area. -->
+        <Grid x:Name="MenuLayer" Grid.RowSpan="4" Visibility="Collapsed" PreviewKeyDown="Menu_KeyDown">
+            <Border Background="Transparent" MouseDown="DismissMenu"/>
+            <Border x:Name="ActionMenu" Style="{StaticResource ChatMenu}" Margin="12,4,12,12"
+                    HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="298">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="6" Focusable="False">
+                    <StackPanel>
+                        <Button x:Name="Arena" Style="{StaticResource MenuAction}" Click="Arena_Click" AutomationProperties.Name="{DynamicResource Chat_ArenaTip}">
+                            <DockPanel>
+                                <Image DockPanel.Dock="Right" Source="{StaticResource ChatAvatar_Fox}" Width="42" Margin="-7,0,0,3"/>
+                                <Image DockPanel.Dock="Right" Source="{StaticResource ChatAvatar_Frog}" Width="38" Margin="0,8,0,0"/>
+                                <Path Style="{StaticResource Glyph}" Data="{StaticResource NavIconGame}" Width="24" Height="24"
+                                      Stroke="{DynamicResource AccentTextBrush}" Margin="0,0,10,0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Chat_Arena}" FontSize="16"/>
+                                    <TextBlock Text="{DynamicResource Chat_Browser}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="Normal"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+                        <Button x:Name="Watch" Click="Watch_Click" Style="{StaticResource MenuAction}"
+                                Visibility="{Binding CanWatch, Converter={StaticResource Show}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="{DynamicResource Chat_Watch}">
+                            <DockPanel>
+                                <Path Style="{StaticResource Glyph}" DockPanel.Dock="Right" Data="{StaticResource IconExternal}" Width="13" Height="13"/>
+                                <Path Style="{StaticResource Glyph}" Margin="2,0,12,0" Data="M3,3 H17 Q19,3 19,5 V15 Q19,17 17,17 H3 Q1,17 1,15 V5 Q1,3 3,3 Z M8,7 L13,10 L8,13 Z"/>
+                                <TextBlock Text="{DynamicResource Chat_Watch}"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource MenuAction}" Click="Site_Click" AutomationProperties.Name="{DynamicResource Chat_OnSite}">
+                            <DockPanel>
+                                <Path Style="{StaticResource Glyph}" DockPanel.Dock="Right" Data="{StaticResource IconExternal}" Width="13" Height="13"/>
+                                <Path Style="{StaticResource Glyph}" Data="{StaticResource NavIconGlobe}" Margin="2,0,12,0"/>
+                                <TextBlock Text="{DynamicResource Chat_WindowTitle}"/>
+                            </DockPanel>
+                        </Button>
+                        <Border Height="1" Margin="8,4,8,0" Background="{DynamicResource HairlineBrush}"/>
+                        <Button Click="Resource_Click" Tag="build" Style="{StaticResource MenuAction}" AutomationProperties.Name="{DynamicResource Chat_Build}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource Glyph}" Width="19" Height="19" Data="{StaticResource IconCard}" Margin="1,0,10,0" Stroke="{DynamicResource TextChat3Brush}"/>
+                                <TextBlock Text="{DynamicResource Chat_Build}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="Resource_Click" Tag="characters" Style="{StaticResource MenuAction}" AutomationProperties.Name="{DynamicResource Chat_Characters}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource Glyph}" Width="19" Height="19" Data="{StaticResource IconPeople}" Margin="1,0,10,0" Stroke="{DynamicResource TextChat1Brush}"/>
+                                <TextBlock Text="{DynamicResource Chat_Characters}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="Resource_Click" Tag="guides" Style="{StaticResource MenuAction}" AutomationProperties.Name="{DynamicResource shell_Help_Guides}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource Glyph}" Width="19" Height="19" Data="{StaticResource NavIconHelp}" Margin="1,0,10,0" Stroke="{DynamicResource AccentTextBrush}"/>
+                                <TextBlock Text="{DynamicResource shell_Help_Guides}"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

@@ -2,6 +2,34 @@
   "schema": 1,
   "entries": [
     {
+      "id": "learn-shortcut-2.6.8",
+      "since": "2.6.8",
+      "order": 5,
+      "kind": "info",
+      "en": {
+        "title": "Practise English in the Night Archive",
+        "body": "On Home, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish."
+      },
+      "pl": {
+        "title": "Poćwicz angielski w Nocnym Archiwum",
+        "body": "Na ekranie Start wybierz „Nauka”. W przeglądarce czekają cztery darmowe sceny. Przeczytaj dialog, dobierz wypowiedzi i powtórz pytania, które sprawiły Ci trudność. Przeglądarka zapamięta ukończone sceny."
+      }
+    },
+    {
+      "id": "tavern-window-2.6.8",
+      "since": "2.6.8",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "Keep the Tavern in Kaption",
+        "body": "Chat in the main window or pop the Tavern out without losing your draft. Use the plus button beside your message to open games and guides in your browser."
+      },
+      "pl": {
+        "title": "Tawerna w oknie Kaption",
+        "body": "Pisz w głównym oknie albo przenieś czat do osobnego okna bez utraty szkicu. Pod plusem obok wiadomości znajdziesz gry i poradniki. Otworzysz je w przeglądarce."
+      }
+    },
+    {
       "id": "tavern-on-start-2.6.7",
       "since": "2.6.7",
       "order": 5,

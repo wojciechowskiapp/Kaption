@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
 using GI_Subtitles.Services.Chat;
+using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test;
@@ -108,7 +110,7 @@ public sealed class PlayerChatClientTests
     }
 
     [TestMethod]
-    public async Task OnlyAWellFormedRoomBecomesAJoinButton()
+    public async Task OnlyAnActiveWellFormedInvitationOpensTheRoomOnTheSite()
     {
         // The card's button opens kaption.one with this id in the address: nothing else may get there.
         const string room = "0123456789abcdef0123456789abcdef";
@@ -121,15 +123,21 @@ public sealed class PlayerChatClientTests
                     new { id = 2, author = "Player-000000000002", text = "Classic · 4 · genshin", createdAt = "2026-12-16T00:01:02Z",
                         action = new { kind = "duel", id = "../../evil", game = "genshin", count = 2, capacity = 4, status = "waiting" } },
                     new { id = 3, author = "Player-000000000002", text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:03Z",
-                        action = new { kind = "duel", id = room, game = "zzz", count = 2, capacity = 2, status = "expired" } } } })
+                        action = new { kind = "duel", id = room, game = "zzz", count = 2, capacity = 2, status = "expired" } },
+                    new { id = 4, author = "Player-000000000002", text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:04Z",
+                        action = new { kind = "duel", id = room, game = "zzz", count = 1, capacity = 2, status = "unknown" } } } })
         }};
         using var http = new HttpClient(endpoint);
         var messages = (await new PlayerChatClient(http, () => "fixture", () => true, _ => { }).ReadAsync("general", default)).Messages;
         Assert.IsTrue(messages[0].IsInvitation && messages[0].InvitationOpen);
-        Assert.AreEqual("https://kaption.one/community/lounge/duel/#duel=" + room,
-            GI_Subtitles.Views.PlayerChatView.RoomUrl("en-US", messages[0].Action.Id));
+        Assert.AreEqual("https://kaption.one/community/lounge/duel/?kaption_lang=en#duel=" + room,
+            SiteUrl.WithLanguage(PlayerChatView.RoomUrl("en-US", messages[0]), "en-US"));
+        Assert.AreEqual("https://kaption.one/pl/spolecznosc/salon/pojedynek/?kaption_lang=pl#duel=" + room,
+            SiteUrl.WithLanguage(PlayerChatView.RoomUrl("pl-PL", messages[0]), "pl-PL"));
         Assert.IsFalse(messages[1].IsInvitation, "a malformed room stays plain text");
         Assert.IsTrue(messages[2].IsInvitation && !messages[2].InvitationOpen, "an ended room is greyed, without a button");
+        foreach (var inactive in messages.Skip(1))
+            Assert.IsNull(PlayerChatView.RoomUrl("en-US", inactive), "Invalid or closed invitations have no browser destination.");
     }
 
     [TestMethod]

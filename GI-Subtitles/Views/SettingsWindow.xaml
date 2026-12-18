@@ -121,18 +121,11 @@
         <shell:TitleBar x:Name="WindowTitleBar" Title="Kaption"/>
 
         <!-- ═══════════════════════════════════════════════════════════
-             NAVIGATION RAIL: six pages. Tags are the page ids; old tab ids
+             NAVIGATION RAIL. Tags are the page ids; old tab ids
              (Regions, Translations, General, Community, Logs) map onto them
              in SettingsNavigation, so every SelectTabByTag caller still lands.
              ═══════════════════════════════════════════════════════════ -->
         <TabControl x:Name="NavTabs" Grid.Row="1" Style="{StaticResource RailTabControl}">
-            <!-- The Tavern opens the chat window: a button under Pomoc, not a page (the pages are SettingsNavigation.Pages). -->
-            <shell:NavRail.Footer>
-                <Button x:Name="NavTavernButton" Style="{StaticResource RailButton}" Content="{DynamicResource Chat_WindowTitle}"
-                        shell:NavRail.Icon="{StaticResource NavIconChat}" Click="PlayerChat_Click"
-                        AutomationProperties.HelpText="{DynamicResource Chat_OpenTip}" Margin="0,6,0,0"/>
-            </shell:NavRail.Footer>
-
             <!-- ═══ START ═══ -->
             <TabItem Header="{DynamicResource shell_Nav_Home}" Tag="Dashboard" Style="{StaticResource RailTabItem}"
                      shell:NavRail.Icon="{StaticResource NavIconHome}">
@@ -1940,6 +1933,11 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+            <TabItem x:Name="TavernTab" Header="{DynamicResource Chat_WindowTitle}" Tag="Tavern"
+                     Style="{StaticResource RailTabItem}" shell:NavRail.Icon="{StaticResource NavIconChat}"
+                     AutomationProperties.HelpText="{DynamicResource Chat_OpenTip}">
+                <Border x:Name="TavernHost" MaxWidth="960" Margin="8,4,8,2"/>
+            </TabItem>
         </TabControl>
 
         <!-- ═══════════════════════════════════════════════════════════
@@ -1974,7 +1972,7 @@
                      same links stay on Pomoc. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button x:Name="BarChatButton" Style="{StaticResource BarTextButton}" Click="PlayerChat_Click"
-                            ToolTip="{DynamicResource Chat_OpenTip}" ToolTipOpening="PlayerChatHelp_Opening" AutomationProperties.Name="{DynamicResource Chat_Open}">
+                            ToolTip="{DynamicResource Chat_PopOutTip}" ToolTipOpening="PlayerChatHelp_Opening" AutomationProperties.Name="{DynamicResource Chat_PopOutTip}">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource NavIconChat}" Width="18" Height="16" Stretch="Uniform" StrokeThickness="1.6" VerticalAlignment="Center"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round" Margin="0,0,6,0"/>

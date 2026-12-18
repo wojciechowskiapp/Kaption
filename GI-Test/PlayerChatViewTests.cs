@@ -27,6 +27,7 @@ namespace GI_Test
             public long SessionVersion { get; set; }
             public int Reads;
             public CancellationToken LastToken;
+            public CancellationToken SendToken;
             public Task<ChatSnapshot> Pending;
             public Task Send = Task.CompletedTask;
             public Task Report = Task.CompletedTask;
@@ -114,6 +115,7 @@ namespace GI_Test
 
             public Task SendAsync(string room, string text, CancellationToken ct)
             {
+                SendToken = ct;
                 Sent.Add((room, text));
                 return Send;
             }
@@ -282,11 +284,27 @@ namespace GI_Test
                 Assert.AreEqual("Chat_Invalid", vm.NoticeKey);
             }
             Assert.AreEqual(0, client.Sent.Count);
+            // Switching away during a send must neither lose a failed draft nor leave a sent one to resend.
             vm.Draft = "EU?";
-            client.Send = Task.FromException(new ChatException("unavailable"));
-            await vm.SendAsync();
-            Assert.AreEqual("EU?", vm.Draft);
-            Assert.AreEqual("Chat_NotSent", vm.NoticeKey);
+            foreach (bool succeeds in new[] { false, true })
+            {
+                var pending = new TaskCompletionSource();
+                client.Send = pending.Task;
+                int readsBeforeSend = client.Reads, sends = client.Sent.Count;
+                var sending = vm.SendAsync();
+                Assert.AreEqual(sends + 1, client.Sent.Count);
+                vm.Pause();
+                Assert.IsFalse(client.SendToken.IsCancellationRequested);
+                if (succeeds) pending.SetResult();
+                else pending.SetException(new ChatException("unavailable"));
+                await sending;
+                Assert.AreEqual(readsBeforeSend, client.Reads, "A completed send must not refresh an inactive tab.");
+                vm.SetVisible(true);
+                Assert.AreEqual(succeeds ? "" : "EU?", vm.Draft);
+                if (!succeeds) Assert.AreEqual("Chat_NotSent", vm.NoticeKey);
+                Assert.AreEqual(sends + 1, client.Sent.Count, "Returning must not retry a send automatically.");
+            }
+            vm.Draft = "Private";
             client.Pending = Task.FromException<ChatSnapshot>(new ChatException("unauthorized"));
             await vm.PollAsync();
             Assert.AreEqual("Chat_SignIn", vm.StateKey);
@@ -535,15 +553,26 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void LoungeLinkOpensWatchInTheSiteLanguage()
+        public void LoungeLinksOpenTheRequestedSectionInTheSiteLanguage()
         {
             foreach (var (culture, path) in new[] { ("pl-PL", "/pl/spolecznosc/salon/"), ("en-US", "/community/lounge/") })
+            foreach (var (link, section) in new[] { (PlayerChatView.LoungeUrl(culture), "#watch"), (PlayerChatView.ArenaUrl(culture), "#play") })
             {
-                var link = PlayerChatView.LoungeUrl(culture);
                 Assert.IsTrue(SiteUrl.IsWebAddress(link));
                 var destination = new Uri(SiteUrl.WithLanguage(link, culture));
                 Assert.AreEqual("https://kaption.one" + path, destination.GetLeftPart(UriPartial.Path));
-                Assert.AreEqual("#watch", destination.Fragment);
+                Assert.AreEqual(section, destination.Fragment);
+            }
+
+            // Public shortcuts must never carry a player's UID or a chat draft.
+            foreach (var (key, pl, en) in new[] {
+                ("build", "/pl/moj-build/", "/my-build/"),
+                ("characters", "/pl/postacie/", "/characters/"),
+                ("guides", "/pl/poradniki/", "/guides/")
+            })
+            {
+                Assert.AreEqual("https://kaption.one" + pl, PlayerChatView.ResourceUrl("pl-PL", key));
+                Assert.AreEqual("https://kaption.one" + en, PlayerChatView.ResourceUrl("en-US", key));
             }
         }
 
@@ -610,11 +639,120 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void MovingChatKeepsTheDraftAndOneSessionUntilHidden()
+        {
+            RunSta(() =>
+            {
+                static Window Offscreen() => new()
+                {
+                    Content = new Border(), Width = 410, Height = 558, Left = -20000, Top = -20000,
+                    WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false
+                };
+                var tab = Offscreen();
+                var host = new Border();
+                var tabs = new TabControl { Items = { new TabItem { Content = host }, new TabItem() }, SelectedIndex = 0 };
+                tab.Content = tabs;
+                var popout = Offscreen();
+                var client = new Client();
+                var model = new PlayerChatViewModel(client);
+                var view = new PlayerChatView { DataContext = model };
+                try
+                {
+                    tab.Show();
+                    view.MoveTo(host);
+                    DoEvents();
+                    var session = client.LastToken;
+                    model.Draft = "Ready?";
+                    // The shell leaves Tavern after showing the popout, then docks during tab selection.
+                    tabs.SelectionChanged += (_, e) =>
+                    {
+                        if (!ReferenceEquals(e.OriginalSource, tabs) || tabs.SelectedIndex != 0 || !popout.IsVisible) return;
+                        view.MoveTo(host);
+                        popout.Close();
+                    };
+                    view.MoveTo((Border)popout.Content, floating: true);
+                    popout.Show();
+                    tabs.SelectedIndex = 1;
+                    DoEvents();
+                    Assert.AreEqual("Ready?", model.Draft);
+                    Assert.IsTrue(view.HasVisibleHost && model.Ready);
+                    Assert.IsFalse(session.IsCancellationRequested);
+                    tabs.SelectedIndex = 0;
+                    DoEvents();
+                    Assert.AreEqual("Ready?", model.Draft);
+                    Assert.IsTrue(view.HasVisibleHost && model.Ready);
+                    Assert.AreEqual(1, client.Reads);
+                    Assert.IsFalse(session.IsCancellationRequested);
+
+                    // A trip to Start or minimizing the shell must not throw away a player's unsent message.
+                    model.Mute(model.Messages[0]);
+                    tabs.SelectedIndex = 1;
+                    DoEvents();
+                    int reads = client.Reads;
+                    model.PollAsync().GetAwaiter().GetResult();
+                    Assert.AreEqual(reads, client.Reads);
+                    tabs.SelectedIndex = 0;
+                    DoEvents();
+                    Assert.AreEqual("Ready?", model.Draft);
+                    Assert.IsTrue(model.HasHidden);
+                    tab.WindowState = WindowState.Minimized;
+                    DoEvents();
+                    reads = client.Reads;
+                    model.PollAsync().GetAwaiter().GetResult();
+                    Assert.AreEqual(reads, client.Reads);
+                    tab.WindowState = WindowState.Normal;
+                    DoEvents();
+                    Assert.IsTrue(client.Reads > reads && model.Ready);
+                    Assert.AreEqual("Ready?", model.Draft);
+
+                    tabs.SelectedIndex = 1;
+                    DoEvents();
+                    client.SessionVersion++;
+                    tabs.SelectedIndex = 0;
+                    DoEvents();
+                    Assert.AreEqual("", model.Draft, "A new account must not inherit the previous draft.");
+                    Assert.IsFalse(model.HasHidden);
+                    model.Draft = "Private";
+                    session = client.LastToken;
+                    tabs.SelectedIndex = 1;
+                    DoEvents();
+                    tab.Hide();
+                    DoEvents();
+                    Assert.IsTrue(session.IsCancellationRequested);
+                    Assert.IsFalse(view.HasVisibleHost);
+                    Assert.AreEqual("", model.Draft, "Hiding the shell also ends chat on an inactive tab.");
+                }
+                finally { tab.Close(); if (popout.IsVisible) popout.Close(); }
+            });
+        }
+
+        [TestMethod]
         public void ChatShowsInScreenshots_AndKaptionsReadingMasksItAndItsTooltips()
         {
             RunSta(() =>
             {
                 // The window never asks Windows to hide it, so every frame Kaption reads may hold it: it is masked.
+                // A background settings window must not erase the game dialogue on the same monitor.
+                var shell = new System.Drawing.Rectangle(-1920, 0, 1920, 1080);
+                var game = new System.Drawing.Rectangle(-1800, 0, 1600, 900);
+                var areas = new List<System.Drawing.Rectangle>();
+                // The user can pin even a docked host above the foreground game.
+                IntPtr host = new(1), other = new(2), front = new(3);
+                Assert.IsTrue(PlayerChatView.BelowGame(host, front,
+                    w => w == host ? other : w == other ? front : IntPtr.Zero));
+                Assert.IsFalse(PlayerChatView.BelowGame(host, front,
+                    w => w == front ? other : w == other ? host : IntPtr.Zero));
+                Assert.IsFalse(PlayerChatView.BelowGame(host, front, w => w == host ? other : host));
+                PlayerChatView.AddReadMask(areas, shell, game, floating: false);
+                Assert.IsFalse(areas.Any(area => area.IntersectsWith(game)));
+                Assert.IsTrue(areas.Any(area => area.Contains(-1910, 200)));
+                Assert.IsTrue(areas.Any(area => area.Contains(-1200, 970)));
+                areas.Clear();
+                PlayerChatView.AddReadMask(areas, shell, shell, floating: false);
+                Assert.AreEqual(0, areas.Count);
+                PlayerChatView.AddReadMask(areas, shell, shell, floating: true);
+                Assert.IsTrue(areas.Contains(shell), "The floating chat stays above the game.");
+
                 var chat = new PlayerChatWindow(new Client(), IntPtr.Zero);
                 Assert.IsTrue(chat.CanBeInFrame(honoursHiding: true) && chat.CanBeInFrame(honoursHiding: false));
                 chat.Close();

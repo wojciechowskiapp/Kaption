@@ -8,19 +8,19 @@
             <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
             <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,4,8,0"/>
+            <Setter Property="Margin" Value="0,4,4,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="AutomationProperties.HelpText" Value="{DynamicResource start_Tools_Browser}"/>
             <Setter Property="ToolTip" Value="{Binding Path=Tag, RelativeSource={RelativeSource Self}}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface" Background="Transparent" Padding="10,0" MinHeight="32"
+                        <Border x:Name="Surface" Background="Transparent" Padding="6,0" MinHeight="32"
                                 CornerRadius="{DynamicResource RadiusButton}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ContentPresenter VerticalAlignment="Center"/>
                                 <Path x:Name="Mark" Data="{DynamicResource IconExternal}" Width="16" Height="16" Stretch="None"
-                                      Margin="5,0,0,0" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
+                                      Margin="4,0,0,0" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
                                       StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </StackPanel>
                         </Border>
@@ -51,6 +51,7 @@
                 Click="LocalCodes_Click"/>
         <Button x:Name="Quests" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Quests}" Click="Open_Click"/>
         <Button x:Name="Library" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Library}" Click="Open_Click"/>
+        <Button x:Name="Learn" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_Learn}" Click="Open_Click"/>
         <Button x:Name="AllTools" Style="{StaticResource Shortcut}" Content="{DynamicResource start_Tools_All}" Click="Open_Click"/>
     </WrapPanel>
 </UserControl>

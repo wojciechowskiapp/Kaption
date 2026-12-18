@@ -4,17 +4,17 @@ using System.Collections.Generic;
 namespace GI_Subtitles.Views.Shell
 {
     /// <summary>
-    /// The six rail pages and where every older tab id lands. Settings had nine tabs up to 2.4; callers (and any
+    /// The rail pages and where every older tab id lands. Settings had nine tabs up to 2.4; callers (and any
     /// stored deep link) that still say "Translations" or "Logs" open the page that now holds that content, scrolled
     /// to the section.
     /// </summary>
     public static class SettingsNavigation
     {
         public const string Home = "Dashboard", Game = "Game", Look = "Appearance", Hotkeys = "Hotkeys",
-                            Characters = "Characters", Help = "Help";
+                            Characters = "Characters", Help = "Help", Tavern = "Tavern";
 
         /// <summary>Rail order; also the TabItem order in SettingsWindow.xaml.</summary>
-        public static readonly IReadOnlyList<string> Pages = new[] { Home, Game, Look, Hotkeys, Characters, Help };
+        public static readonly IReadOnlyList<string> Pages = new[] { Home, Game, Look, Hotkeys, Characters, Help, Tavern };
 
         /// <summary>The nine tabs of 2.4 in their SelectedIndex order.</summary>
         public static readonly IReadOnlyList<string> LegacyTabs = new[]
@@ -36,6 +36,7 @@ namespace GI_Subtitles.Views.Shell
             [Hotkeys] = (Hotkeys, null),
             [Characters] = (Characters, null),
             [Help] = (Help, null),
+            [Tavern] = (Tavern, null),
             ["Community"] = (Help, SectionCommunity),
             ["Logs"] = (Help, SectionLog),
             [SectionChat] = (Help, SectionChat),

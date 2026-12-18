@@ -39,7 +39,7 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void TheRailHasTheSixPagesInOrder()
+        public void TheRailHasThePagesInOrder()
         {
             RunSta(() =>
             {

@@ -82,6 +82,7 @@
     <sys:String x:Key="shell_Nav_Home" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Start</sys:String>
     <sys:String x:Key="start_Tools_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dla gracza</sys:String>
     <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Biblioteka</sys:String>
+    <sys:String x:Key="start_Tools_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nauka</sys:String>
     <sys:String x:Key="start_Tools_All" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wszystkie narzędzia</sys:String>
     <sys:String x:Key="start_Tools_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zadania i Primogemy</sys:String>
     <sys:String x:Key="start_Tools_Codes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kody</sys:String>
@@ -1705,6 +1706,8 @@
     <sys:String x:Key="Chat_WindowTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tawerna</sys:String>
     <sys:String x:Key="Chat_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat graczy</sys:String>
     <sys:String x:Key="Chat_OpenTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Porozmawiaj z graczami lub znajdź drużynę</sys:String>
+    <sys:String x:Key="Chat_PopOutTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Tawernę w osobnym oknie</sys:String>
+    <sys:String x:Key="Chat_Dock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przenieś do okna Kaption</sys:String>
     <sys:String x:Key="Chat_Switch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat</sys:String>
     <sys:String x:Key="Chat_General" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ogólny</sys:String>
     <sys:String x:Key="Chat_Party" xmlns:sys="clr-namespace:System;assembly=mscorlib">Party</sys:String>
@@ -1712,9 +1715,13 @@
     <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa tylko wtedy, gdy czat jest włączony. Przełącznik czatu jest u góry okna czatu i w Pomoc › Prywatność.</sys:String>
     <sys:String x:Key="Chat_OpenError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć czatu. Spróbuj ponownie uruchomić Kaption.</sys:String>
     <sys:String x:Key="Chat_OnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Tawernę na kaption.one</sys:String>
-    <sys:String x:Key="Chat_Arena" xmlns:sys="clr-namespace:System;assembly=mscorlib">Arena</sys:String>
-    <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Utwórz pokój na kaption.one i zaproś graczy do zgadywania postaci</sys:String>
-    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dołącz na stronie</sys:String>
+    <sys:String x:Key="Chat_Actions" xmlns:sys="clr-namespace:System;assembly=mscorlib">Więcej działań</sys:String>
+    <sys:String x:Key="Chat_Browser" xmlns:sys="clr-namespace:System;assembly=mscorlib">W przeglądarce</sys:String>
+    <sys:String x:Key="Chat_Arena" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gry</sys:String>
+    <sys:String x:Key="Chat_Build" xmlns:sys="clr-namespace:System;assembly=mscorlib">Karta buildu</sys:String>
+    <sys:String x:Key="Chat_Characters" xmlns:sys="clr-namespace:System;assembly=mscorlib">Postacie</sys:String>
+    <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz gry Tawerny na kaption.one w przeglądarce</sys:String>
+    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz na stronie ↗</sys:String>
     <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz lub wyłącz czat. Po wyłączeniu Kaption przestaje czytać czat i zwalnia skrót czatu.</sys:String>
     <sys:String x:Key="Chat_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się do Kaption, aby korzystać z czatu.</sys:String>
     <sys:String x:Key="Chat_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie wiadomości…</sys:String>
@@ -1734,7 +1741,7 @@
     <sys:String x:Key="Chat_Unmute" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cofnij wyciszenie</sys:String>
     <sys:String x:Key="Chat_Unblock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odblokuj</sys:String>
     <sys:String x:Key="Chat_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wróć do czatu</sys:String>
-    <sys:String x:Key="Chat_Type" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisz na czacie publicznym…</sys:String>
+    <sys:String x:Key="Chat_Type" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czat publiczny…</sys:String>
     <sys:String x:Key="Chat_Send" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyślij wiadomość</sys:String>
     <sys:String x:Key="Chat_NotSent" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się wysłać wiadomości. Spróbuj ponownie.</sys:String>
     <sys:String x:Key="Chat_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się wykonać tej czynności. Spróbuj ponownie.</sys:String>

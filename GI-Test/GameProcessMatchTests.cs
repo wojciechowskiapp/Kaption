@@ -107,8 +107,11 @@ namespace GI_Test
         }
 
         [TestMethod]
+        [TestCategory("RequiresScreen")]
         public void TheRealWindowList_FindsThisProcessByItsWindowTitle()
         {
+            // Session 0 has no interactive desktop to enumerate. The title matching tests still run there.
+            if (!Environment.UserInteractive) Assert.Inconclusive("No interactive desktop.");
             RunSta(() =>
             {
                 string title = "Kaption detection test " + Guid.NewGuid().ToString("N");

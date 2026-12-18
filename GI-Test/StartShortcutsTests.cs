@@ -129,7 +129,7 @@ namespace GI_Test
                         row.Apply(game, card, lang);
                         Layout(host, 960, 640);
                         opened.Clear();
-                        var links = new[] { row.OnlineCodes, row.Quests, row.Library, row.AllTools };
+                        var links = new[] { row.OnlineCodes, row.Quests, row.Library, row.Learn, row.AllTools };
                         foreach (var link in links)
                         {
                             Assert.AreEqual(Visibility.Visible, link.Visibility);
@@ -144,6 +144,7 @@ namespace GI_Test
                             pl ? "https://kaption.one/pl/kody/genshin-impact/" : "https://kaption.one/codes/genshin-impact/",
                             pl ? "https://kaption.one/pl/questy/genshin-impact/#primogems" : "https://kaption.one/quests/genshin-impact/#primogems",
                             pl ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/",
+                            pl ? "https://kaption.one/pl/nauka/" : "https://kaption.one/learn/",
                             pl ? "https://kaption.one/pl/gry/genshin-impact/" : "https://kaption.one/games/genshin-impact/"
                         }, opened);
                     }
@@ -151,7 +152,7 @@ namespace GI_Test
                     row.Width = 280;
                     Layout(host, 960, 640);
                     Assert.IsTrue(row.ActualHeight > 64, "At a narrow width, links wrap rather than clip");
-                    foreach (var link in new[] { row.Quests, row.Library, row.OnlineCodes, row.AllTools })
+                    foreach (var link in new[] { row.Quests, row.Library, row.Learn, row.OnlineCodes, row.AllTools })
                         Assert.IsTrue(link.TranslatePoint(new Point(link.ActualWidth, 0), row).X <= row.Width);
                     Assert.IsTrue(row.OnlineCodes.TranslatePoint(new Point(), row).Y < row.OnlineCodes.ActualHeight,
                         "Codes stays on the first line at 280 DIPs.");
@@ -199,7 +200,7 @@ namespace GI_Test
                 Layout(host, 960, 640);
                 Assert.AreEqual(Visibility.Visible, row.LocalCodes.Visibility);
                 Assert.AreEqual(Visibility.Collapsed, row.OnlineCodes.Visibility);
-                AssertOneLine(row, row.LocalCodes, row.Quests, row.Library, row.AllTools);
+                AssertOneLine(row, row.LocalCodes, row.Quests, row.Library, row.Learn, row.AllTools);
                 Save(Snapshot(host), "start-tools-ready.png");
                 row.Width = 280;
                 Layout(host, 960, 640);

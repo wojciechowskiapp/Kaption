@@ -23,6 +23,7 @@ namespace GI_Subtitles.Views
             Button focused = System.Windows.Input.Keyboard.FocusedElement as Button;
             bool polish = CharacterPageLink.IsPolish(language);
             Library.Tag = polish ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/";
+            Learn.Tag = polish ? "https://kaption.one/pl/nauka/" : "https://kaption.one/learn/";
             Quests.Tag = polish ? "https://kaption.one/pl/questy/genshin-impact/#primogems"
                 : "https://kaption.one/quests/genshin-impact/#primogems";
             Quests.Visibility = game?.Id == "genshin" ? Visibility.Visible : Visibility.Collapsed;

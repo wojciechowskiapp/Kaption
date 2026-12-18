@@ -8,8 +8,11 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using GI_Subtitles.Services.Cards;
+using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Chat;
 using GI_Subtitles.Services.Games;
 using GI_Subtitles.Views.Shell;
@@ -107,14 +110,108 @@ namespace GI_Subtitles.Views
             _openTip = null;
         }
 
+        // The tab and the floating window share this view, its drafts, the current game and a single poll timer.
+        // Reparenting raises visibility and load events in either order. Only an actual hide ends the session.
+        private bool _moving;
+        private volatile bool _floating;
+        internal bool IsFloating => _floating;
+        private Window _hostWindow;
+        private volatile IntPtr _hostHandle;
+        internal bool HasVisibleHost => _hostHandle != IntPtr.Zero;
+        internal System.Drawing.Rectangle HostBounds => HintWindowHost.Bounds(_hostHandle);
+        internal void RefreshSession() => _model?.RefreshSession();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+        internal bool BehindGame(IntPtr game) =>
+            !_floating && BelowGame(_hostHandle, game, static w => GetWindow(w, 3 /* GW_HWNDPREV */));
+
+        // Focus alone says nothing about a pinned window. Only subtract the game if it is
+        // actually above the host. A missing window or churn in the Z order keeps the full mask.
+        internal static bool BelowGame(IntPtr host, IntPtr game, Func<IntPtr, IntPtr> above)
+        {
+            if (game == IntPtr.Zero || host == game) return false;
+            for (int i = 0; i < 128 && host != IntPtr.Zero; i++)
+            {
+                host = above(host);
+                if (host == game) return true;
+            }
+            return false;
+        }
+
+        // Screen pixels, including negative origins on secondary monitors. The floating window is
+        // topmost. The docked host sits behind the foreground game, so mask only exposed strips.
+        internal static void AddReadMask(System.Collections.Generic.List<System.Drawing.Rectangle> areas,
+            System.Drawing.Rectangle host, System.Drawing.Rectangle game, bool floating)
+        {
+            if (floating || !host.IntersectsWith(game)) { areas.Add(host); return; }
+            var overlap = System.Drawing.Rectangle.Intersect(host, game);
+            Add(host.Left, host.Top, host.Right, overlap.Top);
+            Add(host.Left, overlap.Bottom, host.Right, host.Bottom);
+            Add(host.Left, overlap.Top, overlap.Left, overlap.Bottom);
+            Add(overlap.Right, overlap.Top, host.Right, overlap.Bottom);
+
+            void Add(int x, int y, int right, int bottom)
+            {
+                if (right > x && bottom > y) areas.Add(System.Drawing.Rectangle.FromLTRB(x, y, right, bottom));
+            }
+        }
+
+        internal void MoveTo(Border host, bool floating = false)
+        {
+            if (host.Child == this) return;
+            string action = floating ? "Chat_Dock" : "Chat_PopOutTip";
+            MoveChat.SetResourceReference(ToolTipProperty, action);
+            MoveChat.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, action);
+            MoveIcon.Data = floating ? Geometry.Parse("M2,2 H18 V18 H2 Z M8,2 V18 M16,10 H10 M13,7 L10,10 L13,13")
+                : (Geometry)FindResource("IconExternal");
+            _moving = true;
+            _floating = floating;
+            TrackWindow(null);
+            if (Parent is Border previous) previous.Child = null;
+            host.Child = this;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                _moving = false;
+                UpdateVisibility();
+            });
+        }
+
+        // A TabControl unloads inactive content. Keep watching its window so hiding the shell on
+        // another page still clears chat, and minimizing (which leaves IsVisible true) pauses reads.
+        private void TrackWindow(Window window)
+        {
+            if (_hostWindow == window) return;
+            if (_hostWindow != null)
+            {
+                _hostWindow.StateChanged -= WindowStateChanged;
+                _hostWindow.IsVisibleChanged -= WindowVisibilityChanged;
+                _hostWindow.Closed -= WindowClosed;
+            }
+            _hostWindow = window;
+            if (window != null)
+            {
+                window.StateChanged += WindowStateChanged;
+                window.IsVisibleChanged += WindowVisibilityChanged;
+                window.Closed += WindowClosed;
+            }
+        }
+
+        private void WindowStateChanged(object sender, EventArgs e) => UpdateVisibility();
+        private void WindowVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateVisibility();
+        private void WindowClosed(object sender, EventArgs e)
+        {
+            TrackWindow(null);
+            Stop();
+        }
+
         public PlayerChatView()
         {
             InitializeComponent();
             SizeChanged += (_, e) =>
             {
-                // A narrow window keeps the rooms and the switch: the site door waits for the default width.
-                var wide = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
-                SwitchLabel.Visibility = OnSite.Visibility = wide;
+                SwitchLabel.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
             };
             _poll.Tick += async (_, _) => { if (_model != null) await _model.PollAsync(); };
             _expiry.Tick += (_, _) => { _expiry.Stop(); _model?.ExpireStatuses(); ScheduleExpiry(); };
@@ -142,7 +239,15 @@ namespace GI_Subtitles.Views
 
         private void UpdateVisibility()
         {
-            if (!IsVisible || _model == null) { Stop(); return; }
+            if (IsLoaded && IsVisible && Window.GetWindow(this) is { } window) TrackWindow(window);
+            if (!IsLoaded || !IsVisible || _model == null ||
+                _hostWindow is { IsVisible: false } or { WindowState: WindowState.Minimized })
+            {
+                Stop();
+                return;
+            }
+            _hostHandle = (PresentationSource.FromVisual(this) as HwndSource)?.Handle ?? IntPtr.Zero;
+            _model.RefreshSession();
             _model.SetVisible(true);
             _poll.IsEnabled = _model.Enabled;
             ScheduleExpiry();
@@ -150,7 +255,13 @@ namespace GI_Subtitles.Views
 
         private void Stop()
         {
-            _model?.SetVisible(false);
+            MenuLayer.Visibility = Visibility.Collapsed;
+            _hostHandle = IntPtr.Zero;
+            if (!_moving)
+            {
+                if (_hostWindow?.IsVisible == true && Parent is Border) _model?.Pause();
+                else _model?.SetVisible(false);
+            }
             _poll.Stop();
             _expiry.Stop();
         }
@@ -158,7 +269,7 @@ namespace GI_Subtitles.Views
         private void ScheduleExpiry()
         {
             _expiry.Stop();
-            if (!IsVisible || _model == null || _model.NextExpiry == 0) return;
+            if (!HasVisibleHost || _model == null || _model.NextExpiry == 0) return;
             long wait = _model.NextExpiry - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _expiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp(wait, 1, 3600000));
             _expiry.Start();
@@ -167,7 +278,7 @@ namespace GI_Subtitles.Views
         private void Changed(object sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(PlayerChatViewModel.Enabled))
-                _poll.IsEnabled = IsLoaded && IsVisible && _model.Enabled;
+                _poll.IsEnabled = HasVisibleHost && _model.Enabled;
             if (e.PropertyName == nameof(PlayerChatViewModel.PollInterval)) _poll.Interval = _model.PollInterval;
             if (e.PropertyName == nameof(PlayerChatViewModel.NextExpiry)) ScheduleExpiry();
             if (e.PropertyName is nameof(PlayerChatViewModel.StateKey) or nameof(PlayerChatViewModel.NoticeKey)
@@ -177,6 +288,7 @@ namespace GI_Subtitles.Views
             {
                 if (!_model.Ready)
                 {
+                    MenuLayer.Visibility = Visibility.Collapsed;
                     _followTail = true;
                     Latest.Visibility = Visibility.Collapsed;
                 }
@@ -234,17 +346,65 @@ namespace GI_Subtitles.Views
         internal static string LoungeUrl(string culture) => TavernUrl(culture) + "#watch";
         // #play opens the site's room picker once (duels.ts); a room page takes its id in the fragment.
         internal static string ArenaUrl(string culture) => TavernUrl(culture) + "#play";
-        internal static string RoomUrl(string culture, string id) =>
-            TavernUrl(culture) + (culture == UiLanguage.Polish ? "pojedynek/" : "duel/") + "#duel=" + id;
+        internal static string RoomUrl(string culture, ChatMessage message) =>
+            message is { InvitationOpen: true } && ChatAction.Checked(message.Action) is { } room
+                ? TavernUrl(culture) + (culture == UiLanguage.Polish ? "pojedynek/" : "duel/") + "#duel=" + room.Id
+                : null;
 
         private void OpenOnSite(string url)
         {
+            CloseMenu();
             try { SiteUrl.Open(url); }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
             {
                 Notice.SetResourceReference(TextBlock.TextProperty, "Eula_LinkError_Title");
                 Notice.Visibility = Visibility.Visible;
             }
+        }
+
+        private void Move_Click(object sender, RoutedEventArgs e)
+        {
+            if (Application.Current?.MainWindow is not MainWindow main) return;
+            if (Window.GetWindow(this) is PlayerChatWindow) main.ShowTavernTab();
+            else main.ShowPlayerChat();
+        }
+
+        private void Actions_Click(object sender, RoutedEventArgs e)
+        {
+            MenuLayer.Visibility = Visibility.Visible;
+            Arena.Focus();
+        }
+
+        private void DismissMenu(object sender, MouseButtonEventArgs e) { e.Handled = true; CloseMenu(); }
+        private void Menu_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape) e.Handled = CloseMenu();
+        }
+
+        internal bool CloseMenu()
+        {
+            if (MenuLayer.Visibility != Visibility.Visible) return false;
+            MenuLayer.Visibility = Visibility.Collapsed;
+            if (Window.GetWindow(this)?.IsActive == true) Composer.Focus();
+            return true;
+        }
+
+        internal static string ResourceUrl(string culture, string key)
+        {
+            bool pl = CharacterPageLink.IsPolish(culture);
+            return key switch
+            {
+                "build" => BuildCardLink.Url(null, null, culture),
+                "characters" => CharacterPageLink.Site + (pl ? "/pl/postacie/" : "/characters/"),
+                "guides" => CharacterPageLink.Site + (pl ? "/pl/poradniki/" : "/guides/"),
+                _ => null
+            };
+        }
+
+        private void Resource_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: string key } && ResourceUrl(UiLanguage.Current, key) is { } url)
+                OpenOnSite(url);
         }
 
         private void Watch_Click(object sender, RoutedEventArgs e)
@@ -257,10 +417,12 @@ namespace GI_Subtitles.Views
         private void Site_Click(object sender, RoutedEventArgs e) => OpenOnSite(TavernUrl(UiLanguage.Current));
         private void Arena_Click(object sender, RoutedEventArgs e) => OpenOnSite(ArenaUrl(UiLanguage.Current));
 
-        private void Join_Click(object sender, RoutedEventArgs e)
+        private void OpenRoom_Click(object sender, RoutedEventArgs e)
         {
-            if ((sender as FrameworkElement)?.DataContext is ChatMessage { Action: { } room })
-                OpenOnSite(RoomUrl(UiLanguage.Current, room.Id));
+            _model?.RefreshSession();
+            if (sender is FrameworkElement { DataContext: ChatMessage message } &&
+                _model?.Messages.Contains(message) == true && RoomUrl(UiLanguage.Current, message) is { } url)
+                OpenOnSite(url);
         }
 
         private void Edit_Click(object sender, RoutedEventArgs e) => _model?.EditProfile();

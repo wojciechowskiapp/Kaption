@@ -4,6 +4,11 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.6.8](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.8)
+
+- **Practise English in the Night Archive.** On Home, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish.
+- **Keep the Tavern in Kaption.** Chat in the main window or pop the Tavern out without losing your draft. Use the plus button beside your message to open games and guides in your browser.
+
 ## [2.6.7](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.7)
 
 - **The Tavern, one click away.** Tavern now sits in the menu on the left, under Help, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Switch chat off in Chat settings: that also frees its shortcut.

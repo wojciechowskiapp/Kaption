@@ -99,6 +99,7 @@ namespace GI_Subtitles.Views
             RefreshBuildCardMemory();
             InitializeLookPage();
             InitializeSessionCheck();
+            Activated += (_, _) => (TavernHost.Child as PlayerChatView)?.RefreshSession();
             CharactersPage?.SyncPaletteWithApp();
             ThemeService.ThemeChanged += OnThemeChanged;
             NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
@@ -116,7 +117,12 @@ namespace GI_Subtitles.Views
             NavTabs.SelectionChanged += (s, e) =>
             {
                 if (!ReferenceEquals(e.OriginalSource, NavTabs)) return;
-                if ((NavTabs.SelectedItem as TabItem)?.Tag as string == SettingsNavigation.Game)
+                BarChatButton.Visibility = TavernTab.IsSelected ? Visibility.Collapsed : Visibility.Visible;
+                if (TavernTab.IsSelected) (Application.Current?.MainWindow as MainWindow)?.DockPlayerChat();
+                var page = (NavTabs.SelectedItem as TabItem)?.Tag as string;
+                // Switching tabs after turning chat off in the Tavern does not reactivate this window.
+                if (page == SettingsNavigation.Help) RefreshPlayerChatPrivacy();
+                if (page == SettingsNavigation.Game)
                 {
                     _ = UpdateRegionPreviewAsync();
                     UpdateRunningGameHint();

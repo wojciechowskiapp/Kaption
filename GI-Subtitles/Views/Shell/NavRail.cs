@@ -21,12 +21,6 @@ namespace GI_Subtitles.Views.Shell
         public static Geometry GetIcon(DependencyObject d) => (Geometry)d.GetValue(IconProperty);
         public static void SetIcon(DependencyObject d, Geometry value) => d.SetValue(IconProperty, value);
 
-        /// <summary>Drawn under the pages in the rail: entries that open something instead of being a page (the Tavern).</summary>
-        public static readonly DependencyProperty FooterProperty = DependencyProperty.RegisterAttached(
-            "Footer", typeof(object), typeof(NavRail), new PropertyMetadata(null));
-        public static object GetFooter(DependencyObject d) => d.GetValue(FooterProperty);
-        public static void SetFooter(DependencyObject d, object value) => d.SetValue(FooterProperty, value);
-
         /// <summary>Inherited by the items: true while the rail shows icons only.</summary>
         public static readonly DependencyProperty IsCompactProperty = DependencyProperty.RegisterAttached(
             "IsCompact", typeof(bool), typeof(NavRail),

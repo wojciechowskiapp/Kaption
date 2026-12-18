@@ -24,9 +24,6 @@ public partial class PlayerChatWindow : Window
     private const string PositionKey = "PlayerChatPosition";
     private IntPtr _returnTo;
     private readonly PlayerChatViewModel _model;
-    private IntPtr _handle;
-
-    internal Rectangle PhysicalBounds => HintWindowHost.Bounds(_handle);
     // The chat shows in screenshots and recordings (owner, 16 December), so every frame Kaption reads may hold it:
     // its area is masked from the dialogue reader (MainWindow.AddChatAreas). Never asked to hide, never in the dialogue.
     internal bool CanBeInFrame(bool honoursHiding) =>
@@ -34,18 +31,17 @@ public partial class PlayerChatWindow : Window
 
     internal PlayerChatWindow(IPlayerChatClient client, IntPtr returnTo, Screen target = null,
         PlayerChatViewModel.Cooldowns limits = null)
+        : this(new PlayerChatView { DataContext = new PlayerChatViewModel(client, limits) }, returnTo, target) { }
+
+    internal PlayerChatWindow(PlayerChatView panel, IntPtr returnTo, Screen target)
     {
         _returnTo = returnTo;
         InitializeComponent();
-        DataContext = _model = new PlayerChatViewModel(client, limits);
-        _model.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(PlayerChatViewModel.Enabled)) SwitchChanged?.Invoke();
-        };
+        _model = (PlayerChatViewModel)panel.DataContext;
+        panel.MoveTo(Host, floating: true);
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
-            _handle = handle;
             target ??= Screen.FromHandle(handle);
             Place(target);
             HwndSource.FromHwnd(handle)?.AddHook(RememberPosition);
@@ -54,10 +50,6 @@ public partial class PlayerChatWindow : Window
         Loaded += (_, _) => Place(target);
         Activated += (_, _) => _model.RefreshSession();
     }
-
-    internal event Action SwitchChanged;
-
-    internal void RefreshPrivacy() => _model.RefreshPrivacy();
 
     internal void BringForward(IntPtr returnTo, Screen target)
     {
@@ -115,6 +107,7 @@ public partial class PlayerChatWindow : Window
         // Let the game picker dismiss its popup first, without hiding the roster or closing chat.
         if (e.Key != Key.Escape || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem) return;
         e.Handled = true;
+        if ((Host.Child as PlayerChatView)?.CloseMenu() == true) return;
         if (_model.Editing) { _model.CancelProfile(); return; }
         if (_model.Managing) { _model.Managing = false; return; }
         if (_model.RosterOpen) { _model.RosterOpen = false; return; }
@@ -133,7 +126,40 @@ public partial class MainWindow
     private PlayerChatWindow _playerChat;
     private readonly PlayerChatViewModel.Cooldowns _chatCooldowns = new(() => App.LicenseService?.CurrentActivation?.UserId);
 
-    internal void RefreshOpenChat() => _playerChat?.RefreshPrivacy();
+    private PlayerChatView _chatPanel;
+
+    private PlayerChatView ChatPanel
+    {
+        get
+        {
+            if (_chatPanel != null) return _chatPanel;
+            var client = new PlayerChatClient(() => App.LicenseService?.CurrentActivation?.DeviceSessionJwt) { ReadUsage = ChatTotals };
+            var model = new PlayerChatViewModel(client, _chatCooldowns);
+            model.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PlayerChatViewModel.Enabled)) data?.RefreshChatShortcut();
+            };
+            return _chatPanel = new PlayerChatView { DataContext = model };
+        }
+    }
+
+    internal void RefreshOpenChat() => (_chatPanel?.DataContext as PlayerChatViewModel)?.RefreshPrivacy();
+
+    internal void ShowTavernTab()
+    {
+        if (data == null) return;
+        if (!data.IsVisible) data.Show();
+        if (data.WindowState == WindowState.Minimized) data.WindowState = WindowState.Normal;
+        data.SelectTabByTag(Shell.SettingsNavigation.Tavern);
+        data.Activate();
+    }
+
+    internal void DockPlayerChat()
+    {
+        if (data == null) return;
+        ChatPanel.MoveTo(data.TavernHost);
+        _playerChat?.Close();
+    }
 
     private Screen ChatScreen(IntPtr foreground)
     {
@@ -161,15 +187,24 @@ public partial class MainWindow
             var screen = ChatScreen(foreground);
             var returnTo = fromHotkey ? foreground : IntPtr.Zero;
             if (_playerChat != null) { _playerChat.BringForward(returnTo, screen); return; }
-            var client = new PlayerChatClient(() => App.LicenseService?.CurrentActivation?.DeviceSessionJwt) { ReadUsage = ChatTotals };
-            var window = new PlayerChatWindow(client, returnTo, screen, _chatCooldowns);
-            window.Closed += (_, _) => _playerChat = null;
-            window.SwitchChanged += () => data?.RefreshChatShortcut();
-            window.Show();
+            var window = new PlayerChatWindow(ChatPanel, returnTo, screen);
+            window.Closed += (_, _) =>
+            {
+                window.Host.Child = null;
+                _playerChat = null;
+            };
             _playerChat = window;
+            window.Show();
+            if (data?.TavernTab.IsSelected == true) data.SelectTabByTag(Shell.SettingsNavigation.Home);
         }
         catch (Exception error)
         {
+            if (_playerChat is { IsVisible: false } failed)
+            {
+                _playerChat = null;
+                failed.Host.Child = null;
+                if (data?.TavernTab.IsSelected == true) DockPlayerChat();
+            }
             // Error goes through the opt-in reporting sink. Never include player content or a response body.
             Logger.Log.Error($"Player chat window failed to open ({error.GetType().Name}, 0x{error.HResult:X8}).");
             ModernDialog.Error(null, LocalizedString("Chat_WindowTitle", "Tavern"),
@@ -182,7 +217,7 @@ public partial class SettingsWindow
 {
     private void PlayerChatHelp_Opening(object sender, ToolTipEventArgs e)
     {
-        var help = TryFindResource("Chat_OpenTip");
+        var help = TryFindResource("Chat_PopOutTip");
         var shortcut = HotkeySettingsManager.DescribeBinding(HotkeySettingsManager.PlayerChatHotkeyId);
         BarChatButton.ToolTip = shortcut == null ? help : $"{help} ({shortcut})";
     }
