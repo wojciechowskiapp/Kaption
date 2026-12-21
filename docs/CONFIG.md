@@ -17,6 +17,12 @@ The keys a private fork needs to stop talking to `api.kaption.one`.
 
 Change them while the app is closed; the next start picks them up.
 
+## Subtitle indexes
+
+Normal Windows downloads use the built-in GSMX index. If a previous build set `UseMatcherBlob` to `true`, the standard build ignores that setting and can rebuild the index from the installed language pack. You don't need to edit your settings or copy DLLs into the app. A local language pair still uses its own files.
+
+The experimental KMX index needs Lucene.Net, J2N and ZstdSharp. Developer builds keep it available for tests. Use `dotnet publish GI-Subtitles/GI-Subtitles.csproj -c Release -r win-x64 -p:KaptionIncludeKmx=true` only for an intentional build with those dependencies. Use a fresh output directory for each variant. Keep Windows security checks enabled.
+
 ## Crash reporting
 
 Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy).
@@ -255,13 +261,22 @@ The per-game defaults come from `GameRegionProfile`. Override them only for spec
 
 ## Quick translate (Ctrl+Q)
 
+Ctrl+Q freezes the screen as you press the shortcut. Drag over the text you want to read. Ctrl+Shift+Q
+reads the last area for that game from a new frame. With no saved area it opens the picker.
+
+In **Path of Exile** and **Path of Exile 2**, hover over an item first. Select its English modifiers, including
+any conditions that wrap onto the next line. The popup shows common modifiers in Polish alongside the English
+read by OCR. Check the numbers against the game. Unrecognized phrases stay in English. You can leave your
+usual dialogue game selected. The item glossary works on demand and provides no dialogue subtitles.
+
 | Key | Default | What it does |
 |---|---|---|
 | `QuickTranslateCloseMode` | `"Auto"` | How the popup closes: `"Auto"` after a reading time based on the text, `"Timed"` after a fixed time, `"Manual"` only when you close it. |
 | `QuickTranslateSeconds` | `8` | Seconds for `"Timed"`, 2 to 120. |
 | `QuickTranslateFontSize` | `16` | Popup text size, 12 to 28. |
 | `QuickTranslateAutoGuide` | `true` | Since 2.6.5: when the selected text is one character's name or an exact skill title, the popup opens that character's guide by itself, with the translation underneath. `false`: the popup shows the translation and a "Show guide" button. The box is "Open the guide when a character or skill is recognized" on the Subtitle style page. |
-| `QuickTranslateLastArea` | none | Written by Kaption: the last selected area, reused by Ctrl+Shift+Q. |
+| `QuickTranslateLastArea.<GameId>` | none | The last selection for the current dialogue game or the detected item game, such as `Genshin`, `StarRail`, `PoE` or `PoE2`. |
+| `QuickTranslateLastArea` | none | Kept from older versions. A dialogue game can use it until you make a selection for that game. |
 
 ## Overlay and layout
 

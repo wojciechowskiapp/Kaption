@@ -170,6 +170,8 @@
     <Resource Include="Resources\kaption-running.ico" />
     <!-- AI ambience art (Start state card per game, welcome backdrop), q78 JPEG, at most 220 KB each. -->
     <Resource Include="Assets\Ambience\*.jpg" />
+    <Resource Include="Assets\Learn\terrace.jpg" />
+    <EmbeddedResource Include="Assets\Learn\words.en-pl.json" LogicalName="Kaption.Learn.words.en-pl.json" WithCulture="false" />
     <!-- Local game icons, also used on the website. Desktop builds are self-contained. -->
     <EmbeddedResource Include="Assets\GameIcons\*.png" LogicalName="Kaption.GameIcons.%(Filename)%(Extension)" />
     <!-- Subtitle overlay faces (OFL-1.1): Source Sans 3 Semibold/Bold unmodified, Inter Tight 600/700 cut to Latin and
@@ -186,6 +188,8 @@
     <!-- Game manifests (games/<id>.json, the registry of supported games), read by Services/Games/GameRegistry. -->
     <GameManifestFile Include="..\games\*.json" Exclude="..\games\*.schema.json;..\games\candidates.json" />
     <EmbeddedResource Include="@(GameManifestFile)" LogicalName="Kaption.Games.%(Filename)%(Extension)" Link="games\%(Filename)%(Extension)" />
+    <!-- Hotkey-only glossaries do not offer automatic dialogue or request a game-data pack. -->
+    <EmbeddedResource Include="Resources\QuickTranslate\*.json" LogicalName="Kaption.QuickTranslate.%(Filename)%(Extension)" />
     <None Include="..\THIRD_PARTY_LICENSES.txt" Link="THIRD_PARTY_LICENSES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Licence texts THIRD_PARTY_LICENSES.txt points to "next to this one": LGPL-2.1 (PaddleOCRSharp) and OFL-1.1 (fonts). -->
     <None Include="..\LICENSE-LGPL-2.1" Link="LICENSE-LGPL-2.1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -198,19 +202,32 @@
          generally: OSV shows 3.0.0 and 3.2.0 still carry it. Never go below 3.3.0.
          3.5.0 (2026-09-25) adds the audit hardening of 3.4.0 and appender fixes. -->
     <PackageReference Include="log4net" Version="3.6.0" />
-    <!-- FST-indexed matcher blob. Lucene.Net 4.8.0-beta00018 multi-targets
-         netstandard2.0 + net6.0; runs cleanly on net8. Only the Fst
-         subsystem is used — no IO/Directory dependencies. Apache-2.0. -->
+    <!-- Recompiling these managed assemblies strips their publishers' Authenticode
+         signatures. Preserve the NuGet binaries and let the runtime JIT them. -->
+    <PublishReadyToRunExclude Include="CommunityToolkit.Mvvm.dll;Microsoft.ML.OnnxRuntime.dll;System.Management.dll;System.Numerics.Tensors.dll" />
+  </ItemGroup>
+
+  <!-- KMX is an experimental cache. Its providers are direct assembly references,
+       so merely switching off UseMatcherBlob cannot isolate them at startup.
+       Development builds exercise KMX. A normal dotnet publish uses GSMX. -->
+  <PropertyGroup>
+    <_BuildKmx Condition="'$(KaptionIncludeKmx)' == 'true' Or ('$(KaptionIncludeKmx)' == '' And '$(_IsPublishing)' != 'true')">true</_BuildKmx>
+    <DefineConstants Condition="'$(_BuildKmx)' == 'true'">$(DefineConstants);KAPTION_KMX</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_BuildKmx)' == 'true'">
     <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
-    <!-- ZstdSharp.Port 0.8.8 is pure-managed (no native DLL), targets
-         netstandard2.0 + net5+, MIT, zstd 1.5.7 parity. Used for
-         dictionary-trained per-value compression of the matcher's
-         Polish value pool. -->
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
-    <!-- Lucene.Net, J2N and ZstdSharp serve only the opt-in matcher blob (UseMatcherBlob, off by default): their
-         ReadyToRun code cost 5.4 MB on disk and 2.7 MB of download for a path few players run. They ship as IL and
-         are compiled the first time that path runs. -->
     <PublishReadyToRunExclude Include="Lucene.Net.dll;J2N.dll;ZstdSharp.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_BuildKmx)' != 'true'">
+    <Compile Remove="Services\Translation\FstKeyIndex.cs;Services\Translation\MatcherBlob*.cs;Services\Translation\Zstd*.cs" />
+  </ItemGroup>
+  <Target Name="CheckStandardMatcherPublish" AfterTargets="Publish" Condition="'$(KaptionIncludeKmx)' != 'true'">
+    <Error Condition="'$(_BuildKmx)' == 'true' Or Exists('$(PublishDir)Lucene.Net.dll') Or Exists('$(PublishDir)J2N.dll') Or Exists('$(PublishDir)ZstdSharp.dll')"
+           Text="Standard releases require a clean publish without experimental matcher libraries. Run dotnet publish with -p:KaptionIncludeKmx=false and a fresh output directory." />
+  </Target>
+
+  <ItemGroup>
     <!-- CommunityToolkit.Mvvm (MIT, .NET Foundation): source-generated INotifyPropertyChanged and commands for the
          Settings view models. No runtime reflection, no DI container. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />

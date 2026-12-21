@@ -2,6 +2,7 @@
   "about": "String keys the desktop builds at runtime, so no literal names them. Read by GI-Test/ResourceParityTests.cs and tools/dev/list-unused-string-keys.cjs. Each pattern is a .NET and JavaScript regex over the key.",
   "families": [
     { "pattern": "^Game_", "builtBy": "L(\"Game_\" + tag), Views/SettingsWindow.xaml.cs" },
+    { "pattern": "^LearnTopic_", "builtBy": "L(\"LearnTopic_\" + preview.Topic), Views/SettingsWindow.Learn.cs" },
     { "pattern": "^Char_Kind_", "builtBy": "\"Char_Kind_\" + kind, Services/Characters/CharacterOverviewBuilder.cs and Views/CharacterOverviewConverters.cs" },
     { "pattern": "^Char_Slot_", "builtBy": "\"Char_Slot_\" + slot, Services/Characters/CharacterOverviewBuilder.cs" },
     { "pattern": "^Char_Weapons_", "builtBy": "WeaponsKey, Views/CharacterOverviewViewModel.cs" },

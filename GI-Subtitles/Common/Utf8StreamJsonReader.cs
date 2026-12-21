@@ -26,6 +26,7 @@ namespace GI_Subtitles.Common
 
         private readonly Stream _stream;
         private readonly bool _leaveOpen;
+        private readonly int _maxBufferSize;
 
         private static readonly byte[] Utf8Bom = { 0xEF, 0xBB, 0xBF };
 
@@ -43,15 +44,16 @@ namespace GI_Subtitles.Common
         private bool _numberIsUnsigned;
         private bool _hasNumber;
 
-        public Utf8StreamJsonReader(Stream stream, bool leaveOpen = false)
+        public Utf8StreamJsonReader(Stream stream, bool leaveOpen = false, bool strict = false, int maxBufferSize = int.MaxValue)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
             _leaveOpen = leaveOpen;
+            _maxBufferSize = maxBufferSize;
             _buffer = ArrayPool<byte>.Shared.Rent(InitialBufferSize);
             _state = new JsonReaderState(new JsonReaderOptions
             {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
+                CommentHandling = strict ? JsonCommentHandling.Disallow : JsonCommentHandling.Skip,
+                AllowTrailingCommas = !strict,
             });
         }
 
@@ -239,6 +241,8 @@ namespace GI_Subtitles.Common
 
             if (_dataLength == _buffer.Length)
             {
+                if (_buffer.Length > _maxBufferSize / 2)
+                    throw new InvalidDataException("JSON token exceeds the buffer limit.");
                 byte[] bigger = ArrayPool<byte>.Shared.Rent(_buffer.Length * 2);
                 Buffer.BlockCopy(_buffer, 0, bigger, 0, _dataLength);
                 ArrayPool<byte>.Shared.Return(_buffer);

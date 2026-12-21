@@ -21,6 +21,11 @@ namespace GI_Subtitles.Views.Shell
         public static Geometry GetIcon(DependencyObject d) => (Geometry)d.GetValue(IconProperty);
         public static void SetIcon(DependencyObject d, Geometry value) => d.SetValue(IconProperty, value);
 
+        public static readonly DependencyProperty BadgeProperty = DependencyProperty.RegisterAttached(
+            "Badge", typeof(string), typeof(NavRail), new PropertyMetadata(null));
+        public static string GetBadge(DependencyObject d) => (string)d.GetValue(BadgeProperty);
+        public static void SetBadge(DependencyObject d, string value) => d.SetValue(BadgeProperty, value);
+
         /// <summary>Inherited by the items: true while the rail shows icons only.</summary>
         public static readonly DependencyProperty IsCompactProperty = DependencyProperty.RegisterAttached(
             "IsCompact", typeof(bool), typeof(NavRail),

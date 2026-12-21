@@ -1231,6 +1231,50 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void WordMode_ShowsOnlyTheSelectedPairFromTheConfirmedCorrectedLine()
+        {
+            using var dir = new TempFolder();
+            const string en = "We found two clues.";
+            var layers = WithFix(dir, en, "Znaleźliśmy dwa tropy.");
+            var line = SubtitleComposer.Compose(Matched(en, "Znaleźliśmy dwie wskazówki."), true, null, layers, "");
+            var words = new LearnWords("clues|watch out");
+            string hint = words.Hint(line, partial: false);
+            StringAssert.Contains(hint, "clues");
+            StringAssert.Contains(hint, "tropy");
+            Assert.IsFalse(hint.Contains("Znaleźliśmy"));
+            Assert.AreEqual("Znaleźliśmy dwa tropy.", line.Layered, "a correction still edits the whole line");
+
+            Assert.AreEqual("", words.Hint(line, partial: true), "a prefix can still lead to another sentence");
+            Assert.AreEqual("", words.Hint(SubtitleComposer.Compose(default, false, "Tropy.", layers, ""), partial: false));
+            words.SetSelected("clues", false);
+            Assert.AreEqual("", words.Hint(line, false), "unchecking a word hides it on the current line");
+            words.SetSelected("clues", true);
+            StringAssert.Contains(words.Hint(line, false), "tropy");
+            var original = SubtitleComposer.Compose(Matched(en, line.PackText), true, null, null, "");
+            StringAssert.Contains(words.Hint(original, false), "wskazówki", "removing a correction refreshes the hint");
+            var warning = SubtitleComposer.Compose(Matched("Watch out! A guard!", "Uważaj! Strażnik!"), true, null, layers, "");
+            StringAssert.Contains(words.Hint(warning, partial: false), "watch out");
+
+            var phrase = SubtitleComposer.Compose(Matched("I see what you mean.", "Rozumiem, co masz na myśli."), true, null, layers, "");
+            StringAssert.Contains(new LearnWords("see what you mean").Hint(phrase, false), "rozumiem, co masz na myśli");
+        }
+
+        [TestMethod]
+        public void WordMode_DoesNotTeachAnAmbiguousOrUnrelatedMeaning()
+        {
+            var words = new LearnWords("clues|watch out");
+            string Hint(string en, string pl) => words.Hint(SubtitleComposer.Compose(Matched(en, pl), true, null, null, ""), false);
+            Assert.AreEqual("", Hint("Clues, clues!", "Wskazówki!"));
+            Assert.AreEqual("", Hint("Clues!", "Tropy i wskazówki!"));
+            Assert.AreEqual("", Hint("Advice and clues.", "Wskazówki."), "another word could own that translation");
+            Assert.AreEqual("", Hint("Watch, out of sight.", "Uważaj na strażnika!"));
+            Assert.AreEqual("", Hint("Clues-free.", "Wskazówki."));
+            Assert.AreEqual("", Hint("Clues.", "Wskazówkix."));
+            Assert.AreEqual("", Hint("No clues. Any advice?", "Nic. Jakieś wskazówki?"));
+            Assert.AreEqual("", Hint("Watch out! Hide!", "Szybko! Uważaj!"), "same pair in different sentences");
+        }
+
+        [TestMethod]
         public void AMatchedLine_ShowsTheFix_AndRecordsBothTexts()
         {
             using var dir = new TempFolder();

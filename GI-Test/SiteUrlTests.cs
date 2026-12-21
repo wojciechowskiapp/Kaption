@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using GI_Subtitles.Services.Cards;
 using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Codes;
+using GI_Subtitles.Services.Community;
 using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Guess;
 using GI_Subtitles.Services.Stamina;
@@ -51,6 +52,30 @@ namespace GI_Test
             Assert.IsTrue(SiteUrl.IsWebAddress("https://x.com/KaptionOne"));
             Assert.IsFalse(GI_Subtitles.Views.MainWindow.TryOpenGuessLobby(_ => throw new InvalidOperationException()));
             Assert.IsTrue(GI_Subtitles.Views.MainWindow.TryOpenGuessLobby(_ => { }));
+        }
+
+        [TestMethod]
+        public void LearnLinksCanCarryOnlyCourseCodesNeverThePlayersLines()
+        {
+            var now = DateTime.UtcNow;
+            var recent = new LastShownLineTracker();
+            recent.Record("Genshin", "pl", "The merchant quoted a price for player-123", "private", "private", "NPC", now);
+            var lines = recent.Snapshot();
+            var plan = new LearnPlan("auto", 30, "Genshin", lines, now);
+            var url = SiteUrl.WithLanguage(plan.Url("pl-PL"), "pl-PL");
+            StringAssert.Matches(url, new System.Text.RegularExpressions.Regex(
+                @"\Ahttps://learn\.kaption\.one/pl/#study=genshin&minutes=30&topic=trade&pick=[0-9]{1,2}\z"));
+            Assert.AreEqual("general", new LearnPlan("auto", 20, "StarRail", lines, now).Topic);
+            Assert.AreEqual("general", new LearnPlan("auto", 20, "Genshin", lines, now.AddDays(1)).Topic);
+            foreach (var (alias, canonical) in new[] { ("genshin", "Genshin"), ("Zenless", "ZZZ") })
+            {
+                recent.Record(alias, "pl", "Please follow the map", "private", "private", "NPC", now);
+                Assert.AreEqual("exploration", new LearnPlan("auto", 20, canonical, recent.Snapshot(), now).Topic);
+            }
+            Assert.AreEqual("business", new LearnPlan("business", 40, "Genshin", lines, now).Track);
+            var invalid = new LearnPlan("auto&uid=123", -1, "other#secret", lines, now);
+            StringAssert.Matches(invalid.Url("en-US"), new System.Text.RegularExpressions.Regex(
+                @"\Ahttps://learn\.kaption\.one/#study=archive&minutes=20&topic=general&pick=[0-9]{1,2}\z"));
         }
 
         [TestMethod]

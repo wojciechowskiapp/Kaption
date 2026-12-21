@@ -213,13 +213,14 @@ namespace Screenshot
 
                 // Convert to WPF BitmapSource
                 var hBitmap = bitmap.GetHbitmap();
-                var bitmapSource = Imaging.CreateBitmapSourceFromHBitmap(
-                    hBitmap,
-                    IntPtr.Zero,
-                    Int32Rect.Empty,
-                    BitmapSizeOptions.FromEmptyOptions());
-                DeleteObject(hBitmap); // Release unmanaged resources
-                return bitmapSource;
+                try
+                {
+                    var source = Imaging.CreateBitmapSourceFromHBitmap(
+                        hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    source.Freeze();
+                    return source;
+                }
+                finally { DeleteObject(hBitmap); }
             }
         }
 
@@ -229,6 +230,13 @@ namespace Screenshot
         /// working.
         /// </summary>
         public static Rect GetRegion() => GetRegion(null);
+
+        /// <summary>
+        /// Pick text from a single frozen frame. Its origin is the virtual desktop's top left in physical pixels,
+        /// which can be negative. The preview is scaled for WPF, the pixels returned for OCR are not.
+        /// </summary>
+        public static Rect PickSnapshot(out BitmapSource pixels, out System.Drawing.Point origin) =>
+            GetRegion(null, true, out pixels, out origin);
 
         /// <summary>
         /// Get the user's selected region, with optional live feedback while
@@ -244,7 +252,11 @@ namespace Screenshot
         /// <see cref="GetRegion()"/> already uses — so the predicate sees
         /// exactly the same coordinates the region will be saved in.</para>
         /// </summary>
-        public static Rect GetRegion(Func<Rect, bool> overlapPredicate)
+        public static Rect GetRegion(Func<Rect, bool> overlapPredicate) =>
+            GetRegion(overlapPredicate, false, out _, out _);
+
+        private static Rect GetRegion(Func<Rect, bool> overlapPredicate, bool keepSnapshot,
+                                      out BitmapSource pixels, out System.Drawing.Point origin)
         {
             DebugLogger.Log("========== Start a new screenshot session ==========");
 
@@ -281,8 +293,14 @@ namespace Screenshot
             DebugLogger.Log($"Virtual screen physical boundary: Left={minLeft}, Top={minTop}, Right={maxRight}, Bottom={maxBottom}");
             DebugLogger.Log($"Main screen scale: X={mainScaleX}, Y={mainScaleY}");
 
-            // 2. Capture the full screen image
-            var bitmap = CaptureAllScreens();
+            // Only quick translate consumes the pixels after selection. One screen copy preserves a tooltip
+            // that disappears on mouse movement or focus loss, even when it straddles monitors.
+            origin = new System.Drawing.Point((int)minLeft, (int)minTop);
+            pixels = keepSnapshot ? CaptureRegion(new Rect(minLeft, minTop, maxRight - minLeft, maxBottom - minTop)) : null;
+            BitmapSource bitmap = keepSnapshot
+                ? new TransformedBitmap(pixels, new ScaleTransform(1 / mainScaleX, 1 / mainScaleY))
+                : CaptureAllScreens();
+            if (keepSnapshot) bitmap.Freeze();
 
             // 3. Calculate the logical coordinates for the window to display
             // The (0,0) of the window corresponds to the physical pixels of (minLeft, minTop)

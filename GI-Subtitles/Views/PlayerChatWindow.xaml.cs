@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
 using GI_Subtitles.Services.Chat;
@@ -127,23 +128,60 @@ public partial class MainWindow
     private readonly PlayerChatViewModel.Cooldowns _chatCooldowns = new(() => App.LicenseService?.CurrentActivation?.UserId);
 
     private PlayerChatView _chatPanel;
+    private PlayerChatViewModel _chatModel;
+    private PlayerChatView ChatPanel => _chatPanel ??= new PlayerChatView { DataContext = ChatModel };
 
-    private PlayerChatView ChatPanel
+    private PlayerChatViewModel ChatModel
     {
         get
         {
-            if (_chatPanel != null) return _chatPanel;
+            if (_chatModel != null) return _chatModel;
             var client = new PlayerChatClient(() => App.LicenseService?.CurrentActivation?.DeviceSessionJwt) { ReadUsage = ChatTotals };
             var model = new PlayerChatViewModel(client, _chatCooldowns);
             model.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(PlayerChatViewModel.Enabled)) data?.RefreshChatShortcut();
+                if (e.PropertyName == nameof(PlayerChatViewModel.Enabled))
+                {
+                    data?.RefreshChatShortcut();
+                    data?.RefreshPlayerChatPrivacy();
+                }
+                if (e.PropertyName is nameof(PlayerChatViewModel.BackgroundChecks) or nameof(PlayerChatViewModel.SoundEnabled))
+                    data?.RefreshPlayerChatPrivacy();
+                if (e.PropertyName == nameof(PlayerChatViewModel.Unread) && data != null)
+                {
+                    Shell.NavRail.SetBadge(data.TavernTab, model.Unread == 0 ? null : model.Unread > 99 ? "99+" : model.Unread.ToString());
+                    System.Windows.Automation.AutomationProperties.SetItemStatus(data.TavernTab, model.Unread == 0
+                        ? "" : $"{data.TryFindResource("Chat_Unread")} · {model.Unread}");
+                }
             };
-            return _chatPanel = new PlayerChatView { DataContext = model };
+            model.PlaySound += System.Media.SystemSounds.Asterisk.Play;
+            return _chatModel = model;
         }
     }
 
-    internal void RefreshOpenChat() => (_chatPanel?.DataContext as PlayerChatViewModel)?.RefreshPrivacy();
+    private void InitChatActivity()
+    {
+        var model = ChatModel;
+        var timer = new DispatcherTimer(DispatcherPriority.Background);
+        timer.Tick += async (_, _) => await model.PollActivityAsync();
+        void RefreshTimer()
+        {
+            timer.Interval = model.ActivityInterval;
+            bool enabled = model.Enabled && model.BackgroundChecks;
+            if (timer.IsEnabled == enabled) return;
+            timer.IsEnabled = enabled;
+            if (enabled) _ = model.PollActivityAsync();
+        }
+        model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(PlayerChatViewModel.Enabled) or nameof(PlayerChatViewModel.BackgroundChecks)
+                or nameof(PlayerChatViewModel.PollInterval)) RefreshTimer();
+        };
+        Closed += (_, _) => { timer.Stop(); model.ResetActivity(); };
+        RefreshTimer();
+    }
+
+    internal void RefreshOpenChat() => _chatModel?.RefreshPrivacy();
 
     internal void ShowTavernTab()
     {
@@ -222,9 +260,11 @@ public partial class SettingsWindow
         BarChatButton.ToolTip = shortcut == null ? help : $"{help} ({shortcut})";
     }
 
-    private void RefreshPlayerChatPrivacy()
+    internal void RefreshPlayerChatPrivacy()
     {
         PlayerChatToggle.IsChecked = PlayerChatClient.SwitchedOn;
+        ChatBackgroundToggle.IsChecked = PlayerChatClient.BackgroundEnabled;
+        ChatSoundToggle.IsChecked = PlayerChatClient.SoundEnabled;
         SubtitleUsageToggle.IsChecked = Config.Get(PlayerChatClient.TrackUsageKey, true);
     }
 
@@ -235,6 +275,8 @@ public partial class SettingsWindow
             Config.Set(PlayerChatClient.EnabledKey, PlayerChatToggle.IsChecked == true);
             RefreshChatShortcut();
         }
+        else if (sender == ChatBackgroundToggle) Config.Set(PlayerChatClient.BackgroundKey, ChatBackgroundToggle.IsChecked == true);
+        else if (sender == ChatSoundToggle) Config.Set(PlayerChatClient.SoundKey, ChatSoundToggle.IsChecked == true);
         else if (sender == SubtitleUsageToggle) Config.Set(PlayerChatClient.TrackUsageKey, SubtitleUsageToggle.IsChecked == true);
         (Application.Current?.MainWindow as MainWindow)?.RefreshOpenChat();
     }

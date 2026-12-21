@@ -153,9 +153,12 @@ namespace GI_Subtitles.Views
         private bool _isFallbackText = false;
         private string _detectedNpcName = "";
         string ocrText = "";
+        private bool _rejectedLocalDialogue;
         private NotifyIcon notifyIcon;
         string lastHeader = null;
         string lastContent = null;
+        private LearnWords _lastLearnWords;
+        private bool _quietLearnLine;
         // Track recently shown content to suppress blink when same text
         // re-appears after a brief empty OCR frame
         string _recentContent = null;
@@ -535,7 +538,18 @@ namespace GI_Subtitles.Views
             // 2026-11-02: packs arrive through the auto-updater, so it was never actionable.
             // Wire up Dashboard actions
             // A reload that applied a new output language: the background sync and the TextMap probe read the new one.
-            data.OnStackApplied = (_, _, output) => OutputLanguage = output;
+            var localPair = LocalSubtitlePair.Selected(Game, InputLanguage);
+            data.OnStackApplied = (_, _, output) =>
+            {
+                OutputLanguage = output; // the regular pack, never the imported target
+                if (localPair == data.ActiveLocalPair) return;
+                localPair = data.ActiveLocalPair;
+                // Invalidate in-flight OCR and cached answers as well as predictions. A still frame
+                // needs another read even when the game text hasn't changed since the switch.
+                ResetOcrPipelineState(clearImageCaches: true);
+                lastContent = lastHeader = null;
+                AnswerSeparator.Visibility = AnswerText.Visibility = Visibility.Collapsed;
+            };
             data.OnToggleOCR = () =>
             {
                 if (OCRTimer.IsEnabled)
@@ -626,6 +640,7 @@ namespace GI_Subtitles.Views
             InitAssist();
             InitOverlayReadCheck();
             InitHints();
+            InitChatActivity();
 
             // Always open settings window on startup (non-modal so UI stays responsive)
             // The end-to-end suite drives it through UI Automation and must not take the focus from whoever uses the PC.
@@ -744,9 +759,13 @@ namespace GI_Subtitles.Views
                     return;
                 }
 
-                var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(1, 0, SubtitleCard.Fade(SubtitleOverlayDefaults.IdleFadeOutMs));
-                SubtitleBackground.BeginAnimation(OpacityProperty, fadeOut);
+                if (_subtitleVisible)
+                {
+                    var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(1, 0, SubtitleCard.Fade(SubtitleOverlayDefaults.IdleFadeOutMs));
+                    SubtitleBackground.BeginAnimation(OpacityProperty, fadeOut);
+                }
                 _subtitleVisible = false;
+                _quietLearnLine = false;
 
                 // Clear retained text so EI mode doesn't re-show stale content
                 lastContent = null;
@@ -1314,7 +1333,7 @@ namespace GI_Subtitles.Views
             if (_ocrMemoryBackoff.Paused(Environment.TickCount64)) return;
             if (Interlocked.Exchange(ref OCR_TIMER, 1) == 0)
             {
-                if (!_engineReady) { Interlocked.Exchange(ref OCR_TIMER, 0); return; }
+                if (!_engineReady || data?.LocalReaderMismatch == true) { Interlocked.Exchange(ref OCR_TIMER, 0); return; }
                 // Belt-and-braces: Start-path gates should have prevented us
                 // from entering the loop without a region, but if Region is
                 // ever wiped at runtime (e.g. user re-runs Select Region and
@@ -2066,9 +2085,6 @@ namespace GI_Subtitles.Views
                     string header = shown.Header;
                     string content = shown.Content;
                     bool displayingPrediction = shown.IsPrediction;
-                    // For WatchForOwnLine: this read gave the line (before an empty one is replaced by the line kept on screen).
-                    bool readGaveTheLine = hasOcrText && !displayingPrediction && !string.IsNullOrEmpty(content);
-
                     // Clear prediction once OCR confirms (content is set from OCR match)
                     if (!string.IsNullOrEmpty(content) && _predictedContent != null && hasOcrText)
                         _predictedContent = null;
@@ -2076,13 +2092,43 @@ namespace GI_Subtitles.Views
                     _isFallbackText = false;
 
                     // For "fix this line": a matched line, before the player's name goes in.
-                    if (shown.Records)
+                    if (shown.Records && layers != null)
                         RememberShownLine(layers, shown.Key, shown.Layered, shown.PackText);
 
+                    // Only the painted text changes. A fix still edits the complete pack line.
+                    var words = data?.ActiveLearnWords;
+                    if (words != null)
+                    {
+                        header = "";
+                        content = words.Hint(shown, resolution.IsPartial);
+                        displayingPrediction = false;
+                    }
+                    // This read gave the line before any brief empty read is filled in below.
+                    bool readGaveTheLine = hasOcrText && !displayingPrediction && !string.IsNullOrEmpty(content);
+                    bool modeChanged = words != _lastLearnWords;
+                    _lastLearnWords = words;
+                    bool skipLine = words != null && shown.Records && content.Length == 0;
+                    bool uncertainLocal = data?.Matcher?.LocalExactOnly == true && (_rejectedLocalDialogue || hasOcrText && content.Length == 0);
+                    if (skipLine || (modeChanged && content.Length == 0) || uncertainLocal)
+                    {
+                        // A new line without a hint cannot inherit the last word. Keep the
+                        // dialogue context until the game actually goes quiet.
+                        _idleHideTimer.Stop();
+                        // Switching modes on an empty frame must still let the idle timer
+                        // reset the old dialogue context, even after hiding the overlay.
+                        _quietLearnLine |= skipLine || _subtitleVisible;
+                        if (_subtitleVisible)
+                        {
+                            SubtitleBackground.BeginAnimation(OpacityProperty, null);
+                            SubtitleBackground.Opacity = 0;
+                            SubtitleBackground.Visibility = Visibility.Hidden;
+                            _subtitleVisible = false;
+                        }
+                    }
                     // When content becomes empty but subtitle is visible, keep showing
                     // the current text to prevent flicker from brief empty OCR frames.
                     // But restart the idle timer so the subtitle hides after the delay.
-                    if (string.IsNullOrEmpty(content) && !string.IsNullOrEmpty(lastContent))
+                    else if (string.IsNullOrEmpty(content) && !string.IsNullOrEmpty(lastContent))
                     {
                         content = lastContent;
                         header = lastHeader;
@@ -2208,7 +2254,7 @@ namespace GI_Subtitles.Views
 
                                 // Log matched translation to dialogue log (skip for predicted display —
                                 // wait until OCR confirms the actual match to avoid logging guesses).
-                                if (!displayingPrediction)
+                                if (!displayingPrediction && words == null)
                                     Services.DialogueLog.Log(header, content);
                             }
                         }
@@ -2224,6 +2270,7 @@ namespace GI_Subtitles.Views
                     // configured. The feature flag (first clause) short-circuits both Config
                     // reads and region parsing while the feature is temporarily disabled.
                     bool answerDisplayAllowed = FeatureAnswerTranslationEnabled
+                        && words == null
                         && Config.Get("EnableAnswerTranslation", false)
                         && notify?.AnswerRegion != null && notify.AnswerRegion.Length == 4
                         && int.TryParse(notify.AnswerRegion[2], out int _ansW) && _ansW > 0
@@ -2267,6 +2314,7 @@ namespace GI_Subtitles.Views
                     bool hasContent = !string.IsNullOrEmpty(lastContent) || !string.IsNullOrEmpty(lastHeader);
                     if (hasContent)
                     {
+                        _quietLearnLine = false;
                         if (!_subtitleVisible)
                         {
                             _idleHideTimer.Stop();
@@ -2281,7 +2329,7 @@ namespace GI_Subtitles.Views
                     else
                     {
                         // No content — start fade-out timer if not already running
-                        if (_subtitleVisible && !_idleHideTimer.IsEnabled)
+                        if (!skipLine && (_subtitleVisible || _quietLearnLine) && !_idleHideTimer.IsEnabled)
                         {
                             _idleHideTimer.Start();
                         }
@@ -2637,16 +2685,22 @@ namespace GI_Subtitles.Views
             if (width <= 0 || height <= 0)
                 throw new ArgumentException($"Region dimensions must be positive: {width}x{height}");
 
+            return CaptureRegion(x, y, width, height);
+        }
+
+        private static Bitmap CaptureRegion(int x, int y, int width, int height)
+        {
             Bitmap rented = BitmapPool.Default.Rent(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            Bitmap captured = null;
             try
             {
                 using (var gdi = new GdiScreenCapture())
-                    return gdi.CaptureRegionInto(x, y, width, height, rented);
+                    captured = gdi.CaptureRegionInto(x, y, width, height, rented);
+                return captured;
             }
-            catch
+            finally
             {
-                BitmapPool.Default.Return(rented);
-                throw;
+                if (captured != rented) BitmapPool.Default.Return(rented);
             }
         }
 
@@ -2734,6 +2788,7 @@ namespace GI_Subtitles.Views
                 _detectedNpcName = string.Empty;
                 _lastDetectedText = null;
                 ocrText = string.Empty;
+                _rejectedLocalDialogue = false;
                 _translatedAnswers = null;
                 _predictedContent = null;
                 _subtitleResolver.ClearCache();
@@ -3003,6 +3058,21 @@ namespace GI_Subtitles.Views
         {
             if (data?.IsMatcherReady == true)
                 return true;
+
+            if (data?.LocalReaderMismatch == true)
+            {
+                ModernDialog.Info(owner: this, title: LocalizedString("LocalMap_Title", "Subtitles from local files"),
+                    body: LocalSourceText.RequiresV6(data.ActiveLocalPair?.Source) ? data.LocalV6Notice
+                        : LocalizedString("Dash_Status_RestartRequired", "Selected, restart required"));
+                return false;
+            }
+
+            if (data?.LocalIndexUnavailable == true)
+            {
+                ModernDialog.Warn(owner: this, title: LocalizedString("LocalMap_Title", "Subtitles from local files"),
+                    body: LocalizedString("LocalMap_Unavailable", "Open Game and subtitles and import the files again or return to a Kaption pack."));
+                return false;
+            }
 
             if (data?.Matcher?.Loaded == true)
             {
@@ -4099,108 +4169,79 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private async Task QuickTranslateRegion()
+        private ItemGlossary ForegroundItemGlossary(IntPtr foreground)
         {
-            // Engine/matcher gates show a localized dialog instead of a silent no-op during
-            // cold boot. Ctrl+Q stays outside the 8-gate start contract (it never starts OCRTimer).
-            if (!TryGateEngineReady()) return;
-            if (!TryGateMatcherReady()) return;
+            if (foreground == IntPtr.Zero) return null;
+            GetWindowThreadProcessId(foreground, out uint pid);
+            string processName = ResolveForegroundProcessName(foreground, pid);
+            if (!ItemGlossary.KnowsProcess(processName)) return null;
+            var title = new StringBuilder(256);
+            GetWindowText(foreground, title, title.Capacity);
+            return ItemGlossary.ForWindow(processName, title.ToString());
+        }
 
-            // Single-flight + 300 ms debounce: rapid presses used to stack pickers and race OCR runs.
-            if (_quickTranslateBusy) return;
-            if ((DateTime.UtcNow - _lastQuickTranslateUtc).TotalMilliseconds < 300) return;
+        /// <summary>Capture the tooltip as the player saw it before moving the mouse to draw the selection.</summary>
+        private static Bitmap PickQuickTranslateFrame(IntPtr foreground, out System.Drawing.Rectangle selection)
+        {
+            try
+            {
+                var rect = Screenshot.Screenshot.PickSnapshot(out var pixels, out var origin);
+                return QuickTranslateArea.TryFromPicker(rect, out selection)
+                    ? QuickTranslateArea.Crop(pixels, origin, selection) : null;
+            }
+            finally { RestoreForeground(foreground); }
+        }
+
+        /// <summary>Ctrl+Q picks from the frozen frame. Ctrl+Shift+Q reads the last area once, or opens the picker.</summary>
+        private async Task QuickTranslateRegion(bool repeat = false)
+        {
+            if (_quickTranslateBusy || (DateTime.UtcNow - _lastQuickTranslateUtc).TotalMilliseconds < 300) return;
+            if (!TryGateEngineReady()) return;
             _lastQuickTranslateUtc = DateTime.UtcNow;
             _quickTranslateBusy = true;
 
-            try
-            {
-                CloseQuickTranslatePopup();
-                IntPtr previousForeground = GetForegroundWindow();
-                var rect = Screenshot.Screenshot.GetRegion();
-                // The picker activated itself; give the game its focus back before reading.
-                RestoreForeground(previousForeground);
-                if (!QuickTranslateArea.TryFromPicker(rect, out var selection))
-                {
-                    // Cancel, or a click without a real drag: dismiss quietly and keep the last area.
-                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"QuickTranslateRegion: pick dismissed ({rect})");
-                    return;
-                }
-                QuickTranslateArea.Save(selection);
-                await RunQuickTranslateAsync(selection);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error($"QuickTranslateRegion error: {ex}");
-            }
-            finally
-            {
-                _quickTranslateBusy = false;
-            }
-        }
-
-        /// <summary>Hotkey 9006: re-reads the last Ctrl+Q area without the picker; falls back to it.</summary>
-        private async Task RepeatQuickTranslateArea()
-        {
-            if (!QuickTranslateArea.TryLoad(out var area))
-            {
-                await QuickTranslateRegion();
-                return;
-            }
-            if (!TryGateEngineReady()) return;
-            if (!TryGateMatcherReady()) return;
-            if (_quickTranslateBusy) return;
-            if ((DateTime.UtcNow - _lastQuickTranslateUtc).TotalMilliseconds < 300) return;
-            _lastQuickTranslateUtc = DateTime.UtcNow;
-            _quickTranslateBusy = true;
-
-            try
-            {
-                CloseQuickTranslatePopup();
-                // No picker here, so focus never left the game.
-                await RunQuickTranslateAsync(area);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error($"RepeatQuickTranslateArea error: {ex}");
-            }
-            finally
-            {
-                _quickTranslateBusy = false;
-            }
-        }
-
-        /// <summary>Captures the area, reads it off the UI thread, and shows the popup.</summary>
-        private async Task RunQuickTranslateAsync(System.Drawing.Rectangle selection)
-        {
-            System.Drawing.Bitmap target = null;
+            Bitmap target = null;
             OpenCvSharp.Mat frameMat = null;
             try
             {
-                string[] region =
+                // A click in the last popup gave it focus. Closing it returns focus to the game.
+                CloseQuickTranslatePopup();
+                IntPtr foreground = GetForegroundWindow();
+                var glossary = ForegroundItemGlossary(foreground);
+                // Item lookups have their own exact phrases and never use another game's pack or cards.
+                if (glossary == null && !TryGateMatcherReady()) return;
+                var masks = OverlayAreasForOneOffRead();
+                System.Drawing.Rectangle selection;
+                if (repeat && QuickTranslateArea.TryLoad(out selection, glossary?.GameId))
                 {
-                    selection.X.ToString(CultureInfo.InvariantCulture),
-                    selection.Y.ToString(CultureInfo.InvariantCulture),
-                    selection.Width.ToString(CultureInfo.InvariantCulture),
-                    selection.Height.ToString(CultureInfo.InvariantCulture),
-                };
-                target = CaptureRegion(region); // rented from BitmapPool.Default
-                if (target == null) return;
-                // A GDI read: the subtitle panel or an earlier popup inside the area would be read as game text.
-                OverlayMask.Apply(target, selection, OverlayAreasForOneOffRead());
+                    target = CaptureRegion(selection.X, selection.Y, selection.Width, selection.Height);
+                    if (target == null) return;
+                }
+                else
+                {
+                    target = PickQuickTranslateFrame(foreground, out selection);
+                    if (target == null) return;
+                    QuickTranslateArea.Save(selection, glossary?.GameId);
+                }
+
+                // Mask the panels visible at the time of capture, even if they closed during the drag.
+                OverlayMask.Apply(target, selection, masks);
                 frameMat = target.ToMat();
                 if (frameMat == null || frameMat.Empty()) return;
 
                 var engine = data.engine;
-                var matcher = data.Matcher;
-                var layers = LayersFor(matcher); // the player's and community fixes, as in the overlay
+                var matcher = glossary == null ? data.Matcher : null;
+                // The picker can outlive a recovery that swapped in the compatibility reader.
+                if (matcher?.LocalExactOnly == true && SettingsWindow.ReaderMustRestart(engine?.ModelName, data.ActiveLocalPair?.Source)) return;
+                var layers = matcher == null ? null : LayersFor(matcher);
                 var mat = frameMat;
                 var bitmap = target;
                 frameMat = null; // ownership moves to the worker, which releases both
                 target = null;
-                var (segments, lines) = await Task.Run(() => RecognizeQuickTranslate(engine, matcher, layers, mat, bitmap));
+                var (segments, lines) = await Task.Run(() => RecognizeQuickTranslate(engine, matcher, layers, mat, bitmap, glossary));
 
-                ShowQuickTranslatePopup(segments, selection);
-                if (lines.Count > 0) _ = AttachCharacterOverviewAsync(_quickTranslatePopup, lines);
+                ShowQuickTranslatePopup(segments, selection, glossary?.Name);
+                if (glossary == null && lines.Count > 0) _ = AttachCharacterOverviewAsync(_quickTranslatePopup, lines);
             }
             catch (Exception ex)
             {
@@ -4210,18 +4251,22 @@ namespace GI_Subtitles.Views
             {
                 frameMat?.Dispose();
                 ReleaseCapturedBitmap(target);
+                _quickTranslateBusy = false;
             }
         }
 
         private (IReadOnlyList<QuickTranslateSegment> segments, IReadOnlyList<string> lines) RecognizeQuickTranslate(
             PaddleOCREngine engine, OptimizedMatcher matcher, GI_Subtitles.Services.Community.TranslationLayers layers,
-            OpenCvSharp.Mat frame, System.Drawing.Bitmap captured)
+            OpenCvSharp.Mat frame, System.Drawing.Bitmap captured, ItemGlossary glossary)
         {
             var none = (Array.Empty<QuickTranslateSegment>(), (IReadOnlyList<string>)Array.Empty<string>());
             try
             {
                 if (engine == null) return none;
                 OCRResult ocr = engine.DetectTextFromMat(frame);
+                // Removing just one uncertain block could turn a negation into a positive match.
+                if (glossary == null && matcher?.LocalExactOnly == true &&
+                    ocr?.TextBlocks?.Any(block => !LocalSourceText.IsConfident(block.Score)) == true) return none;
                 var lines = QuickTranslateSegmenter.OrderLines(
                     (ocr?.TextBlocks ?? new List<PaddleOCRSharp.TextBlock>()).Select(ToQuickTranslateLine));
                 if (lines.Count == 0)
@@ -4230,6 +4275,7 @@ namespace GI_Subtitles.Views
                     Logger.Log.Info($"QuickTranslate: 0 lines read in {frame.Width}x{frame.Height} ({engine.ExecutionProvider}).");
                     return none;
                 }
+                if (glossary != null) return (glossary.Translate(lines), lines);
                 if (matcher == null)
                     return (new[] { QuickTranslateSegment.Unmatched(string.Join("\n", lines)) }, lines);
 
@@ -4319,12 +4365,12 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private void ShowQuickTranslatePopup(IReadOnlyList<QuickTranslateSegment> segments, System.Drawing.Rectangle selection)
+        private void ShowQuickTranslatePopup(IReadOnlyList<QuickTranslateSegment> segments, System.Drawing.Rectangle selection, string itemGame)
         {
             CloseQuickTranslatePopup();
             try
             {
-                var popup = new QuickTranslatePopup(segments, QuickTranslateSettings.Load(), selection);
+                var popup = new QuickTranslatePopup(segments, QuickTranslateSettings.Load(), selection, itemGame);
                 // Its own timer, a click or a new Ctrl+Q: every close leaves its place masked for a moment.
                 popup.Closing += (s, e) => RememberClosingPopup(popup);
                 popup.Closed += (s, e) =>
@@ -4394,6 +4440,7 @@ namespace GI_Subtitles.Views
             bool retryFrame = false;
             string processedFrameHash = string.Empty;
             string detectedText = string.Empty;
+            bool rejectedLocalDialogue = false;
             string detectedNpcName = string.Empty;
             DetectedTextResult detectedTextLayout = null;
             string[] detectedAnswers = null;
@@ -4451,6 +4498,14 @@ namespace GI_Subtitles.Views
                                 detectedNpcName = detectedResult.NpcName;
                                 detectedText = detectedResult.DialogueText;
                                 detectedTextLayout = detectedResult;
+                                if (data.Matcher?.LocalExactOnly == true &&
+                                    (SettingsWindow.ReaderMustRestart(readEngine.ModelName, data.ActiveLocalPair?.Source) ||
+                                     !LocalSourceText.CanRead(detectedResult.DialogueBlocks)))
+                                {
+                                    rejectedLocalDialogue = detectedResult.DialogueBlocks.Count > 0;
+                                    detectedNpcName = detectedText = string.Empty;
+                                    detectedTextLayout = null;
+                                }
 
                                 // A line read while the box fades is no line: its binary frame is already black, so
                                 // committing it would hide the fade-out from the change gate (OcrReadEvidence).
@@ -4475,7 +4530,7 @@ namespace GI_Subtitles.Views
                             }
                             else
                             {
-                                detectedText = ocrResult.Text ?? string.Empty;
+                                detectedText = data.Matcher?.LocalExactOnly == true ? "" : ocrResult.Text ?? string.Empty;
                             }
 
                             if (debug)
@@ -4612,6 +4667,7 @@ namespace GI_Subtitles.Views
                                 _ocrRecoveryPolicy.RecordSuccess();
                             }
 
+                            _rejectedLocalDialogue = rejectedLocalDialogue;
                             ocrText = detectedText;
                             _readAwaitingOutcome = true;
                             _detectedNpcName = detectedNpcName;
@@ -5078,7 +5134,7 @@ namespace GI_Subtitles.Views
                 {
                     // Repeat the last quick-translate area (Ctrl+Shift+Q).
                     if (TryGateOcrStart())
-                        _ = RepeatQuickTranslateArea();
+                        _ = QuickTranslateRegion(repeat: true);
                     handled = true;
                 }
                 else if (wParam.ToInt32() == HOTKEY_ID_8)
@@ -5138,6 +5194,7 @@ namespace GI_Subtitles.Views
         private void StartBackgroundDictionarySync()
         {
             _dictionarySyncCts?.Cancel();
+            if (LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
             _dictionarySyncCts = new CancellationTokenSource();
             var ct = _dictionarySyncCts.Token;
 
@@ -5238,7 +5295,7 @@ namespace GI_Subtitles.Views
         /// </summary>
         private async Task CheckTargetLanguageAvailabilityAsync(CancellationToken ct)
         {
-            if (_missingPackWarned) return;
+            if (_missingPackWarned || LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
 
             try
             {
@@ -5256,7 +5313,7 @@ namespace GI_Subtitles.Views
                 {
                     // Two checks can pass the entry guard while the dispatcher is busy; the flag is read and set here,
                     // on the UI thread, so only the first shows the dialog.
-                    if (_missingPackWarned) return;
+                    if (_missingPackWarned || LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
                     string message = GI_Subtitles.Services.Translation.DictionaryInventoryService.ExplainMissingPack(
                         scan, Game, OutputLanguage, isSignedIn, scan.RemoteQueryOk);
                     if (string.IsNullOrEmpty(message)) return; // pack present or on the way
@@ -5363,7 +5420,7 @@ namespace GI_Subtitles.Views
         /// </summary>
         private async Task CheckUpstreamGameDataAsync(CancellationToken ct)
         {
-            if (_gameDataUpdateChecked) return;
+            if (_gameDataUpdateChecked || LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
             _gameDataUpdateChecked = true;
 
             try

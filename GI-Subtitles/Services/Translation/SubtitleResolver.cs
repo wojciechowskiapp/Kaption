@@ -99,6 +99,7 @@ namespace GI_Subtitles.Services.Translation
             // A language/game/pack reload replaces these objects. Memoized text
             // belongs to that translation stack, not to the lifetime of the UI. A context that finishes loading
             // can now refuse hits remembered before it could (speaker rows, dialogue evidence).
+            if (matcher?.LocalExactOnly == true) contextEngine = null;
             bool contextLoaded = contextEngine?.IsLoaded == true;
             if (!ReferenceEquals(matcher, _memoMatcher) ||
                 !ReferenceEquals(contextEngine, _memoContext) ||

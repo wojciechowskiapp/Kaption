@@ -11,10 +11,10 @@ namespace GI_Subtitles.Views.Shell
     public static class SettingsNavigation
     {
         public const string Home = "Dashboard", Game = "Game", Look = "Appearance", Hotkeys = "Hotkeys",
-                            Characters = "Characters", Help = "Help", Tavern = "Tavern";
+                            Characters = "Characters", Learn = "Learn", Help = "Help", Tavern = "Tavern";
 
         /// <summary>Rail order; also the TabItem order in SettingsWindow.xaml.</summary>
-        public static readonly IReadOnlyList<string> Pages = new[] { Home, Game, Look, Hotkeys, Characters, Help, Tavern };
+        public static readonly IReadOnlyList<string> Pages = new[] { Home, Game, Look, Hotkeys, Characters, Learn, Help, Tavern };
 
         /// <summary>The nine tabs of 2.4 in their SelectedIndex order.</summary>
         public static readonly IReadOnlyList<string> LegacyTabs = new[]
@@ -35,6 +35,7 @@ namespace GI_Subtitles.Views.Shell
             [Look] = (Look, null),
             [Hotkeys] = (Hotkeys, null),
             [Characters] = (Characters, null),
+            [Learn] = (Learn, null),
             [Help] = (Help, null),
             [Tavern] = (Tavern, null),
             ["Community"] = (Help, SectionCommunity),

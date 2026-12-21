@@ -55,13 +55,29 @@ namespace GI_Subtitles.Views
             int generation = Interlocked.Increment(ref _stackGeneration);
             Logger.Log.Info($"Translation reload ({scope}): {reason}.");
             BuiltStack stack = null;
+            TranslationStackRequest request = null;
             // A report still queued when the final status is written must not replace it.
             bool finished = false;
+            // A picker can still fail or be cancelled. Only a committed change or
+            // another build supersedes the request whose result we are reporting.
+            bool IsCurrent() => generation == Volatile.Read(ref _stackGeneration) && MatchesStackSelection(request);
+            async Task VerifyBeforeRestartAsync()
+            {
+                if (request.LocalPair != null)
+                    await Task.Run(() => request.LocalPair.VerifyForRestart(request.LocalPlayerName, request.UserName));
+                await Dispatcher.InvokeAsync(RestartIfCurrent);
+            }
+            void RestartIfCurrent()
+            {
+                finished = true;
+                if (IsCurrent()) RestartForUnappliedReload();
+            }
+
             try
             {
                 var progress = new Progress<(int percent, string message)>(p =>
                     Dispatcher.BeginInvoke(new Action(() => { if (!finished) Status.Content = p.message; })));
-                var request = await Dispatcher.InvokeAsync(() =>
+                request = await Dispatcher.InvokeAsync(() =>
                 {
                     Status.Content = L("Status_UpdatingSubtitles", "Updating the subtitles…");
                     // Nothing was ready before (a first download): the Start card says the index is being built.
@@ -72,13 +88,42 @@ namespace GI_Subtitles.Views
                 });
                 RamDiag.LogCheckpoint("before reload");
 
-                // Two stacks are alive while the new one is built: with too little free memory the game would pay for it.
-                long lines = contentDict.Count;
-                long available = ReloadMemoryGuard.AvailableBytes();
-                if (!ReloadMemoryGuard.Fits(lines, available))
+                // V6 covers every local source. The compatibility reader has separate Japanese
+                // and Latin recognizers and cannot be replaced while OCR is processing a frame.
+                if ((request.LocalPair != null || ActiveLocalPair != null) &&
+                    ReaderMustRestart(this.engine?.ModelName, request.Source))
                 {
-                    Logger.Log.Warn($"Translation reload not started: {lines:N0} lines need about {(lines * ReloadMemoryGuard.BytesPerLine) >> 20:N0} MB beside the running stack, {available >> 20:N0} MB can be taken. A restart applies it.");
-                    await Dispatcher.InvokeAsync(() => { finished = true; RestartForUnappliedReload(); });
+                    await VerifyBeforeRestartAsync();
+                    return false;
+                }
+
+                // Two stacks are alive while the new one is built: with too little free memory the game would pay for it.
+                long lines = Math.Max(contentDict.Count, request.LocalPair?.Count ?? 0);
+                if (ActiveLocalPair != null && request.LocalPair == null)
+                {
+                    // The running local index says nothing about the destination.
+                    // A plain map needs at least six bytes per JSON pair. For a
+                    // full or protected pack use the largest measured build plus headroom.
+                    const long fullPack = 650_000;
+                    var source = new System.IO.FileInfo(System.IO.Path.Combine(request.GameDirectory,
+                        $"TextMap{request.InputLanguage}.json"));
+                    long packLines = source.Exists && source.Length > 0 ? Math.Min(fullPack, source.Length / 6 + 1) : fullPack;
+                    lines = Math.Max(lines, packLines);
+                }
+                long available = ReloadMemoryGuard.AvailableBytes();
+                // A local exact index needs the strings and lookup entries, not SymSpell or the graph.
+                // Keep the same headroom for the game and use the pack guard for all ordinary reloads.
+                long estimate = lines * ReloadMemoryGuard.BytesPerLine;
+                bool fits = ReloadMemoryGuard.Fits(lines, available);
+                if (request.LocalPair is { ExactOnly: true } pair)
+                {
+                    estimate = pair.EstimatedExactBytes();
+                    fits = available >= estimate + ReloadMemoryGuard.HeadroomBytes;
+                }
+                if (!fits)
+                {
+                    Logger.Log.Warn($"Translation reload not started: the new index needs about {estimate >> 20:N0} MB beside the running stack, {available >> 20:N0} MB can be taken. A restart applies it.");
+                    await VerifyBeforeRestartAsync();
                     return false;
                 }
 
@@ -88,12 +133,13 @@ namespace GI_Subtitles.Views
                     throw new InvalidOperationException("the rebuilt dictionary is empty");
 
                 IGameDialogueContext engine = null;
-                if (scope == TranslationReloadScope.PackAndDialogue)
+                if (scope == TranslationReloadScope.PackAndDialogue && request.LocalPair?.ExactOnly != true &&
+                    (request.LocalPair == null || HasLocalDialogueFiles(request.GameDirectory)))
                 {
                     engine = await Task.Run(async () =>
                     {
                         var prepared = await PrepareContextAsync(request.Game, request.GameDirectory,
-                            $"{request.GameDirectory}\\TextMapEN.json", progress);
+                            $"{request.GameDirectory}\\TextMapEN.json", progress, allowDownload: request.LocalPair == null);
                         // Materialised here, off the reading loop: the first line after the swap must not pay for the graph.
                         if (prepared != null) await prepared.WarmUpAsync();
                         return prepared;
@@ -127,6 +173,22 @@ namespace GI_Subtitles.Views
                 RamDiag.LogCheckpoint("after reload");
                 return applied;
             }
+            catch (LocalMapException error)
+            {
+                stack?.Matcher?.Dispose();
+                if (!Dispatcher.HasShutdownStarted)
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        finished = true;
+                        if (!IsCurrent()) return;
+                        _indexBuildStartedUtc = null;
+                        // Restarting cannot repair the current index. Keep unrelated
+                        // restart requests, including a game or input switch.
+                        SettleTranslationRestart();
+                        ShowLocalFailure(error.Reason, request?.LocalPair);
+                    });
+                return false;
+            }
             catch (Exception ex) when (DispatcherShutdown.IsShutdownCancellation(ex, Dispatcher.HasShutdownStarted))
             {
                 Logger.Log.Info("Translation reload abandoned: the app is closing.");
@@ -141,9 +203,19 @@ namespace GI_Subtitles.Views
                 else Logger.Log.Error($"Translation reload failed (the running subtitles stay): {cause.Message}", cause);
                 try { stack?.Matcher?.Dispose(); } catch { /* best-effort */ }
                 if (!Dispatcher.HasShutdownStarted)
-                    await Dispatcher.InvokeAsync(() => { finished = true; RestartForUnappliedReload(); });
+                    await Dispatcher.InvokeAsync(RestartIfCurrent);
                 return false;
             }
+        }
+
+        private void SettleTranslationRestart()
+        {
+            if (_translationRestartPending && InputLanguage == _startedInput && GameSwitchAwaitsRestart?.Invoke() != true)
+            {
+                _translationRestartPending = false;
+                if (OutputLangRestartHint != null) OutputLangRestartHint.Visibility = Visibility.Collapsed;
+            }
+            AppRestartPrompt.Router.Settle(TranslationRestartTag);
         }
 
         /// <summary>The new pack could not be applied here; a new process still can. Routed like any restart prompt.</summary>
@@ -167,15 +239,10 @@ namespace GI_Subtitles.Views
             // The stack is live from here: a failure in the bookkeeping below must not look like a failed reload.
             try
             {
-                if (_translationRestartPending)
-                {
-                    _translationRestartPending = false;
-                    if (OutputLangRestartHint != null) OutputLangRestartHint.Visibility = Visibility.Collapsed;
-                }
-                AppRestartPrompt.Router.Settle(TranslationRestartTag);
+                SettleTranslationRestart();
 
                 Status.Content = $"Ready - {contentDict.Count:N0} entries loaded";
-                Logger.Log.Info($"Translation reload applied: {contentDict.Count:N0} entries for {built.Game}/{built.InputLanguage}→{built.OutputLanguage}.");
+                Logger.Log.Info($"Translation reload applied: {contentDict.Count:N0} entries for {built.Game}/{built.Source}→{built.Target}.");
                 UpdateDashboardStatus();
                 OnStackApplied?.Invoke(built.Game, built.InputLanguage, built.OutputLanguage);
                 TryInvokeUnlessClosing(DisplayLocalFileDates);

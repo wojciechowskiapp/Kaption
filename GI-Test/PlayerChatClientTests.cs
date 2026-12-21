@@ -38,10 +38,31 @@ public sealed class PlayerChatClientTests
     public async Task DisabledOrSignedOutChatSendsNothing()
     {
         const string key = PlayerChatClient.EnabledKey;
+        const string background = PlayerChatClient.BackgroundKey;
+        bool hadBackground = Config.Has(background), oldBackground = Config.Get(background, false);
         bool hadSetting = Config.Has(key), previous = Config.Get(key, false);
         try
         {
             Config.Remove(key);
+            Config.Remove(background);
+            var activity = new Endpoint();
+            using var local = new HttpClient(activity);
+            var profile = new PlayerChatClient(local, () => "fixture", () => true, _ => { });
+            await Assert.ThrowsExactlyAsync<ChatException>(() => profile.ActivityAsync(default));
+            Assert.AreEqual(0, activity.Calls, "An upgrade must not opt anyone into background checks.");
+            profile.Background = true;
+            activity.Respond = request =>
+            {
+                Assert.AreEqual("/api/chat/activity", request.RequestUri.PathAndQuery);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { general = new[] { new { id = 12, author = "Player-000000000003" } }, lfg = Array.Empty<object>() })
+                };
+            };
+            Assert.AreEqual(12L, (await profile.ActivityAsync(default)).General.Single().Id);
+            profile.Background = false;
+            await Assert.ThrowsExactlyAsync<ChatException>(() => profile.ActivityAsync(default));
+            Assert.AreEqual(1, activity.Calls, "Switching checks off must stop every subsequent request.");
             // A profile that never chose (every player updating from 2.6.5) has chat on; a switch-off is kept.
             Assert.IsTrue(new PlayerChatClient(() => "fixture").Enabled);
             new PlayerChatClient(() => "fixture").Enabled = false;
@@ -49,6 +70,8 @@ public sealed class PlayerChatClientTests
         }
         finally
         {
+            if (hadBackground) Config.Set(background, oldBackground);
+            else Config.Remove(background);
             if (hadSetting) Config.Set(key, previous);
             else Config.Remove(key);
         }
@@ -71,7 +94,7 @@ public sealed class PlayerChatClientTests
     [TestMethod]
     public async Task SharedRoomSupportsPolishAndEnglishAndIgnoresStaleResponses()
     {
-        const string text = "Szukam ekipy! Can you join? 😊";
+        const string text = "Szukam ekipy! Can you join? 😊 https://kaption.one/pl/poradniki/silver-palace/";
         string credential = "fixture";
         var endpoint = new Endpoint();
         using var http = new HttpClient(endpoint);
@@ -110,7 +133,53 @@ public sealed class PlayerChatClientTests
     }
 
     [TestMethod]
-    public async Task OnlyAnActiveWellFormedInvitationOpensTheRoomOnTheSite()
+    public async Task FullPartyTranscriptFitsTheProductionTransport()
+    {
+        var endpoint = new Endpoint();
+        using var http = PlayerChatClient.CreateTransport(endpoint);
+        var chat = new PlayerChatClient(http, () => "fixture", () => true, _ => { });
+        var games = new[] { "genshin", "starrail", "wuwa", "zzz", "endfield" };
+        // Match the Worker's UTF-8 bytes, including long messages and public profile fields.
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(
+                System.Text.Unicode.UnicodeRanges.BasicLatin, System.Text.Unicode.UnicodeRanges.CjkUnifiedIdeographs)
+        };
+        string text = new('旅', 240);
+        int count = 200, blocks = 1000;
+        endpoint.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new
+            {
+                room = "lfg", me = "Player-000000000001",
+                blocked = Enumerable.Range(1001, blocks).Select(i => $"Player-{i:X12}"),
+                party = Enumerable.Range(1, 100).Select(i => new
+                {
+                    author = $"Player-{i + 1:X12}", avatar = 11, accessory = 4, frame = 5, games,
+                    memberSince = "2025-11", lookingUntil = 1800000000000L, partyGame = "genshin"
+                }),
+                messages = Enumerable.Range(1, count).Select(id => new
+                {
+                    id, author = "Player-000000000002", avatar = 11, accessory = 4, frame = 5, games,
+                    memberSince = "2025-11", lookingUntil = 1800000000000L, partyGame = "genshin",
+                    text, createdAt = "2026-12-16T00:01:02.000Z", mine = false
+                })
+            }, options: options)
+        };
+        var snapshot = await chat.ReadAsync("lfg", default);
+        Assert.AreEqual(count, snapshot.Messages.Length);
+        Assert.AreEqual(text, snapshot.Messages[^1].Text);
+        Assert.AreEqual(blocks, snapshot.Blocked.Length);
+        Assert.AreEqual(100, snapshot.Party.Length);
+        count++;
+        await Assert.ThrowsExactlyAsync<ChatException>(() => chat.ReadAsync("lfg", default));
+        count--;
+        blocks++;
+        await Assert.ThrowsExactlyAsync<ChatException>(() => chat.ReadAsync("lfg", default));
+    }
+
+    [TestMethod]
+    public async Task ChatOpensActiveRoomsAndThePlayersOwnResultsOnTheSite()
     {
         // The card's button opens kaption.one with this id in the address: nothing else may get there.
         const string room = "0123456789abcdef0123456789abcdef";
@@ -122,22 +191,58 @@ public sealed class PlayerChatClientTests
                         action = new { kind = "duel", id = room, game = "genshin", count = 2, capacity = 4, status = "waiting" } },
                     new { id = 2, author = "Player-000000000002", text = "Classic · 4 · genshin", createdAt = "2026-12-16T00:01:02Z",
                         action = new { kind = "duel", id = "../../evil", game = "genshin", count = 2, capacity = 4, status = "waiting" } },
-                    new { id = 3, author = "Player-000000000002", text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:03Z",
+                    new { id = 3, author = "Player-000000000001", mine = true, text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:03Z",
                         action = new { kind = "duel", id = room, game = "zzz", count = 2, capacity = 2, status = "expired" } },
                     new { id = 4, author = "Player-000000000002", text = "Classic · 2 · zzz", createdAt = "2026-12-16T00:01:04Z",
                         action = new { kind = "duel", id = room, game = "zzz", count = 1, capacity = 2, status = "unknown" } } } })
         }};
         using var http = new HttpClient(endpoint);
-        var messages = (await new PlayerChatClient(http, () => "fixture", () => true, _ => { }).ReadAsync("general", default)).Messages;
+        var chat = new PlayerChatClient(http, () => "fixture", () => true, _ => { });
+        var messages = (await chat.ReadAsync("general", default)).Messages;
         Assert.IsTrue(messages[0].IsInvitation && messages[0].InvitationOpen);
         Assert.AreEqual("https://kaption.one/community/lounge/duel/?kaption_lang=en#duel=" + room,
             SiteUrl.WithLanguage(PlayerChatView.RoomUrl("en-US", messages[0]), "en-US"));
         Assert.AreEqual("https://kaption.one/pl/spolecznosc/salon/pojedynek/?kaption_lang=pl#duel=" + room,
             SiteUrl.WithLanguage(PlayerChatView.RoomUrl("pl-PL", messages[0]), "pl-PL"));
         Assert.IsFalse(messages[1].IsInvitation, "a malformed room stays plain text");
-        Assert.IsTrue(messages[2].IsInvitation && !messages[2].InvitationOpen, "an ended room is greyed, without a button");
+        Assert.IsTrue(messages[2].IsInvitation && !messages[2].InvitationOpen, "an expired room is greyed, without a button");
         foreach (var inactive in messages.Skip(1))
             Assert.IsNull(PlayerChatView.RoomUrl("en-US", inactive), "Invalid or closed invitations have no browser destination.");
+
+        // A guest can return for results and request a rematch during the server's post-round grace period.
+        async Task<ChatMessage> Room(string[] seatIds, bool mine = false, bool? viewerSeated = null, string status = "finished")
+        {
+            const string me = "Player-000000000001";
+            endpoint.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { room = "general", me, blocked = Array.Empty<string>(),
+                    myDuels = seatIds?.Select(id => new { kind = "duel", id, game = "genshin", count = 4, capacity = 4, status,
+                        room = "general", host = false, expiresAt = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds() }),
+                    messages = new[] {
+                        new { id = 1, author = mine ? me : "Player-000000000002", mine, viewerSeated, text = "Classic · 4 · genshin", createdAt = "2026-12-16T00:01:01Z",
+                            action = new { kind = "duel", id = room, game = "genshin", count = 4, capacity = 4, status } } } })
+            };
+            return (await chat.ReadAsync("general", default)).Messages.Single();
+        }
+
+        Assert.AreEqual("https://kaption.one/pl/spolecznosc/salon/pojedynek/?kaption_lang=pl#duel=" + room,
+            SiteUrl.WithLanguage(PlayerChatView.RoomUrl("pl-PL", await Room([room])), "pl-PL"));
+        Assert.IsNull(PlayerChatView.RoomUrl("en-US", await Room(null)), "Never reuse a seat from an earlier snapshot.");
+        Assert.IsNull(PlayerChatView.RoomUrl("en-US", await Room([], viewerSeated: false, status: "playing")),
+            "An outsider cannot join a full, running game.");
+        Assert.IsNotNull(PlayerChatView.RoomUrl("en-US", await Room([], viewerSeated: true, status: "playing")),
+            "The player must still be able to resume their own game.");
+        // The ten seats returned across both channels can omit an older game for either player.
+        var otherRooms = Enumerable.Range(1, 10).Select(i => i.ToString("x32")).ToArray();
+        Assert.AreEqual(PlayerChatView.RoomUrl("en-US", await Room([room])),
+            PlayerChatView.RoomUrl("en-US", await Room(otherRooms, viewerSeated: true)),
+            "The guest can still return for the result and rematch.");
+        Assert.IsNull(PlayerChatView.RoomUrl("en-US", await Room([room], viewerSeated: false)),
+            "An explicit denial takes precedence over the lobby list.");
+        Assert.AreEqual("https://kaption.one/community/lounge/duel/?kaption_lang=en#duel=" + room,
+            SiteUrl.WithLanguage(PlayerChatView.RoomUrl("en-US", await Room(otherRooms, mine: true)), "en-US"));
+        Assert.IsNull(PlayerChatView.RoomUrl("en-US", await Room(otherRooms)),
+            "Playing in another room does not grant access to this result.");
     }
 
     [TestMethod]
@@ -192,10 +297,10 @@ public sealed class PlayerChatClientTests
         }
 
         var member = new PartyMember("Player-ABC012345678", 11, 4, 5, DateTimeOffset.UtcNow.AddMinutes(25).ToUnixTimeMilliseconds());
-        var full = Enumerable.Range(1, 30).Select(i => member with { Author = $"Player-{i:X12}" }).ToArray();
+        var full = Enumerable.Range(1, 100).Select(i => member with { Author = $"Player-{i:X12}" }).ToArray();
         Assert.IsNull((await Read(null)).Party);
         Assert.AreEqual(0, (await Read([], "general")).Party.Length);
-        Assert.AreEqual(30, (await Read(full)).Party.Length);
+        Assert.AreEqual(full.Length, (await Read(full)).Party.Length);
         Assert.AreEqual("starrail", (await Read([member with { PartyGame = "starrail" }], game: "starrail")).Party.Single().PartyGame);
         bool looking = true;
         endpoint.Respond = request =>

@@ -4,7 +4,10 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using GI_Subtitles.Core.Config;
+using GI_Subtitles.Models;
 using GI_Subtitles.Services.Data;
+using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -56,16 +59,17 @@ namespace GI_Test
             GameDataUpdateService.InvalidateDownstreamCaches(GameDataPaths.GameDir(_game), "PL", preserveTargetGisub: true);
         }
 
-        private TranslationStackRequest Request(bool live = true) => new()
+        private TranslationStackRequest Request(bool live = true, LocalSubtitlePair local = null) => new()
         {
-            Game = _game,
+            Game = local?.Game ?? _game,
+            LocalPair = local,
             InputLanguage = "EN",
             OutputLanguage = "PL",
             UserName = "Traveler",
             Live = live,
             ProtectionHelper = _helper,
             ProtectionService = _protection,
-            GameDirectory = GameDataPaths.GameDir(_game),
+            GameDirectory = GameDataPaths.GameDir(local?.Game ?? _game),
         };
 
         /// <summary>A real context over a four-node graph; its hot cache is filled from the running dictionary.</summary>
@@ -95,6 +99,219 @@ namespace GI_Test
             Assert.AreEqual(3, stack.Dictionary.Count);
             var resolved = new SubtitleResolver().Resolve(BranchA, "", null, matcher, stack.Dictionary);
             Assert.AreEqual("Wiatr się wzmaga i statki odpływają", resolved.Content);
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void LocalPair_UsesInstalledEnglish_ChangesThePaintedLineWithoutOverwritingThePack()
+        {
+            string data = GameDataPaths.TestRoot;
+            string game = _game;
+            try
+            {
+                string folder = Directory.CreateDirectory(_graphDir).FullName;
+                GameDataPaths.TestRoot = Path.Combine(folder, "data");
+                _game = "Genshin";
+                GameDataPaths.EnsureGameDir(_game);
+                string english = GameDataPaths.TextMapJson(_game, "EN");
+                File.WriteAllText(english, $$"""{"1":"{{RootLine}}","2":"{{BranchA}}","3":"{{BranchB}}","4":"{{BranchB}}!"}""");
+                InstallPack("Poprzednie napisy", "Druga gałąź");
+                var regular = TranslationStackBuilder.Build(Request());
+                using var regularMatcher = regular.Matcher;
+                File.WriteAllText(Path.Combine(folder, "TextMapJP.json"), """{"1":"海に行こう","3":"三番","4":"四番"}""");
+                string medium = Path.Combine(folder, "TextMap_MediumJP.json");
+                File.WriteAllText(medium, """{"2":{"value":"風が強くなってきた。"}}""");
+                string mediumOnly = Path.Combine(folder, "TextMap_MediumEN.json");
+                File.WriteAllText(mediumOnly, """{"2":"Only one entry"}""");
+                Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import(_game, "EN", "JP", folder));
+                File.Delete(mediumOnly);
+                var pair = LocalSubtitlePair.Import(_game, "EN", "JP", folder);
+                // The two BranchB values have identical OCR keys and different translations.
+                Assert.AreEqual(2, pair.Count);
+                pair.Select();
+                Assert.AreEqual(pair, LocalSubtitlePair.Selected(_game, "EN"));
+                Assert.IsNull(LocalSubtitlePair.Selected(_game, "JP"));
+                Assert.IsNull(LocalSubtitlePair.Selected("StarRail", "EN"));
+                Assert.IsFalse(LearnWords.Supports(Request(local: pair)));
+                var local = TranslationStackBuilder.Build(Request(local: pair));
+                using var matcher = local.Matcher;
+                var resolver = new SubtitleResolver();
+                var result = resolver.Resolve(BranchA, "", null, matcher, local.Dictionary);
+                Assert.AreEqual("風が強くなってきた。", SubtitleComposer.Compose(result, true, null, null, "Ada").Content);
+
+                File.WriteAllText(medium, """{"2":"別の行"}""");
+                var changed = LocalSubtitlePair.Import(_game, "EN", "JP", folder);
+                changed.Select();
+                var next = TranslationStackBuilder.Build(Request(local: changed));
+                using var nextMatcher = next.Matcher;
+                Assert.AreEqual("別の行", resolver.Resolve(BranchA, "", null, nextMatcher, next.Dictionary).Content);
+                File.WriteAllText(medium, "{\"2\":\"broken\"");
+                Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import(_game, "EN", "JP", folder));
+                Assert.AreEqual(changed, LocalSubtitlePair.Selected(_game, "EN"));
+                LocalSubtitlePair.Disable(_game, "EN");
+                Assert.IsNull(LocalSubtitlePair.Selected(_game, "EN"));
+                var again = TranslationStackBuilder.Build(Request());
+                using var againMatcher = again.Matcher;
+                Assert.AreEqual("Poprzednie napisy", resolver.Resolve(BranchA, "", null, againMatcher, again.Dictionary).Content);
+            }
+            finally
+            {
+                GameDataPaths.TestRoot = data;
+                _game = game;
+                Config.Remove("LocalSubtitles.Genshin.EN");
+                Config.Remove("LocalSubtitles.Genshin.EN.JP");
+            }
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void NonEnglishSource_DoesNotGuessNumbersNegationsOrAnEnglishPrediction()
+        {
+            string data = GameDataPaths.TestRoot;
+            try
+            {
+                string folder = Directory.CreateDirectory(_graphDir).FullName;
+                GameDataPaths.TestRoot = Path.Combine(folder, "data");
+                const string spanish = "La biblioteca cierra hoy a las cinco.";
+                const string japanese = "今日の図書館は午後五時までです。";
+                File.WriteAllText(Path.Combine(folder, "TextMapES.json"),
+                    $$"""{"1":"{{spanish}}","2":"Sí, voy contigo.","3":"Si voy contigo...","4":"El puente está abierto."}""");
+                File.WriteAllText(Path.Combine(folder, "TextMapJP.json"),
+                    $$"""{"1":"{{japanese}}","2":"はい、一緒に行きます。","3":"一緒に行くなら……","4":"橋が開いています。"}""");
+                var resolver = new SubtitleResolver();
+                var toJapanese = LocalSubtitlePair.Import("Genshin", "ES", "JP", folder);
+                var first = TranslationStackBuilder.Build(Request(local: toJapanese));
+                using var es = first.Matcher;
+                var english = LoadContext(new Dictionary<string, string> { [RootLine] = "English graph" });
+                Assert.AreEqual(japanese, resolver.Resolve("¡La biblioteca\nCIERRA hoy a las cinco!", "", english, es, first.Dictionary).Content);
+                Assert.IsTrue(string.IsNullOrEmpty(resolver.Resolve(RootLine, Npc, english, es, first.Dictionary).Content));
+                foreach (string absent in new[] { "La biblioteca cierra hoy a las seis.", "El puente no está abierto.",
+                             "La biblioteca cierra hoy", "Si voy contigo.", "Sí, voy contigo." })
+                    Assert.IsTrue(string.IsNullOrEmpty(es.FindClosestMatch(absent, out _)), absent);
+                var reverse = LocalSubtitlePair.Import("Genshin", "JP", "ES", folder);
+                var second = TranslationStackBuilder.Build(Request(local: reverse));
+                using var jp = second.Matcher;
+                Assert.AreEqual(spanish, resolver.Resolve("今日の図書館は\n午後五時までです！", "", null, jp, second.Dictionary).Content);
+                Assert.IsTrue(string.IsNullOrEmpty(jp.FindClosestMatch("今日の図書館は午前五時までです。", out _)));
+                Assert.IsTrue(string.IsNullOrEmpty(jp.FindClosestMatch("今日の図書館は午後六時までです。", out _)));
+                Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("Genshin", "JP", "PL", folder));
+                Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("Genshin", "JP", "JP", folder));
+                Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("ZZZ", "JP", "ES", folder));
+
+                // A missing umlaut can turn a suggestion into a report about the past. Never
+                // display either meaning if OCR could have read the other map entry.
+                const string german = "Die Straße führt direkt zum Schloss.";
+                const string indonesian = "Jalan ini langsung menuju istana.";
+                File.WriteAllText(Path.Combine(folder, "TextMapDE.json"),
+                    $$"""{"1":"{{german}}","2":"Er konnte dir helfen.","3":"Er könnte dir helfen.","4":"Wir müssen die Maße prüfen.","5":"Wir müssen die Masse prüfen.","6":"Wie geht es dir, {NICKNAME}?"}""");
+                File.WriteAllText(Path.Combine(folder, "TextMapID.json"),
+                    $$"""{"1":"{{indonesian}}","2":"Dia bisa membantumu waktu itu.","3":"Mungkin dia bisa membantumu.","4":"Periksa ukuran.","5":"Periksa massa.","6":"Apa kabarmu?"}""");
+                var toIndonesian = LocalSubtitlePair.Import("StarRail", "DE", "ID", folder);
+                using var de = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null));
+                Assert.AreEqual(indonesian, de.FindClosestMatch(german, out _));
+                foreach (string absent in new[] { "Die StraBe führt direkt zum Schloss.", "Er konnte dir helfen.", "Er könnte dir helfen.",
+                    "Wir müssen die Maße prüfen.", "Wir müssen die Masse prüfen." })
+                    Assert.IsTrue(string.IsNullOrEmpty(de.FindClosestMatch(absent, out _)), absent);
+                using var renamed = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null, "Rina"));
+                Assert.AreEqual("Apa kabarmu?", renamed.FindClosestMatch("Wie geht es dir, Rina?", out _));
+                Assert.IsTrue(string.IsNullOrEmpty(renamed.FindClosestMatch("Wie geht es dir, Mira?", out _)));
+                Assert.IsFalse(File.ReadAllText(toIndonesian.FilePath()).Contains("Rina"));
+                foreach (string spelling in new[] { "Die Straße hier", "Die Strasse hier" })
+                {
+                    var variants = new Dictionary<string, string>
+                    {
+                        ["1"] = "Die Straße hier", ["2"] = "Die Strasse hier", ["3"] = spelling, ["4"] = german
+                    };
+                    File.WriteAllText(Path.Combine(folder, "TextMapDE.json"), System.Text.Json.JsonSerializer.Serialize(variants));
+                    File.WriteAllText(Path.Combine(folder, "TextMapID.json"),
+                        $$"""{"1":"Sama","2":"Sama","3":"Lain","4":"{{indonesian}}"}""");
+                    var safe = LocalSubtitlePair.Import("StarRail", "DE", "ID", folder).Read(null);
+                    Assert.AreEqual(1, safe.Count);
+                    Assert.IsTrue(safe.ContainsValue(indonesian));
+                }
+
+                File.WriteAllText(Path.Combine(folder, "TextMapES.json"),
+                    """{"1":"Hola, {NICKNAME}","2":"Hola, Jose","3":"Buenos días, {NICKNAME}","4":"Buenos días, José","5":"Buenos días, José","6":"Nos vemos mañana."}""");
+                File.WriteAllText(Path.Combine(folder, "TextMapID.json"),
+                    $$"""{"1":"A","2":"B","3":"C","4":"D","5":"E","6":"{{indonesian}}"}""");
+                var names = LocalSubtitlePair.Import("StarRail", "ES", "ID", folder).Read(null, "José");
+                Assert.AreEqual(1, names.Count);
+                Assert.IsTrue(names.ContainsValue(indonesian));
+                // No live dictionary is required to reject the deferred name collision.
+                File.WriteAllText(Path.Combine(folder, "TextMapES.json"),
+                    """{"1":"Hola, {NICKNAME}","2":"Hola, Jose"}""");
+                var deferred = LocalSubtitlePair.Import("StarRail", "ES", "ID", folder);
+                deferred.VerifyForRestart("Mira");
+                Assert.AreEqual(MapFailure.NoMatches,
+                    Assert.Throws<LocalMapException>(() => deferred.VerifyForRestart("José")).Reason);
+
+                File.WriteAllText(Path.Combine(folder, "TextMapDE.json"), $$"""{"6":"{{german}}"}""");
+                var toGerman = LocalSubtitlePair.Import("StarRail", "ID", "DE", folder);
+                using var id = new OptimizedMatcher(toGerman, toGerman.Read(null));
+                Assert.AreEqual(german, id.FindClosestMatch(indonesian, out _));
+                Assert.IsTrue(string.IsNullOrEmpty(id.FindClosestMatch("Jalan ini tidak langsung menuju istana.", out _)));
+            }
+            finally { GameDataPaths.TestRoot = data; }
+        }
+
+        [TestMethod]
+        public void LocalReader_DropsAnUncertainRowAndRestartsOnlyForIncompatibleRecognizers()
+        {
+            Assert.IsFalse(LocalSourceText.CanRead([]));
+            Assert.IsFalse(LocalSourceText.CanRead([new TextBlockInfo { Confidence = .98f }, new TextBlockInfo { Confidence = .61f }]));
+            Assert.IsTrue(LocalSourceText.CanRead([new TextBlockInfo { Confidence = .98f }]));
+            string Name(string id, string source) => OcrModelProfiles.Resolve(id, source).ModelName;
+            var unified = Name(OcrModelProfiles.RecommendedId, "EN");
+            var latin = Name(OcrModelProfiles.CompatibilityId, "EN");
+            var japanese = Name(OcrModelProfiles.CompatibilityId, "JP");
+            Assert.AreNotEqual(LocalSourceText.Key("あと15秒待ってください", "JP"), LocalSourceText.Key("あと1.5秒待ってください", "JP"));
+            Assert.AreNotEqual(LocalSourceText.Key("请等我15分钟再走。", "CHS"), LocalSourceText.Key("请等我1.5分钟再走。", "CHS"));
+            Assert.AreEqual(LocalSourceText.Key("IŞIKLARI AÇIN", "TR"), LocalSourceText.Key("ışıkları açın", "TR"));
+            Assert.AreNotEqual(LocalSourceText.Key("Işıkları açın", "TR"), LocalSourceText.Key("İşıkları açın", "TR"));
+            foreach (var code in new[] { "CHS", "CHT", "FR", "IT", "PT", "TR" })
+            {
+                Assert.IsTrue(LocalTextMaps.Sources("Genshin").Contains(code));
+                Assert.AreEqual(code is not ("TR" or "IT"), LocalTextMaps.Sources("StarRail").Contains(code));
+                Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(unified, code));
+                Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(latin, code));
+                Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(japanese, code));
+            }
+            Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(unified, "JP"));
+            Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(latin, "ES"));
+            Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(latin, "JP"));
+            Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.ReaderMustRestart(japanese, "EN"));
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void LocalPair_StandaloneSplitFilesKeepUnsignedStarRailIdsAndRejectIncompleteOrDamagedMaps()
+        {
+            string data = GameDataPaths.TestRoot;
+            try
+            {
+                string folder = Directory.CreateDirectory(_graphDir).FullName;
+                GameDataPaths.TestRoot = Path.Combine(folder, "data");
+                var input = Path.Combine(folder, "TextMapEN.json");
+                var target = Path.Combine(folder, "TextMapES");
+                File.WriteAllText(input, $$"""{"18446744073709551614":"{{RootLine}}","18446744073709551615":"{{BranchA}}"}""");
+                File.WriteAllText(target + "_0.json", """{"18446744073709551615":"Los barcos salen pronto."}""");
+                LocalSubtitlePair Import() => LocalSubtitlePair.Import("StarRail", "EN", "ES", folder);
+                Assert.AreEqual(MapFailure.Incomplete, Assert.Throws<LocalMapException>(() => Import()).Reason);
+                File.WriteAllText(target + "_1.json", """{"18446744073709551614":"Vamos al puerto."}""");
+                var pair = Import();
+                File.Delete(input);
+                var request = Request(local: pair);
+                Assert.IsTrue(TranslationStackBuilder.FilesPresent(request));
+                var first = TranslationStackBuilder.Build(request);
+                using var firstMatcher = first.Matcher;
+                var warm = TranslationStackBuilder.Build(request);
+                using var warmMatcher = warm.Matcher;
+                Assert.AreEqual("Vamos al puerto.", new SubtitleResolver().Resolve(RootLine, "", null, warmMatcher, warm.Dictionary).Content);
+                File.WriteAllText(pair.FilePath(), """{"hello":"wrong index"}""");
+                Assert.Throws<LocalMapException>(() => TranslationStackBuilder.Build(request));
+                File.WriteAllText(input, """{"1":"unrelated"}""");
+                Assert.AreEqual(MapFailure.NoMatches, Assert.Throws<LocalMapException>(() => Import()).Reason);
+                File.WriteAllText(input, "{\"1\":\"" + new string('a', 150000) + "\"}");
+                Assert.Throws<LocalMapException>(() => Import());
+            }
+            finally { GameDataPaths.TestRoot = data; }
         }
 
         [TestMethod]

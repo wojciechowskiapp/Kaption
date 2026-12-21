@@ -56,6 +56,7 @@ namespace GI_Subtitles.Services.Translation
         private readonly FrozenDictionary<long, int[]> _ngramIndex;
         private readonly int[] _shortKeysIndices;
 
+#if KAPTION_KMX
         // Mmap-backed mode (Phase 2, .kmx.gisub v3): `_reader` owns the
         // FST + compressed value pool; the matcher keeps ONLY the
         // normalized-key + original-key string arrays resident (≈40 MB
@@ -67,6 +68,7 @@ namespace GI_Subtitles.Services.Translation
         private readonly string[] _normKeys;
         private readonly string[] _origKeys;
         private readonly int[] _keyLengths;
+#endif
 
         // SymSpell fast-path index (EN only, null if disabled)
         private readonly SymSpellIndex _symSpellIndex;
@@ -74,6 +76,9 @@ namespace GI_Subtitles.Services.Translation
 
         public bool Loaded = false;
         public bool isEng = false;
+        private readonly string _localSource;
+        private readonly Dictionary<string, string> _exactLocal;
+        internal bool LocalExactOnly => _exactLocal != null;
 
         private readonly int _ngramSize;
         private int _disposed;
@@ -83,7 +88,11 @@ namespace GI_Subtitles.Services.Translation
         /// MatcherBlobReader (mmap path) instead of a resident
         /// <see cref="Entry"/>[] table. Exposed for tests/diagnostics.
         /// </summary>
+#if KAPTION_KMX
         public bool IsMmapBacked => _reader != null;
+#else
+        public bool IsMmapBacked => false;
+#endif
 
         // FNV-1a hash constants for fast n-gram hashing
         private const ulong FNV_OFFSET_BASIS = 14695981039346656037UL;
@@ -124,8 +133,11 @@ namespace GI_Subtitles.Services.Translation
         /// the live dict's count so that specific stale-state doesn't make
         /// it to users a second time.
         /// </summary>
-        public int EntryCount =>
-            _reader != null ? _reader.EntryCount : (_entries?.Length ?? 0);
+#if KAPTION_KMX
+        public int EntryCount => _reader?.EntryCount ?? _entries?.Length ?? 0;
+#else
+        public int EntryCount => _entries?.Length ?? 0;
+#endif
 
         /// <summary>
         /// Private constructor for deserialization. Sets all readonly fields directly
@@ -146,6 +158,20 @@ namespace GI_Subtitles.Services.Translation
             _useOcrWeightedDistance = Config.Get<bool>("OcrWeightedDistance", true);
             isEng = isEngFlag;
             _ngramSize = ngramSize;
+            Loaded = true;
+        }
+
+        // The local index already has whole-line keys. Never construct fuzzy postings, prefix
+        // predictions or reusable English matcher blobs for a different source language.
+        internal OptimizedMatcher(LocalSubtitlePair pair, Dictionary<string, string> dictionary)
+        {
+            if (!pair.ExactOnly) throw new ArgumentException("Expected a local exact-match source.", nameof(pair));
+            _localSource = pair.Source;
+            _exactLocal = dictionary;
+            _entries = new Entry[dictionary.Count];
+            int i = 0;
+            foreach (var (key, text) in dictionary)
+                _entries[i++] = new Entry { OriginalKey = key, NormalizedKey = key, Length = key.Length, Value = text };
             Loaded = true;
         }
 
@@ -766,6 +792,7 @@ namespace GI_Subtitles.Services.Translation
             for (int i = 0; i < target.Length; i++) target[i] = reader.ReadInt32();
         }
 
+#if KAPTION_KMX
         // --- KMX blob serialization (new zero-heap-tax format) ---------------
 
         /// <summary>
@@ -1242,12 +1269,6 @@ namespace GI_Subtitles.Services.Translation
             return _reader != null ? _keyLengths[slot] : _entries[slot].Length;
         }
 
-        /// <summary>The original (unnormalised) key of a slot, 0 to EntryCount - 1. Off the OCR path.</summary>
-        public string OriginalKeyAt(int slot) => slot >= 0 && slot < EntryCount ? GetOriginalKey(slot) : null;
-
-        /// <summary>The value of a slot, 0 to EntryCount - 1. Off the OCR path.</summary>
-        public string ValueAt(int slot) => slot >= 0 && slot < EntryCount ? GetValue(slot) : null;
-
         private string GetOriginalKey(int slot)
         {
             return _reader != null ? _origKeys[slot] : _entries[slot].OriginalKey;
@@ -1269,6 +1290,19 @@ namespace GI_Subtitles.Services.Translation
             string value = _symSpellIndex.GetValue(slot);
             return string.IsNullOrEmpty(value) && _reader != null ? FetchValueMmap(slot) : value;
         }
+#else
+        private string GetNormKey(int slot) => _entries[slot].NormalizedKey;
+        private int GetKeyLength(int slot) => _entries[slot].Length;
+        private string GetOriginalKey(int slot) => _entries[slot].OriginalKey;
+        private string GetValue(int slot) => _entries[slot].Value;
+        private string GetSymSpellValue(int slot) => _symSpellIndex.GetValue(slot);
+#endif
+
+        /// <summary>The original (unnormalised) key of a slot, 0 to EntryCount - 1. Off the OCR path.</summary>
+        public string OriginalKeyAt(int slot) => slot >= 0 && slot < EntryCount ? GetOriginalKey(slot) : null;
+
+        /// <summary>The value of a slot, 0 to EntryCount - 1. Off the OCR path.</summary>
+        public string ValueAt(int slot) => slot >= 0 && slot < EntryCount ? GetValue(slot) : null;
 
         // Stage 1 scratch. FindClosestMatch runs on the WPF dispatcher for the OCR
         // tick and on worker threads for the SRT/video and answer-region paths, so
@@ -1365,6 +1399,7 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public bool TryGetExactValue(string key, out string value)
         {
+            if (LocalExactOnly) return _exactLocal.TryGetValue(LocalSourceText.Key(key, _localSource), out value);
             value = null;
             string want = key?.Trim();
             if (string.IsNullOrEmpty(want)) return false;
@@ -1390,6 +1425,13 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public bool TryGetNormalizedUnique(string text, out string key, out string value)
         {
+            if (LocalExactOnly)
+            {
+                key = LocalSourceText.Key(text, _localSource);
+                if (_exactLocal.TryGetValue(key, out value)) return true;
+                key = null;
+                return false;
+            }
             key = null;
             value = null;
             string want = text?.Trim();
@@ -1477,6 +1519,8 @@ namespace GI_Subtitles.Services.Translation
         {
             isPartialMatch = false;
             isAmbiguous = false;
+            if (LocalExactOnly)
+                return TryGetNormalizedUnique(input, out Key, out string exact) ? exact : "";
             string normInput = NormalizeInput(input, isEng);
 
             if (string.IsNullOrEmpty(normInput))
@@ -1561,14 +1605,6 @@ namespace GI_Subtitles.Services.Translation
             float globalBestWeightedDist = float.MaxValue;
             int bestIndex = -1;
 
-            // Snapshot the mode-specific arrays into locals once per call.
-            // In mmap mode the JIT only has to hoist the null-check on
-            // `_reader` once — after that the hot loop is a straight
-            // array index, same as the legacy Entry[] path.
-            bool mmap = _reader != null;
-            string[] normKeysArr = _normKeys;
-            int[] keyLensArr = _keyLengths;
-            Entry[] entriesArr = _entries;
 
             // A complete key wins outright. A truncated typewriter frame resolves only
             // when one distinct key continues it; every such key carries all of the
@@ -1577,7 +1613,7 @@ namespace GI_Subtitles.Services.Translation
             bool ambiguous = false;
             foreach (int id in candidates)
             {
-                string normKey = mmap ? normKeysArr[id] : entriesArr[id].NormalizedKey;
+                string normKey = GetNormKey(id);
                 if (normKey.Length == inputLen)
                 {
                     if (string.Equals(normKey, normInput, StringComparison.Ordinal))
@@ -1622,19 +1658,8 @@ namespace GI_Subtitles.Services.Translation
 
             foreach (int id in candidates)
             {
-                string normKey;
-                int keyLen;
-                if (mmap)
-                {
-                    normKey = normKeysArr[id];
-                    keyLen = keyLensArr[id];
-                }
-                else
-                {
-                    ref readonly var e = ref entriesArr[id];
-                    normKey = e.NormalizedKey;
-                    keyLen = e.Length;
-                }
+                string normKey = GetNormKey(id);
+                int keyLen = GetKeyLength(id);
 
                 int currentDistance;
 
@@ -1729,7 +1754,7 @@ namespace GI_Subtitles.Services.Translation
                 if (globalBestDistance <= threshold)
                 {
                     Key = GetOriginalKey(bestIndex);
-                    isPartialMatch = (mmap ? keyLensArr[bestIndex] : entriesArr[bestIndex].Length) > inputLen;
+                    isPartialMatch = GetKeyLength(bestIndex) > inputLen;
                     return GetValue(bestIndex);
                 }
             }
@@ -1880,6 +1905,11 @@ namespace GI_Subtitles.Services.Translation
         {
             key = "";
             var result = new MatchResult { Header = "", Content = "" };
+            if (LocalExactOnly)
+            {
+                result.Content = FindClosestMatch(ocrText, out key);
+                return result;
+            }
 
             if (string.IsNullOrEmpty(ocrText)) return result;
 
@@ -1959,7 +1989,9 @@ namespace GI_Subtitles.Services.Translation
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+#if KAPTION_KMX
             try { _reader?.Dispose(); } catch { /* best-effort */ }
+#endif
             GC.SuppressFinalize(this);
         }
     }

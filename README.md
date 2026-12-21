@@ -1,5 +1,7 @@
 # Kaption
 
+> **Windows development snapshot.** This branch contains the new subtitle options and the startup fix for systems that blocked Lucene.Net. Local builds use the source tree’s fallback version and are unsigned. For the current installer, see [Releases](https://github.com/wojciechowskiapp/Kaption/releases/latest).
+
 **Kaption shows a translation over a game's dialogue as you play. It reads each line from the screen, finds it in the game's own script and shows the translation prepared for that line.** The app is not tied to one game: a game is a data file that says where its dialogue sits, and a translation is a subtitle pack keyed to the game's own lines, delivered by a server. Today Kaption's server serves Polish for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves and Arknights: Endfield, and more games can follow. A free Windows app, in open beta.
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-free-2563eb?style=for-the-badge)](https://files.kaption.one/releases/stable/Kaption-stable-Setup.exe)
@@ -132,7 +134,7 @@ The client takes its packs from the server it signs in to, so a new game is serv
 
 ## Install
 
-1. Download **[Kaption-stable-Setup.exe](https://files.kaption.one/releases/stable/Kaption-stable-Setup.exe)** and run it. Prefer no installer? The [latest release](https://github.com/wojciechowskiapp/Kaption/releases/latest) also has a portable zip, and the installer's SHA-256 to check your download.
+1. Download **[Kaption-stable-Setup.exe](https://files.kaption.one/releases/stable/Kaption-stable-Setup.exe)** or get the portable ZIP from [GitHub Releases](https://github.com/wojciechowskiapp/Kaption/releases). Before opening the installer, compare its SHA-256 with **Verify** for the same version. If that release lists a Windows publisher, [check the digital signature](https://kaption.one/security/#verify) too. Stop if the expected signature is missing, invalid or the details differ.
 2. Set the game to **Borderless** or **Windowed** (in exclusive full screen the subtitles flicker) and its text language to **English**.
 3. Kaption's setup asks for your game, signs you in and downloads the subtitles. After that it starts by itself whenever the game is on screen.
 

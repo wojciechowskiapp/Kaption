@@ -123,13 +123,14 @@ namespace GI_Subtitles.Views
         private const uint MOD_ALT = 0x0001;
         private const uint MOD_CTRL = 0x0002;
         private const uint MOD_SHIFT = 0x0004;
+        private const uint MOD_NOREPEAT = 0x4000;
 
         private IntPtr _windowHandle;
         private HotkeySettings _loadedHotkeys;
         private ObservableCollection<HotkeyViewModel> _hotkeys;
         private bool REAL_CLOSE = false;
         public OptimizedMatcher Matcher;
-        internal bool IsMatcherReady => Matcher?.Loaded == true && Matcher.EntryCount > 0;
+        internal bool IsMatcherReady => Matcher?.Loaded == true && Matcher.EntryCount > 0 && !LocalReaderMismatch;
         private bool _translationRestartPending;
 
         private void MarkTranslationRestartPending()
@@ -820,6 +821,7 @@ namespace GI_Subtitles.Views
         /// </summary>
         private async Task EnsureGameDataReadyAsync()
         {
+            if (LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
             try
             {
                 var license = App.LicenseService;
@@ -956,6 +958,7 @@ namespace GI_Subtitles.Views
                         Directory.CreateDirectory(Path.Combine(dataDir, Game));
                     }
                     DisplayLocalFileDates();
+                    _pendingPackChoice = null;
                     Config.Set("Game", newValue);
 
                     // Pacing is per-game, and these boxes are seeded with the
@@ -1049,6 +1052,7 @@ namespace GI_Subtitles.Views
             if (string.Equals(previous, tag, StringComparison.OrdinalIgnoreCase))
                 return;
 
+            _pendingPackChoice = null;
             Config.Set("Output", tag);
             Logger.Log.Info($"Output language changed: {previous} -> {tag}.");
             RebindMyFixes();
@@ -1096,7 +1100,7 @@ namespace GI_Subtitles.Views
             }
         }
         public bool FileExists() =>
-            TranslationStackBuilder.FilesPresent(Path.Combine(dataDir, Game), InputLanguage, OutputLanguage, OutputLanguage2);
+            TranslationStackBuilder.FilesPresent(CreateStackRequest(false, false, null, null));
 
         /// <summary>
         /// Counts every writer of the translation stack (this method, the live reload): each takes a number when it
@@ -1151,11 +1155,22 @@ namespace GI_Subtitles.Views
 
             // The dictionary the running reader uses stays in place until the new one replaces it below.
             var dictionary = new TranslationDictionary();
-            if (TranslationStackBuilder.FilesPresent(request.GameDirectory, request.InputLanguage, request.OutputLanguage, request.OutputLanguage2))
+            if (request.LocalPair != null || TranslationStackBuilder.FilesPresent(request))
             {
                 try
                 {
                     dictionary = await Task.Run(() => TranslationStackBuilder.BuildDictionary(request));
+                }
+                catch (LocalMapException error)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (generation != Volatile.Read(ref _stackGeneration)) return;
+                        DownloadProgressBar.Visibility = Visibility.Collapsed;
+                        _indexBuildStartedUtc = null;
+                        ShowLocalFailure(error.Reason, request.LocalPair);
+                    });
+                    return;
                 }
                 catch (TranslationDictionaryException failure)
                 {
@@ -1205,9 +1220,9 @@ namespace GI_Subtitles.Views
             var newDictionary = dictionary.Entries;
             await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
             {
-                if (string.IsNullOrEmpty(OutputLanguage2))
+                if (request.LocalPair != null || string.IsNullOrEmpty(OutputLanguage2))
                 {
-                    Status.Content = $"Loaded {newDictionary.Count} key-values, {InputLanguage} -> {OutputLanguage}";
+                    Status.Content = $"Loaded {newDictionary.Count} key-values, {request.Source} -> {request.Target}";
                 }
                 else
                 {
@@ -1223,7 +1238,7 @@ namespace GI_Subtitles.Views
             // samples here will be obviously wrong.
             try
             {
-                if (newDictionary.Count > 0)
+                if (newDictionary.Count > 0 && request.LocalPair == null)
                 {
                     var samples = new List<string>(3);
                     foreach (var kv in newDictionary)
@@ -1274,6 +1289,11 @@ namespace GI_Subtitles.Views
             // The previous engine was dropped with the swap (games and languages differ).
             string gameDataDir = request.GameDirectory;
             string textMapEnPath = $"{gameDataDir}\\TextMapEN.json";
+            if (request.LocalPair != null && (request.LocalPair.ExactOnly || !HasLocalDialogueFiles(gameDataDir)))
+            {
+                TryInvokeUnlessClosing(() => DownloadProgressBar.Visibility = Visibility.Collapsed);
+                return; // A standalone index works without a downloaded dialogue graph.
+            }
 
             _ = Task.Run(async () =>
             {
@@ -1294,7 +1314,8 @@ namespace GI_Subtitles.Views
                     });
 
                     string engineGame = request.Game;
-                    var engine = await PrepareContextAsync(engineGame, gameDataDir, textMapEnPath, engineProgress);
+                    var engine = await PrepareContextAsync(engineGame, gameDataDir, textMapEnPath, engineProgress,
+                        allowDownload: request.LocalPair == null);
                     if (engine == null)
                         return;
 
@@ -1348,6 +1369,16 @@ namespace GI_Subtitles.Views
             TryInvokeUnlessClosing(DisplayLocalFileDates);
         }
 
+        private string PackPlayerName => OutputLanguage == "CHS" ? "旅行者" : "Traveler";
+
+        private bool MatchesStackSelection(TranslationStackRequest built) =>
+            built != null && built.LocalPair == LocalSubtitlePair.Selected(Game, InputLanguage)
+            && (built.LocalPair?.ExactOnly != true || built.LocalPlayerName == Config.Get("PlayerName", ""))
+            && string.Equals(Game, built.Game, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(InputLanguage, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(OutputLanguage2 ?? "", built.OutputLanguage2 ?? "", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>What a build reads right now: the selected game and languages and the services that open the files.</summary>
         private TranslationStackRequest CreateStackRequest(bool renew, bool live,
             IProgress<(int percent, string message)> dictionaryProgress, IProgress<(int percent, string message)> matcherProgress) =>
@@ -1357,7 +1388,9 @@ namespace GI_Subtitles.Views
                 InputLanguage = InputLanguage,
                 OutputLanguage = OutputLanguage,
                 OutputLanguage2 = OutputLanguage2,
-                UserName = (OutputLanguage == "CHS") ? "旅行者" : "Traveler",
+                LocalPair = LocalSubtitlePair.Selected(Game, InputLanguage),
+                LocalPlayerName = Config.Get("PlayerName", ""),
+                UserName = PackPlayerName,
                 Renew = renew,
                 UseMatcherBlob = Config.Get<bool>("UseMatcherBlob", false),
                 Live = live,
@@ -1376,11 +1409,7 @@ namespace GI_Subtitles.Views
         private bool ApplyStack(BuiltStack stack, int generation, TranslationStackRequest built,
             IGameDialogueContext newContext = null, bool live = false)
         {
-            bool stale = generation < _appliedGeneration
-                || !string.Equals(Game, built.Game, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(InputLanguage, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(OutputLanguage2 ?? "", built.OutputLanguage2 ?? "", StringComparison.OrdinalIgnoreCase);
+            bool stale = generation < _appliedGeneration || !MatchesStackSelection(built);
             if (stale)
             {
                 Logger.Log.Info("Translation stack discarded: a newer load or another selection took over while it was built.");
@@ -1390,8 +1419,14 @@ namespace GI_Subtitles.Views
 
             // At the start nothing is translating and the context is loaded afterwards; a reload swaps all of it at once.
             var previous = TranslationStackSwap.Swap(ref contentDict, ref Matcher, ref ContextEngine, stack, newContext, resetStayingContext: live);
+            ActiveLocalPair = built.LocalPair;
+            _appliedLocalName = built.LocalPlayerName;
+            ActiveLocalPair?.RetireAfterLoad();
+            LocalIndexUnavailable = false;
+            RefreshLocalFiles();
+            ApplyLearnLanguage(built);
             // A start loads the game's context after this; the previous game's must not be read meanwhile.
-            if (!live) ContextEngine = null;
+            if (!live || built.LocalPair?.ExactOnly == true) ContextEngine = null;
             _appliedGeneration = generation;
             RetireMatcher(previous);
             return true;
@@ -1414,13 +1449,18 @@ namespace GI_Subtitles.Views
             }, TaskScheduler.Default);
         }
 
+        // Load itself downloads a missing graph. Local imports may only reuse a cached bundle.
+        private bool HasLocalDialogueFiles(string directory) =>
+            File.Exists(Path.Combine(directory, "TextMapEN.json")) &&
+            DialogGraphDownloader.GraphExists(directory, _protectionHelper);
+
         /// <summary>
         /// The dialogue context for <paramref name="game"/>: created, loaded from the bundle on disk and, when that bundle
         /// fails its machine-key check, re-fetched once. Null when the app is closing or the game changed meanwhile.
         /// </summary>
         private async Task<IGameDialogueContext> PrepareContextAsync(
             string game, string gameDataDir, string textMapEnPath,
-            IProgress<(int percent, string message)> engineProgress)
+            IProgress<(int percent, string message)> engineProgress, bool allowDownload = true)
         {
             var engine = GameDialogueContextFactory.Create(game);
             // GamedataSyncService downloads the shared bundle and stores its graph files here as machine-bound `.gisub`.
@@ -1431,7 +1471,7 @@ namespace GI_Subtitles.Views
 
             // The sync only checks that bundle files exist, so a bundle encrypted under
             // another device key would stay unreadable on every launch. Re-fetch it once.
-            if (_gamedataRecoveryGate.TryBegin(game, engine.LastPrepareFailure))
+            if (allowDownload && _gamedataRecoveryGate.TryBegin(game, engine.LastPrepareFailure))
             {
                 engine = await RecoverFromStaleGamedataBundleAsync(game, gameDataDir, textMapEnPath, engineProgress);
             }
@@ -1908,8 +1948,9 @@ namespace GI_Subtitles.Views
             {
                 // The field keeps pointing at the disposed engine until the swap: its calls refuse, none dereference null.
                 if (releaseCurrentFirst) engine?.Dispose();
+                string readerSource = LocalSubtitlePair.Selected(Game, InputLanguage)?.Source ?? InputLanguage;
                 PaddleOCREngine replacement = LoadEngine(
-                    InputLanguage, useGpuOverride, profileOverride);
+                    readerSource, useGpuOverride, profileOverride);
                 PaddleOCREngine previous = engine;
                 engine = replacement;
                 previous?.Dispose(); // a no-op when already released above
@@ -2556,7 +2597,8 @@ namespace GI_Subtitles.Views
 
         private bool RegisterHotkey(HotkeyViewModel hotkey)
         {
-            uint modifiers = 0;
+            // Holding a quick-translate key must never start another screen read.
+            uint modifiers = HotkeyScope.IsAlwaysOn(hotkey.Id) ? MOD_NOREPEAT : MOD_NONE;
             if (hotkey.IsCtrl) modifiers |= MOD_CTRL;
             if (hotkey.IsShift) modifiers |= MOD_SHIFT;
             if (hotkey.IsAlt) modifiers |= MOD_ALT;
@@ -2795,6 +2837,17 @@ namespace GI_Subtitles.Views
         /// controls directly.</summary>
         private void OnEngineStatusChanged(object sender, EventArgs e)
         {
+            // A compatibility fallback may have completed after the source changed.
+            if (Engine == EngineStatus.Ready)
+            {
+                if (LocalReaderMismatch && LocalSourceText.RequiresV6(ActiveLocalPair?.Source))
+                {
+                    if (IsOcrRunning?.Invoke() == true) OnToggleOCR?.Invoke();
+                }
+                else if (LocalReaderMismatch && !_translationRestartPending)
+                    PromptRestartForTranslationChange(TranslationRestartTag);
+                RefreshLocalFiles();
+            }
             try { UpdateDashboardStatus(); }
             catch (Exception ex) { Logger.Log.Warn($"OnEngineStatusChanged: UpdateDashboardStatus threw: {ex.Message}"); }
             // Every engine rebuild is a chance for the GPU quarantine to have
@@ -4116,9 +4169,34 @@ namespace GI_Subtitles.Views
             catch (Exception ex) { Logger.Log.Error($"UpdateBannerRemind click: {ex}"); }
         }
 
-        private void PlayerNameTextBox_LostFocus(object sender, RoutedEventArgs e)
+        private string _appliedLocalName;
+        private int _nameEdit;
+
+        private async void PlayerNameTextBox_LostFocus(object sender, RoutedEventArgs e) => await ApplyPlayerNameAsync();
+
+        internal async Task ApplyPlayerNameAsync()
         {
-            Config.Set("PlayerName", PlayerNameTextBox.Text.Trim());
+            string name = PlayerNameTextBox.Text.Trim();
+            string previous = Config.Get("PlayerName", "");
+            if (name == previous) return;
+            int edit = ++_nameEdit;
+            Config.Set("PlayerName", name);
+            var pair = LocalSubtitlePair.Selected(Game, InputLanguage);
+            if (pair?.ExactOnly != true) return;
+            await ReloadTranslationAsync(TranslationReloadScope.Pack, "local player name changed");
+            if (edit != _nameEdit || Dispatcher.HasShutdownStarted || LocalSubtitlePair.Selected(Game, InputLanguage) != pair ||
+                Config.Get("PlayerName", "") != name || (ActiveLocalPair == pair && _appliedLocalName == name)) return;
+
+            // Roll back to what actually loaded, even if several edits were queued.
+            string restore = ActiveLocalPair == pair ? _appliedLocalName ?? previous : previous;
+            Config.Set("PlayerName", restore);
+            if (PlayerNameTextBox.Text.Trim() == name) PlayerNameTextBox.Text = restore;
+            if (ActiveLocalPair == pair)
+            {
+                LocalIndexUnavailable = false;
+                RefreshLocalFiles();
+                UpdateDashboardStatus();
+            }
         }
 
 
@@ -4418,6 +4496,7 @@ namespace GI_Subtitles.Views
         /// </summary>
         private async Task RefreshTranslationsAsync()
         {
+            RefreshLocalFiles();
             _translationsScanCts?.Cancel();
             _translationsScanCts = new CancellationTokenSource();
             var ct = _translationsScanCts.Token;
@@ -4652,6 +4731,8 @@ namespace GI_Subtitles.Views
                 string currentGame = Config.Get("Game", "Genshin") ?? "Genshin";
                 string currentInput = Config.Get("Input", "EN") ?? "EN";
                 string currentOutput = Config.Get("Output", "PL") ?? "PL";
+                bool local = LocalSubtitlePair.Selected(currentGame, currentInput) != null;
+                RefreshLocalFiles();
 
                 if (_gamePills.Count > 0)
                     ApplyPillSelection(_gamePills, currentGame);
@@ -4663,7 +4744,7 @@ namespace GI_Subtitles.Views
                 // handles the visual update for the list rows.
                 foreach (var pack in _translationPacks)
                 {
-                    pack.IsActiveTarget =
+                    pack.IsActiveTarget = !local &&
                         pack.Game.Equals(currentGame, StringComparison.OrdinalIgnoreCase) &&
                         pack.Language.Equals(currentOutput, StringComparison.OrdinalIgnoreCase);
                 }
@@ -4698,6 +4779,7 @@ namespace GI_Subtitles.Views
             string current = Config.Get("Game", "Genshin");
             if (string.Equals(tag, current, StringComparison.OrdinalIgnoreCase)) return;
 
+            _pendingPackChoice = null;
             Config.Set("Game", tag);
             Game = tag; // keep the SettingsWindow's cached copy in sync for other handlers
             SeedOcrPacingBoxes();   // per-game pacing — see the note on SeedOcrPacingBoxes
@@ -4719,6 +4801,7 @@ namespace GI_Subtitles.Views
             {
                 try
                 {
+                    if (LocalSubtitlePair.Selected(tag, Config.Get("Input", "EN")) != null) return;
                     var updater = new Services.Translation.GameDataUpdateService();
                     using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
                     {
@@ -4755,6 +4838,7 @@ namespace GI_Subtitles.Views
             string current = Config.Get("Input", "EN");
             if (string.Equals(tag, current, StringComparison.OrdinalIgnoreCase)) return;
 
+            _pendingPackChoice = null;
             Config.Set("Input", tag);
             InputLanguage = tag;
             Logger.Log.Info($"Translations: input language switched to {tag}.");
@@ -4766,6 +4850,7 @@ namespace GI_Subtitles.Views
             {
                 try
                 {
+                    if (LocalSubtitlePair.Selected(Config.Get("Game", "Genshin"), tag) != null) return;
                     var updater = new Services.Translation.GameDataUpdateService();
                     using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
                     {
@@ -4824,6 +4909,16 @@ namespace GI_Subtitles.Views
                 }
             }
 
+            await SelectPackAsync(pack, DownloadPackCoreAsync);
+        }
+
+        // All selections run on the UI thread. Track the requested pair, not a row instance:
+        // the inventory refresh replaces rows and a second click shares the in-flight download.
+        private string _pendingPackChoice;
+
+        internal async Task SelectPackAsync(Models.TranslationPackInfo pack, Func<Models.TranslationPackInfo, Task<bool>> download)
+        {
+            _pendingPackChoice = null;
             // Download first, then commit Config. A failed sign-in/network
             // request must not leave the Dashboard claiming that a missing
             // remote pack is active.
@@ -4834,10 +4929,20 @@ namespace GI_Subtitles.Views
 
             if (!pack.IsInstalled && pack.Source == Models.TranslationPackSource.RemoteAvailable)
             {
-                bool downloaded = await DownloadPackCoreAsync(pack);
-                if (!downloaded)
+                string choice = $"{pack.Game}/{pack.Language}";
+                _pendingPackChoice = choice;
+                if (!await download(pack) || !string.Equals(choice, _pendingPackChoice, StringComparison.OrdinalIgnoreCase))
                     return;
+                _pendingPackChoice = null;
                 installedNow = true;
+            }
+
+            if (LocalSubtitlePair.Selected(pack.Game, InputLanguage) != null)
+            {
+                LocalSubtitlePair.Disable(pack.Game, InputLanguage);
+                LocalIndexUnavailable = false;
+                _localFeedback = null;
+                outputChanged = true;
             }
 
             if (gameChanged)

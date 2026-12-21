@@ -6,9 +6,8 @@ using System.Runtime.CompilerServices;
 namespace GI_Subtitles.Services.Startup
 {
     /// <summary>
-    /// Windows App Control refusing one of Kaption's files: Smart App Control on Windows 11 stops files it cannot vouch
-    /// for, and Kaption's are not code-signed yet. Kaption cannot start without the file, so the start says so and quits
-    /// (KAPTION-DESKTOP-4: a blocked OpenCvSharp.dll used to leave the process running with no window).
+    /// Windows can block a required file before the first subtitle appears. Report the affected file and quit
+    /// cleanly (KAPTION-DESKTOP-4: a blocked OpenCvSharp.dll used to leave a process with no window).
     /// </summary>
     public static class AppControlBlock
     {

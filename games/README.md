@@ -1,13 +1,24 @@
 # Game manifests
 
-One file per game, `games/<id>.json`, checked against `game.schema.json`. The file name is the wire id.
+One file per dialogue game, `games/<id>.json`, checked against `game.schema.json`. The file name is the wire id.
+
+## Manual item lookups
+
+The [Path of Exile glossary](../GI-Subtitles/Resources/QuickTranslate/poe.json) is shared by the two games in the series.
+These lookups run only when the player presses [Quick translate](../docs/CONFIG.md#quick-translate-ctrlq).
+They leave the selected dialogue game and its packs alone.
+
+Files in `GI-Subtitles/Resources/QuickTranslate/` are embedded separately. Each `games` entry pairs a stable ID with the
+exact foreground window title. The executable must also match a name in `processNames`. Each `terms` entry
+pairs a whole English modifier with its Polish explanation. Use one `#` for each number on both sides, in the
+same order. Keep signs, units and conditions explicit. These profiles stay outside the dialogue catalogue.
 
 ## Bring a game to Kaption
 
 Kaption has two halves. This repository is the client: it reads a game's manifest, reads the screen, finds the line and
 shows the subtitle, and nothing in it is tied to one game. A server signs the player in and delivers the subtitle
-packs, and for three of today's games the game's text too; Kaption's own server serves Polish for five games today. A
-new game needs both halves.
+packs, and for three of today's games the game's text too. Kaption's own server serves Polish for five games today.
+A new dialogue game needs both halves.
 
 ### On the client: the manifest
 
