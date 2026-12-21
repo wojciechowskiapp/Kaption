@@ -82,6 +82,42 @@
     <sys:String x:Key="start_Tools_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game tools</sys:String>
     <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Library</sys:String>
     <sys:String x:Key="start_Tools_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Learn</sys:String>
+    <sys:String x:Key="shell_Nav_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">L_earn</sys:String>
+    <sys:String x:Key="LearnTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Learn after playing</sys:String>
+    <sys:String x:Key="LearnLead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Read a dialogue, try a reply and practise the phrases you missed.</sys:String>
+    <sys:String x:Key="LearnStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start lesson</sys:String>
+    <sys:String x:Key="LearnWeb" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opens Kaption Learn in your browser</sys:String>
+    <sys:String x:Key="LearnInGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Learn while playing</sys:String>
+    <sys:String x:Key="LearnFullLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Full subtitles</sys:String>
+    <sys:String x:Key="LearnWordsOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words and phrases only</sys:String>
+    <sys:String x:Key="LearnWordHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">In word mode, see one EN → PL pair per line. If nothing matches, the overlay stays blank.</sys:String>
+    <sys:String x:Key="LearnWordUnsupported" xmlns:sys="clr-namespace:System;assembly=mscorlib">Word mode needs English dialogue and Polish subtitles. Other languages keep full subtitles.</sys:String>
+    <sys:String x:Key="LearnWordExample" xmlns:sys="clr-namespace:System;assembly=mscorlib">clues → wskazówki</sys:String>
+    <sys:String x:Key="LearnPickWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose words · all included</sys:String>
+    <sys:String x:Key="LearnPickedWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose words · {0} selected</sys:String>
+    <sys:String x:Key="LearnWordFilter" xmlns:sys="clr-namespace:System;assembly=mscorlib">Find a word</sys:String>
+    <sys:String x:Key="LearnWordAll" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use all words</sys:String>
+    <sys:String x:Key="LearnWordMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">No match in this word list.</sys:String>
+    <sys:String x:Key="LearnTrack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Course</sys:String>
+    <sys:String x:Key="LearnDuration" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lesson length</sys:String>
+    <sys:String x:Key="LearnAuto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatic · current game</sys:String>
+    <sys:String x:Key="LearnHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatic picks a topic from recent subtitles on this device.</sys:String>
+    <sys:String x:Key="LearnTopic_combat" xmlns:sys="clr-namespace:System;assembly=mscorlib">Battles and tactics</sys:String>
+    <sys:String x:Key="LearnTopic_exploration" xmlns:sys="clr-namespace:System;assembly=mscorlib">Finding your way</sys:String>
+    <sys:String x:Key="LearnTopic_trade" xmlns:sys="clr-namespace:System;assembly=mscorlib">Shopping and trading</sys:String>
+    <sys:String x:Key="LearnTopic_dialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Talking to others</sys:String>
+    <sys:String x:Key="LearnTopic_puzzles" xmlns:sys="clr-namespace:System;assembly=mscorlib">Clues and puzzles</sys:String>
+    <sys:String x:Key="LearnTrack_archive" xmlns:sys="clr-namespace:System;assembly=mscorlib">Night Archive</sys:String>
+    <sys:String x:Key="LearnTrack_daily" xmlns:sys="clr-namespace:System;assembly=mscorlib">Everyday life</sys:String>
+    <sys:String x:Key="LearnTrack_stories" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pop culture</sys:String>
+    <sys:String x:Key="LearnTrack_business" xmlns:sys="clr-namespace:System;assembly=mscorlib">At work</sys:String>
+    <sys:String x:Key="LearnTrack_math" xmlns:sys="clr-namespace:System;assembly=mscorlib">Maths</sys:String>
+    <sys:String x:Key="LearnTrack_technology" xmlns:sys="clr-namespace:System;assembly=mscorlib">Computer science</sys:String>
+    <sys:String x:Key="LearnTrack_practice" xmlns:sys="clr-namespace:System;assembly=mscorlib">Useful phrases</sys:String>
+    <sys:String x:Key="LearnPlanLabel" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} min · {1}</sys:String>
+    <sys:String x:Key="LearnTime20" xmlns:sys="clr-namespace:System;assembly=mscorlib">20 min</sys:String>
+    <sys:String x:Key="LearnTime30" xmlns:sys="clr-namespace:System;assembly=mscorlib">30 min</sys:String>
+    <sys:String x:Key="LearnTime40" xmlns:sys="clr-namespace:System;assembly=mscorlib">40 min</sys:String>
     <sys:String x:Key="start_Tools_All" xmlns:sys="clr-namespace:System;assembly=mscorlib">All tools</sys:String>
     <sys:String x:Key="start_Tools_Quests" xmlns:sys="clr-namespace:System;assembly=mscorlib">Quests and Primogems</sys:String>
     <sys:String x:Key="start_Tools_Codes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Codes</sys:String>
@@ -1191,7 +1227,37 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Translations_SyncNow_Tooltip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Download any Kaption translation packs available for your account.</sys:String>
     <sys:String x:Key="Translations_Game_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game</sys:String>
     <sys:String x:Key="Translations_Reading_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reading</sys:String>
-    <sys:String x:Key="Translations_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick a subtitle language below. Kaption downloads the pack by itself. All languages are free.</sys:String>
+    <sys:String x:Key="Translations_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose a free Kaption pack below to download it.</sys:String>
+    <sys:String x:Key="LocalMap_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles from local files</sys:String>
+    <sys:String x:Key="LocalMap_Language" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle language</sys:String>
+    <sys:String x:Key="LocalMap_Use" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use saved subtitles</sys:String>
+    <sys:String x:Key="LocalMap_Browse" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose folder…</sys:String>
+    <sys:String x:Key="LocalMap_Disable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Back to Kaption pack</sys:String>
+    <sys:String x:Key="LocalMap_Stop" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn off local subtitles</sys:String>
+    <sys:String x:Key="LocalMap_Intro" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose a folder with {0} from the same game version. Use only files you have permission to use. The index stays on this PC.</sys:String>
+    <sys:String x:Key="LocalMap_Both" xmlns:sys="clr-namespace:System;assembly=mscorlib">TextMap{0}.json and TextMap{1}.json</sys:String>
+    <sys:String x:Key="LocalMap_Installed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption already has TextMap{0}.json. Add it to the folder to use a different version.</sys:String>
+    <sys:String x:Key="LocalMap_Medium" xmlns:sys="clr-namespace:System;assembly=mscorlib">Include TextMap_Medium files when available.</sys:String>
+    <sys:String x:Key="LocalMap_V6" xmlns:sys="clr-namespace:System;assembly=mscorlib">This game language requires the recommended V6 reader. Subtitles pause on the compatibility model. Choose V6 and restart or switch game language.</sys:String>
+    <sys:String x:Key="LocalMap_Exact" xmlns:sys="clr-namespace:System;assembly=mscorlib">For this game language, Kaption shows only complete lines with a clear match.</sys:String>
+    <sys:String x:Key="LocalMap_Working" xmlns:sys="clr-namespace:System;assembly=mscorlib">Matching text by ID…</sys:String>
+    <sys:String x:Key="LocalMap_Stored" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} → {1} · {2:N0} stored entries</sys:String>
+    <sys:String x:Key="LocalMap_Saved" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} → {1} · {2:N0} matching entries</sys:String>
+    <sys:String x:Key="LocalMap_Active" xmlns:sys="clr-namespace:System;assembly=mscorlib">In use · {0}</sys:String>
+    <sys:String x:Key="LocalMap_StillActive" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} subtitles are still on.</sys:String>
+    <sys:String x:Key="LocalMap_NoFix" xmlns:sys="clr-namespace:System;assembly=mscorlib">Community corrections are only available for Kaption packs.</sys:String>
+    <sys:String x:Key="LocalMap_MissingSource" xmlns:sys="clr-namespace:System;assembly=mscorlib">Add TextMap{0}.json to the selected folder.</sys:String>
+    <sys:String x:Key="LocalMap_MissingTarget" xmlns:sys="clr-namespace:System;assembly=mscorlib">There is no TextMap{0}.json in this folder.</sys:String>
+    <sys:String x:Key="LocalMap_Reimport" xmlns:sys="clr-namespace:System;assembly=mscorlib">This index is out of date. Import both language files again.</sys:String>
+    <sys:String x:Key="LocalMap_Incomplete" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use one complete file or both parts ending in _0.json and _1.json.</sys:String>
+    <sys:String x:Key="LocalMap_TooLarge" xmlns:sys="clr-namespace:System;assembly=mscorlib">The limit is 256 MiB and one million entries per language.</sys:String>
+    <sys:String x:Key="LocalMap_Invalid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check the JSON files and make sure they belong to the selected game.</sys:String>
+    <sys:String x:Key="LocalMap_Storage" xmlns:sys="clr-namespace:System;assembly=mscorlib">Could not read the files or save the index. Check permissions and free space.</sys:String>
+    <sys:String x:Key="LocalMap_NoMatches" xmlns:sys="clr-namespace:System;assembly=mscorlib">No usable pairs. Choose maps for the same game and version.</sys:String>
+    <sys:String x:Key="LocalMap_Unavailable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open Game and subtitles and import the files again or return to a Kaption pack.</sys:String>
+    <sys:String x:Key="LocalMap_InstallPack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open Game and subtitles and choose a Kaption pack, or turn off local subtitles and restart.</sys:String>
+    <sys:String x:Key="LocalMap_MissingPack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose a Kaption pack below or restart to download it.</sys:String>
+    <sys:String x:Key="LocalMap_Memory" xmlns:sys="clr-namespace:System;assembly=mscorlib">Close other apps to free up memory and try again.</sys:String>
     <sys:String x:Key="Translations_Download_Button" xmlns:sys="clr-namespace:System;assembly=mscorlib">Download</sys:String>
     <sys:String x:Key="Translations_OpenFolder_Button" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open folder</sys:String>
     <sys:String x:Key="Translations_Update_Button" xmlns:sys="clr-namespace:System;assembly=mscorlib">Update</sys:String>
@@ -1289,6 +1355,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatically, based on text length</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Timed" xmlns:sys="clr-namespace:System;assembly=mscorlib">After a set time</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_AutoGuide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the guide when a character or skill is recognized</sys:String>
+    <sys:String x:Key="Settings_QuickTranslate_Items" xmlns:sys="clr-namespace:System;assembly=mscorlib">In {0}, hover over an item and press {1}. Select the English modifiers to see common ones in Polish. You can keep your current game selected here.</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Mode_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Only when I close it</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_Seconds_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Time</sys:String>
     <sys:String x:Key="Settings_QuickTranslate_FontSize_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text size</sys:String>
@@ -1840,11 +1907,28 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Chat_OpenTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Chat with players or find a party</sys:String>
     <sys:String x:Key="Chat_PopOutTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the Tavern in a separate window</sys:String>
     <sys:String x:Key="Chat_Dock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Move to Kaption</sys:String>
+    <sys:String x:Key="Chat_Background" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check for unread messages in the background</sys:String>
+    <sys:String x:Key="Chat_BackgroundHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption checks both channels even when the Tavern is closed. It downloads the conversation when you open it.</sys:String>
+    <sys:String x:Key="Chat_Sound" xmlns:sys="clr-namespace:System;assembly=mscorlib">Play a sound for new messages</sys:String>
+    <sys:String x:Key="Chat_Unread" xmlns:sys="clr-namespace:System;assembly=mscorlib">Unread messages</sys:String>
+    <sys:String x:Key="Chat_Settings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tavern settings</sys:String>
+    <sys:String x:Key="Chat_Guides" xmlns:sys="clr-namespace:System;assembly=mscorlib">Guides</sys:String>
+    <sys:String x:Key="Chat_GuideSilverPalace" xmlns:sys="clr-namespace:System;assembly=mscorlib">Guide · Silver Palace</sys:String>
+    <sys:String x:Key="Chat_GuideRelivingThePast" xmlns:sys="clr-namespace:System;assembly=mscorlib">Guide · Reliving the Past</sys:String>
+    <sys:String x:Key="Chat_Tiers" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tier list</sys:String>
+    <sys:String x:Key="Chat_InsertLink" xmlns:sys="clr-namespace:System;assembly=mscorlib">Add link to message</sys:String>
+    <sys:String x:Key="Chat_LinkLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Shorten the message to fit the link.</sys:String>
+    <sys:String x:Key="Chat_RoomWaiting" xmlns:sys="clr-namespace:System;assembly=mscorlib">Waiting</sys:String>
+    <sys:String x:Key="Chat_RoomPlaying" xmlns:sys="clr-namespace:System;assembly=mscorlib">In game</sys:String>
+    <sys:String x:Key="Chat_RoomFinished" xmlns:sys="clr-namespace:System;assembly=mscorlib">Finished</sys:String>
+    <sys:String x:Key="Chat_RoomExpired" xmlns:sys="clr-namespace:System;assembly=mscorlib">Expired</sys:String>
+    <sys:String x:Key="Chat_ResultOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">View result ↗</sys:String>
+    <sys:String x:Key="Chat_ResultTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the results in your browser and check if you can request a rematch.</sys:String>
     <sys:String x:Key="Chat_Switch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Chat</sys:String>
     <sys:String x:Key="Chat_General" xmlns:sys="clr-namespace:System;assembly=mscorlib">General</sys:String>
     <sys:String x:Key="Chat_Party" xmlns:sys="clr-namespace:System;assembly=mscorlib">Party</sys:String>
     <sys:String x:Key="Chat_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Chat is off.</sys:String>
-    <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Works only while chat is on. Chat’s switch is at the top of the chat window and under Help › Privacy.</sys:String>
+    <sys:String x:Key="Hotkey_9008_Info" xmlns:sys="clr-namespace:System;assembly=mscorlib">Works while chat is on. The switch is in Tavern settings and under Help › Privacy.</sys:String>
     <sys:String x:Key="Chat_OpenError" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t open chat. Try restarting Kaption.</sys:String>
     <sys:String x:Key="Chat_OnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the Tavern on kaption.one</sys:String>
     <sys:String x:Key="Chat_Actions" xmlns:sys="clr-namespace:System;assembly=mscorlib">More actions</sys:String>
@@ -1853,7 +1937,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Chat_Build" xmlns:sys="clr-namespace:System;assembly=mscorlib">Build card</sys:String>
     <sys:String x:Key="Chat_Characters" xmlns:sys="clr-namespace:System;assembly=mscorlib">Characters</sys:String>
     <sys:String x:Key="Chat_ArenaTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open Tavern games on kaption.one in your browser</sys:String>
-    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open on site ↗</sys:String>
+    <sys:String x:Key="Chat_JoinOnSite" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open game ↗</sys:String>
     <sys:String x:Key="Chat_SwitchTip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn chat on or off. Off, Kaption stops reading chat and lets go of the chat shortcut.</sys:String>
     <sys:String x:Key="Chat_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign in to Kaption to use chat.</sys:String>
     <sys:String x:Key="Chat_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading messages…</sys:String>
@@ -1878,7 +1962,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Chat_NotSent" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t send this message. Try again.</sys:String>
     <sys:String x:Key="Chat_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn’t complete this action. Try again.</sys:String>
     <sys:String x:Key="Chat_SlowDown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Please wait a moment before trying again.</sys:String>
-    <sys:String x:Key="Chat_Invalid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use one line of up to 240 characters. Leave out links and contact details.</sys:String>
+    <sys:String x:Key="Chat_Invalid" xmlns:sys="clr-namespace:System;assembly=mscorlib">One line, up to 240 characters. Share only Kaption links from the + menu. Leave out contact details.</sys:String>
     <sys:String x:Key="Chat_EditProfile" xmlns:sys="clr-namespace:System;assembly=mscorlib">Customize your profile</sys:String>
     <sys:String x:Key="Chat_Profile" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your profile</sys:String>
     <sys:String x:Key="Chat_MemberSince" xmlns:sys="clr-namespace:System;assembly=mscorlib">Member since</sys:String>

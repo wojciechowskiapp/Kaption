@@ -254,7 +254,7 @@ namespace GI_Subtitles.Services.Translation
                    && MirroredDimbreath.Contains(lang);
         }
 
-        private static string UpstreamMirrorOf(string game) =>
+        internal static string UpstreamMirrorOf(string game) =>
             GameRegistry.Current.FindByWireId(game.ToLowerInvariant())?.Desktop?.UpstreamTextMap;
 
         // The Genshin mirror splits each TextMap into a Small and a Medium shard; the others ship one file.

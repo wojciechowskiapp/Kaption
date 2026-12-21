@@ -13,6 +13,7 @@ namespace GI_Subtitles.Views
         public StartShortcuts() => InitializeComponent();
 
         internal event Action<string> OpenUrl;
+        internal Func<string> LessonUrl { get; set; }
         private GameCodesCard _card;
 
         internal void Apply(GameManifest game, GameCodesCard card, string language, bool leavingCodes = false)
@@ -23,7 +24,7 @@ namespace GI_Subtitles.Views
             Button focused = System.Windows.Input.Keyboard.FocusedElement as Button;
             bool polish = CharacterPageLink.IsPolish(language);
             Library.Tag = polish ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/";
-            Learn.Tag = polish ? "https://kaption.one/pl/nauka/" : "https://kaption.one/learn/";
+            Learn.Tag = polish ? "https://learn.kaption.one/pl/" : "https://learn.kaption.one/";
             Quests.Tag = polish ? "https://kaption.one/pl/questy/genshin-impact/#primogems"
                 : "https://kaption.one/quests/genshin-impact/#primogems";
             Quests.Visibility = game?.Id == "genshin" ? Visibility.Visible : Visibility.Collapsed;
@@ -50,7 +51,8 @@ namespace GI_Subtitles.Views
 
         private void Open_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button { Visibility: Visibility.Visible, Tag: string url }) OpenUrl?.Invoke(url);
+            if (sender is Button { Visibility: Visibility.Visible, Tag: string url })
+                OpenUrl?.Invoke(sender == Learn && LessonUrl != null ? LessonUrl() : url);
         }
 
         private void LocalCodes_Click(object sender, RoutedEventArgs e)

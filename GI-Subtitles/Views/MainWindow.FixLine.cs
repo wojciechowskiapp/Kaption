@@ -33,6 +33,7 @@ namespace GI_Subtitles.Views
         /// </summary>
         private TranslationLayers LayersFor(OptimizedMatcher matcher)
         {
+            if (data?.ActiveLocalPair != null) return null;
             if (_layers == null || !ReferenceEquals(matcher, _layersMatcher))
             {
                 var next = TranslationLayerRegistry.For(Config.Get("Game", "Genshin"), Config.Get("Output", "PL"));
@@ -55,6 +56,11 @@ namespace GI_Subtitles.Views
         {
             try
             {
+                if (data?.ActiveLocalPair != null)
+                {
+                    TellNothingToFix(fromHotkey ? GetForegroundWindow() : IntPtr.Zero, local: true);
+                    return;
+                }
                 var lines = _lastShownLine.Snapshot();
                 var line = lines.Length == 0 ? default : lines[^1];
                 var open = _suggestFixWindow;
@@ -94,10 +100,13 @@ namespace GI_Subtitles.Views
 
         // A dialog, not a balloon: Windows holds notifications back while a game runs full screen. The game gets
         // focus back afterwards; a second press while the dialog is up does not stack another one.
-        private void TellNothingToFix(IntPtr returnTo)
+        private void TellNothingToFix(IntPtr returnTo, bool local = false)
         {
             if (_tellingNothingToFix) return;
-            var (title, body) = NothingToFixText(
+            var (title, body) = local
+                ? (LocalizedString("LocalMap_Title", "Subtitles from local files"),
+                    LocalizedString("LocalMap_NoFix", "Community corrections are only available for Kaption packs."))
+                : NothingToFixText(
                 HotkeySettingsManager.DescribeBinding(HotkeySettingsManager.FixLineHotkeyId), LocalizedString);
             _tellingNothingToFix = true;
             try

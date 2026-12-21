@@ -1236,7 +1236,8 @@ namespace GI_Subtitles
                 string outputLang = ResolveInitialOutputLanguage();
                 if (string.IsNullOrWhiteSpace(game) ||
                     string.IsNullOrWhiteSpace(inputLang) ||
-                    string.IsNullOrWhiteSpace(outputLang))
+                    string.IsNullOrWhiteSpace(outputLang) ||
+                    Services.Translation.LocalSubtitlePair.Selected(game, inputLang) != null)
                 {
                     SetStartupStatus(InitialStartupStatus.Ready);
                     Interlocked.Exchange(ref _initialSyncInFlight, 0);

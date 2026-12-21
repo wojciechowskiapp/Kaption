@@ -66,13 +66,19 @@ namespace GI_Subtitles.Views
 
         public QuickTranslatePopup(IReadOnlyList<QuickTranslateSegment> segments,
                                    QuickTranslateSettings settings,
-                                   System.Drawing.Rectangle selectionPx)
+                                   System.Drawing.Rectangle selectionPx, string itemGame = null)
         {
             InitializeComponent();
             ApplyGameAccent(GI_Subtitles.Core.Config.Config.Get("Game", "Genshin"));
             _segments = segments ?? Array.Empty<QuickTranslateSegment>();
             _settings = settings ?? QuickTranslateSettings.FromValues(null, QuickTranslateSettings.DefaultSeconds, QuickTranslateSettings.DefaultFontSize);
             _selectionPx = selectionPx;
+            if (itemGame != null)
+            {
+                ItemGame.Text = itemGame;
+                ItemGame.Visibility = Visibility.Visible;
+                OriginalToggle.IsChecked = true; // Keep each modifier's original numbers beside its explanation.
+            }
 
             var screen = WinForms.Screen.FromRectangle(selectionPx);
             _workAreaPx = screen.WorkingArea;

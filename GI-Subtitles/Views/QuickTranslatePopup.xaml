@@ -46,6 +46,9 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ItemGame" Visibility="Collapsed" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource Char_FgMuted}" FontSize="13" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="4,0,8,0"/>
                 <Button x:Name="BackButton" Style="{StaticResource QtTextButton}" HorizontalAlignment="Left"
                         AutomationProperties.Name="{DynamicResource QuickTranslate_Back}"
                         Visibility="Collapsed" Click="BackButton_Click">

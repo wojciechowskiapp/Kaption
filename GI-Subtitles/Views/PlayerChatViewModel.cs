@@ -10,7 +10,7 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>One open chat. Only the view's visibility and the local switch can start network traffic.</summary>
+    /// <summary>Only the open view can read a transcript. The separate activity check fetches no text.</summary>
     internal sealed partial class PlayerChatViewModel(IPlayerChatClient client, PlayerChatViewModel.Cooldowns limits = null) : ObservableObject
     {
         internal sealed record HiddenPlayer(string Author, bool Blocked);
@@ -20,6 +20,9 @@ namespace GI_Subtitles.Views
         private static readonly GameChoice AnyGame = new(null, null);
         public IReadOnlyList<GameChoice> Games { get; } =
             [AnyGame, .. GameRegistry.Current.Listed.Select(m => new GameChoice(m.Id, m.ShortName))];
+        // Only hubs with a published list (landing/src/data/tiers). Use the manifest for names and art.
+        public static IReadOnlyList<GameManifest> TierGames { get; } =
+            [.. GameRegistry.Current.Listed.Where(m => m.Site?.Hub is "genshin-impact" or "honkai-star-rail")];
         private GameChoice _selectedGame = AnyGame;
         internal enum Request { Read, Send, Block, Report, Profile, Looking }
         // Owned by the main window. Only the deadlines cross a close/reopen, scoped to the current account.
@@ -261,7 +264,7 @@ namespace GI_Subtitles.Views
 
         partial void OnDraftChanged(string value)
         {
-            if (NoticeKey is "Chat_Invalid" or "Chat_NotSent" or "Chat_Reported" or "Chat_SlowDown" or "Chat_ReplyLimit") NoticeKey = null;
+            if (NoticeKey is "Chat_Invalid" or "Chat_NotSent" or "Chat_Reported" or "Chat_SlowDown" or "Chat_ReplyLimit" or "Chat_LinkLimit") NoticeKey = null;
         }
 
         // A tab switch or minimize pauses reads without ending the conversation. A write the player
@@ -307,11 +310,15 @@ namespace GI_Subtitles.Views
         public void RefreshPrivacy()
         {
             RefreshSession();
+            if (!client.Background) ResetActivity();
+            OnPropertyChanged(nameof(BackgroundChecks));
+            OnPropertyChanged(nameof(SoundEnabled));
             if (Editing) TrackUsage = client.TrackUsage;
         }
 
         private void ResetSession()
         {
+            if (SessionChanged || !client.Background) ResetActivity();
             _muted.Clear();
             _drafts.Clear();
             if (limits != null) _retryAt = limits.ForCurrentAccount();
@@ -413,6 +420,7 @@ namespace GI_Subtitles.Views
                 Ready = true;
                 if (NoticeKey is "Chat_Offline" or "Chat_SlowDown") NoticeKey = null;
                 UpdateMessages();
+                ObserveTranscript();
             }
             catch (Exception ex)
             {
@@ -450,7 +458,7 @@ namespace GI_Subtitles.Views
             if (Messages.SequenceEqual(visible)) return;
 
             // A new line, expiry or moderation normally changes only one row. Keep the others (including
-            // keyboard focus or an open menu) instead of rebuilding up to 50 WPF templates on every poll.
+            // keyboard focus or an open menu) instead of rebuilding the entire transcript on every poll.
             var ids = visible.Select(m => m.Id).ToHashSet();
             for (int i = Rows.Count - 1; i >= 0; i--)
                 if (!ids.Contains(Rows[i].Message.Id)) Rows.RemoveAt(i);
@@ -478,6 +486,7 @@ namespace GI_Subtitles.Views
         {
             if (!CanModerate(message)) return;
             _muted.Add(message.Author);
+            HideUnread(message.Author);
             UpdateMessages();
         }
 
@@ -497,6 +506,7 @@ namespace GI_Subtitles.Views
             WriteAsync(Request.Block, ct => client.BlockAsync(author, block, ct), () =>
             {
                 _muted.Remove(author);
+                if (block) HideUnread(author);
                 _blocked = block ? [.. _blocked, author] : _blocked.Where(a => a != author).ToArray();
                 UpdateMessages();
             });
@@ -504,19 +514,31 @@ namespace GI_Subtitles.Views
         public Task ReportAsync(ChatMessage message) => !CanModerate(message) ? Task.CompletedTask :
             WriteAsync(Request.Report, ct => client.ReportAsync(message.Id, ct), () => NoticeKey = "Chat_Reported");
 
-        public Task SendAsync()
+        public async Task<bool> SendAsync()
         {
-            if (!CanSend) return Task.CompletedTask;
+            if (!CanSend) return false;
             string draft = Draft, text = draft.Trim();
             if (!ChatText.IsValid(text))
             {
                 NoticeKey = "Chat_Invalid";
-                return Task.CompletedTask;
+                return false;
             }
-            return WriteAsync(Request.Send, ct => client.SendAsync(Room, text, ct), () =>
+            bool sent = false;
+            await WriteAsync(Request.Send, ct => client.SendAsync(Room, text, ct), () =>
             {
+                sent = true;
                 if (Draft == draft) Draft = "";
             });
+            return sent;
+        }
+
+        public void InsertLink(string link)
+        {
+            if (!CanAct || Editing || !Current(_revision) || link == null ||
+                ChatText.PublicLink().Match(link) is not { Success: true } match || match.Length != link.Length) return;
+            string next = string.IsNullOrWhiteSpace(Draft) ? link : Draft.TrimEnd() + " " + link;
+            if (next.Length > ChatText.MaxLength) NoticeKey = "Chat_LinkLimit";
+            else Draft = next;
         }
 
         private async Task WriteAsync(Request request, Func<CancellationToken, Task> write, Action success)
@@ -558,6 +580,7 @@ namespace GI_Subtitles.Views
             var failure = error as ChatException;
             if (failure?.Code is "unauthorized" or "chat_closed" || failure?.Code == "forbidden" && request == Request.Read)
             {
+                ResetActivity();
                 _muted.Clear();
                 _drafts.Clear();
                 Clear();

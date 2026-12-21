@@ -16,10 +16,14 @@ namespace GI_Subtitles.Services.Translation
         public string Game { get; init; }
         public string InputLanguage { get; init; }
         public string OutputLanguage { get; init; }
+        public LocalSubtitlePair LocalPair { get; init; }
+        public string Source => LocalPair?.Source ?? InputLanguage;
+        public string Target => LocalPair?.Target ?? OutputLanguage;
         /// <summary>A second output language merges two packs into one dictionary; null or empty for one.</summary>
         public string OutputLanguage2 { get; init; }
         /// <summary>The player's name for {NICKNAME} in the pack (Traveler).</summary>
         public string UserName { get; init; }
+        public string LocalPlayerName { get; init; }
         /// <summary>Throw the merged dictionary cache and the matcher index away first and read the plain pack again.</summary>
         public bool Renew { get; init; }
         /// <summary>The opt-in FST blob next to the GSMX index (<c>UseMatcherBlob</c>).</summary>
@@ -104,6 +108,10 @@ namespace GI_Subtitles.Services.Translation
             return true;
         }
 
+        public static bool FilesPresent(TranslationStackRequest r) => r.LocalPair is { } pair
+            ? pair.Game == r.Game && File.Exists(pair.FilePath())
+            : FilesPresent(r.GameDirectory, r.InputLanguage, r.OutputLanguage, r.OutputLanguage2);
+
         /// <summary>The dictionary, then the matcher. A dictionary that cannot be read throws (see <see cref="BuildDictionary"/>).</summary>
         public static BuiltStack Build(TranslationStackRequest r)
         {
@@ -118,6 +126,11 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public static TranslationDictionary BuildDictionary(TranslationStackRequest r)
         {
+            if (r.LocalPair != null)
+            {
+                if (!FilesPresent(r)) throw new LocalMapException(MapFailure.Storage);
+                return new TranslationDictionary { Entries = r.LocalPair.Read(r.UserName, r.LocalPlayerName) };
+            }
             if (!FilesPresent(r.GameDirectory, r.InputLanguage, r.OutputLanguage, r.OutputLanguage2))
                 return new TranslationDictionary();
 
@@ -184,10 +197,14 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public static OptimizedMatcher BuildMatcher(TranslationStackRequest r, Dictionary<string, string> dictionary)
         {
+            if (r.LocalPair?.ExactOnly == true) return new OptimizedMatcher(r.LocalPair, dictionary);
             // Resolve the serialized index paths (only when the pack is on disk).
-            string matcherIndexPath = null;
-            string matcherBlobPath = null;
-            if (FilesPresent(r.GameDirectory, r.InputLanguage, r.OutputLanguage, r.OutputLanguage2))
+            string matcherBase = null;
+            if (r.LocalPair != null)
+            {
+                matcherBase = r.LocalPair.FilePath("");
+            }
+            else if (FilesPresent(r.GameDirectory, r.InputLanguage, r.OutputLanguage, r.OutputLanguage2))
             {
                 string gameDir = r.GameDirectory;
                 string inPath = $"{gameDir}\\TextMap{r.InputLanguage}.json";
@@ -201,16 +218,16 @@ namespace GI_Subtitles.Services.Translation
                 }
                 string cacheJsonPath = Path.Combine(Path.GetDirectoryName(inPath),
                     $"{Path.GetFileNameWithoutExtension(inPath)}_{Path.GetFileNameWithoutExtension(effectiveOut)}.json");
-                matcherIndexPath = Path.Combine(Path.GetDirectoryName(cacheJsonPath),
-                    Path.GetFileNameWithoutExtension(cacheJsonPath) + ".gsmx.gisub");
-                matcherBlobPath = Path.Combine(Path.GetDirectoryName(cacheJsonPath),
-                    Path.GetFileNameWithoutExtension(cacheJsonPath) + ".kmx.gisub");
+                matcherBase = Path.Combine(Path.GetDirectoryName(cacheJsonPath), Path.GetFileNameWithoutExtension(cacheJsonPath));
             }
 
             var protection = r.ProtectionService;
             var matcherProgress = r.MatcherProgress;
-            bool useMatcherBlob = r.UseMatcherBlob;
+            string matcherIndexPath = matcherBase == null ? null : matcherBase + ".gsmx.gisub";
             OptimizedMatcher loaded = null;
+#if KAPTION_KMX
+            string matcherBlobPath = matcherBase == null ? null : matcherBase + ".kmx.gisub";
+            bool useMatcherBlob = r.UseMatcherBlob;
 
             // UseMatcherBlob opt-in (default false): prefer the FST+ZSTD .kmx blob over the legacy GSMX cache. Fresh
             // install or flag flip with no blob yet falls through to GSMX, then to a full rebuild. Rebuild saves both
@@ -313,7 +330,9 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            // Legacy GSMX fast path (~1-2s vs 30-60s rebuild)
+#endif
+            // Standard packages always use GSMX, including when a previous build
+            // left UseMatcherBlob enabled and an experimental cache on disk.
             if (loaded == null && matcherIndexPath != null && File.Exists(matcherIndexPath))
             {
                 try
@@ -356,6 +375,7 @@ namespace GI_Subtitles.Services.Translation
                         loaded = newMatcher;
                         if (!r.Live) RamDiag.AggressiveReclaim("GSMX matcher loaded");
 
+#if KAPTION_KMX
                         // GSMX → v3 .kmx.gisub upgrade: with UseMatcherBlob on and only a GSMX cache on disk the mmap
                         // path never triggers, so write the blob now for the next launch. Harmless when it fails.
                         if (useMatcherBlob && matcherBlobPath != null && !File.Exists(matcherBlobPath))
@@ -363,13 +383,14 @@ namespace GI_Subtitles.Services.Translation
                             try
                             {
                                 Logger.Log.Info("UseMatcherBlob=true and no .kmx.gisub found — writing v3 blob from the GSMX cache for next-launch mmap path.");
-                                TryWriteMatcherBlobV3(protection, matcherBlobPath, newMatcher, r.Game, r.OutputLanguage);
+                                TryWriteMatcherBlobV3(protection, matcherBlobPath, newMatcher, r.Game, r.Target);
                             }
                             catch (Exception ex)
                             {
                                 Logger.Log.Warn($"Opportunistic GSMX → v3 blob upgrade failed (non-fatal): {ex.Message}");
                             }
                         }
+#endif
                     }
                 }
                 catch (Exception ex)
@@ -405,14 +426,17 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
+#if KAPTION_KMX
             // The FST+ZSTD .kmx blob too when the opt-in flag is set: the v3 AES-CTR container the mmap hot path
             // needs, written beside the GSMX cache so flipping the flag either way has a valid load target.
             if (useMatcherBlob && matcherBlobPath != null)
-                TryWriteMatcherBlobV3(protection, matcherBlobPath, built, r.Game, r.OutputLanguage);
+                TryWriteMatcherBlobV3(protection, matcherBlobPath, built, r.Game, r.Target);
+#endif
 
             return built;
         }
 
+#if KAPTION_KMX
         /// <summary>
         /// Serialises <paramref name="matcher"/> as a plaintext KMX blob, then wraps it in the v3 AES-CTR container at
         /// <paramref name="targetPath"/>. Catches everything: the GSMX save still runs in the same rebuild, so a
@@ -471,5 +495,6 @@ namespace GI_Subtitles.Services.Translation
                 Logger.Log.Warn($"Matcher blob v2→v3 migration failed (will retry on next rebuild): {ex.Message}");
             }
         }
+#endif
     }
 }

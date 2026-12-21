@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -19,6 +20,58 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Views
 {
+    public sealed class PlayerChatLine : TextBlock
+    {
+        internal sealed record Destination(string Address);
+
+        private static Button PageLink(string address)
+        {
+            string[] parts = new Uri(address).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            int kind = parts[0] == "pl" ? 1 : 0;
+            string hub = parts.ElementAtOrDefault(kind + 1);
+            string slug = parts.ElementAtOrDefault(kind + 2);
+            string GameName() => hub == null ? null : GameRegistry.Current.Listed.FirstOrDefault(g => g.Site?.Hub == hub)?.ShortName;
+            (string key, string detail) = parts[kind] switch
+            {
+                "guides" or "poradniki" when slug == "reliving-the-past" => ("Chat_GuideRelivingThePast", null),
+                "guides" or "poradniki" when hub == "silver-palace" => ("Chat_GuideSilverPalace", null),
+                "guides" or "poradniki" => ("Chat_Guides", null),
+                "characters" or "postacie" => ("Chat_Characters", slug == null ? GameName() :
+                    System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(slug.Replace('-', ' '))),
+                "tier-list" or "tier-lista" => ("Chat_Tiers", GameName()),
+                _ => ("Chat_Build", null)
+            };
+            var label = new Run();
+            label.SetResourceReference(Run.TextProperty, key);
+            var content = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+            content.Inlines.Add(label);
+            if (!string.IsNullOrEmpty(detail)) content.Inlines.Add(new Run(" · " + detail));
+            content.Inlines.Add(new Run(" ↗"));
+            var link = new Button { Content = content, Tag = new Destination(address) };
+            link.SetResourceReference(StyleProperty, "ChatSharedLink");
+            return link;
+        }
+
+        public static readonly DependencyProperty MessageTextProperty = DependencyProperty.Register(
+            nameof(MessageText), typeof(string), typeof(PlayerChatLine), new PropertyMetadata(null, RenderText));
+        public string MessageText { get => (string)GetValue(MessageTextProperty); set => SetValue(MessageTextProperty, value); }
+
+        private static void RenderText(DependencyObject target, DependencyPropertyChangedEventArgs args)
+        {
+            var line = (PlayerChatLine)target;
+            string text = (string)args.NewValue ?? "";
+            line.Inlines.Clear();
+            int offset = 0;
+            foreach (System.Text.RegularExpressions.Match match in ChatText.PublicLink().Matches(text))
+            {
+                if (offset < match.Index) line.Inlines.Add(new Run(text[offset..match.Index]));
+                line.Inlines.Add(new InlineUIContainer(PageLink(match.Value)) { BaselineAlignment = BaselineAlignment.Center });
+                offset = match.Index + match.Length;
+            }
+            if (offset < text.Length) line.Inlines.Add(new Run(text[offset..]));
+        }
+    }
+
     public sealed class PlayerChatGame : TextBlock
     {
         public static readonly DependencyProperty GameIdProperty = DependencyProperty.Register(
@@ -63,6 +116,8 @@ namespace GI_Subtitles.Views
         private readonly DispatcherTimer _expiry = new(DispatcherPriority.Background);
         private PlayerChatViewModel _model;
         private bool _followTail = true;
+        // Allow subpixel layout rounding, never a clipped line of text.
+        private const double TailTolerance = 0.5;
         // A touch display needs visible moderation actions even before the first tap.
         public bool TouchControls { get; } = Tablet.TabletDevices.Cast<TabletDevice>().Any(d => d.Type == TabletDeviceType.Touch);
         internal ScrollViewer History => Transcript.Template?.FindName("History", Transcript) as ScrollViewer;
@@ -185,6 +240,8 @@ namespace GI_Subtitles.Views
             if (_hostWindow == window) return;
             if (_hostWindow != null)
             {
+                _hostWindow.Activated -= FocusChanged;
+                _hostWindow.Deactivated -= FocusChanged;
                 _hostWindow.StateChanged -= WindowStateChanged;
                 _hostWindow.IsVisibleChanged -= WindowVisibilityChanged;
                 _hostWindow.Closed -= WindowClosed;
@@ -192,6 +249,8 @@ namespace GI_Subtitles.Views
             _hostWindow = window;
             if (window != null)
             {
+                window.Activated += FocusChanged;
+                window.Deactivated += FocusChanged;
                 window.StateChanged += WindowStateChanged;
                 window.IsVisibleChanged += WindowVisibilityChanged;
                 window.Closed += WindowClosed;
@@ -209,9 +268,10 @@ namespace GI_Subtitles.Views
         public PlayerChatView()
         {
             InitializeComponent();
+            AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(Link_Click));
             SizeChanged += (_, e) =>
             {
-                SwitchLabel.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
+                GeneralIcon.Visibility = PartyIcon.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
             };
             _poll.Tick += async (_, _) => { if (_model != null) await _model.PollAsync(); };
             _expiry.Tick += (_, _) => { _expiry.Stop(); _model?.ExpireStatuses(); ScheduleExpiry(); };
@@ -237,6 +297,20 @@ namespace GI_Subtitles.Views
             IsVisibleChanged += (_, _) => { if (IsLoaded) UpdateVisibility(); };
         }
 
+        private void FocusChanged(object sender, EventArgs e)
+        {
+            if (_hostWindow?.IsActive != true) CloseMenu();
+            UpdateReading();
+        }
+
+        // Following future messages is an intent. Only a viewport at the last line can mark them read.
+        private void UpdateReading() => UpdateReading(HasVisibleHost &&
+            _hostWindow is { IsActive: true, WindowState: not WindowState.Minimized });
+
+        internal void UpdateReading(bool foreground) => _model?.ReadAtEnd(foreground &&
+            MenuLayer.Visibility != Visibility.Visible && History is { ViewportHeight: > 0 } history &&
+            history.ScrollableHeight - history.VerticalOffset <= TailTolerance, _followTail);
+
         private void UpdateVisibility()
         {
             if (IsLoaded && IsVisible && Window.GetWindow(this) is { } window) TrackWindow(window);
@@ -248,6 +322,7 @@ namespace GI_Subtitles.Views
             }
             _hostHandle = (PresentationSource.FromVisual(this) as HwndSource)?.Handle ?? IntPtr.Zero;
             _model.RefreshSession();
+            UpdateReading();
             _model.SetVisible(true);
             _poll.IsEnabled = _model.Enabled;
             ScheduleExpiry();
@@ -255,8 +330,9 @@ namespace GI_Subtitles.Views
 
         private void Stop()
         {
-            MenuLayer.Visibility = Visibility.Collapsed;
             _hostHandle = IntPtr.Zero;
+            _model?.ReadAtEnd(false);
+            MenuLayer.Visibility = ActionMenu.Visibility = PreferenceMenu.Visibility = Visibility.Collapsed;
             if (!_moving)
             {
                 if (_hostWindow?.IsVisible == true && Parent is Border) _model?.Pause();
@@ -281,6 +357,9 @@ namespace GI_Subtitles.Views
                 _poll.IsEnabled = HasVisibleHost && _model.Enabled;
             if (e.PropertyName == nameof(PlayerChatViewModel.PollInterval)) _poll.Interval = _model.PollInterval;
             if (e.PropertyName == nameof(PlayerChatViewModel.NextExpiry)) ScheduleExpiry();
+            if (e.PropertyName is nameof(PlayerChatViewModel.Ready) or nameof(PlayerChatViewModel.Managing)
+                or nameof(PlayerChatViewModel.RosterOpen) or nameof(PlayerChatViewModel.Editing)
+                or nameof(PlayerChatViewModel.OnlyLooking)) UpdateReading();
             if (e.PropertyName is nameof(PlayerChatViewModel.StateKey) or nameof(PlayerChatViewModel.NoticeKey)
                 or nameof(PlayerChatViewModel.RosterOpen))
                 UpdateLabels();
@@ -288,7 +367,7 @@ namespace GI_Subtitles.Views
             {
                 if (!_model.Ready)
                 {
-                    MenuLayer.Visibility = Visibility.Collapsed;
+                    if (ActionMenu.Visibility == Visibility.Visible) CloseMenu();
                     _followTail = true;
                     Latest.Visibility = Visibility.Collapsed;
                 }
@@ -324,6 +403,7 @@ namespace GI_Subtitles.Views
             else if (e.VerticalChange > 0 && gap < 16) _followTail = true;
             // Following the tail: any gap a resize or a new message leaves would clip the newest line.
             if (_followTail && resized && gap > 0 && e.VerticalChange >= 0) scroll.ScrollToEnd();
+            UpdateReading();
             UpdateLatest();
         }
 
@@ -335,6 +415,7 @@ namespace GI_Subtitles.Views
         private void Latest_Click(object sender, RoutedEventArgs e)
         {
             _followTail = true;
+            UpdateReading();
             UpdateLatest();
             History.ScrollToEnd();
             Composer.Focus();
@@ -369,12 +450,26 @@ namespace GI_Subtitles.Views
             else main.ShowPlayerChat();
         }
 
-        private void Actions_Click(object sender, RoutedEventArgs e)
+        private void Link_Click(object sender, RoutedEventArgs e)
         {
-            MenuLayer.Visibility = Visibility.Visible;
-            Arena.Focus();
+            if (e.OriginalSource is not Button { Tag: PlayerChatLine.Destination { Address: string link }, DataContext: ChatMessage message }) return;
+            e.Handled = true;
+            _model?.RefreshSession();
+            if (_model?.Messages.Contains(message) == true && ChatText.PublicLink().Matches(message.Text).Any(match => match.Value == link))
+                OpenOnSite(link);
         }
 
+        private void ShowMenu(bool actions)
+        {
+            ActionMenu.Visibility = actions ? Visibility.Visible : Visibility.Collapsed;
+            PreferenceMenu.Visibility = actions ? Visibility.Collapsed : Visibility.Visible;
+            MenuLayer.Visibility = Visibility.Visible;
+            UpdateReading();
+            if (actions) Arena.Focus(); else ChatSwitch.Focus();
+        }
+
+        private void Actions_Click(object sender, RoutedEventArgs e) => ShowMenu(true);
+        private void Preferences_Click(object sender, RoutedEventArgs e) => ShowMenu(false);
         private void DismissMenu(object sender, MouseButtonEventArgs e) { e.Handled = true; CloseMenu(); }
         private void Menu_KeyDown(object sender, KeyEventArgs e)
         {
@@ -384,8 +479,13 @@ namespace GI_Subtitles.Views
         internal bool CloseMenu()
         {
             if (MenuLayer.Visibility != Visibility.Visible) return false;
-            MenuLayer.Visibility = Visibility.Collapsed;
-            if (Window.GetWindow(this)?.IsActive == true) Composer.Focus();
+            bool actions = ActionMenu.Visibility == Visibility.Visible;
+            MenuLayer.Visibility = ActionMenu.Visibility = PreferenceMenu.Visibility = Visibility.Collapsed;
+            UpdateReading();
+            if (_hostWindow?.IsActive == true)
+            {
+                if (actions) Composer.Focus(); else Preferences.Focus();
+            }
             return true;
         }
 
@@ -397,8 +497,18 @@ namespace GI_Subtitles.Views
                 "build" => BuildCardLink.Url(null, null, culture),
                 "characters" => CharacterPageLink.Site + (pl ? "/pl/postacie/" : "/characters/"),
                 "guides" => CharacterPageLink.Site + (pl ? "/pl/poradniki/" : "/guides/"),
+                _ when PlayerChatViewModel.TierGames.Any(g => g.Site.Hub == key) =>
+                    CharacterPageLink.Site + (pl ? "/pl/tier-lista/" : "/tier-list/") + key + "/",
                 _ => null
             };
+        }
+
+        private void Share_Click(object sender, RoutedEventArgs e)
+        {
+            if (_model == null || sender is not Button { Tag: string key }) return;
+            CloseMenu();
+            _model.InsertLink(ResourceUrl(UiLanguage.Current, key));
+            Composer.CaretIndex = Composer.Text.Length;
         }
 
         private void Resource_Click(object sender, RoutedEventArgs e)
@@ -494,7 +604,9 @@ namespace GI_Subtitles.Views
 
         private void Manage_Click(object sender, RoutedEventArgs e)
         {
+            // Keep the transcript covered throughout the transition to the hidden-player list.
             if (_model != null) _model.Managing = !_model.Managing;
+            CloseMenu();
         }
 
         private async void Restore_Click(object sender, RoutedEventArgs e)
@@ -511,10 +623,14 @@ namespace GI_Subtitles.Views
 
         private async void Send_Click(object sender, RoutedEventArgs e)
         {
-            if (_model?.CanSend != true) return;
+            if (_model is not { CanSend: true } model) return;
+            string room = model.Room;
             Composer.Focus();
-            _followTail = true;
-            await _model.SendAsync();
+            if (await model.SendAsync() && _model == model && model.Ready && model.Room == room)
+            {
+                _followTail = true;
+                History?.ScrollToEnd();
+            }
         }
     }
 }

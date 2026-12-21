@@ -2,6 +2,121 @@
   "schema": 1,
   "entries": [
     {
+      "id": "local-subtitles-2.7.0",
+      "since": "2.7.0",
+      "order": 1,
+      "kind": "info",
+      "en": {
+        "title": "Read dialogue in a second language",
+        "body": "For Genshin Impact or Honkai: Star Rail, open Game and subtitles → Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version."
+      },
+      "pl": {
+        "title": "Drugi język nad napisami z gry",
+        "body": "W Genshin Impact lub Honkai: Star Rail otwórz „Gra i napisy” → „Napisy z własnych plików”. Wybierz język, który chcesz widzieć nad dialogiem, i wskaż folder z plikami TextMap z tej samej wersji gry."
+      }
+    },
+    {
+      "id": "learn-words-2.7.0",
+      "since": "2.7.0",
+      "order": 5,
+      "kind": "info",
+      "en": {
+        "title": "Spot the words you want to learn",
+        "body": "With English dialogue and Polish subtitles, open Learn and select “Words and phrases only”. Pick words to practise and see one match at a time, like clues → wskazówki."
+      },
+      "pl": {
+        "title": "Angielskie słowa w grze",
+        "body": "Przy angielskich dialogach i polskich napisach wybierz „Nauka” → „Tylko słowa i zwroty”. Zaznacz słowa do ćwiczeń. W grze zobaczysz po jednej parze, np. clues → wskazówki."
+      }
+    },
+    {
+      "id": "windows-signatures-2.7.0",
+      "since": "2.7.0",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "Check who signed Kaption",
+        "body": "The installer, app and updater are digitally signed. To check the publisher in Windows, open the file’s Properties and select Digital Signatures."
+      },
+      "pl": {
+        "title": "Sprawdź, kto podpisał Kaption",
+        "body": "Instalator, aplikacja i program aktualizujący mają podpis cyfrowy. Nazwę wydawcy znajdziesz we właściwościach pliku w Windows na karcie „Podpisy cyfrowe”."
+      }
+    },
+    {
+      "id": "tavern-alerts-2.7.0",
+      "since": "2.7.0",
+      "order": 15,
+      "kind": "info",
+      "action": "chat-settings",
+      "en": {
+        "title": "New messages in the Tavern",
+        "body": "In Chat settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.",
+        "action": "Chat settings"
+      },
+      "pl": {
+        "title": "Nowe wiadomości w Tawernie",
+        "body": "W ustawieniach czatu możesz włączyć sprawdzanie nowych wiadomości po zamknięciu Tawerny. Osobno włączysz dźwięk. Obie opcje są domyślnie wyłączone.",
+        "action": "Ustawienia czatu"
+      }
+    },
+    {
+      "id": "learn-lesson-2.7.0",
+      "since": "2.7.0",
+      "order": 20,
+      "kind": "info",
+      "en": {
+        "title": "Plan a lesson after playing",
+        "body": "In Learn, pick a course and set aside 20, 30 or 40 minutes. Select “Start lesson” to open it in your browser. The automatic option uses recent subtitles to suggest a topic on your device."
+      },
+      "pl": {
+        "title": "Zaplanuj lekcję po grze",
+        "body": "W zakładce „Nauka” wybierz ścieżkę i czas (20, 30 lub 40 minut). Kliknij „Rozpocznij lekcję”, by otworzyć ją w przeglądarce. W trybie automatycznym Kaption dobierze temat do ostatnich napisów."
+      }
+    },
+    {
+      "id": "poe-items-2.7.0",
+      "since": "2.7.0",
+      "order": 25,
+      "kind": "info",
+      "en": {
+        "title": "Item modifiers in Path of Exile and Path of Exile 2",
+        "body": "Hover over an item, press the quick translation shortcut (Ctrl+Q by default) and select the English modifiers. Kaption shows common ones in Polish."
+      },
+      "pl": {
+        "title": "Przedmioty w Path of Exile i Path of Exile 2",
+        "body": "Najedź na przedmiot, użyj skrótu szybkiego tłumaczenia (domyślnie Ctrl+Q) i zaznacz angielskie modyfikatory. Najczęstsze z nich zobaczysz po polsku."
+      }
+    },
+    {
+      "id": "pack-choice-2.7.0",
+      "since": "2.7.0",
+      "order": 30,
+      "kind": "info",
+      "en": {
+        "title": "Keep your latest game and language selection",
+        "body": "If you change your game or language while a subtitle pack is downloading, Kaption keeps your choice when the download finishes."
+      },
+      "pl": {
+        "title": "Kaption zachowa ostatni wybór gry i języka",
+        "body": "Możesz zmienić grę lub język w trakcie pobierania paczki napisów. Po pobraniu paczki Kaption zachowa nowe ustawienia."
+      }
+    },
+    {
+      "id": "startup-matcher-2.7.0",
+      "since": "2.7.0",
+      "order": 35,
+      "kind": "info",
+      "en": {
+        "title": "Start Kaption without Lucene.Net",
+        "body": "If Windows blocked Lucene.Net.dll, this version can start without it. Kaption uses its standard subtitle index and may need a little longer to build it the first time."
+      },
+      "pl": {
+        "title": "Kaption działa bez Lucene.Net",
+        "body": "Jeśli Windows blokował plik Lucene.Net.dll, ta wersja już go nie potrzebuje. Kaption korzysta ze standardowego indeksu napisów. Przy pierwszym uruchomieniu jego utworzenie może chwilę potrwać."
+      }
+    },
+    {
       "id": "learn-shortcut-2.6.8",
       "since": "2.6.8",
       "order": 5,

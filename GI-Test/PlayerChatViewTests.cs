@@ -24,6 +24,16 @@ namespace GI_Test
         {
             public bool IsSignedIn { get; set; } = true;
             public bool Enabled { get; set; } = true;
+            public bool Background { get; set; }
+            public bool Sound { get; set; }
+            public int ActivityReads;
+            public Task<ChatActivity> Activity = Task.FromResult(new ChatActivity([], []));
+            public Task<ChatActivity> ActivityAsync(CancellationToken ct)
+            {
+                ++ActivityReads;
+                LastToken = ct;
+                return Activity;
+            }
             public long SessionVersion { get; set; }
             public int Reads;
             public CancellationToken LastToken;
@@ -149,16 +159,142 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public async Task OnByDefault_NothingIsReadUntilTheWindowOpens()
+        public async Task AShorterTranscriptOnlyReconcilesAndReadsTheRangeItCanShow()
         {
-            // Chat is on for every player who never chose, so only opening the window may start the first read.
+            var client = new Client { Background = true, Sound = true };
+            var vm = new PlayerChatViewModel(client);
+            int sounds = 0;
+            vm.PlaySound += () => sounds++;
+            await vm.PollActivityAsync();
+            var snapshot = client.SnapshotFor("general");
+            var first = snapshot.Messages[0];
+            var activity = Enumerable.Range(1, 80).Select(id => new ChatActivityItem(id, first.Author)).ToArray();
+            client.Activity = Task.FromResult(new ChatActivity(activity, []));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(80, vm.UnreadGeneral);
+            // The transcript is behind the background check and message 35 has been removed.
+            client.Pending = Task.FromResult(snapshot with
+            {
+                Messages = [.. activity.Where(m => m.Id is >= 21 and <= 70 and not 35).Select(m => first with { Id = m.Id })]
+            });
+            vm.SetVisible(true);
+            Assert.AreEqual(79, vm.UnreadGeneral, "Older and newer messages outside the transcript are still unread.");
+            vm.ReadAtEnd(true);
+            Assert.AreEqual(10, vm.UnreadGeneral, "The transcript ended at 70, not 80.");
+            vm.Pause();
+            client.Activity = Task.FromResult(new ChatActivity(activity[70..79], []));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(9, vm.UnreadGeneral, "A complete activity snapshot can retire a removed message.");
+            vm.SetVisible(true);
+            Assert.AreEqual(9, vm.UnreadGeneral, "The first transcript may still be behind.");
+            await vm.PollAsync();
+            Assert.AreEqual(0, vm.UnreadGeneral, "A subsequent refresh confirms that these lines are no longer in the room.");
+            Assert.AreEqual(1, sounds, "Reconciliation must not announce old messages again.");
+        }
+
+        [TestMethod]
+        public async Task RefreshRetiresUnreadMessagesRemovedAtTheEdgeOfTheTranscript()
+        {
             var client = new Client();
             var vm = new PlayerChatViewModel(client);
+            vm.SetVisible(true);
+            var room = client.SnapshotFor("general");
+            var first = room.Messages[0];
+            client.Pending = Task.FromResult(room with { Messages = [.. room.Messages, first with { Id = 11 }] });
+            await vm.PollAsync();
+            Assert.AreEqual(1, vm.Unread);
+            client.Pending = Task.FromResult(room);
+            await vm.PollAsync();
+            Assert.AreEqual(0, vm.Unread, "Moderation removed the newest unread message.");
+            client.Pending = Task.FromResult(room with { Messages = [first with { Id = 12 }] });
+            await vm.PollAsync();
+            Assert.AreEqual(1, vm.Unread);
+            client.Pending = Task.FromResult(room with { Messages = [] });
+            await vm.PollAsync();
+            Assert.AreEqual(0, vm.Unread, "An empty room must not leave a badge.");
+        }
+
+        [TestMethod]
+        public async Task UnmutingDoesNotAlertForMessagesAlreadyObservedWhileMuted()
+        {
+            var client = new Client { Background = true, Sound = true };
+            var vm = new PlayerChatViewModel(client);
+            int sounds = 0;
+            vm.PlaySound += () => sounds++;
+            vm.SetVisible(true);
+            var first = vm.Messages[0];
+            vm.Mute(first);
+            vm.Pause();
+            ChatActivityItem muted = new(6, first.Author);
+            client.Activity = Task.FromResult(new ChatActivity([muted], []));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(0, vm.Unread);
+            vm.SetVisible(true);
+            await vm.RestoreAsync(vm.Hidden.Single());
+            vm.Pause();
+            await vm.PollActivityAsync();
+            Assert.AreEqual(0, sounds, "Unmuting is not a new message.");
+            client.Activity = Task.FromResult(new ChatActivity([muted, new(7, first.Author)], []));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(1, sounds);
+        }
+
+        [TestMethod]
+        public async Task BackgroundBadgeNeverLoadsChatOrAlertsForOldOrOtherAccountsMessages()
+        {
+            var client = new Client { Sound = true };
+            var vm = new PlayerChatViewModel(client);
+            int sounds = 0;
+            vm.PlaySound += () => sounds++;
+            ChatActivityItem previous = new(1, "PeachKit");
+            client.Activity = Task.FromResult(new ChatActivity([previous], []));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(0, client.ActivityReads, "The closed chat must remain offline without explicit opt-in.");
+            vm.BackgroundChecks = true;
+            await vm.PollActivityAsync();
+            Assert.AreEqual(0, vm.Unread);
+            Assert.AreEqual(0, sounds, "The initial activity snapshot must be silent.");
+            client.Activity = Task.FromResult(new ChatActivity([previous, new(2, "DuskMoth")], [new(3, "SunnyWolf")]));
+            await vm.PollActivityAsync();
+            await vm.PollActivityAsync();
+            Assert.AreEqual(2, vm.Unread);
+            Assert.AreEqual(1, sounds);
             await vm.PollAsync();
             Assert.AreEqual(0, client.Reads);
             vm.SetVisible(true);
+            vm.ReadAtEnd(true);
             Assert.AreEqual(1, client.Reads, "opening the window reads General once");
+            Assert.AreEqual(1, vm.Unread, "Party stays unread while reading General");
+            vm.Draft = "Later";
+            vm.Pause();
+            client.Activity = Task.FromResult(new ChatActivity([new(100, "DuskMoth")], [new(3, "SunnyWolf")]));
+            await vm.PollActivityAsync();
+            Assert.AreEqual(2, vm.Unread, "A minimized Tavern still counts new messages when opted in.");
+            Assert.AreEqual(1, client.Reads, "The badge must not fetch a hidden transcript.");
+            Assert.AreEqual("Later", vm.Draft);
             vm.SetVisible(false);
+            var stale = new TaskCompletionSource<ChatActivity>();
+            client.Activity = stale.Task;
+            var checking = vm.PollActivityAsync();
+            client.SessionVersion++;
+            int beforeSwitch = sounds;
+            stale.SetResult(new ChatActivity([], [new(4, "SunnyWolf")]));
+            await checking;
+            Assert.AreEqual(0, vm.Unread);
+            Assert.AreEqual(beforeSwitch, sounds, "A previous account must not sound an alert.");
+            int reads = client.ActivityReads;
+            vm.Enabled = false;
+            await vm.PollActivityAsync();
+            vm.Enabled = true;
+            client.Background = false;
+            await vm.PollActivityAsync();
+            Assert.AreEqual(reads, client.ActivityReads);
+
+            vm.BackgroundChecks = true;
+            client.Activity = Task.FromException<ChatActivity>(new InvalidOperationException("Bad response charset"));
+            await vm.PollActivityAsync();
+            await vm.PollActivityAsync();
+            Assert.AreEqual(reads + 1, client.ActivityReads, "Malformed background replies must back off while gameplay continues.");
         }
 
         [TestMethod]
@@ -277,13 +413,33 @@ namespace GI_Test
             var client = new Client();
             var vm = new PlayerChatViewModel(client);
             vm.SetVisible(true);
-            foreach (var bad in new[] { "https://example.com", "x\ny", new string('a', 241) })
+            foreach (var bad in new[]
+            {
+                "https://example.com", "x\ny", new string('a', 241),
+                "https://kaption.one.evil.test/guides/",
+                "https://kaption.one/guides/silver-palace/unknown/",
+                "https://kaption.one/pl/poradniki/?kaption_lang=pl&next=elsewhere"
+            })
             {
                 vm.Draft = bad;
                 await vm.SendAsync();
                 Assert.AreEqual("Chat_Invalid", vm.NoticeKey);
             }
             Assert.AreEqual(0, client.Sent.Count);
+            vm.Draft = "Build";
+            vm.InsertLink("https://kaption.one.evil.test/my-build/");
+            Assert.AreEqual("Build", vm.Draft);
+            const string page = "https://kaption.one/pl/postacie/genshin-impact/kokomi/";
+            vm.InsertLink(page);
+            const string guides = "https://kaption.one/guides/";
+            const string quest = "https://kaption.one/pl/poradniki/silver-palace/reliving-the-past/?kaption_lang=pl";
+            vm.InsertLink(guides);
+            vm.InsertLink(quest);
+            const string draft = $"Build {page} {guides} {quest}";
+            Assert.AreEqual(draft, vm.Draft);
+            Assert.AreEqual(0, client.Sent.Count, "Choosing a link must never publish a draft.");
+            await vm.SendAsync();
+            Assert.AreEqual(draft, client.Sent.Single().Item2);
             // Switching away during a send must neither lose a failed draft nor leave a sent one to resend.
             vm.Draft = "EU?";
             foreach (bool succeeds in new[] { false, true })
@@ -322,6 +478,18 @@ namespace GI_Test
             int reads = client.Reads;
             await vm.PollAsync();
             Assert.AreEqual(reads, client.Reads);
+
+            // Editing pauses transcript reads. A revoked session can surface first on the badge request.
+            client.Pending = null;
+            vm.General = true;
+            vm.Draft = "EU?";
+            vm.BackgroundChecks = true;
+            vm.EditProfile();
+            Assert.IsTrue(vm.Editing && vm.Messages.Count > 0);
+            client.Activity = Task.FromException<ChatActivity>(new ChatException("unauthorized"));
+            await vm.PollActivityAsync();
+            Assert.IsFalse(vm.Ready || vm.Editing || vm.CanWatch || vm.Messages.Count > 0);
+            Assert.AreEqual("", vm.Draft);
         }
 
         [TestMethod]
@@ -835,6 +1003,38 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Visible, view.Watch.Visibility);
                     Assert.IsFalse(string.IsNullOrEmpty(AutomationProperties.GetName(view.Watch)));
                     SaveReview(Snapshot(view), $"chat/{output}.png");
+                    // Keep the result, public link and active invitation visible in both review renders.
+                    var chat = client.SnapshotFor("general");
+                    client.Pending = Task.FromResult(chat with { Messages = [
+                        chat.Messages[0],
+                        chat.Messages[1] with { Text = "https://kaption.one/guides/silver-palace/reliving-the-past/" },
+                        chat.Messages[2] with {
+                            Action = new("duel", "0123456789abcdef0123456789abcdef", "genshin", 2, 2, "finished"),
+                            HasDuelResult = true
+                        },
+                        chat.Messages[3] with {
+                            Action = new("duel", "0123456789abcdef0123456789abcdea", "starrail", 1, 2, "waiting")
+                        }
+                    ] });
+                    vm.PollAsync().GetAwaiter().GetResult();
+                    Layout(view, 410, 548);
+                    SaveReview(Snapshot(view), $"chat/{output}-rooms.png");
+                    view.MoreActions.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Layout(view, 410, 548);
+                    SaveReview(Snapshot(view), $"chat/{output}-actions.png");
+                    foreach (var game in PlayerChatViewModel.TierGames)
+                    {
+                        var open = Descendants<Button>(view.ActionMenu).Single(button =>
+                            Equals(button.Tag, game.Site.Hub) && Equals(button.ToolTip, view.FindResource("start_Tools_Browser")));
+                        StringAssert.Contains(AutomationProperties.GetName(open), game.ShortName);
+                    }
+                    view.CloseMenu();
+                    view.Preferences.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Layout(view, 410, 548);
+                    SaveReview(Snapshot(view), $"chat/{output}-settings.png");
+                    view.CloseMenu();
+                    client.Pending = null;
+                    vm.PollAsync().GetAwaiter().GetResult();
                     vm.Draft = new string('a', 209);
                     Layout(view, 390, 490);
                     Assert.AreEqual(Visibility.Collapsed, view.Counter.Visibility);
@@ -881,6 +1081,30 @@ namespace GI_Test
                     client.Pending = null;
                     Layout(view, 331, 346);
                     Assert.AreEqual(reading, view.History.VerticalOffset, 0.5);
+
+                    // Enlarging the pane reveals the old tail without asking to follow new arrivals.
+                    view.History.ScrollToVerticalOffset(view.History.ScrollableHeight - 24);
+                    Layout(view, 331, 346);
+                    Layout(view, 331, 406);
+                    Assert.AreEqual(view.History.ScrollableHeight, view.History.VerticalOffset, 0.5);
+                    view.UpdateReading(true); // Active host, without taking focus from another app.
+                    Assert.AreEqual(0, vm.Unread);
+                    client.Pending = Task.FromResult(snapshot with { Messages = [.. vm.Messages, history[0] with { Id = 48 }] });
+                    vm.PollAsync().GetAwaiter().GetResult();
+                    client.Pending = null;
+                    Layout(view, 331, 406);
+                    Assert.IsTrue(view.History.ScrollableHeight > view.History.VerticalOffset + 0.5);
+                    Assert.AreEqual(1, vm.Unread, "A new line below the viewport remains unread.");
+
+                    // Rejecting a draft must not jump past the messages the player is still reading.
+                    view.History.ScrollToTop();
+                    Layout(view, 331, 346);
+                    vm.Draft = "https://example.com";
+                    view.Send.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Layout(view, 331, 346);
+                    Assert.AreEqual("Chat_Invalid", vm.NoticeKey);
+                    Assert.AreEqual(0, view.History.VerticalOffset, 0.5);
+                    Assert.AreEqual(Visibility.Visible, view.Latest.Visibility);
                     vm.Draft = "";
                     vm.PollAsync().GetAwaiter().GetResult();
 
@@ -922,8 +1146,10 @@ namespace GI_Test
                     vm.Mute(vm.Messages[0]);
                     Layout(view, 330, 340);
                     SaveReview(Snapshot(view), $"chat/{output}-narrow.png");
-                    Assert.IsTrue(view.HiddenPlayers.TranslatePoint(new Point(view.HiddenPlayers.ActualWidth, 0), view).X
-                        <= view.ChatSwitch.TranslatePoint(new Point(0, 0), view).X);
+                    view.Preferences.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    view.HiddenPlayers.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Assert.IsTrue(vm.Managing && vm.HasHidden);
+                    vm.Managing = false;
                     view.PartyRoom.IsChecked = true;
                     Layout(view, 330, 340);
                     Assert.IsTrue(vm.Party);

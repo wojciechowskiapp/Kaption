@@ -697,6 +697,8 @@
                                 <WrapPanel x:Name="GamePills"/>
                                 <TextBlock Text="{DynamicResource shell_Game_SwitchRestarts}" FontSize="{StaticResource FontSizeSmall}"
                                            Foreground="{DynamicResource TextTertiaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                <TextBlock x:Name="ItemTranslationHint" Visibility="Collapsed" Style="{StaticResource HintText}"
+                                           TextWrapping="Wrap" Margin="0,4,0,8"/>
                                 <!-- Another supported game is on screen: one click to switch to it. -->
                                 <Border x:Name="GameDetectedHint" Visibility="Collapsed" Style="{StaticResource Callout}"
                                         Background="{DynamicResource InfoLightBrush}" Margin="0,4,0,8">
@@ -711,8 +713,8 @@
                                                 Margin="12,0,0,0" Click="GameDetectedSwitch_Click"/>
                                     </Grid>
                                 </Border>
-                                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource shell_Game_Reading}" Margin="0,8,0,8"/>
-                                <WrapPanel>
+                                <TextBlock x:Name="PackInputLabel" Style="{StaticResource FieldLabel}" Text="{DynamicResource shell_Game_Reading}" Margin="0,8,0,8"/>
+                                <WrapPanel x:Name="PackInputPills">
                                     <!-- The recognizers that ship: English and Japanese (no Chinese model yet). -->
                                     <Button x:Name="InputPillEN" Tag="EN" Style="{StaticResource SecondaryButton}" Content="English"
                                             MinWidth="96" Padding="14,0" Margin="0,0,8,0"
@@ -724,7 +726,48 @@
                                             Content="&#x7B80;&#x4F53;&#x4E2D;&#x6587;" MinWidth="96" Padding="14,0"
                                             Click="TranslationsInputPill_Click"/>
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource HintText}" Text="{DynamicResource Translations_Hint}" Margin="0,12,0,0"/>
+                                <TextBlock x:Name="PackInputHint" Style="{StaticResource HintText}" Text="{DynamicResource Translations_Hint}" Margin="0,12,0,0"/>
+                                <Expander x:Name="LocalFiles" Style="{StaticResource AdvancedExpander}" Margin="0,12,0,0"
+                                          Header="{DynamicResource LocalMap_Title}" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <Grid x:Name="LocalLanguages" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="190"/>
+                                                <ColumnDefinition Width="30"/>
+                                                <ColumnDefinition Width="190"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource shell_Game_Reading}" Margin="0,0,0,6"/>
+                                                <ComboBox x:Name="LocalSource" Style="{StaticResource ModernComboBox}"
+                                                          DisplayMemberPath="Value" SelectedValuePath="Key"
+                                                          AutomationProperties.Name="{DynamicResource shell_Game_Reading}"
+                                                          SelectionChanged="LocalTarget_SelectionChanged"/>
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Style="{StaticResource BodyText}" Text="→"
+                                                       VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,9"/>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource LocalMap_Language}" Margin="0,0,0,6"/>
+                                                <ComboBox x:Name="LocalTarget" Style="{StaticResource ModernComboBox}"
+                                                          DisplayMemberPath="Value" SelectedValuePath="Key"
+                                                          AutomationProperties.Name="{DynamicResource LocalMap_Language}"
+                                                          SelectionChanged="LocalTarget_SelectionChanged"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <WrapPanel x:Name="LocalControls">
+                                            <Button x:Name="LocalUse" Style="{StaticResource ModernButton}" Margin="0,0,8,6"
+                                                    Content="{DynamicResource LocalMap_Use}" Click="LocalUse_Click"/>
+                                            <Button x:Name="LocalImport" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"
+                                                    Content="{DynamicResource LocalMap_Browse}" Click="LocalImport_Click"/>
+                                            <Button x:Name="LocalDisable" Style="{StaticResource LinkButton}" Margin="0,0,0,6"
+                                                    Content="{DynamicResource LocalMap_Disable}" Click="LocalDisable_Click"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="LocalStatus" Style="{StaticResource BodyText}" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite" Margin="0,0,0,4"/>
+                                        <TextBlock x:Name="LocalHint" Style="{StaticResource HintText}" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="LocalExactHint" Style="{StaticResource HintText}" TextWrapping="Wrap"
+                                                   Text="{DynamicResource LocalMap_Exact}" Margin="0,4,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Expander>
                             </StackPanel>
                         </Border>
 
@@ -1613,6 +1656,127 @@
                 <views:CharactersPage x:Name="CharactersPage" Margin="20,16,20,12"/>
             </TabItem>
 
+            <TabItem x:Name="LearnTab" Header="{DynamicResource shell_Nav_Learn}" Tag="Learn"
+                     Style="{StaticResource RailTabItem}" shell:NavRail.Icon="{StaticResource NavIconBook}">
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel Style="{StaticResource PageContent}">
+                        <TextBlock Style="{StaticResource PageHeading}" Text="{DynamicResource LearnTitle}"/>
+                        <TextBlock Style="{StaticResource PageLead}" Text="{DynamicResource LearnLead}"/>
+                        <Border Style="{StaticResource Card}" Padding="16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="11*"/>
+                                    <ColumnDefinition Width="10*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="8,8,18,8" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LearnSummary" Style="{StaticResource BodyText}"
+                                               Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold"
+                                               Text="{DynamicResource LearnTime20}"/>
+                                    <TextBlock x:Name="LearnName" Style="{StaticResource PageHeading}" FontSize="26" Margin="0,6,0,16"
+                                               Text="{DynamicResource Game_Genshin}"/>
+                                    <Button x:Name="LearnStart" Style="{StaticResource PrimaryHeroButton}" HorizontalAlignment="Left"
+                                            Content="{DynamicResource LearnStart}" AutomationProperties.HelpText="{DynamicResource LearnWeb}"/>
+                                    <TextBlock Text="{DynamicResource LearnWeb}" Style="{StaticResource HintText}" Margin="0,6,0,0"/>
+                                </StackPanel>
+                                <Image Grid.Column="1" Source="../Assets/Learn/terrace.jpg" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="170"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource LearnDuration}"/>
+                                <WrapPanel Grid.Column="1" AutomationProperties.Name="{DynamicResource LearnDuration}">
+                                    <RadioButton x:Name="Learn20" GroupName="StudyTime" Style="{StaticResource SegmentRadio}"
+                                                 IsChecked="True" Content="{DynamicResource LearnTime20}"/>
+                                    <RadioButton x:Name="Learn30" GroupName="StudyTime" Style="{StaticResource SegmentRadio}"
+                                                 Content="{DynamicResource LearnTime30}"/>
+                                    <RadioButton x:Name="Learn40" GroupName="StudyTime" Style="{StaticResource SegmentRadio}"
+                                                 Content="{DynamicResource LearnTime40}"/>
+                                </WrapPanel>
+                                <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="{DynamicResource LearnTrack}" Margin="0,14,0,0"/>
+                                <ComboBox x:Name="LearnCourse" Grid.Row="1" Grid.Column="1" SelectedIndex="0" SelectedValuePath="Tag"
+                                          Style="{StaticResource ModernComboBox}" AutomationProperties.Name="{DynamicResource LearnTrack}"
+                                          HorizontalAlignment="Left" Width="310" Margin="0,14,0,0">
+                                    <ComboBoxItem Tag="auto" Content="{DynamicResource LearnAuto}"/>
+                                    <ComboBoxItem Tag="genshin" Content="{DynamicResource Game_Genshin}"/>
+                                    <ComboBoxItem Tag="starrail" Content="{DynamicResource Game_StarRail}"/>
+                                    <ComboBoxItem Tag="wuwa" Content="{DynamicResource Game_WuWa}"/>
+                                    <ComboBoxItem Tag="zzz" Content="{DynamicResource Game_ZZZ}"/>
+                                    <ComboBoxItem Tag="endfield" Content="{DynamicResource Game_Endfield}"/>
+                                    <ComboBoxItem Tag="archive" Content="{DynamicResource LearnTrack_archive}"/>
+                                    <ComboBoxItem Tag="daily" Content="{DynamicResource LearnTrack_daily}"/>
+                                    <ComboBoxItem Tag="technology" Content="{DynamicResource LearnTrack_technology}"/>
+                                    <ComboBoxItem Tag="business" Content="{DynamicResource LearnTrack_business}"/>
+                                    <ComboBoxItem Tag="math" Content="{DynamicResource LearnTrack_math}"/>
+                                    <ComboBoxItem Tag="stories" Content="{DynamicResource LearnTrack_stories}"/>
+                                    <ComboBoxItem Tag="practice" Content="{DynamicResource LearnTrack_practice}"/>
+                                </ComboBox>
+                                <TextBlock x:Name="LearnAutoHint" Grid.Row="2" Grid.Column="1" Style="{StaticResource HintText}"
+                                           Text="{DynamicResource LearnHint}" Margin="0,8,0,0"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="LearnInGameCard" Style="{StaticResource Card}">
+                            <StackPanel>
+                                <WrapPanel AutomationProperties.Name="{DynamicResource LearnInGame}">
+                                    <TextBlock Width="170" Style="{StaticResource CardTitle}" VerticalAlignment="Center"
+                                               Margin="0" Text="{DynamicResource LearnInGame}"/>
+                                    <RadioButton x:Name="LearnFullLines" GroupName="StudyOverlay" Style="{StaticResource SegmentRadio}"
+                                                 IsChecked="True" Content="{DynamicResource LearnFullLines}"/>
+                                    <RadioButton x:Name="LearnWordsOnly" GroupName="StudyOverlay" Style="{StaticResource SegmentRadio}"
+                                                 Content="{DynamicResource LearnWordsOnly}" AutomationProperties.HelpText="{DynamicResource LearnWordHint}"/>
+                                    <TextBlock x:Name="LearnWordExample" Style="{StaticResource BodyText}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold" Text="{DynamicResource LearnWordExample}"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="LearnWordHelp" Style="{StaticResource BodyText}" Text="{DynamicResource LearnWordHint}" Margin="0,8,0,0"/>
+                                <Expander x:Name="LearnPickWords" Style="{StaticResource AdvancedExpander}" Visibility="Collapsed"
+                                          Header="{DynamicResource LearnPickWords}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource LearnWordFilter}" Margin="0,0,12,0"/>
+                                            <Button x:Name="LearnWordAll" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Margin="16,0,0,0"
+                                                    Content="{DynamicResource LearnWordAll}"/>
+                                            <TextBox x:Name="LearnWordFilter" Style="{StaticResource ModernTextBox}" MaxLength="48"
+                                                     AutomationProperties.Name="{DynamicResource LearnWordFilter}"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="LearnWordMissing" Style="{StaticResource HintText}"
+                                                   Text="{DynamicResource LearnWordMissing}" Visibility="Collapsed"/>
+                                        <ListBox x:Name="LearnWordList" MaxHeight="160" Background="Transparent" BorderThickness="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"
+                                                 AutomationProperties.Name="{Binding Header, ElementName=LearnPickWords}">
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="Focusable" Value="False"/>
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Style="{StaticResource ModernCheckBox}" Content="{Binding Label}"
+                                                              IsChecked="{Binding Selected, Mode=TwoWay}" Margin="2,6"/>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </StackPanel>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
             <!-- ═══ POMOC: guides, contact, community, log, privacy, advanced mode ═══ -->
             <TabItem Header="{DynamicResource shell_Nav_Help}" Tag="Help" Style="{StaticResource RailTabItem}"
                      shell:NavRail.Icon="{StaticResource NavIconHelp}">
@@ -1853,6 +2017,14 @@
                                 <Border Background="{DynamicResource HairlineBrush}" Height="1" Margin="0,14,0,8"/>
                                 <CheckBox x:Name="PlayerChatToggle" Style="{StaticResource ToggleSwitch}"
                                           Content="{DynamicResource Chat_WindowTitle}" Click="PlayerChatPrivacy_Click"/>
+                                <StackPanel Margin="18,6,0,6" IsEnabled="{Binding IsChecked, ElementName=PlayerChatToggle}">
+                                    <CheckBox x:Name="ChatBackgroundToggle" Style="{StaticResource ModernCheckBox}"
+                                              Click="PlayerChatPrivacy_Click" Content="{DynamicResource Chat_Background}"/>
+                                    <TextBlock Text="{DynamicResource Chat_BackgroundHint}" Style="{StaticResource HintText}"
+                                               TextWrapping="Wrap" Margin="26,0,0,4"/>
+                                    <CheckBox x:Name="ChatSoundToggle" Style="{StaticResource ModernCheckBox}"
+                                              Click="PlayerChatPrivacy_Click" Content="{DynamicResource Chat_Sound}"/>
+                                </StackPanel>
                                 <CheckBox x:Name="SubtitleUsageToggle" Style="{StaticResource ToggleSwitch}" Margin="0,6,0,0"
                                           Click="PlayerChatPrivacy_Click" AutomationProperties.Name="{DynamicResource Chat_Track}">
                                     <StackPanel>

@@ -4,6 +4,17 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.7.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.7.0)
+
+- **Read dialogue in a second language.** For Genshin Impact or Honkai: Star Rail, open Game and subtitles → Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version.
+- **Spot the words you want to learn.** With English dialogue and Polish subtitles, open Learn and select “Words and phrases only”. Pick words to practise and see one match at a time, like clues → wskazówki.
+- **Check who signed Kaption.** The installer, app and updater are digitally signed. To check the publisher in Windows, open the file’s Properties and select Digital Signatures.
+- **New messages in the Tavern.** In Chat settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.
+- **Plan a lesson after playing.** In Learn, pick a course and set aside 20, 30 or 40 minutes. Select “Start lesson” to open it in your browser. The automatic option uses recent subtitles to suggest a topic on your device.
+- **Item modifiers in Path of Exile and Path of Exile 2.** Hover over an item, press the quick translation shortcut (Ctrl+Q by default) and select the English modifiers. Kaption shows common ones in Polish.
+- **Keep your latest game and language selection.** If you change your game or language while a subtitle pack is downloading, Kaption keeps your choice when the download finishes.
+- **Start Kaption without Lucene.Net.** If Windows blocked Lucene.Net.dll, this version can start without it. Kaption uses its standard subtitle index and may need a little longer to build it the first time.
+
 ## [2.6.8](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.8)
 
 - **Practise English in the Night Archive.** On Home, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish.

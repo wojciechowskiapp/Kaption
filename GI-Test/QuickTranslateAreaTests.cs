@@ -1,6 +1,8 @@
+using System.Linq;
 using System.Windows;
 using GI_Subtitles.Services.QuickTranslate;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using AppConfig = GI_Subtitles.Core.Config.Config;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace GI_Test
@@ -8,6 +10,62 @@ namespace GI_Test
     [TestClass]
     public class QuickTranslateAreaTests
     {
+        [TestMethod]
+        public void Repeat_UsesSeparateSelectionsPerGame_AndKeepsTheLegacyDialogueArea()
+        {
+            const string legacy = QuickTranslateArea.ConfigKey;
+            string[] keys = ["Game", legacy, legacy + ".Genshin", legacy + ".StarRail", legacy + ".PoE", legacy + ".PoE2"];
+            var before = keys.ToDictionary(key => key, key => (object)AppConfig.Get<string>(key));
+            try
+            {
+                foreach (string key in keys) AppConfig.Remove(key);
+                var old = new Rectangle(2, 2, 24, 16);
+                var skill = new Rectangle(4, 4, 16, 16);
+                var trace = new Rectangle(8, 8, 20, 16);
+                AppConfig.Set(legacy, QuickTranslateArea.Format(old));
+                AppConfig.Set("Game", "Genshin");
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var restored));
+                Assert.AreEqual(old, restored);
+                QuickTranslateArea.Save(skill);
+                AppConfig.Set("Game", "StarRail");
+                QuickTranslateArea.Save(trace);
+                Assert.IsFalse(QuickTranslateArea.TryLoad(out _, "PoE"), "The old dialogue area isn't an item.");
+                QuickTranslateArea.Save(old, "PoE");
+                Assert.IsFalse(QuickTranslateArea.TryLoad(out _, "PoE2"));
+                QuickTranslateArea.Save(skill, "PoE2");
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var item, "PoE"));
+                Assert.AreEqual(old, item);
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var starRail));
+                Assert.AreEqual(trace, starRail);
+                AppConfig.Set("Game", "Genshin");
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var genshin));
+                Assert.AreEqual(skill, genshin);
+                Assert.AreEqual(QuickTranslateArea.Format(old), AppConfig.Get<string>(legacy));
+            }
+            finally { AppConfig.SetMany(before); }
+        }
+
+        [TestMethod]
+        public void FrozenTooltip_UsesTheOriginalPixelsOnAMonitorLeftOfTheDesktop()
+        {
+            // The picker took focus and the tooltip has gone. The only copy is the unscaled snapshot.
+            byte[] pixels = new byte[32 * 16 * 4];
+            int offset = (32 * 5 + 9) * 4;
+            pixels[offset + 2] = 235;
+            pixels[offset + 3] = 255;
+            var snapshot = System.Windows.Media.Imaging.BitmapSource.Create(
+                32, 16, 144, 144, System.Windows.Media.PixelFormats.Bgra32, null, pixels, 32 * 4);
+            var origin = new System.Drawing.Point(-32, -12);
+            var crop = QuickTranslateArea.Crop(snapshot, origin, new Rectangle(-24, -8, 12, 8));
+            try
+            {
+                Assert.IsNotNull(crop);
+                Assert.AreEqual(235, crop.GetPixel(1, 1).R);
+                Assert.IsNull(QuickTranslateArea.Crop(snapshot, origin, new Rectangle(-5, -8, 12, 8)));
+            }
+            finally { GI_Subtitles.Core.Pooling.BitmapPool.Default.Return(crop); }
+        }
+
         [TestMethod]
         public void FromPicker_Cancel_IsRejected()
         {

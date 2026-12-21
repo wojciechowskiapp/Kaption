@@ -91,6 +91,7 @@ namespace GI_Subtitles.Views
             InitializeGuessNotify();
             InitializeNewStory();
             InitializeCodesCard();
+            InitializeLearnPage();
             InitializeStaminaCard();
             InitializeTodayBlock();
             InitializeAssistCard();
@@ -419,10 +420,10 @@ namespace GI_Subtitles.Views
                 ReaderErrorCode = (LastEngineError as GI_Subtitles.Services.OCR.OcrRuntimeUnavailableException)?.ErrorCode,
                 ReaderOnCpu = state == EngineStatus.Ready && engine != null && !engine.IsUsingGpu,
                 Offline = !_online,
-                PackOnDisk = dictLoaded || _packOnDisk,
-                PackMissing = Matcher?.Loaded == true && !dictLoaded,
-                PackComing = PackAvailability.IsComing(Config.Get("Game", "Genshin"), Config.Get("Output", "PL")),
-                PackSyncStatus = _bootstrapPackStatus,
+                PackOnDisk = dictLoaded || (_packOnDisk && !LocalIndexUnavailable),
+                PackMissing = !dictLoaded && (LocalIndexUnavailable || Matcher?.Loaded == true),
+                PackComing = !LocalIndexUnavailable && PackAvailability.IsComing(Config.Get("Game", "Genshin"), Config.Get("Output", "PL")),
+                PackSyncStatus = ActiveLocalPair == null && !LocalIndexUnavailable ? _bootstrapPackStatus : null,
                 DeviceLimit = SessionNotices.DeviceLimitReached,
                 WaitingForGame = IsWaitingForGame?.Invoke() ?? false,
                 GameName = GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")),
@@ -729,7 +730,7 @@ namespace GI_Subtitles.Views
             bool loaded = IsMatcherReady;
             DashDictStatus.Text = EngineLabels.SubtitlesChip(loaded, i.PackMissing, i.PackComing, L);
             DictChip.ToolTip = loaded
-                ? EngineLabels.SubtitlesTip(GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")), HumanLang(Config.Get("Output", "PL")),
+                ? EngineLabels.SubtitlesTip(GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")), HumanLang(ActiveLocalPair?.Target ?? Config.Get("Output", "PL")),
                     IsAdvancedMode, contentDict.Count, Matcher?.EntryCount ?? 0, culture, L)
                 : null;
             DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, i.PackMissing && !i.PackComing ? "ErrorBrush" : "TextSecondaryBrush");
@@ -858,13 +859,14 @@ namespace GI_Subtitles.Views
             {
                 string game = Config.Get("Game", "Genshin") ?? "Genshin";
                 string input = Config.Get("Input", "EN") ?? "EN";
-                string output = Config.Get("Output", "PL") ?? "PL";
+                var local = LocalSubtitlePair.Selected(game, input);
+                string output = local?.Target ?? Config.Get("Output", "PL") ?? "PL";
                 string pending = _translationRestartPending
                     ? "  ·  " + L("Dash_Status_RestartRequired", "Selected, restart required")
                     : string.Empty;
                 StateCardSpeaker.Text = GameRegionProfile.DisplayNameOf(game);
                 DashActiveTranslationText.Text = string.Format(CultureInfo.CurrentUICulture, L("shell_Card_Pair_Format", "{0} → {1}"),
-                    HumanLang(input), HumanLang(output)) + pending;
+                    HumanLang(local?.Source ?? input), HumanLang(output)) + pending;
                 var accent = TryFindResource(AccentKeyFor(game)) as Brush;
                 StateCardSpeaker.Foreground = accent;
                 StateCardAccent.Background = accent;
@@ -1040,10 +1042,13 @@ namespace GI_Subtitles.Views
                     string latest = _latestPacks?.FirstOrDefault(p => string.Equals(p.Game, wire, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(p.Language, output, StringComparison.OrdinalIgnoreCase))?.PackVersion;
                     bool isDownloading = downloading != null && string.Equals(downloading.Game, wire, StringComparison.OrdinalIgnoreCase);
-                    bool isCurrent = string.Equals(wire, game, StringComparison.OrdinalIgnoreCase);
+                    bool sameGame = string.Equals(wire, game, StringComparison.OrdinalIgnoreCase);
+                    bool isCurrent = sameGame && LocalSubtitlePair.Selected(Game, InputLanguage) == null;
                     var (status, brush, isDownload, subLine) = PackRowStatus(PackStatus.Compare(installed, latest), isDownloading,
-                        isCurrent, installed, latest, L, CultureInfo.CurrentUICulture);
+                        sameGame, installed, latest, L, CultureInfo.CurrentUICulture);
                     string tip = isDownload ? L("shell_Packs_Download_Tip", "A newer pack is ready.") : null;
+                    if (sameGame && !isCurrent && !isDownloading && string.IsNullOrEmpty(installed))
+                        tip = L("LocalMap_InstallPack", "Open Game and subtitles and choose a Kaption pack, or turn off local subtitles and restart.");
                     if (IsAdvancedMode && e != null) tip = (tip == null ? "" : tip + "\n") + $"{e.FileVersionId} · {e.FileSizeBytes:N0} B";
                     rows.Add(new PackCardRow
                     {
@@ -1304,10 +1309,11 @@ namespace GI_Subtitles.Views
         {
             if (GameDetectedHint == null) return;
             int version = ++_gameHintVersion;
-            string running;
+            ItemTranslationHint.Visibility = Visibility.Collapsed;
+            string running, itemGame;
             try
             {
-                running = await Task.Run(GameDetection.FindRunningGame).ConfigureAwait(true);
+                (running, itemGame) = await Task.Run(GameDetection.FindRunningGames).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -1315,6 +1321,12 @@ namespace GI_Subtitles.Views
                 return;
             }
             if (version != _gameHintVersion) return;
+            if (itemGame != null && ((ICharacterPageHost)this).QuickTranslateShortcut is { Length: > 0 } shortcut)
+            {
+                ItemTranslationHint.Text = string.Format(CultureInfo.CurrentUICulture,
+                    L("Settings_QuickTranslate_Items", "In {0}, hover over an item and press {1} to translate its modifiers."), itemGame, shortcut);
+                ItemTranslationHint.Visibility = Visibility.Visible;
+            }
             string current = Config.Get("Game", "Genshin");
             if (running == null || string.Equals(GameRegionProfile.Get(running).GameId, GameRegionProfile.Get(current).GameId, StringComparison.OrdinalIgnoreCase))
             {

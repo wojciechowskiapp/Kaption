@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using GI_Subtitles.Services.Detection;
+using GI_Subtitles.Services.QuickTranslate;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views.Shell
@@ -17,7 +18,10 @@ namespace GI_Subtitles.Views.Shell
         /// <summary>A running process: its name (no ".exe") and id.</summary>
         public readonly record struct RunningProcess(string Name, uint Id);
 
-        public static string FindRunningGame()
+        public static string FindRunningGame() => FindRunningGames().Dialogue;
+
+        /// <summary>The item reader can offer a shortcut, never a game switch or an automatic start.</summary>
+        internal static (string Dialogue, string ItemGame) FindRunningGames()
         {
             Process[] all;
             try
@@ -27,16 +31,23 @@ namespace GI_Subtitles.Views.Shell
             catch (Exception ex)
             {
                 Logger.Log.Info($"GameDetection: process list unavailable: {ex.Message}");
-                return null;
+                return default;
             }
             var running = new List<RunningProcess>(all.Length);
+            string itemGame = null;
             foreach (var p in all)
             {
-                try { running.Add(new RunningProcess(p.ProcessName, (uint)p.Id)); }
+                try
+                {
+                    string name = p.ProcessName;
+                    running.Add(new RunningProcess(name, (uint)p.Id));
+                    if (itemGame == null && ItemGlossary.KnowsProcess(name))
+                        itemGame = ItemGlossary.ForWindow(name, p.MainWindowTitle)?.Name;
+                }
                 catch { /* exited while listing */ }
                 finally { p.Dispose(); }
             }
-            return Match(running);
+            return (Match(running), itemGame);
         }
 
         /// <summary>

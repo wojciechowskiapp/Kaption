@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -9,7 +10,9 @@ using System.Windows.Interop;
 using System.Windows.Input;
 using GI_Subtitles.Services.Codes;
 using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Config = GI_Subtitles.Core.Config.Config;
 using static GI_Test.RenderTestKit;
 
 namespace GI_Test
@@ -33,10 +36,14 @@ namespace GI_Test
             RunSta(() =>
             {
                 using var license = TestProtection.UseFakeLicense();
-                var previous = GI_Subtitles.Core.Config.Config.Get("Game", "Genshin");
-                GI_Subtitles.Core.Config.Config.Set("Game", "Genshin");
+                var settings = new Dictionary<string, object>
+                {
+                    ["Game"] = "Genshin", [LearnPlan.TrackKey] = "business", [LearnPlan.MinutesKey] = 40
+                };
+                var previous = settings.Keys.ToDictionary(key => key, key => Config.Get<object>(key));
                 try
                 {
+                    Config.SetMany(settings);
                     var window = new SettingsWindow("2.5.0", null, 1.0);
                     try
                     {
@@ -46,10 +53,14 @@ namespace GI_Test
                         Assert.AreEqual(Visibility.Visible, row.Quests.Visibility);
                         Assert.AreEqual(Visibility.Visible, row.OnlineCodes.Visibility);
                         Assert.IsNotNull(row.Library.Tag);
+                        Assert.IsNotNull(row.LessonUrl);
+                        var lesson = new Uri(row.LessonUrl()).Fragment[1..].Split('&');
+                        CollectionAssert.Contains(lesson, "study=business");
+                        CollectionAssert.Contains(lesson, "minutes=40");
                     }
                     finally { window.Close(); }
                 }
-                finally { GI_Subtitles.Core.Config.Config.Set("Game", previous); }
+                finally { Config.SetMany(previous); }
             });
         }
 
@@ -144,10 +155,16 @@ namespace GI_Test
                             pl ? "https://kaption.one/pl/kody/genshin-impact/" : "https://kaption.one/codes/genshin-impact/",
                             pl ? "https://kaption.one/pl/questy/genshin-impact/#primogems" : "https://kaption.one/quests/genshin-impact/#primogems",
                             pl ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/",
-                            pl ? "https://kaption.one/pl/nauka/" : "https://kaption.one/learn/",
+                            pl ? "https://learn.kaption.one/pl/" : "https://learn.kaption.one/",
                             pl ? "https://kaption.one/pl/gry/genshin-impact/" : "https://kaption.one/games/genshin-impact/"
                         }, opened);
                     }
+                    // Dropping the configured link loses the player's chosen path and duration.
+                    const string selected = "https://learn.kaption.one/#study=business&minutes=40&topic=general&pick=5";
+                    row.LessonUrl = () => selected;
+                    Click(row.Learn);
+                    Assert.AreEqual(selected, opened[^1]);
+                    row.LessonUrl = null;
                     Save(Snapshot(host), $"start-tools-{lang}-{palette}.png");
                     row.Width = 280;
                     Layout(host, 960, 640);

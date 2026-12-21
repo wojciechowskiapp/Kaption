@@ -2,7 +2,8 @@
 Kaption — Third-Party Licenses
 ================================================================================
 
-Kaption (the desktop application) bundles the following third-party components.
+These notices cover the desktop app and its optional build components.
+Items 8 and 9 apply only to builds with the experimental KMX index.
 Each is used under its original license. Attribution, full license texts, and
 copyright notices are reproduced below.
 
@@ -252,7 +253,8 @@ Copyright: Copyright 2004-2017 The Apache Software Foundation
 
 Project:   https://github.com/velopack/velopack
 License:   MIT License
-Copyright: Copyright (c) Caelan Sayler and Velopack contributors
+Copyright: Copyright (c) 2021 Caelan Sayler
+           Copyright (c) 2024 Velopack Ltd.
 
  MIT License
 

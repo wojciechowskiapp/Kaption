@@ -47,6 +47,59 @@ namespace GI_Test
             QuickTranslateSegmenter.Segment(lines, Match);
 
         [TestMethod]
+        public void ItemLookups_KeepTheRightGameAcrossStorefronts()
+        {
+            Assert.IsNull(ItemGlossary.ForWindow("browser", "Path of Exile 2"));
+            Assert.IsNull(ItemGlossary.ForWindow("PathOfExileSteam", "Launcher"));
+            var first = ItemGlossary.ForWindow("PathOfExile_x64.exe", "Path of Exile");
+            var second = ItemGlossary.ForWindow("PathOfExileSteam", "Path of Exile 2");
+            Assert.IsNotNull(first);
+            Assert.IsNotNull(second);
+            Assert.AreNotEqual(first.GameId, second.GameId);
+            Assert.IsNull(GI_Subtitles.Services.Games.GameRegistry.Current.ProfileOf(second.GameId),
+                "A manual item reader must never start the dialogue timer or request a pack.");
+            Assert.AreEqual(first.GameId, ItemGlossary.ForWindow("PathOfExile_x64EGS.exe", "Path of Exile")?.GameId);
+            Assert.AreEqual(second.GameId, ItemGlossary.ForWindow("PathOfExileEGS", "Path of Exile 2")?.GameId);
+        }
+
+        [TestMethod]
+        public void WrappedModifiers_NeverTurnARestrictionOrPenaltyIntoAnUnconditionalBonus()
+        {
+            var glossary = ItemGlossary.ForWindow("PathOfExileSteam", "Path of Exile 2");
+            var segments = glossary.Translate([
+                "+ 24 % to Cold Resistance",
+                "Adds 2 to 19 Lightning", "Damage to Attacks",
+                "Adds 3 to 27 Cold Damage", "to Attacks",
+                "40% increased Physical Damage", "taken",
+                "-", "12% increased Attack Speed",
+                "—", "18% increased Attack Speed",
+                "15% increased Energy Shield", "Recharge Rate",
+                "24% increased Armour and Energy Shield", "Recovery Rate",
+                "20% increased Movement Speed", "per Frenzy Charge",
+                "-18% to Fire Resistance",
+                "25% increased Cast Speed while stationary",
+                "+1 5 to Dexterity",
+                "+73 to maximum Life",
+            ]);
+            var matches = segments.Where(s => s.IsMatched).Select(s => s.Translation).ToArray();
+            Assert.AreEqual(4, matches.Length, Dump(segments));
+            StringAssert.Contains(matches[0], "+24%");
+            CollectionAssert.AreEqual(new[] { "2", "19" },
+                System.Text.RegularExpressions.Regex.Matches(matches[1], "[0-9]+").Select(n => n.Value).ToArray());
+            StringAssert.Contains(matches[1], "atak");
+            StringAssert.Contains(matches[2], "atak");
+            StringAssert.Contains(matches[3], "+73");
+            string unknown = string.Join(" ", segments.Where(s => !s.IsMatched).Select(s => s.Source)).Replace('\n', ' ');
+            StringAssert.Contains(unknown, "per Frenzy Charge");
+            StringAssert.Contains(unknown, "40% increased Physical Damage taken");
+            StringAssert.Contains(unknown, "- 12% increased Attack Speed");
+            StringAssert.Contains(unknown, "— 18% increased Attack Speed");
+            StringAssert.Contains(unknown, "15% increased Energy Shield Recharge Rate");
+            StringAssert.Contains(unknown, "24% increased Armour and Energy Shield Recovery Rate");
+            StringAssert.Contains(unknown, "-18% to Fire Resistance");
+        }
+
+        [TestMethod]
         public void TitlePlusDescription_YieldsTwoSegments()
         {
             var segs = Run(Title,
