@@ -41,6 +41,9 @@ namespace GI_Subtitles.Services.Notices
     /// <summary>One "the new story is in Polish" notice: a game (wire id) and the game version that arrived.</summary>
     public sealed record NewStoryNotice(string Game, GameVersion Version, DateTimeOffset RaisedAt)
     {
+        /// <summary>Part of this version's story is still in English: the notice must not promise the whole.</summary>
+        public bool PartMissing { get; init; }
+
         /// <summary>"genshin/7.2": what the once-only memory holds.</summary>
         public string Id => NewStoryRules.IdOf(Game, Version);
 
@@ -53,6 +56,12 @@ namespace GI_Subtitles.Services.Notices
     {
         /// <summary>The notice says "in Polish", so only a Polish pack raises it.</summary>
         public const string NoticeLanguage = "pl";
+
+        /// <summary>
+        /// From this many lines without Polish the notice says that part of the story comes later. The site and the
+        /// Discord posts use the same number (PART_MISSING_MIN in landing/src/data/release-notes.ts).
+        /// </summary>
+        public const int PartMissingMin = 100;
 
         /// <summary>A line nobody closed leaves Start after this many days, like the What's new card.</summary>
         public const int PendingDays = 14;
@@ -147,6 +156,11 @@ namespace GI_Subtitles.Services.Notices
             if (key.Length > 0 && (!marks.TryGetValue(key, out var have) || version.CompareTo(have) > 0)) marks[key] = version;
             return marks.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => NewStoryRules.IdOf(m.Key, m.Value)).ToList();
         }
+
+        /// <summary>The list without the game's mark.</summary>
+        public static IReadOnlyList<string> Without(IEnumerable<string> entries, string game) =>
+            Read(entries).Where(m => !string.Equals(m.Key, game?.Trim(), StringComparison.OrdinalIgnoreCase))
+                .OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => NewStoryRules.IdOf(m.Key, m.Value)).ToList();
     }
 
     /// <summary>
@@ -159,11 +173,16 @@ namespace GI_Subtitles.Services.Notices
 
         public int Count => _waiting.Count;
 
-        /// <summary>Adds notices not already waiting.</summary>
+        /// <summary>Adds notices; one already waiting for the same version is replaced, so only the newest words are shown.</summary>
         public void Add(IEnumerable<NewStoryNotice> notices)
         {
             foreach (var n in notices ?? Array.Empty<NewStoryNotice>())
-                if (n != null && !_waiting.Any(w => string.Equals(w.Id, n.Id, StringComparison.OrdinalIgnoreCase))) _waiting.Add(n);
+            {
+                if (n == null) continue;
+                int at = _waiting.FindIndex(w => string.Equals(w.Id, n.Id, StringComparison.OrdinalIgnoreCase));
+                if (at >= 0) _waiting[at] = n;
+                else _waiting.Add(n);
+            }
         }
 
         /// <summary>Drops the notices that are no longer pending (closed on Start, switched off, expired).</summary>
@@ -197,6 +216,7 @@ namespace GI_Subtitles.Services.Notices
     /// <summary>
     /// One notice per game and game version, ever: a sync offers its version changes, a game version above the game's
     /// mark raises a notice (a tray balloon and a line on Start), and that version or a lower one never raises another.
+    /// The one exception: a version that came with part of its story in English gets a second notice when the rest is in.
     /// Off with <see cref="EnabledKey"/>; a closed line stays closed.
     /// </summary>
     public sealed class NewStoryNotices
@@ -208,6 +228,9 @@ namespace GI_Subtitles.Services.Notices
         public const string AcknowledgedKey = "NewStory.Acknowledged";
         /// <summary>Written by Kaption: lines still on Start, "game/version@unix".</summary>
         public const string PendingKey = "NewStory.Pending";
+
+        /// <summary>Written by Kaption: per game, the version announced with part of its story still in English.</summary>
+        public const string PartKey = "NewStory.PartMissing";
 
         private readonly INewStoryStore _store;
         private readonly object _gate = new();
@@ -229,8 +252,9 @@ namespace GI_Subtitles.Services.Notices
         /// <summary>
         /// Offers one sync's version changes. Returns the notices raised (usually none). With the switch off nothing is
         /// raised, and the version still counts as noticed, so switching it on later brings back nothing old.
+        /// <paramref name="partMissing"/>: the new version's pack leaves part of its story in English.
         /// </summary>
-        public IReadOnlyList<NewStoryNotice> Offer(IEnumerable<PackVersionChange> changes, DateTimeOffset now)
+        public IReadOnlyList<NewStoryNotice> Offer(IEnumerable<PackVersionChange> changes, DateTimeOffset now, bool partMissing = false)
         {
             var raised = new List<NewStoryNotice>();
             if (changes == null) return raised;
@@ -239,18 +263,19 @@ namespace GI_Subtitles.Services.Notices
                 foreach (var change in changes)
                 {
                     if (!NewStoryRules.IsNewGameVersion(change, out var version)) continue;
-                    var notice = new NewStoryNotice(change.Game.Trim().ToLowerInvariant(), version, now);
+                    var notice = new NewStoryNotice(change.Game.Trim().ToLowerInvariant(), version, now) { PartMissing = partMissing };
                     var noticed = _store.Read(NoticedKey);
                     if (NewStoryMarks.Covers(noticed, notice.Game, version)) continue;
                     bool enabled = _store.Enabled;
+                    var part = _store.Read(PartKey);
+                    if (enabled && partMissing) _store.Write(PartKey, NewStoryMarks.With(NewStoryMarks.Without(part, notice.Game), notice.Game, version));
+                    else if (part.Count > 0) _store.Write(PartKey, NewStoryMarks.Without(part, notice.Game));
                     if (enabled)
                     {
                         // The line first, the mark second: each write is saved on its own, and the sync will not offer
                         // this step again. Stopped between the two, the line is already safe; the other order would
                         // leave a mark without a line, and the notice would be lost for good.
-                        // One line per game: a newer version replaces the older one's line.
-                        var pending = Decoded(_store.Read(PendingKey)).Where(p => !SameGame(p, notice)).Append(notice);
-                        _store.Write(PendingKey, pending.Select(NewStoryRules.Encode).ToList());
+                        WriteLine(notice);
                     }
                     _store.Write(NoticedKey, NewStoryMarks.With(noticed, notice.Game, version));
                     if (!enabled) continue;
@@ -264,6 +289,47 @@ namespace GI_Subtitles.Services.Notices
                 Notify(Changed);
             }
             return raised;
+        }
+
+        /// <summary>
+        /// The game version whose missing lines a finished sync has to look up: one it is about to announce, or one
+        /// announced with a part missing. Null, almost always, when there is nothing to ask.
+        /// </summary>
+        public GameVersion? VersionToCheck(string game, string language, IEnumerable<PackVersionChange> changes)
+        {
+            if (!_store.Enabled || !string.Equals(language?.Trim(), NewStoryRules.NoticeLanguage, StringComparison.OrdinalIgnoreCase)) return null;
+            lock (_gate)
+            {
+                var noticed = _store.Read(NoticedKey);
+                foreach (var change in changes ?? Array.Empty<PackVersionChange>())
+                    if (NewStoryRules.IsNewGameVersion(change, out var arrived) && !NewStoryMarks.Covers(noticed, change.Game, arrived)) return arrived;
+                return NewStoryMarks.Read(_store.Read(PartKey)).TryGetValue((game ?? string.Empty).Trim(), out var part) ? part : null;
+            }
+        }
+
+        /// <summary>
+        /// The rest of a version announced with a part missing is installed: the usual notice, once. It is news of its
+        /// own, so it comes back also when the player closed the first one. Null when no part was missing.
+        /// </summary>
+        public NewStoryNotice RestArrived(string game, DateTimeOffset now)
+        {
+            NewStoryNotice notice;
+            lock (_gate)
+            {
+                var part = _store.Read(PartKey);
+                string wire = (game ?? string.Empty).Trim().ToLowerInvariant();
+                if (!_store.Enabled || !NewStoryMarks.Read(part).TryGetValue(wire, out var version)) return null;
+                notice = new NewStoryNotice(wire, version, now);
+                _store.Write(AcknowledgedKey, NewStoryMarks.Without(_store.Read(AcknowledgedKey), wire));
+                WriteLine(notice);
+                // The mark last: stopped before it, the next sync does all of this again.
+                _store.Write(PartKey, NewStoryMarks.Without(part, wire));
+                _undelivered.RemoveAll(p => string.Equals(p.Id, notice.Id, StringComparison.OrdinalIgnoreCase));
+                _undelivered.Add(notice);
+            }
+            Notify(Raised);
+            Notify(Changed);
+            return notice;
         }
 
         /// <summary>Notices raised in this process that no balloon has shown yet; each is handed out once.</summary>
@@ -340,6 +406,7 @@ namespace GI_Subtitles.Services.Notices
                 {
                     _undelivered.Clear();
                     if (_store.Read(PendingKey).Count > 0) _store.Write(PendingKey, Array.Empty<string>());
+                    if (_store.Read(PartKey).Count > 0) _store.Write(PartKey, Array.Empty<string>());
                 }
             }
             Notify(Changed);
@@ -349,9 +416,18 @@ namespace GI_Subtitles.Services.Notices
         private List<NewStoryNotice> Shown(DateTimeOffset now)
         {
             var acknowledged = _store.Read(AcknowledgedKey);
+            var part = NewStoryMarks.Read(_store.Read(PartKey));
             return Decoded(_store.Read(PendingKey))
                 .Where(p => NewStoryRules.IsFresh(p, now) && !NewStoryMarks.Covers(acknowledged, p.Game, p.Version))
+                .Select(p => p with { PartMissing = part.TryGetValue(p.Game, out var v) && v == p.Version })
                 .ToList();
+        }
+
+        /// <summary>Puts the notice's line on Start; one line per game, so a newer one replaces it. Call under the lock.</summary>
+        private void WriteLine(NewStoryNotice notice)
+        {
+            var pending = Decoded(_store.Read(PendingKey)).Where(p => !SameGame(p, notice)).Append(notice);
+            _store.Write(PendingKey, pending.Select(NewStoryRules.Encode).ToList());
         }
 
         private static bool SameGame(NewStoryNotice a, NewStoryNotice b) => string.Equals(a.Game, b.Game, StringComparison.OrdinalIgnoreCase);

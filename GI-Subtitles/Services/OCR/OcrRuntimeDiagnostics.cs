@@ -60,9 +60,10 @@ namespace GI_Subtitles.Services.OCR
         }
 
         /// <summary>
-        /// Multi-line report on the runtime files, the libraries they need, the OS
-        /// and the GPU. Cheap (no engine construction), never throws, and strips
-        /// the user-profile part of every path so it can travel in a crash event.
+        /// Multi-line report on the runtime files, the libraries they need and the OS.
+        /// Cheap (no engine construction), never throws, and strips the user-profile
+        /// part of every path so it can travel in a crash event. No PC facts: it goes
+        /// out on the first consent text too (PcSnapshot has the graphics card).
         /// </summary>
         public static string Probe()
         {
@@ -92,10 +93,6 @@ namespace GI_Subtitles.Services.OCR
                 Line(report, "OS", () =>
                     $"{RuntimeInformation.OSDescription}, OS arch {RuntimeInformation.OSArchitecture}, " +
                     $"process {RuntimeInformation.ProcessArchitecture}, 64-bit process {Environment.Is64BitProcess}");
-                Line(report, "GPU 0", () =>
-                    GI_Subtitles.Services.Capture.DxgiScreenCapture.TryGetAdapterName(0, out string name)
-                        ? name
-                        : "name unavailable");
             }
             catch (Exception ex)
             {

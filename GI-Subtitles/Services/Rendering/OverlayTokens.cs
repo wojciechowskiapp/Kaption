@@ -20,6 +20,9 @@ namespace GI_Subtitles.Services.Rendering
         public static Color Shadow => Get("OverlayShadowColor", Color.FromArgb(0x73, 0, 0, 0));
         public static Color NameFill => Get("OverlayNameFillColor", Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF));
         public static Color NameText => Get("OverlayNameTextColor", Color.FromRgb(0xF2, 0xF4, 0xF8));
+        public static Color WordFill => Get("OverlayWordFillColor", Color.FromArgb(0x29, 0xFF, 0xC2, 0x47));
+        public static Color WordEdge => Get("OverlayWordEdgeColor", Color.FromArgb(0x73, 0xFF, 0xC2, 0x47));
+        public static Color WordText => Get("OverlayWordTextColor", Color.FromRgb(0xFF, 0xD2, 0x7A));
         public static Color Answer => Get("OverlayAnswerColor", Color.FromArgb(0xB0, 0xE8, 0xD8, 0xA0));
         public static Color Separator => Get("OverlaySeparatorColor", Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
         public static Color PreviewBand => Get("OverlayPreviewBandColor", Color.FromArgb(0x8C, 0x0B, 0x0D, 0x17));

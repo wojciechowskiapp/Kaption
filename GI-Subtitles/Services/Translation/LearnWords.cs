@@ -3,14 +3,33 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using GI_Subtitles.Core.Settings;
 
 namespace GI_Subtitles.Services.Translation;
 
-/// <summary>Short EN → PL hints for a resolved subtitle. Only catalogue terms survive a lookup.</summary>
+/// <summary>What the panel shows while playing: the whole line, the line and one word pair, or the pair alone.</summary>
+internal enum LearnMode { Full, Both, Words }
+
+/// <summary>One EN → PL pair for a resolved subtitle. Only catalogue terms survive a lookup.</summary>
 internal sealed partial class LearnWords
 {
-    internal const string ModeKey = "Learn.WordsOnly";
+    internal const string ModeKey = "Learn.Mode";
+    /// <summary>2.7.0's switch. Read only while <see cref="ModeKey"/> is unset.</summary>
+    internal const string OldWordsOnlyKey = "Learn.WordsOnly";
     internal const string SelectionKey = "Learn.Words";
+
+    internal LearnMode Mode { get; set; }
+
+    internal static LearnMode SavedMode(ISettingsStore settings) => settings.Get(ModeKey, "") switch
+    {
+        "full" => LearnMode.Full,
+        "both" => LearnMode.Both,
+        "words" => LearnMode.Words,
+        _ => settings.Get(OldWordsOnlyKey, false) ? LearnMode.Words : LearnMode.Full,
+    };
+
+    internal static void SaveMode(ISettingsStore settings, LearnMode mode) =>
+        settings.Set(ModeKey, mode switch { LearnMode.Both => "both", LearnMode.Words => "words", _ => "full" });
 
     // English headwords and attested Polish forms from Learn's conversation, decisions,
     // descriptions, exploration and phrase glossaries, plus common game dialogue.
@@ -29,11 +48,13 @@ internal sealed partial class LearnWords
     private readonly HashSet<string> _selection;
     internal IReadOnlySet<string> Selection => _selection;
 
-    // Keep only the catalogue hint alive. The cache must not extend the lifetime
-    // of a subtitle or a personal correction after the pack and history let go.
-    private readonly WeakReference<string> _source = new(null);
-    private readonly WeakReference<string> _translation = new(null);
-    private string _hint;
+    // The line the pair was chosen for, as lengths and hashes: the cache must not extend the lifetime of a subtitle or
+    // a personal correction, and a weak reference would forget the line, and change its word, on a garbage collection.
+    private (int, int, int, int) _line;
+    private string _pair;
+    // How often each word was shown since Kaption started: a word met less goes first.
+    private readonly Dictionary<string, int> _shown = new(StringComparer.Ordinal);
+    private string _term;
 
     internal LearnWords(string selected)
     {
@@ -44,14 +65,22 @@ internal sealed partial class LearnWords
     internal bool SetSelected(string term, bool selected)
     {
         bool changed = selected ? _selection.Add(term) : _selection.Remove(term);
-        if (changed) _hint = null;
+        if (changed) ChooseAgain();
         return changed;
     }
 
     internal void UseAll()
     {
         _selection.Clear();
-        _hint = null;
+        ChooseAgain();
+    }
+
+    /// <summary>The ticks changed: the line on screen is looked at afresh, and its last choice does not count as met.</summary>
+    private void ChooseAgain()
+    {
+        _pair = null;
+        if (_term != null) _shown[_term]--;
+        _term = null;
     }
 
     private static Dictionary<string, string[]> Load()
@@ -127,21 +156,20 @@ internal sealed partial class LearnWords
         return match;
     }
 
-    internal string Hint(in ComposedSubtitle line, bool partial)
+    /// <summary>The pair to show with this line, "" when it has none. The choice holds for as long as the line does.</summary>
+    /// <param name="partial">The line is still being typed: a prefix can yet become another sentence.</param>
+    internal string Pair(in ComposedSubtitle line, bool partial)
     {
-        if (partial || !line.Records || line.Key.Length > 512 || line.Layered.Length > 512) return "";
-        if (_hint != null && _source.TryGetTarget(out var source) && source == line.Key &&
-            _translation.TryGetTarget(out var translation) && translation == line.Layered)
-            return _hint;
-
-        string hint = Match(line);
-        _source.SetTarget(line.Key);
-        _translation.SetTarget(line.Layered);
-        return _hint = hint;
+        if (!line.Records || partial || line.Key.Length > 512 || line.Layered.Length > 512) return "";
+        var id = (line.Key.Length, line.Key.GetHashCode(), line.Layered.Length, line.Layered.GetHashCode());
+        if (_pair != null && id == _line) return _pair;
+        _line = id;
+        return _pair = Match(line);
     }
 
     private string Match(in ComposedSubtitle line)
     {
+        _term = null;
         if (Markup().IsMatch(line.Key) || Markup().IsMatch(line.Layered)) return "";
 
         var source = Find(line.Key.Replace('’', '\''), English);
@@ -149,19 +177,24 @@ internal sealed partial class LearnWords
         var target = Find(line.Layered, Polish);
         if (target == null) return "";
 
-        string best = null, translation = null;
+        // A ticked word, then a phrase, then the word shown least; the first in the line settles a tie.
+        string translation = null;
+        var best = (Ticked: false, Phrase: false, Fresh: int.MinValue);
         foreach (var (term, at) in source)
         {
-            if (at < 0 || (Selection.Count != 0 && !Selection.Contains(term))) continue;
+            if (at < 0) continue;
             string match = UniqueForm(term, target);
             if (match == null) continue;
             // Another word can own this form even when the player did not select that word.
             if (source.Keys.Any(other => other != term && Forms[other].Contains(match))) continue;
             if (SentenceAt(line.Key, at) != SentenceAt(line.Layered, target[match])) continue;
-            if (best == null || (!best.Contains(' ') && term.Contains(' ')))
-                (best, translation) = (term, match);
+            var rank = (Selection.Contains(term), term.Contains(' '), -_shown.GetValueOrDefault(term));
+            if (_term == null || rank.CompareTo(best) > 0)
+                (_term, translation, best) = (term, match, rank);
         }
-        return best == null ? "" : Pair(best, translation);
+        if (_term == null) return "";
+        _shown[_term] = _shown.GetValueOrDefault(_term) + 1;
+        return Pair(_term, translation);
     }
 
     private static string Pair(string term, string translation) =>

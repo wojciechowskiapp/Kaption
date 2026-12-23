@@ -93,7 +93,9 @@ namespace GI_Subtitles.Views
             var notice = _newStoryBalloons.TakeNext();
             string game = GameRegionProfile.DisplayNameOf(notice.Game);
             string title = NewStoryText.Line(LocalizedString("NewStory_Balloon_Title_Format", "{0} {1}"), game, notice.Version);
-            string body = LocalizedString("NewStory_Balloon_Body", "The new story is in Polish now. Click to see what's in it.");
+            string body = notice.PartMissing
+                ? LocalizedString("NewStory_Balloon_Body_Part", "Part of the new story is still in English. We'll let you know when the rest is in Polish.")
+                : LocalizedString("NewStory_Balloon_Body", "The new story is in Polish now. Click to see what's in it.");
             notify?.ShowBalloonTip(title, body, onClick: () => OpenNewStoryPage(notice));
             NoticeGate.Default.Shown(NoticeKind.StoryReady, now);
             Logger.Log.Info($"New story notice shown as a tray notice: {notice.Id}.");

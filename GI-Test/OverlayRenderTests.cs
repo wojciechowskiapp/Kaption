@@ -120,6 +120,44 @@ namespace GI_Test
             });
         }
 
+        /// <summary>The word arrives after the line is up: a name, a line or a panel that jumps then makes the player lose the place.</summary>
+        [TestMethod]
+        public void AWordThatJoinsALine_MovesNothingThePlayerReads()
+        {
+            RunSta(() =>
+            {
+                foreach (var (speaker, upward, slug) in new[] { ("Paimon", true, "imie"), (null, true, "nad"), (null, false, "pod") })
+                {
+                    var card = Card(OverlayStyle.Default, speaker, PaimonPl);
+                    var host = Scene(Ambience("Genshin"), card, 960, 220);
+                    card.GrowsUpward = upward;
+                    if (!upward) { card.VerticalAlignment = VerticalAlignment.Top; card.Margin = new Thickness(0, 36, 0, 0); }
+                    Layout(host, 960, 220);
+                    Rect Place(FrameworkElement e) => new(e.TranslatePoint(default, host), e.RenderSize);
+                    var (panel, name, line) = (Place(card), Place(card.HeaderPill), Place(card.SubtitleText));
+
+                    Assert.IsTrue(card.ShowPair("really → naprawdę", lineIsUp: true, room: 0), slug);
+                    Layout(host, 960, 220);
+                    SaveReview(Snapshot(host), $"overlay/slowko-{slug}.png");
+                    Assert.AreEqual(line, Place(card.SubtitleText), $"{slug}: the line");
+                    Assert.AreEqual(panel.Width, Place(card).Width, slug);
+                    Assert.IsTrue(Place(card).Contains(Place(card.WordPill)), $"{slug}: inside the panel, so our own reads mask it");
+                    if (speaker != null)
+                    {
+                        Assert.AreEqual(panel, Place(card));
+                        Assert.AreEqual(name, Place(card.HeaderPill));
+                    }
+
+                    card.SubtitleText.Text = "Tak.";
+                    Layout(host, 960, 220);
+                    card.HidePair();
+                    Layout(host, 960, 220);
+                    Assert.IsFalse(card.ShowPair("see what you mean → rozumiem, co masz na myśli", lineIsUp: true, room: 0), "too wide for a line that is already up");
+                    Assert.IsTrue(card.ShowPair("see what you mean → rozumiem, co masz na myśli", lineIsUp: false, room: 900), "painted together with it");
+                }
+            });
+        }
+
         [TestMethod]
         public void NameTag_IsNeutral_UnlessTheElementIsKnown()
         {

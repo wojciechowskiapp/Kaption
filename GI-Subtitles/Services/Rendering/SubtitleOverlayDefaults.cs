@@ -39,6 +39,19 @@ namespace GI_Subtitles.Services.Rendering
         /// <summary>No new text for this long hides the overlay.</summary>
         public const double IdleHideSeconds = 1.0;
 
+        /// <summary>The "subtitles show up here" box leaves after this long with the game in front.</summary>
+        public const double ReadyBoxSeconds = 12;
+
+        /// <summary>With words on: how many starts explain them, and how long the short "words are on" stays after that.</summary>
+        public const int WordSampleStarts = 3;
+        public const double WordsOnSeconds = 3;
+
+        /// <summary>A line asked for with Ctrl+1 while translation is stopped stays this long.</summary>
+        public const double ForcedLineSeconds = 8;
+
+        /// <summary>A panel let go this close (DIPs) to where it was grabbed was clicked, not moved.</summary>
+        public const double DragThreshold = 3;
+
         /// <summary>Motion (2.6): in 120 ms, out 160 ms; 0 when Windows animations are off.</summary>
         public const int IdleFadeOutMs = 160;
         public const int ContainerFadeInMs = 120;

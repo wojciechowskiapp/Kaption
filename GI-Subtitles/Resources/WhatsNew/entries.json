@@ -2,6 +2,92 @@
   "schema": 1,
   "entries": [
     {
+      "id": "word-beside-2.8.0",
+      "since": "2.8.0",
+      "order": 1,
+      "kind": "info",
+      "en": {
+        "title": "One English word next to your subtitles",
+        "body": "Open Learn and pick “Subtitles and a word”. You keep the whole Polish line and see one pair with it, like help → pomóc. In “Words only”, a small “Words” tag stays up when a line has no word for you, so you know Kaption is still on."
+      },
+      "pl": {
+        "title": "Angielskie słówko obok napisów",
+        "body": "Otwórz „Nauka” i wybierz „Napisy i słówko”. Masz całą polską kwestię, a przy niej jedną parę, np. help → pomóc. W trybie „Same słówka” znaczek „Słówka” zostaje na ekranie, gdy w kwestii nic nie pasuje, więc widać, że Kaption działa."
+      }
+    },
+    {
+      "id": "short-replies-2.8.0",
+      "since": "2.8.0",
+      "order": 5,
+      "kind": "info",
+      "games": ["genshin", "endfield"],
+      "en": {
+        "title": "Short replies get their line too",
+        "body": "In Arknights: Endfield, a short “Yes.” or “Got it.” under a character's name now has its Polish line. In Genshin Impact, Kaption no longer skips the first row of a line when it has a coloured word."
+      },
+      "pl": {
+        "title": "Krótkie odpowiedzi też po polsku",
+        "body": "W Arknights: Endfield krótkie „Yes.” albo „Got it.” pod imieniem postaci ma teraz polski napis. W Genshin Impact Kaption nie pomija już pierwszego wiersza kwestii, gdy jest w nim kolorowe słowo."
+      }
+    },
+    {
+      "id": "pc-check-2.8.0",
+      "since": "2.8.0",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "Kaption tells you when your PC can't keep up",
+        "body": "When subtitles keep coming late because the computer is busy, Home says why and what helps, like closing the browser."
+      },
+      "pl": {
+        "title": "Kaption powie, gdy komputer nie nadąża",
+        "body": "Gdy napisy ciągle się spóźniają, bo komputer ma za dużo pracy, na Starcie zobaczysz powód i co pomoże, np. zamknięcie przeglądarki."
+      }
+    },
+    {
+      "id": "panel-manners-2.8.0",
+      "since": "2.8.0",
+      "order": 15,
+      "kind": "info",
+      "en": {
+        "title": "The subtitle panel stays out of the way",
+        "body": "You can drag or click the panel and the game keeps your keyboard. The panel goes away when you stop translating, and the red “subtitles cover the dialogue” warning no longer sits over the browser."
+      },
+      "pl": {
+        "title": "Panel napisów nie przeszkadza",
+        "body": "Możesz kliknąć albo przeciągnąć panel, a klawiatura zostaje w grze. Panel znika, gdy wyłączysz tłumaczenie, a czerwone ostrzeżenie o zasłoniętym dialogu nie wisi już nad przeglądarką."
+      }
+    },
+    {
+      "id": "patch-day-text-2.8.0",
+      "since": "2.8.0",
+      "order": 20,
+      "kind": "info",
+      "games": ["genshin"],
+      "en": {
+        "title": "Genshin subtitles survive patch day",
+        "body": "After a game update, Kaption swaps its copy of the game's text only once all of it has arrived. If the download breaks off, the old text stays and Kaption tries again."
+      },
+      "pl": {
+        "title": "Napisy w Genshin przetrwają dzień aktualizacji",
+        "body": "Po aktualizacji gry Kaption podmienia tekst dopiero, gdy pobierze go w całości. Gdy pobieranie się urwie, zostaje poprzedni, a Kaption spróbuje jeszcze raz."
+      }
+    },
+    {
+      "id": "reports-without-names-2.8.0",
+      "since": "2.8.0",
+      "order": 25,
+      "kind": "info",
+      "en": {
+        "title": "Crash reports without your Windows name",
+        "body": "If you agreed to send crash reports, Kaption now takes your Windows user name and folder paths out of them before they leave your computer."
+      },
+      "pl": {
+        "title": "Raporty o błędach bez Twojej nazwy z Windows",
+        "body": "Jeśli zgadzasz się na wysyłanie raportów o błędach, Kaption usuwa z nich nazwę użytkownika Windows i ścieżki folderów, zanim opuszczą komputer."
+      }
+    },
+    {
       "id": "local-subtitles-2.7.0",
       "since": "2.7.0",
       "order": 1,
@@ -22,11 +108,11 @@
       "kind": "info",
       "en": {
         "title": "Spot the words you want to learn",
-        "body": "With English dialogue and Polish subtitles, open Learn and select “Words and phrases only”. Pick words to practise and see one match at a time, like clues → wskazówki."
+        "body": "With English dialogue and Polish subtitles, open Learn and select “Subtitles and a word” or “Words only”. You see one pair at a time, like clues → wskazówki. Words you tick go first."
       },
       "pl": {
         "title": "Angielskie słowa w grze",
-        "body": "Przy angielskich dialogach i polskich napisach wybierz „Nauka” → „Tylko słowa i zwroty”. Zaznacz słowa do ćwiczeń. W grze zobaczysz po jednej parze, np. clues → wskazówki."
+        "body": "Przy angielskich dialogach i polskich napisach otwórz „Nauka” i wybierz „Napisy i słówko” albo „Same słówka”. W grze zobaczysz po jednej parze, np. clues → wskazówki. Zaznaczone słówka mają pierwszeństwo."
       }
     },
     {

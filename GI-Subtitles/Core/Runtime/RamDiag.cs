@@ -1,37 +1,17 @@
 ﻿using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using GI_Subtitles.Common;   // Logger — was resolved via the removed Views.Logger
 
 namespace GI_Subtitles.Core.Runtime
 {
     /// <summary>
-    /// RAM diagnostic helpers — checkpoint logging + forced working-set trim.
+    /// RAM log lines, and the full collection at start.
     ///
-    /// All calls are cheap and safe on the UI thread. <see cref="LogCheckpoint"/>
-    /// emits one log line per call; <see cref="TrimWorkingSet"/> hands Windows a
-    /// hint that the process can be paged down after a heavy allocation burst
-    /// (matcher build, dialog graph materialisation) — real RAM stays in the
-    /// OS file cache or page file, Task Manager stops double-counting it.
+    /// Nothing here trims the working set. That only moved memory from "in use" to "standby" in Task Manager, and
+    /// the first line after a pause had to wait while Windows brought the matcher's pages back.
     /// </summary>
     internal static class RamDiag
     {
-        // EmptyWorkingSet equivalent: SetProcessWorkingSetSize with (-1, -1)
-        // tells Windows to trim the process's working set down to just the
-        // pages it's actively referencing. The pages are not discarded — they
-        // move to the standby / modified list and are paged back in on access.
-        // This has no effect on commit size; it only affects what Task Manager
-        // reports as "Working Set".
-        //
-        // Documented trade-off: first access after a trim incurs a soft page
-        // fault (microseconds). We call this at quiet points (post-matcher-build,
-        // post-graph-load) so the cost is unnoticeable.
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimum, IntPtr dwMaximum);
-
-        private static readonly IntPtr TrimSentinel = new IntPtr(-1);
-
         /// <summary>
         /// Emits one INFO log line with working-set, commit size, and GC
         /// generation counts. Use at before/after boundaries of heavy
@@ -63,38 +43,7 @@ namespace GI_Subtitles.Core.Runtime
         }
 
         /// <summary>
-        /// Asks Windows to trim the process working set. Safe to call repeatedly;
-        /// returns true if the OS accepted the request. Does NOT force a managed
-        /// GC — the caller should already have collected if they want GCheap
-        /// reduced before the trim (otherwise GCheap pages stay resident).
-        /// </summary>
-        public static bool TrimWorkingSet()
-        {
-            try
-            {
-                using (var proc = Process.GetCurrentProcess())
-                {
-                    bool ok = SetProcessWorkingSetSize(proc.Handle, TrimSentinel, TrimSentinel);
-                    if (!ok)
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        if (Logger.IsDebugEnabled)
-                        {
-                            Common.Logger.Log.Debug($"[RAM] TrimWorkingSet: SetProcessWorkingSetSize failed (win32 {err}).");
-                        }
-                    }
-                    return ok;
-                }
-            }
-            catch (Exception ex)
-            {
-                try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] TrimWorkingSet failed: {ex.Message}"); } catch { /* swallow */ }
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Full release hint: forces a Gen2 GC + LOH compact + working-set trim.
+        /// Full release hint: forces a Gen2 GC + LOH compact.
         /// Use at transitional moments (OCR stop, game switch, settings close)
         /// where the user is not actively translating — blocking Gen2 here is
         /// acceptable. Never call during an OCR tick.
@@ -107,7 +56,6 @@ namespace GI_Subtitles.Core.Runtime
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true);
                 GC.WaitForPendingFinalizers();
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-                TrimWorkingSet();
                 LogCheckpoint($"after AggressiveReclaim ({reason})");
             }
             catch (Exception ex)
@@ -119,13 +67,11 @@ namespace GI_Subtitles.Core.Runtime
         // ── Background memory watchdog ────────────────────────────────────
         //
         // Runs ONE long-lived background thread that:
-        //   (1) Sits on GC.WaitForFullGCApproach / Complete so we react to
-        //       .NET's natural full-GC triggers (Gen2 threshold, OS low-mem
-        //       pressure) — NOT our own AggressiveReclaim calls.
-        //   (2) After a natural full GC completes, trims the working set so
-        //       Task Manager reflects the reclaim instead of showing the
-        //       pre-GC number indefinitely.
-        //   (3) Separately, on a cheap timer, emits a [RAM] checkpoint every
+        //   (1) Sits on GC.WaitForFullGCApproach / Complete and logs .NET's
+        //       natural full GCs (Gen2 threshold, OS low-mem pressure) — NOT
+        //       our own AggressiveReclaim calls. It only logs: this runs
+        //       during play.
+        //   (2) Separately, on a cheap timer, emits a [RAM] checkpoint every
         //       N seconds so long-running sessions have a trend log.
         //
         // Zero cost when GC is idle — `WaitForFullGCApproach` blocks without
@@ -237,16 +183,6 @@ namespace GI_Subtitles.Core.Runtime
                         GCNotificationStatus complete = GC.WaitForFullGCComplete();
                         if (complete == GCNotificationStatus.Succeeded)
                         {
-                            // Natural Gen2 collected but didn't LOH-compact or
-                            // trim WS. Do both so Task Manager reflects the
-                            // reclaim and LOH fragmentation gets swept.
-                            try
-                            {
-                                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                            }
-                            catch { /* swallow — best effort */ }
-                            TrimWorkingSet();
                             LogCheckpoint("auto after full GC");
                         }
                     }

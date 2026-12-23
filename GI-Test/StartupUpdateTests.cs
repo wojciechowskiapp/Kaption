@@ -444,7 +444,8 @@ namespace GI_Test
             foreach (string gate in new[]
                      {
                          "AppControlBlock.FindBlockedReference", "CloseBecauseSettingsAreHeld()", "RunFirstRunSetup()",
-                         "EnsureEulaAccepted()", "EnsureActivated()", "PromptCrashReportingIfFirstRun()",
+                         // The crash-report question moved to the main window (PrivacyQuestionWindow): no gate before it.
+                         "EnsureEulaAccepted()", "EnsureActivated()",
                          "EnsureFileProtectionSecret()", "new Views.MainWindow()",
                      })
             {

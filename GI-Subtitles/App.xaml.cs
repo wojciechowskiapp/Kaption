@@ -430,6 +430,16 @@ namespace GI_Subtitles
             // Local log only: tells a "slow start" report on a CPU without AVX2 apart from a real fault.
             try { Logger.Log.Info(GI_Subtitles.Services.Diagnostics.CpuBaseline.DescribeCurrent()); }
             catch (Exception ex) { Logger.Log.Warn($"CPU line skipped: {ex.Message}"); }
+            // The PC facts: memory, cores, processor, graphics cards, Windows. Off the UI thread, once.
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    Logger.Log.Info(GI_Subtitles.Services.Diagnostics.PcSnapshot.CaptureCurrent().Describe());
+                    GI_Subtitles.Services.Diagnostics.PcCheck.Default.Refresh();
+                }
+                catch (Exception ex) { Logger.Log.Warn($"PC line skipped: {ex.Message}"); }
+            });
             StartedInTray = GI_Subtitles.Services.Startup.StartupArguments.IsTrayStart(e.Args);
             if (StartedInTray) Logger.Log.Info("Started with Windows (--tray): the app window stays closed.");
             GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("process start");
@@ -483,7 +493,7 @@ namespace GI_Subtitles
                 // Service checks consent + DSN presence internally; when either
                 // is missing it writes a local [CRASH-REPORT:*] log line and
                 // returns without touching the network.
-                try { CrashReportingService.ReportException(ex, contextTag: args.IsTerminating ? "fatal" : "unhandled"); } catch { }
+                try { CrashReportingService.ReportException(ex, contextTag: args.IsTerminating ? "fatal" : "unhandled", endsApp: args.IsTerminating); } catch { }
                 FlushLog4Net();
                 if (args.IsTerminating)
                 {
@@ -656,13 +666,9 @@ namespace GI_Subtitles
                 return;
             }
 
-            // First-run opt-in for crash reporting. Only activated users see
-            // this prompt — matches the placement the task spec requires
-            // ("AFTER activation gate so only activated users see it"). Note:
-            // the EULA dialog above already handles the crash prompt on a
-            // fresh install, so this is a safety net for users who completed
-            // onboarding before the combined dialog existed.
-            if (!E2EMode.IsActive) PromptCrashReportingIfFirstRun();
+            // A profile that never answered the crash-report question, or answered an older text, is asked by the
+            // privacy question from the main window once it is in front (SettingsWindow.PcCheck.cs), never here before
+            // it: a start with Windows into the tray or a running game must not get a modal.
 
             // Attach user context so Sentry (next session) can correlate
             // crashes per-install without ever shipping PII.
@@ -797,55 +803,6 @@ namespace GI_Subtitles
                 }
                 catch { /* best effort */ }
                 return false;
-            }
-        }
-
-        /// <summary>
-        /// If the user has not yet answered the crash-reporting prompt, show it
-        /// once — the answer is persisted to <c>Config["CrashReportingEnabled"]</c>
-        /// and the "asked" flag to <c>Config["CrashReportingPromptShown"]</c>. The
-        /// dialog defaults to "No thanks" (opt-in, not opt-out) to match the body
-        /// text and standard EU expectations.
-        /// </summary>
-        private void PromptCrashReportingIfFirstRun()
-        {
-            try
-            {
-                // Sentinel: if the user has already seen the dialog once, don't
-                // re-ask. They can change their mind in Help.
-                if (Config.Get("CrashReportingPromptShown", false))
-                    return;
-
-                // Branded dialog, centered on screen with an upward nudge so
-                // the user notices it at first launch. Primary/Secondary are
-                // explicit verbs — "Yes/No" reads as a nagging question,
-                // "Send crash reports/No thanks" reads as a friendly invite. The
-                // decision maps to a boolean:
-                //   primary    → CrashReportingEnabled = true
-                //   secondary/ → CrashReportingEnabled = false (explicit,
-                //   dismiss      not default)
-                bool optedIn = GI_Subtitles.Views.ModernDialog.Confirm(
-                    owner: null,
-                    title: L("CrashReporting_Prompt_Title", "Help improve Kaption"),
-                    body: L("CrashReporting_Prompt_Body", "Kaption can send anonymous crash reports so we can fix bugs faster. No personal data, no screen content, just the error and your Windows version. You can change this later in Help."),
-                    primaryText: L("CrashReporting_Prompt_Accept", "Send crash reports"),
-                    secondaryText: L("CrashReporting_Prompt_Decline", "No thanks"),
-                    severity: GI_Subtitles.Views.DialogSeverity.Question);
-                Config.Set("CrashReportingEnabled", optedIn);
-                Config.Set("CrashReportingPromptShown", true);
-                Config.Set("CrashReportingPromptShownAtUnix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-
-                Logger.Log.Info($"Crash reporting prompt: user chose {(optedIn ? "opt-in" : "opt-out")}.");
-
-                // Re-read consent in the scaffold so in-process exceptions are
-                // already routed correctly on this run.
-                CrashReportingService.RefreshConsent();
-            }
-            catch (Exception ex)
-            {
-                // First-run prompt failure is non-fatal — default to disabled,
-                // don't mark the prompt as shown so it re-runs next launch.
-                Logger.Log.Warn($"Crash reporting first-run prompt failed: {ex.Message}");
             }
         }
 
@@ -1413,7 +1370,7 @@ namespace GI_Subtitles
             file ??= "Kaption";
             Logger.Log.Warn($"Startup: Windows App Control blocked {file} (0x{ex.HResult:X8}); Kaption cannot start. {ex.Message}");
             // One event per blocked start: how many players Smart App Control stops is the case for signing.
-            try { CrashReportingService.ReportException(ex, contextTag: "app-control"); } catch { /* best-effort */ }
+            try { CrashReportingService.ReportException(ex, contextTag: "app-control", endsApp: true); } catch { /* best-effort */ }
             try
             {
                 // No window is open yet: closing the dialog must not end the app while OnStartup still runs.

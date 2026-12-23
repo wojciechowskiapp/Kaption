@@ -77,7 +77,10 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                data?.SetHotkeyScope(HotkeyInScopeNow());
+                IntPtr front = GetForegroundWindow();
+                var target = ClassifyForegroundWindow(front);
+                data?.SetHotkeyScope(HotkeyScope.InScope(target));
+                if (front != IntPtr.Zero) KeepPanelToTheGame(target);
             }
             catch (Exception ex)
             {

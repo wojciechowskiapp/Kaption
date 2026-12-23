@@ -1231,39 +1231,75 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void WordMode_ShowsOnlyTheSelectedPairFromTheConfirmedCorrectedLine()
+        public void WordPair_ComesFromTheConfirmedCorrectedLine()
         {
             using var dir = new TempFolder();
             const string en = "We found two clues.";
             var layers = WithFix(dir, en, "Znaleźliśmy dwa tropy.");
             var line = SubtitleComposer.Compose(Matched(en, "Znaleźliśmy dwie wskazówki."), true, null, layers, "");
             var words = new LearnWords("clues|watch out");
-            string hint = words.Hint(line, partial: false);
+            string hint = words.Pair(line, partial: false);
             StringAssert.Contains(hint, "clues");
             StringAssert.Contains(hint, "tropy");
             Assert.IsFalse(hint.Contains("Znaleźliśmy"));
             Assert.AreEqual("Znaleźliśmy dwa tropy.", line.Layered, "a correction still edits the whole line");
 
-            Assert.AreEqual("", words.Hint(line, partial: true), "a prefix can still lead to another sentence");
-            Assert.AreEqual("", words.Hint(SubtitleComposer.Compose(default, false, "Tropy.", layers, ""), partial: false));
-            words.SetSelected("clues", false);
-            Assert.AreEqual("", words.Hint(line, false), "unchecking a word hides it on the current line");
-            words.SetSelected("clues", true);
-            StringAssert.Contains(words.Hint(line, false), "tropy");
+            Assert.AreEqual("", words.Pair(line, partial: true), "a prefix can still lead to another sentence");
+            Assert.AreEqual("", words.Pair(SubtitleComposer.Compose(default, false, "Tropy.", layers, ""), partial: false), "no line was matched");
             var original = SubtitleComposer.Compose(Matched(en, line.PackText), true, null, null, "");
-            StringAssert.Contains(words.Hint(original, false), "wskazówki", "removing a correction refreshes the hint");
+            StringAssert.Contains(words.Pair(original, false), "wskazówki", "removing a correction refreshes the hint");
             var warning = SubtitleComposer.Compose(Matched("Watch out! A guard!", "Uważaj! Strażnik!"), true, null, layers, "");
-            StringAssert.Contains(words.Hint(warning, partial: false), "watch out");
+            StringAssert.Contains(words.Pair(warning, partial: false), "watch out");
 
             var phrase = SubtitleComposer.Compose(Matched("I see what you mean.", "Rozumiem, co masz na myśli."), true, null, layers, "");
-            StringAssert.Contains(new LearnWords("see what you mean").Hint(phrase, false), "rozumiem, co masz na myśli");
+            StringAssert.Contains(new LearnWords("see what you mean").Pair(phrase, false), "rozumiem, co masz na myśli");
+        }
+
+        /// <summary>
+        /// Three ticked words fit about one line in two hundred: as a filter they left the player with silence. They go
+        /// first now, and a 2.7.0 player who had words on still has them on.
+        /// </summary>
+        [TestMethod]
+        public void WordPair_ATickedWordGoesFirst_AndNeverHidesTheOthers()
+        {
+            const string en = "We found clues and need advice.", pl = "Mamy tropy i potrzebujemy rady.";
+            var line = SubtitleComposer.Compose(Matched(en, pl), true, null, null, "");
+            var other = SubtitleComposer.Compose(Matched("Watch out!", "Uważaj!"), true, null, null, "");
+            var words = new LearnWords("watch out");
+            string first = words.Pair(line, false);
+            Assert.AreNotEqual("", first, "a line without the ticked word still teaches another one");
+            StringAssert.Contains(words.Pair(other, false), "watch out");
+            string second = words.Pair(line, false);
+            Assert.AreNotEqual(first, second, "the word met less goes first");
+            Assert.AreEqual(second, words.Pair(line, false), "and stays for as long as the line does");
+
+            // The matcher can build the same text anew on every read, with nobody holding the last copy.
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            string ReadAnew() => words.Pair(SubtitleComposer.Compose(Matched(new string(en.AsSpan()), new string(pl.AsSpan())), true, null, null, ""), false);
+            words.Pair(other, false);
+            string shown = ReadAnew();
+            GC.Collect();
+            Assert.AreEqual(shown, ReadAnew(), "the word does not change under the player's eyes");
+            foreach (string term in new[] { "clues", "advice" })
+            {
+                words.UseAll();
+                words.SetSelected(term, true);
+                StringAssert.Contains(words.Pair(line, false), term, "ticking a word shows it at once");
+            }
+
+            var settings = new MemorySettingsStore();
+            Assert.AreEqual(LearnMode.Full, LearnWords.SavedMode(settings));
+            settings.Set("Learn.WordsOnly", true);
+            Assert.AreEqual(LearnMode.Words, LearnWords.SavedMode(settings), "2.7.0's switch still counts");
+            LearnWords.SaveMode(settings, LearnMode.Full);
+            Assert.AreEqual(LearnMode.Full, LearnWords.SavedMode(settings), "until the player chooses again");
         }
 
         [TestMethod]
-        public void WordMode_DoesNotTeachAnAmbiguousOrUnrelatedMeaning()
+        public void WordPair_IsNeverAnAmbiguousOrUnrelatedMeaning()
         {
             var words = new LearnWords("clues|watch out");
-            string Hint(string en, string pl) => words.Hint(SubtitleComposer.Compose(Matched(en, pl), true, null, null, ""), false);
+            string Hint(string en, string pl) => words.Pair(SubtitleComposer.Compose(Matched(en, pl), true, null, null, ""), false);
             Assert.AreEqual("", Hint("Clues, clues!", "Wskazówki!"));
             Assert.AreEqual("", Hint("Clues!", "Tropy i wskazówki!"));
             Assert.AreEqual("", Hint("Advice and clues.", "Wskazówki."), "another word could own that translation");

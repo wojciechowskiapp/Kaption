@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Common;
@@ -30,7 +31,7 @@ namespace GI_Subtitles.Services.Translation
         // Graph lines whose pack key (PackKeyText.Clean) normalizes differently from the raw text: gender
         // branches, colour tags, placeholders. The matcher hands back pack keys, so evidence checks need both.
         private HashSet<string> _packKeyOnlyLines;
-        private Dictionary<string, string> _npcNames;
+        private Dictionary<string, (ulong Hash, string Name)> _npcNames;
         private Dictionary<long, TalkNode> _talkIndex;
         // Post phase-3: a slim residual map that carries ONLY the hashes still
         // read at runtime through IDialogueGraphAccessor.TryGetTextMapValue.
@@ -299,8 +300,11 @@ namespace GI_Subtitles.Services.Translation
 
         bool IDialogueGraphAccessor.TryGetNpcName(string roleId, out string displayName)
         {
-            if (!string.IsNullOrEmpty(roleId) && _npcNames != null && _npcNames.TryGetValue(roleId, out displayName))
+            if (!string.IsNullOrEmpty(roleId) && _npcNames != null && _npcNames.TryGetValue(roleId, out var speaker))
+            {
+                displayName = speaker.Name;
                 return true;
+            }
             displayName = null;
             return false;
         }
@@ -1140,6 +1144,67 @@ namespace GI_Subtitles.Services.Translation
                        _packKeyOnlyLines?.Contains(normalized) == true;
         }
 
+        // The three reads below serve a lesson from the game. They only look into tables that LoadCore filled once and
+        // nothing changes afterwards, so they take no lock and never start a load.
+
+        /// <summary>The node the last confirmed line moved the graph to.</summary>
+        internal long ActiveNode => _activeDialogId;
+
+        /// <summary>Is this pack key a line of dialogue, and who says it: null unless exactly one named character can.</summary>
+        internal (bool IsDialogue, string Speaker) StudyDialogue(string key)
+        {
+            if (!_isFullyLoaded || _textToDialogIds == null || string.IsNullOrEmpty(key)) return default;
+            string normalized = OptimizedMatcher.NormalizeInput(key, true);
+            if (normalized.Length == 0) return default;
+            if (_packKeyOnlyLines?.Contains(normalized) == true) return (true, null);
+            if (!_textToDialogIds.TryGetValue(normalized, out var ids) || ids.Count == 0) return default;
+            if (ids.Count == 1 && _dialogGraph.TryGetValue(ids[0], out var node) && node.EnText == key &&
+                !string.IsNullOrEmpty(node.RoleId) && _npcNames != null &&
+                _npcNames.TryGetValue(node.RoleId, out var speaker) && IsStudySpeaker(node, speaker.Hash) &&
+                IsPlainName(speaker.Name)) return (true, speaker.Name.Trim());
+            return (true, null);
+        }
+
+        /// <summary>What the player can answer after <paramref name="key"/>, when it is the line the graph stands on.</summary>
+        internal IReadOnlyList<AnswerCandidate> StudyReplies(string key, long nodeId, string playerRole,
+            Dictionary<string, string> translationDict)
+        {
+            // A line the graph does not know leaves it standing on an older one, whose answers are not this line's.
+            if (playerRole == null || !_isFullyLoaded || _textToDialogIds == null ||
+                !_textToDialogIds.TryGetValue(OptimizedMatcher.NormalizeInput(key, true), out var ids) || !ids.Contains(nodeId))
+                return Array.Empty<AnswerCandidate>();
+            string[] role = { playerRole };
+            var replies = new List<AnswerCandidate>();
+            foreach (long next in GetNextNodeIds(nodeId) ?? Array.Empty<long>())
+                if (_dialogGraph.TryGetValue(next, out var node) && HasRole(node, role))
+                    replies.Add(ToCandidate(next, node, translationDict));
+            return replies;
+        }
+
+        // The page refuses markup, and a stand-in for the player is nobody's name.
+        private static bool IsPlainName(string raw)
+        {
+            string name = raw.Trim();
+            return name.Length <= 80 && name.Any(char.IsLetter) && !name.AsSpan().ContainsAny("{}<>[]?#") &&
+                name is not ("NPC" or "Player" or "Player Name" or "You" or "Rover" or "Endministrator" or "Trailblazer") &&
+                !name.Any(c => char.IsControl(c) || char.IsSurrogate(c) || char.GetUnicodeCategory(c) is
+                    System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.PrivateUse or
+                    System.Globalization.UnicodeCategory.OtherNotAssigned);
+        }
+
+        private static bool IsStudySpeaker(in DialogNode node, ulong actorNameHash)
+        {
+            // Genshin's role says it is a character. The other builders write the actor and the hash of the name
+            // shown, so the two must agree; their choices and unknown roles name nobody.
+            if (node.RoleType is "NPC" or "TALK_ROLE_NPC") return true;
+            if (node.NameHash == 0 || node.NameHash != actorNameHash) return false;
+            string role = node.RoleType ?? "";
+            int perform = role.IndexOf("_P", StringComparison.Ordinal);
+            return role.Length == 0 && node.RoleId == actorNameHash.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                || (perform < 0 || int.TryParse(role.AsSpan(perform + 2), out _)) &&
+                    role.AsSpan(0, perform < 0 ? role.Length : perform) is "ZZZ_CHAT" or "ZZZ_GALGAME" or "ZZZ_BUBBLE" or "ZZZ_CUTSCENE";
+        }
+
         /// <inheritdoc/>
         public bool IsKnownSpeaker(string detectedNpcName)
         {
@@ -1383,42 +1448,14 @@ namespace GI_Subtitles.Services.Translation
             // Reset touches only the runtime caches (always allocated),
             // never the deferred graph structures. Safe to call in the
             // unloaded state — deliberately does NOT trigger lazy init.
-            int evictedEntries;
             lock (_lock)
             {
-                evictedEntries = _chainCache.Count + _npcCache.Count;
                 _activeDialogId = 0;
                 _immediateNextIds = Array.Empty<long>();
                 _chainCache.Clear();
                 _npcCache.Clear();
                 _loadedNpcs.Clear();
                 _contextHistory.Clear();
-            }
-
-            // Dialogue end is a NATURAL boundary where we've just freed the
-            // hot-cache entries (potentially thousands of HotCacheEntry strings
-            // + dict-slot overhead). Ask Windows to trim the working set so
-            // committed-but-idle pages return to standby — otherwise Task
-            // Manager shows RSS "stuck" at peak even though the managed heap
-            // shrunk. ~1 ms P/Invoke; Windows soft-faults pages back on next
-            // access if they're needed again.
-            //
-            // The RamDiag.StartBackgroundMonitor watchdog relies on
-            // GC.RegisterForFullGCNotification which historically required
-            // Server GC + Concurrent=false to fire — we run Workstation GC
-            // with Concurrent=true, so that path may never activate. This
-            // Reset-boundary trim is the belt-and-braces that guarantees at
-            // least one trim per dialogue cycle regardless of GC notification
-            // semantics.
-            //
-            // NOT calling AggressiveReclaim — that does Gen2 + LOH compact +
-            // trim and blocks 300-800 ms. Reset fires on the WPF dispatcher
-            // thread (subtitle fade-out Completed handler); a 300+ ms stall
-            // there is user-visible (a lesson learned the hard way).
-            if (evictedEntries >= 200)
-            {
-                try { Core.Runtime.RamDiag.TrimWorkingSet(); }
-                catch { /* swallow — trim is best-effort */ }
             }
         }
 
@@ -1784,7 +1821,7 @@ namespace GI_Subtitles.Services.Translation
             Dictionary<string, string> fullTextMap,
             FileProtectionHelper protectionHelper = null)
         {
-            _npcNames = new Dictionary<string, string>();
+            _npcNames = new();
             using (var stream = protectionHelper != null
                 ? protectionHelper.OpenForReading(path)
                 : (Stream)File.OpenRead(path))
@@ -1804,7 +1841,7 @@ namespace GI_Subtitles.Services.Translation
                         string name = fullTextMap != null && fullTextMap.TryGetValue(nameHash.ToString(), out var n)
                             ? n : "";
                         if (!string.IsNullOrEmpty(name))
-                            _npcNames[npcId] = name;
+                            _npcNames[npcId] = (nameHash, name);
                     }
                 }
             }
@@ -1948,7 +1985,7 @@ namespace GI_Subtitles.Services.Translation
             foreach (var kv in _npcNames)
             {
                 string roleId = kv.Key;
-                string fullName = kv.Value;
+                string fullName = kv.Value.Name;
                 if (string.IsNullOrEmpty(fullName)) continue;
 
                 string normFull = OptimizedMatcher.NormalizeInput(fullName, true);

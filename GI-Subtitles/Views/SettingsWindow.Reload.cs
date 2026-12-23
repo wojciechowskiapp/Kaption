@@ -25,6 +25,9 @@ namespace GI_Subtitles.Views
 
         private readonly TranslationReloader _reloader;
 
+        /// <summary>The free memory a reload is measured against. A test gives its own figure, or it depends on the PC it runs on.</summary>
+        internal Func<long> AvailableMemory { get; init; } = ReloadMemoryGuard.AvailableBytes;
+
         /// <summary>
         /// Told after a reload applied: MainWindow keeps its own copies of the language pair (its background sync and
         /// the TextMap probe read them). Arguments: game, input language, output language.
@@ -110,7 +113,7 @@ namespace GI_Subtitles.Views
                     long packLines = source.Exists && source.Length > 0 ? Math.Min(fullPack, source.Length / 6 + 1) : fullPack;
                     lines = Math.Max(lines, packLines);
                 }
-                long available = ReloadMemoryGuard.AvailableBytes();
+                long available = AvailableMemory();
                 // A local exact index needs the strings and lookup entries, not SymSpell or the graph.
                 // Keep the same headroom for the game and use the pack guard for all ordinary reloads.
                 long estimate = lines * ReloadMemoryGuard.BytesPerLine;

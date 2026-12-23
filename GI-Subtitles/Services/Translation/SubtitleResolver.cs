@@ -56,6 +56,7 @@ namespace GI_Subtitles.Services.Translation
             public string Key;
             public string Header;
             public string Content;
+            public string Speaker;
         }
 
         private readonly LRUCache<(string Text, string Npc), MemoEntry> _memo;
@@ -130,7 +131,7 @@ namespace GI_Subtitles.Services.Translation
                     Header = cached.Header,
                     Content = cached.Content,
                     Source = ResolutionSource.MemoCache,
-                    ChainAdvanced = ConfirmMatch(cached.Key, detectedNpcName, contextEngine, contentDict),
+                    ChainAdvanced = ConfirmMatch(cached.Key, cached.Speaker, contextEngine, contentDict),
                 };
             }
 
@@ -142,7 +143,9 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (Exception preEx)
                 {
-                    Logger.Log.Error($"PreloadForNpc threw for \"{detectedNpcName}\": {preEx}");
+                    // Error lines reach crash reports: the game's text goes only into a Debug line.
+                    Logger.Log.Error($"PreloadForNpc threw for a {detectedNpcName.Length}-character name: {preEx}");
+                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"PreloadForNpc threw for \"{detectedNpcName}\"");
                 }
             }
 
@@ -153,7 +156,17 @@ namespace GI_Subtitles.Services.Translation
             bool matcherFailed = false;
             var source = ResolutionSource.None;
 
-            if (contextEngine?.IsLoaded == true)
+            // A short reply under its speaker ("Perlica" / "Yes."): rows of about one width, which the classifier
+            // returns as one text. A remembered miss was already tried.
+            string speaker = detectedNpcName;
+            if (cached == null && speaker.Length == 0 && contextEngine?.IsLoaded == true &&
+                TryMatchUnderSpeakerRow(ocrText, matcher, contextEngine, out string rowSpeaker, out content, out key, out isPartialMatch))
+            {
+                speaker = rowSpeaker;
+                source = ResolutionSource.MatcherHeaderSeparated;
+            }
+
+            if (source == ResolutionSource.None && contextEngine?.IsLoaded == true)
             {
                 try
                 {
@@ -173,7 +186,8 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (Exception hotEx)
                 {
-                    Logger.Log.Error($"TryHotCacheMatch threw for \"{ocrText}\": {hotEx}");
+                    Logger.Log.Error($"TryHotCacheMatch threw for a {ocrText?.Length ?? 0}-character read: {hotEx}");
+                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"TryHotCacheMatch threw for \"{ocrText}\"");
                     source = ResolutionSource.None;
                 }
             }
@@ -192,7 +206,7 @@ namespace GI_Subtitles.Services.Translation
                 };
             }
 
-            if (source != ResolutionSource.HotCache)
+            if (source == ResolutionSource.None)
             {
                 if (!string.IsNullOrEmpty(detectedNpcName))
                 {
@@ -203,7 +217,8 @@ namespace GI_Subtitles.Services.Translation
                     }
                     catch (Exception matchEx)
                     {
-                        Logger.Log.Error($"FindClosestMatch threw for \"{ocrText}\": {matchEx}");
+                        Logger.Log.Error($"FindClosestMatch threw for a {ocrText?.Length ?? 0}-character read: {matchEx}");
+                        if (Logger.IsDebugEnabled) Logger.Log.Debug($"FindClosestMatch threw for \"{ocrText}\"");
                         content = "";
                         key = "";
                         matcherFailed = true;
@@ -225,7 +240,8 @@ namespace GI_Subtitles.Services.Translation
                     }
                     catch (Exception matchEx)
                     {
-                        Logger.Log.Error($"FindMatchWithHeaderSeparated threw for \"{ocrText}\": {matchEx}");
+                        Logger.Log.Error($"FindMatchWithHeaderSeparated threw for a {ocrText?.Length ?? 0}-character read: {matchEx}");
+                        if (Logger.IsDebugEnabled) Logger.Log.Debug($"FindMatchWithHeaderSeparated threw for \"{ocrText}\"");
                         content = "";
                         key = "";
                         matcherFailed = true;
@@ -239,7 +255,7 @@ namespace GI_Subtitles.Services.Translation
             // A name row the classifier left in the body while the line under it is still typing: the pack holds
             // the name as a key, and the matcher takes a key that fills the read's first row. Not a line.
             if (source != ResolutionSource.HotCache && content.Length > 0 && contextEngine?.IsLoaded == true &&
-                IsSpeakerRow(ocrText, key, detectedNpcName, matcher.isEng, contextEngine))
+                IsSpeakerRow(ocrText, key, speaker, matcher.isEng, contextEngine))
             {
                 if (Logger.IsDebugEnabled)
                     Logger.Log.Debug($"Speaker row, not painted: \"{ocrText}\" -> \"{key}\"");
@@ -251,7 +267,7 @@ namespace GI_Subtitles.Services.Translation
             }
 
             if (RequireDialogueEvidence && source != ResolutionSource.HotCache && content.Length > 0 &&
-                contextEngine?.IsLoaded == true && !HasDialogueEvidence(key, detectedNpcName, contextEngine))
+                contextEngine?.IsLoaded == true && !HasDialogueEvidence(key, speaker, contextEngine))
             {
                 if (Logger.IsDebugEnabled)
                     Logger.Log.Debug($"Not dialogue, not painted: \"{ocrText}\" -> \"{key}\"");
@@ -265,7 +281,7 @@ namespace GI_Subtitles.Services.Translation
             string res = string.IsNullOrEmpty(header) ? content : (header + "\n\n" + content);
 
             bool chainAdvanced = !isPartialMatch &&
-                ConfirmMatch(key, detectedNpcName, contextEngine, contentDict);
+                ConfirmMatch(key, speaker, contextEngine, contentDict);
 
             if (Logger.IsDebugEnabled)
             {
@@ -283,6 +299,7 @@ namespace GI_Subtitles.Services.Translation
                     Key = key,
                     Header = header,
                     Content = content,
+                    Speaker = speaker,
                 };
             }
 
@@ -296,6 +313,57 @@ namespace GI_Subtitles.Services.Translation
                 IsPartial = isPartialMatch,
                 ChainAdvanced = chainAdvanced,
             };
+        }
+
+        /// <summary>
+        /// Matches the rows under a first row that is a speaker's whole name, stricter than the matcher: a finished
+        /// sentence must be the whole line, an unfinished one the start of a single line, and the hit must be a line
+        /// someone says, not a label under a character's name. Measured on Endfield with 3,000 short lines the pack does
+        /// not hold: the matcher's own tolerance would paint a wrong line for 696 more of them, this for 8.
+        /// </summary>
+        private static bool TryMatchUnderSpeakerRow(string ocrText, OptimizedMatcher matcher, IGameDialogueContext context,
+            out string speaker, out string content, out string key, out bool isPartial)
+        {
+            speaker = content = key = "";
+            isPartial = false;
+            int end = ocrText?.IndexOf('\n') ?? -1;
+            if (end <= 0) return false;
+            try
+            {
+                string first = ocrText.Substring(0, end).Trim();
+                string body = ocrText.Substring(end + 1).Trim();
+                // Short replies only: FindMatchWithHeaderSeparated splits a longer row off already, and a long line the
+                // pack does not hold would be searched twice.
+                if (body.Length > first.Length * 2) return false;
+                // "Perlica!" above a choice list is a line, and the rows under it are the choices.
+                if (first.Length == 0 || body.Length == 0 || first[^1] is '.' or '!' or '?' or '…' or ',' ||
+                    !context.IsSpeakerName(first))
+                    return false;
+
+                string value = matcher.FindClosestMatch(body, out string hit, out bool partial);
+                if (string.IsNullOrEmpty(value) || string.IsNullOrEmpty(hit) ||
+                    !(ReadsAsSpeech(hit) || context.IsDialogueLine(hit)))
+                    return false;
+                string read = OptimizedMatcher.NormalizeInput(body, matcher.isEng);
+                string line = OptimizedMatcher.NormalizeInput(hit, matcher.isEng);
+                int misreads = read.Length / 8;
+                bool whole = ReadsAsSpeech(body) &&
+                    OcrWeightedDistance.Calculate(read.AsSpan(), line.AsSpan(), misreads + 1) <= misreads;
+                bool starts = partial && body[^1] is not ('.' or '!' or '?' or '…') &&
+                    line.StartsWith(read, StringComparison.Ordinal);
+                if (!whole && !starts) return false;
+
+                speaker = first;
+                content = value;
+                key = hit;
+                isPartial = !whole;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Match under a speaker row failed for a {ocrText.Length}-character read: {ex.Message}");
+                return false;
+            }
         }
 
         private static bool HasDialogueEvidence(string key, string npc, IGameDialogueContext context)
@@ -378,7 +446,8 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"OnTextMatched threw for key=\"{key}\" npc=\"{npc}\" (chain prediction may be degraded): {ex}");
+                Logger.Log.Error($"OnTextMatched threw for a {key.Length}-character key (chain prediction may be degraded): {ex}");
+                if (Logger.IsDebugEnabled) Logger.Log.Debug($"OnTextMatched threw for key=\"{key}\" npc=\"{npc}\"");
                 return false;
             }
         }

@@ -53,10 +53,11 @@ namespace GI_Test
                         Assert.AreEqual(Visibility.Visible, row.Quests.Visibility);
                         Assert.AreEqual(Visibility.Visible, row.OnlineCodes.Visibility);
                         Assert.IsNotNull(row.Library.Tag);
-                        Assert.IsNotNull(row.LessonUrl);
-                        var lesson = new Uri(row.LessonUrl()).Fragment[1..].Split('&');
-                        CollectionAssert.Contains(lesson, "study=business");
-                        CollectionAssert.Contains(lesson, "minutes=40");
+                        // Learn opens the app's own page, where the player's course and time are waiting.
+                        Click(row.Learn);
+                        Assert.IsTrue(window.LearnTab.IsSelected);
+                        Assert.AreEqual("business", window.LearnCourse.SelectedValue);
+                        Assert.IsTrue(window.Learn40.IsChecked);
                     }
                     finally { window.Close(); }
                 }
@@ -133,6 +134,8 @@ namespace GI_Test
                     var game = CodesSamples.Game("genshin");
                     var opened = new List<string>();
                     row.OpenUrl += opened.Add;
+                    int learnOpened = 0;
+                    row.OpenLearn += () => learnOpened++;
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
                     foreach (var why in new[] { CodesCardHidden.NotRead, CodesCardHidden.NoActive, CodesCardHidden.Stale, CodesCardHidden.NeverChecked })
                     {
@@ -140,6 +143,7 @@ namespace GI_Test
                         row.Apply(game, card, lang);
                         Layout(host, 960, 640);
                         opened.Clear();
+                        learnOpened = 0;
                         var links = new[] { row.OnlineCodes, row.Quests, row.Library, row.Learn, row.AllTools };
                         foreach (var link in links)
                         {
@@ -155,16 +159,10 @@ namespace GI_Test
                             pl ? "https://kaption.one/pl/kody/genshin-impact/" : "https://kaption.one/codes/genshin-impact/",
                             pl ? "https://kaption.one/pl/questy/genshin-impact/#primogems" : "https://kaption.one/quests/genshin-impact/#primogems",
                             pl ? "https://kaption.one/pl/biblioteka/" : "https://kaption.one/library/",
-                            pl ? "https://learn.kaption.one/pl/" : "https://learn.kaption.one/",
                             pl ? "https://kaption.one/pl/gry/genshin-impact/" : "https://kaption.one/games/genshin-impact/"
                         }, opened);
+                        Assert.AreEqual(1, learnOpened, "Learn is a page of the app, not of the browser");
                     }
-                    // Dropping the configured link loses the player's chosen path and duration.
-                    const string selected = "https://learn.kaption.one/#study=business&minutes=40&topic=general&pick=5";
-                    row.LessonUrl = () => selected;
-                    Click(row.Learn);
-                    Assert.AreEqual(selected, opened[^1]);
-                    row.LessonUrl = null;
                     Save(Snapshot(host), $"start-tools-{lang}-{palette}.png");
                     row.Width = 280;
                     Layout(host, 960, 640);

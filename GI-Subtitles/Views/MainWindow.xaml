@@ -11,6 +11,9 @@
         <!-- The subtitle panel: speaker tag, the line (two balanced lines at most), answers. The same control draws the
              preview on Wygląd napisów; its parts keep their names (HeaderText, SubtitleText, AnswerSeparator, AnswerText)
              for the code that finds them by name. Look and size come from OverlayStyle at runtime. -->
-        <rendering:SubtitleCard x:Name="SubtitleBackground"/>
+        <!-- PanelRoot hides it whole for the hide key; the window's own grid stays for the overlay read check. -->
+        <Grid x:Name="PanelRoot">
+            <rendering:SubtitleCard x:Name="SubtitleBackground"/>
+        </Grid>
     </Grid>
 </Window>

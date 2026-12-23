@@ -67,7 +67,9 @@ namespace GI_Subtitles.Views
                 return;
             }
             if (find("NewStoryLine") is System.Windows.Controls.TextBlock line)
-                line.Text = NewStoryText.Line(L("NewStory_Line_Format", "{0} {1}: the new story is in Polish now"),
+                line.Text = NewStoryText.Line(notice.PartMissing
+                        ? L("NewStory_Line_Part_Format", "{0} {1}: part of the new story is still in English, Polish will follow")
+                        : L("NewStory_Line_Format", "{0} {1}: the new story is in Polish now"),
                     GameRegionProfile.DisplayNameOf(notice.Game), notice.Version);
             if (find("NewStoryAccent") is System.Windows.Controls.Border edge && brush(AccentKeyFor(notice.Game)) is Brush accent)
                 edge.Background = accent;

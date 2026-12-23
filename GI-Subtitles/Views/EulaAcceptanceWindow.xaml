@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
         Title="{DynamicResource Eula_WindowTitle}"
-        Height="580" Width="560"
+        Height="620" Width="560"
         Icon="../Resources/kaption.ico"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize"
@@ -41,7 +41,7 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="440">
                         <StackPanel Margin="28,26,28,8">
                             <Image Source="{StaticResource KaptionMark}" Width="36" Height="36" HorizontalAlignment="Left" Margin="0,0,0,14"/>
                             <TextBlock Text="{DynamicResource Eula_Heading}" Style="{StaticResource PageHeading}"/>

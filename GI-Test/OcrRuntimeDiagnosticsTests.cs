@@ -128,7 +128,7 @@ namespace GI_Test
             foreach (string label in new[]
             {
                 "app dir:", "onnxruntime.dll:", "onnxruntime_providers_shared.dll:", "DirectML.dll:",
-                "msvcp140.dll:", "vcruntime140.dll:", "vcruntime140_1.dll:", "OS:", "GPU 0:",
+                "msvcp140.dll:", "vcruntime140.dll:", "vcruntime140_1.dll:", "OS:",
             })
             {
                 StringAssert.Contains(report, label);

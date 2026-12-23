@@ -538,11 +538,13 @@ namespace GI_Subtitles.Views
         /// (the day, a teaching tip's showing, a "why no line" sentence said in this run). One that a new line took
         /// down at once does not, and comes again at the next quiet moment.
         /// </summary>
-        private void CountHint(DateTimeOffset now)
+        private void CountHint(DateTimeOffset now, bool closed = false)
         {
             _hintUncounted = false;
             if (_hintState == null) return; // no run yet: nothing Kaption shows on its own is up
-            (HintState after, HintRun run) = HintPlanner.Stayed(_hintShowing, _hintEntry, _hintState, _hintRun, now);
+            (HintState after, HintRun run) = closed
+                ? HintPlanner.Closed(_hintShowing, _hintEntry, _hintState, _hintRun, now)
+                : HintPlanner.Stayed(_hintShowing, _hintEntry, _hintState, _hintRun, now);
             _hintRun = run;
             if (ReferenceEquals(after, _hintState)) return;
             _hintState = after;
@@ -712,12 +714,14 @@ namespace GI_Subtitles.Views
                 (int)Math.Ceiling(HintInteractivity.RestSlopDip * _hintScale));
             if (_hintPointer.StripOpen && !wasOpen)
             {
-                OpenHintStrip(_hintModel.IsSheet ? HintStripMode.Sheet : HintStripMode.Line);
+                OpenHintStrip(_hintModel.IsSheet ? HintStripMode.Sheet : TeachingTipUp ? HintStripMode.Teaching : HintStripMode.Line);
                 _hintTally.StripOpened();
             }
             else if (!_hintPointer.StripOpen && wasOpen) CloseHintStrip();
             return _hintPointer.Holds;
         }
+
+        private bool TeachingTipUp => _hintShowing == HintShowing.Tip && _hintEntry?.Kind == HintEntryKind.TeachingTip;
 
         private void OpenHintStrip(HintStripMode mode)
         {
@@ -794,13 +798,17 @@ namespace GI_Subtitles.Views
             _hintCard.MoveTo(placed.Bounds.Location);
         }
 
-        /// <summary>Hide: closes what is showing. A pinned sheet is unpinned by it, or it would be back in a second.</summary>
+        /// <summary>
+        /// ×: closes what is showing, a teaching tip for good. A pinned sheet is unpinned by it, or it would be back
+        /// in a second.
+        /// </summary>
         private void OnHintCloseClicked()
         {
             bool wasSheet = _hintModel?.IsSheet == true;
             _hintTally.Hidden();
             // The strip opens only under a pointer that rested on the card: this sheet or tip was seen.
-            if (_hintUncounted) CountHint(DateTimeOffset.Now);
+            // A teaching tip already counted still has its "never again" to save.
+            if (_hintUncounted || TeachingTipUp) CountHint(DateTimeOffset.Now, closed: true);
             if (_hintsPinned && wasSheet) HintSettings.Pinned = false;
             // Hidden by the player: no sheet comes back on its own in this run. The day's welcome is not spent by it.
             if (wasSheet) _hintRun = HintPlanner.SheetDismissed(_hintRun);

@@ -83,6 +83,15 @@ namespace GI_Subtitles.Services.Hints
             return new HintState(Since, WelcomeLimit, WelcomeDays, _keysUsed, tips);
         }
 
+        /// <summary>The player closed this teaching tip: all its showings are used, so it never comes back.</summary>
+        public HintState WithTipOver(string id, DateTimeOffset at)
+        {
+            if (string.IsNullOrEmpty(id)) return this;
+            int count = Math.Max(Tip(id).Count, HintPlanner.TeachingShowsEver);
+            var tips = new Dictionary<string, HintTipRecord>(Tips) { [id] = new HintTipRecord(count, at) };
+            return new HintState(Since, WelcomeLimit, WelcomeDays, _keysUsed, tips);
+        }
+
         public JsonObject ToJson()
         {
             var tips = new JsonObject();

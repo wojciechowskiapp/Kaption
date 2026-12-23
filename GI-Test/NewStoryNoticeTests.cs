@@ -9,6 +9,7 @@ using GI_Subtitles.Services.Network;
 using GI_Subtitles.Services.Notices;
 using GI_Subtitles.Services.Translation;
 using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ManifestEntry = GI_Subtitles.Services.Translation.DictionarySyncService.ManifestEntry;
 
@@ -163,6 +164,52 @@ namespace GI_Test
 
             Assert.AreEqual(1, store.Read(NewStoryNotices.PendingKey).Count, "one line per game");
             Assert.AreEqual("genshin/7.3", notices.Current(Now.AddDays(3)).Id);
+        }
+
+        [TestMethod]
+        public void PartOfTheStoryInEnglish_SaysSo_ThenTheUsualNoticeComesOnce()
+        {
+            // Wuthering Waves 4.0 went out with 2,462 lines hidden, and Kaption promised the whole story in Polish.
+            var partial = Notes(("4.0", 2462), ("3.8", 0));
+            var filled = Notes(("4.0", 0), ("4.0", 2462), ("3.8", 0));
+            var v40 = new GameVersion(4, 0);
+            Assert.AreEqual(2462L, DashboardFeeds.MissingLines(partial, "wuwa", v40));
+            Assert.AreEqual(0L, DashboardFeeds.MissingLines(filled, "wuwa", v40), "the older note is never rewritten");
+            Assert.AreEqual(0L, DashboardFeeds.MissingLines(Notes(("4.0", null)), "wuwa", v40), "an old note without the field is complete");
+            Assert.IsNull(DashboardFeeds.MissingLines(partial, "genshin", v40), "no note yet");
+
+            var store = new MemoryStore();
+            var notices = new NewStoryNotices(store);
+            var step = new[] { Change("3.8.0-r2", "4.0.0", game: "wuwa") };
+            Assert.AreEqual(v40, notices.VersionToCheck("wuwa", "pl", step));
+            var first = notices.Offer(step, Now, partMissing: true).Single();
+            Assert.IsTrue(first.PartMissing);
+            Assert.IsTrue(new NewStoryNotices(store).Current(Now).PartMissing, "Start says the same after a restart");
+            var queue = new NewStoryBalloonQueue();
+            queue.Add(notices.TakeUndelivered());
+            notices.Dismiss(first);
+
+            // The rest is in: the usual words, also for a player who closed the first line, and never the old balloon.
+            Assert.AreEqual(v40, notices.VersionToCheck("wuwa", "pl", null), "every later sync looks until the rest is in");
+            Assert.IsNotNull(notices.RestArrived("wuwa", Now.AddDays(1)));
+            Assert.IsFalse(notices.Current(Now.AddDays(1)).PartMissing);
+            queue.Add(notices.TakeUndelivered());
+            Assert.IsFalse(queue.TakeNext().PartMissing);
+            Assert.AreEqual(0, queue.Count);
+
+            Assert.IsNull(notices.VersionToCheck("wuwa", "pl", null));
+            Assert.IsNull(notices.RestArrived("wuwa", Now.AddDays(2)), "once");
+        }
+
+        private static List<ReleaseNote> Notes(params (string GameVersion, int? Missing)[] rows)
+        {
+            var items = rows.Select((r, i) => new Dictionary<string, object>
+            {
+                ["release_id"] = "rel_" + i, ["game"] = "wuwa", ["game_version"] = r.GameVersion,
+                ["facts"] = r.Missing is { } m ? new Dictionary<string, int> { ["new_lines"] = 5, ["fallback_lines"] = m } : new Dictionary<string, int> { ["new_lines"] = 5 },
+            });
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { items }));
+            return DashboardFeeds.ParseNotes(doc.RootElement).ToList();
         }
 
         [TestMethod]

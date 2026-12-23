@@ -25,14 +25,29 @@ The experimental KMX index needs Lucene.Net, J2N and ZstdSharp. Developer builds
 
 ## Crash reporting
 
-Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy).
+Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy). Every place that asks writes the answer through `Services/Observability/CrashConsent.cs`, which stamps it with the consent text it was given to. A yes to the first text (2.7.0 and older) sends only what that text named: the error and the Windows version, no PC facts. A yes to the current text (version 2) also sends memory, cores, processor and graphics card names, the reader and its read times. A profile that answered an older text, or never answered, gets the privacy question once from the main window: never in the tray start, never while subtitles run, all switches off. Closing it keeps the old answer.
 
 | Key | Default | What it does |
 |---|---|---|
 | `CrashReportingEnabled` | `false` | Master switch. When `false`, crashes still go to `app.log` but nothing is sent. |
-| `CrashReportingPromptShown` | `false` | Set once the question has been answered, so it never comes back. |
+| `CrashReportingConsentVersion` | absent (read as 1 when the question was answered before versions were kept) | Which consent text the answer was given to. 2 and up, with `CrashReportingPcFacts`, sends PC facts with every report. |
+| `CrashReportingPcFacts` | `false` | The answer to consent text 2 itself, written on every answer. Older versions write only `CrashReportingEnabled`, so a box ticked there after a no here sends only what their text said. |
+| `CrashReportingPromptShown` | `false` | Set once the question has been answered. |
 | `CrashReportingPromptShownAtUnix` | `0` | When the answer was given, in Unix seconds. |
+| `PrivacyQuestion.AskedVersion` | absent | The privacy question's version last shown (answered or closed). It comes back only when the app's question has a higher version. |
 | `SentryEnvironment` | `"production"` | Channel tag on crash events, for example `"beta"` in a fork. |
+
+## PC check
+
+Kaption watches how long each read of the game's text takes (`Services/Diagnostics/PcCheck.cs`). From a median read of 0.8 s over the last 40 reads it says some lines may come late; from 1.5 s, or a quarter of reads timing out, it says subtitles cannot keep up. It needs 20 reads of the current reader and session and skips the first 3 after each reader build. The tray and the report wait until the slowness lasted two full windows (80 reads), so a loading screen says nothing. A session is remembered by the share of its judgements (half or more), not its worst moment, and only a session of 80 reads or more can be remembered as slow; a shorter one that was not fast leaves the older verdict. Before the first judged session a PC under 8.5 GB of memory, or with 4 or fewer cores and no usable graphics card, gets a mild hint. The line on Start names the reason and what helps; the tray says it at most once a run and once a week. App.log gets one reading summary line when subtitles stop, when the app closes and every 30 minutes of a long session. These keys are Kaption's own memory, not switches.
+
+| Key | Default | What it does |
+|---|---|---|
+| `PcCheck.Verdict` | absent | The last measured verdict: `Fine`, `MayLag` or `CannotKeepUp`. A fast session writes `Fine` and drops the hint. |
+| `PcCheck.Reason` | absent | Why: `ReadingSlow`, `Timeouts`, `MemoryShort` or `RecoveryExhausted`. It picks the line's advice. |
+| `PcCheck.Dismissed` | absent | The reason whose line the player closed. The line comes back when the reason changes or after a fast session. |
+| `PcCheck.LastBalloonUtc` | absent | When the tray last showed it (at most once a week; a notice the tray could not show does not count). |
+| `PcCheck.LastReportUtc` | absent | When the "reading cannot keep up on this PC" report was last sent (at most once a day, only with consent text 2). |
 
 ## Auto-start (2.5)
 
@@ -142,6 +157,7 @@ When a subtitle pack for a new game version installs (7.1 to 7.2), Kaption says 
 | `NewStory.Noticed` | none | Written by Kaption: per game, the highest game version already announced (`"genshin/7.2"`, one entry per game), so that version and any below it is never announced again. |
 | `NewStory.Acknowledged` | none | Written by Kaption: per game, the highest game version whose notice you closed or opened (`"genshin/7.2"`). The "Co nowego" ("What's new") card for the same version's article then stays closed too. |
 | `NewStory.Pending` | none | Written by Kaption: lines still on Start, one per game (`"genshin/7.2@1793891896"`: the version and when it was raised). |
+| `NewStory.PartMissing` | none | Written by Kaption: per game, the version announced while part of its story was still in English (`"wuwa/4.0"`). When the rest arrives, the usual notice comes once and the entry goes. |
 
 ## Experiments
 

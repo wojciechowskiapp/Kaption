@@ -23,6 +23,7 @@
     "dialogueContext": "passthrough",
     "upstreamTextMap": "dimbreath-starrail",
     "displayModeTip": false,
+    "study": {},
     "staminaScreen": {
       "icon": "starrail",
       "search": { "x": 0.45, "y": 0.02, "w": 0.55, "h": 0.14 },

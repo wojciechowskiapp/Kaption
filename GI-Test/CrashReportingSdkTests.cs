@@ -3,7 +3,7 @@
 //  ---------------------------------------------------------------------------
 //  The crash-report path with the real Sentry SDK, sending to a listener on
 //  this machine (never the kaption-desktop project): an Error log line becomes
-//  an event with the user's folder name scrubbed, nothing leaves without
+//  an event without the player's name, folders or tokens, nothing leaves without
 //  consent or with an empty DSN, and only error events ever leave (no logs,
 //  metrics, sessions or transactions). A major SDK release can flip a default;
 //  these tests are what tells.
@@ -16,12 +16,17 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Core.Logging;
+using GI_Subtitles.Services.Diagnostics;
 using GI_Subtitles.Services.Observability;
+using GI_Subtitles.Services.OCR;
+using log4net.Appender;
 using log4net.Repository.Hierarchy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Sentry;
@@ -62,6 +67,7 @@ namespace GI_Test
 
             _server = new LoopbackSentry();
             CrashReportingService.TestOptions = o => o.DisableFileWrite = true;
+            CrashReportingService.Budget = new ReportBudget(() => DateTimeOffset.UtcNow);
             _repoWasConfigured = Repo.Configured;
             Repo.Configured = true;
             _appender = new SentryAppender();
@@ -76,11 +82,13 @@ namespace GI_Test
             CrashReportingService.RefreshConsent();
             CrashReportingService.Shutdown();
             CrashReportingService.TestOptions = null;
+            CrashReportingService.SetUserContext(null, null);
             if (_appender != null)
             {
                 Repo.Root.RemoveAppender(_appender);
                 Repo.Configured = _repoWasConfigured;
             }
+            PcSnapshot.SetCurrentForTests(null, null);
             Restore(ConsentKey, _hadConsent, _consent);
             Restore(DsnKey, _hadDsn, _dsn);
             _server?.Dispose();
@@ -120,40 +128,65 @@ namespace GI_Test
             Assert.AreEqual(50, o.MaxBreadcrumbs);
         }
 
+        /// <summary>
+        /// What a player who said yes is promised: a report names the error and the file, and nowhere in it, whatever field
+        /// the SDK puts it in, is their Windows name, a folder of theirs or a token. So every string of the event is read.
+        /// </summary>
         [TestMethod]
-        public void ErrorLines_BecomeEventsWithTheUserFolderScrubbed()
+        public void ErrorReports_CarryNoWindowsNameFolderOrToken()
         {
+            string id = Guid.NewGuid().ToString("N");
+            string secret = "s3cr3t" + id;
+            string user = Environment.UserName;
+            string path = $@"C:\Users\{user}\AppData\Roaming\Kaption\{id}.json";
+            CrashReportingService.SetUserContext("install-" + id, $"mail-{id}@example.com"); // signed in before reports were switched on
             StartWithConsent(_server.Dsn);
             Assert.IsTrue(CrashReportingService.IsEnabled, "consent and a DSN start the SDK");
 
-            string id = Guid.NewGuid().ToString("N");
-            string user = Environment.UserName;
-            string path = $@"C:\Users\{user}\AppData\Roaming\Kaption\{id}.json";
-            AppLogger.Log.Error($"Saving {path} failed ({id}-message)");
-            AppLogger.Log.Error($"Reading failed ({id}-exception)", Thrown(new IOException($"Could not find file '{path}'.")));
+            AppLogger.Log.Error($"Saving {path} failed for SOMEPC\\{user.ToUpperInvariant()} ({id}-message)\n" +
+                $"  Authorization: Bearer {secret}\nGET https://example.com/back?code={secret}&state={secret}\n" +
+                $"{{\"path\":\"{path.Replace(@"\", @"\\")}\",\"session_id\":\"{secret}\"}}");
+            var failure = new IOException($"Could not find file '{path}'.",
+                new UnauthorizedAccessException($"Access to the path '{path.Replace('\\', '/')}' is denied."));
+            failure.Data["file"] = path;
+            AppLogger.Log.Error($"Reading {path} failed ({id}-exception)", Thrown(failure));
+            // The SDK repeats an earlier exception's message on the reports after it.
+            AppLogger.Log.Error($"Next line ({id}-after)");
 
-            var events = _server.WaitFor(items => items.Count(i => i.Type == "event") >= 2).Where(i => i.Type == "event").ToList();
-            Assert.AreEqual(2, events.Count, "one event per Error line");
-
-            var message = events.Single(e => e.Payload.Contains(id + "-message"));
-            var exception = events.Single(e => e.Payload.Contains(id + "-exception"));
-            foreach (var e in new[] { message, exception })
+            var events = _server.WaitFor(items => items.Count(i => i.Type == "event") >= 3).Where(i => i.Type == "event").ToList();
+            Assert.AreEqual(3, events.Count, "one event per Error line");
+            foreach (var e in events)
             {
                 using var doc = JsonDocument.Parse(e.Payload);
                 var root = doc.RootElement;
                 Assert.AreEqual("error", root.GetProperty("level").GetString());
-                string text = e == message ? MessageText(root) : ExceptionValue(root);
-                StringAssert.Contains(text, id, "the line itself is in the event");
-                StringAssert.Contains(text, @"\<user>\", "the user folder is replaced");
-                Assert.IsFalse(text.Contains($@"\{user}\", StringComparison.OrdinalIgnoreCase), "the user name never leaves in the text");
+                foreach (string text in Strings(root))
+                {
+                    Assert.IsFalse(text.Contains(user, StringComparison.OrdinalIgnoreCase), "the Windows name left: " + text);
+                    Assert.IsFalse(Regex.IsMatch(text, @"(?<![A-Za-z])[A-Za-z]:[\\/]"), "a folder left: " + text);
+                    Assert.IsFalse(text.Contains(secret), "a token left: " + text);
+                    Assert.IsFalse(text.Contains("mail-" + id), "the e-mail left: " + text);
+                }
                 // The fields the SDK fills with the machine or the person when SendDefaultPii is on.
                 Assert.IsFalse(root.TryGetProperty("server_name", out _), "no server name");
                 if (root.TryGetProperty("contexts", out var contexts) && contexts.TryGetProperty("device", out var device))
                     Assert.IsFalse(device.TryGetProperty("name", out _), "no device name");
-                if (root.TryGetProperty("user", out var who))
-                    CollectionAssert.AreEquivalent(new[] { "id" }, who.EnumerateObject().Select(p => p.Name).ToArray(), "the user is an id only");
+                Assert.AreEqual($"{{\"id\":\"install-{id}\"}}", root.GetProperty("user").GetRawText(), "the install id and nothing else");
             }
+            using var message = JsonDocument.Parse(events.Single(e => e.Payload.Contains(id + "-message")).Payload);
+            using var exception = JsonDocument.Parse(events.Single(e => e.Payload.Contains(id + "-exception")).Payload);
+            StringAssert.Contains(MessageText(message.RootElement), $"Saving {id}.json failed", "which file it was is why the report is worth having");
+            StringAssert.Contains(ExceptionValue(exception.RootElement), $"'{id}.json'");
         }
+
+        /// <summary>Every name and string value of an event.</summary>
+        private static IEnumerable<string> Strings(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Object => e.EnumerateObject().SelectMany(p => Strings(p.Value).Prepend(p.Name)),
+            JsonValueKind.Array => e.EnumerateArray().SelectMany(Strings),
+            JsonValueKind.String => new[] { e.GetString() },
+            _ => Array.Empty<string>(),
+        };
 
         /// <summary>
         /// The unhandled-exception handlers log the crash and report its exception: one crash, one event
@@ -178,6 +211,83 @@ namespace GI_Test
             Assert.IsFalse(events.Any(e => e.Payload.Contains("Unhandled UI exception")), "the handler's own line stays local");
         }
 
+        /// <summary>
+        /// An error in a loop, whichever way it goes out, gets a few reports a day. It must not hide another error that fails in
+        /// the same .NET call, nor the crash that closes the app, and the player's own log keeps every one of them.
+        /// </summary>
+        [TestMethod]
+        public void OneRepeatingError_NeverHidesAnotherOrTheCrash_AndEachDayStartsFresh()
+        {
+            var now = new DateTimeOffset(2026, 12, 22, 8, 0, 0, TimeSpan.Zero);
+            CrashReportingService.Budget = new ReportBudget(() => now);
+            var log = new MemoryAppender();
+            log.ActivateOptions();
+            Repo.Root.AddAppender(log);
+            try
+            {
+                StartWithConsent(_server.Dsn);
+                string id = Guid.NewGuid().ToString("N");
+                void Repeat(int times, Action<int> error)
+                {
+                    for (int i = 0; i < times; i++) { now = now.AddMinutes(2); error(i); }
+                }
+
+                Repeat(6, i => AppLogger.Log.Error($"settings-{id} try {i}", Denied(SentryAppender.LogWithoutForwarding)));
+                Repeat(1, _ => AppLogger.Log.Error($"dictionary-{id}", Denied(open => new ReportBudget(() => { open(); return now; }).TryTake("", false, out string _))));
+                Repeat(6, _ => AppLogger.Log.Error($"picture-{id}", Denied(open => open())));
+                Repeat(1, _ => AppLogger.Log.Error($"sound-{id}", Denied(open => open())));
+                Repeat(6, _ => CrashReportingService.ReportException(Thrown(new InvalidOperationException($"layout-{id}")), "ui"));
+                LeaveFaultedTasks($"task-{id}");
+                Repeat(20, i => AppLogger.Log.Error($"{i} other-{id}"));
+                CrashReportingService.ReportException(Thrown(new InvalidOperationException($"fatal-{id}")), "fatal", endsApp: true);
+                now = now.AddDays(1);
+                AppLogger.Log.Error($"settings-{id} next day", Denied(SentryAppender.LogWithoutForwarding));
+
+                CrashReportingService.Shutdown();
+                _server.WaitFor(all => all.Any(i => i.Payload.Contains("next day")));
+                Thread.Sleep(500);
+                var sent = _server.Items.Where(i => i.Type == "event").Select(i => JsonDocument.Parse(i.Payload).RootElement)
+                    .Select(e => e.TryGetProperty("extra", out var x) && x.TryGetProperty("log_message", out var m) ? m.GetString()
+                        : e.TryGetProperty("exception", out _) ? ExceptionValue(e) : MessageText(e)).ToList();
+                int Sent(string what) => sent.Count(t => t.Contains($"{what}-{id}"));
+
+                Assert.AreEqual(ReportBudget.PerError + 1, Sent("settings"), "three on the first day, one on the next");
+                Assert.AreEqual(1, Sent("dictionary"), "the same .NET call, another place of ours");
+                Assert.AreEqual(ReportBudget.PerError, Sent("picture"));
+                Assert.AreEqual(1, Sent("sound"), "the same .NET call and no place of ours: the line tells them apart");
+                Assert.AreEqual(ReportBudget.PerError, Sent("layout"), "a reported exception counts as well");
+                Assert.AreEqual(0, Sent("task"), "the SDK sends nothing past the budget by itself");
+                Assert.AreEqual(ReportBudget.PerDay, sent.Count - Sent("fatal") - 1, "the day's total");
+                Assert.AreEqual(1, Sent("fatal"), "the crash that closes the app goes out on a used-up day");
+
+                var lines = log.GetEvents().Select(e => e.RenderedMessage).ToList();
+                Assert.AreEqual(6, lines.Count(l => l.StartsWith("[CRASH-REPORT:ui]")), "the local record stays in every case");
+                Assert.AreEqual(4, lines.Count(l => l.StartsWith("Crash reports: ")), "said once for each error held back, once for the total");
+            }
+            finally
+            {
+                Repo.Root.RemoveAppender(log);
+            }
+        }
+
+        /// <summary>One .NET failure reached through <paramref name="ours"/>: the deepest frame is always the same.</summary>
+        private static Exception Denied(Action<Action> ours)
+        {
+            try { ours(() => File.ReadAllText(Path.GetTempPath() + "no such folder/x")); }
+            catch (IOException ex) { return ex; }
+            throw new AssertFailedException("the read had to fail");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StartFaultedTask(string message) => Task.Run(() => throw new InvalidOperationException(message)).ContinueWith(_ => { }).Wait();
+
+        private static void LeaveFaultedTasks(string message)
+        {
+            for (int i = 0; i < 3; i++) StartFaultedTask(message);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
         [TestMethod]
         public void NothingLeaves_WithoutConsentOrWithAnEmptyDsn()
         {
@@ -186,8 +296,20 @@ namespace GI_Test
             CrashReportingService.Initialize();
             Assert.IsFalse(CrashReportingService.IsEnabled, "no consent: the SDK stays off");
             Assert.IsFalse(SentrySdk.IsEnabled);
+            WriteEveryPcLine(Guid.NewGuid().ToString("N"));
             AppLogger.Log.Error($"no consent {Guid.NewGuid():N}");
             CrashReportingService.ReportException(Thrown(new InvalidOperationException("no consent")), "test");
+
+            // On, then switched off again in the same run.
+            AppConfig.Set(ConsentKey, true);
+            CrashReportingService.RefreshConsent();
+            Assert.IsTrue(CrashReportingService.IsEnabled);
+            AppConfig.Set(ConsentKey, false);
+            CrashReportingService.RefreshConsent();
+            Assert.IsFalse(SentrySdk.IsEnabled, "switched off: the SDK is closed");
+            WriteEveryPcLine(Guid.NewGuid().ToString("N"));
+            AppLogger.Log.Error($"switched off {Guid.NewGuid():N}");
+            CrashReportingService.ReportException(Thrown(new InvalidOperationException("switched off")), "test");
 
             AppConfig.Set(DsnKey, "");
             AppConfig.Set(ConsentKey, true);
@@ -222,6 +344,103 @@ namespace GI_Test
             Assert.IsTrue(items.Any(i => i.Type == "event" && i.Payload.Contains(id)), "the sentinel error arrived");
             var others = items.Select(i => i.Type).Where(t => t is not ("event" or "client_report")).Distinct().ToList();
             Assert.AreEqual(0, others.Count, "only error events (and the SDK's dropped-event counts) leave: " + string.Join(", ", others));
+        }
+
+        /// <summary>
+        /// A yes to the first consent text sends what it said (the error, no PC facts) until the new text is answered;
+        /// then reports carry the PC. The exhausted recovery is one event however often it is hit, never an Error line too.
+        /// </summary>
+        [TestMethod]
+        public void PcFacts_OnlyAfterTheNewConsent_AndExhaustedRecoveryIsOneEvent()
+        {
+            // The temporary test profile: these keys start absent and are removed again.
+            string[] keys = { CrashConsent.TextVersionKey, CrashConsent.PromptShownKey, CrashConsent.PromptShownAtKey, CrashConsent.QuestionVersionKey, CrashConsent.PcFactsKey };
+            string id = Guid.NewGuid().ToString("N");
+            try
+            {
+                AppConfig.Remove(CrashConsent.TextVersionKey);
+                AppConfig.Remove(CrashConsent.QuestionVersionKey);
+                AppConfig.Remove(CrashConsent.PcFactsKey);
+                AppConfig.Set(CrashConsent.PromptShownKey, true);
+                StartWithConsent(_server.Dsn);
+                Assert.AreEqual(CrashReportLevel.ErrorsOnly, CrashConsent.Default.Level);
+                WriteEveryPcLine(id);
+                AppLogger.Log.Error($"old consent {id}");
+                CrashReportingService.ReportException(Thrown(new OcrRuntimeUnavailableException("0x8007045A",
+                    OcrRuntimeDiagnostics.Probe(), new DllNotFoundException($"old crash {id}"))), "engine-init");
+                Assert.IsFalse(CrashReportingService.PcReports.CannotKeepUp(PcReason.ReadingSlow), "no PC event on the old text");
+
+                var old = _server.WaitFor(all => all.Count(i => i.Type == "event") >= 3).Where(i => i.Type == "event").Select(i => i.Payload).ToList();
+                Assert.AreEqual(3, old.Count, "the exhausted recovery, the Error line and the crash");
+                foreach (string p in old) AssertNoPcFacts(p);
+
+                CrashConsent.Default.Answer(true, "test");
+                AppLogger.Log.Error($"new consent {id}");
+                var check = new PcCheck(new MemorySettingsStore(), () => DateTimeOffset.UtcNow, () => null, CrashReportingService.PcReports);
+                check.RecoveryExhausted();
+                check.RecoveryExhausted();
+                Assert.IsTrue(CrashReportingService.PcReports.CannotKeepUp(PcReason.ReadingSlow), "the PC event on the new text");
+
+                CrashReportingService.Shutdown();
+                _server.WaitFor(all => all.Count(i => i.Type == "event") >= 6);
+                Thread.Sleep(500);
+                var events = _server.Items.Where(i => i.Type == "event").Select(i => i.Payload).Except(old).ToList();
+
+                string fresh = events.Single(p => p.Contains("new consent " + id));
+                StringAssert.Contains(fresh, $"Test CPU {id}");
+                StringAssert.Contains(fresh, "pc.memory_gb");
+                StringAssert.Contains(fresh, $"Test model {id}");
+
+                var exhausted = events.Where(p => p.Contains("ocr-recovery-exhausted")).ToList();
+                Assert.AreEqual(1, exhausted.Count, "one event for the exhausted recovery");
+                Assert.IsFalse(events.Any(p => p.Contains("automatic runtime recovery is exhausted")), "its log line stays local");
+                string slow = events.Single(p => p.Contains("pc-cannot-keep-up"));
+                using var doc = JsonDocument.Parse(slow);
+                Assert.AreEqual("warning", doc.RootElement.GetProperty("level").GetString());
+                Assert.AreEqual("Reading cannot keep up on this PC", MessageText(doc.RootElement), "a constant title groups it");
+            }
+            finally
+            {
+                foreach (string k in keys) AppConfig.Remove(k);
+            }
+        }
+
+        /// <summary>The whole event as it left: no PC name or figure anywhere, and only the fields the first consent text's events had.</summary>
+        private static void AssertNoPcFacts(string payload)
+        {
+            foreach (string fact in new[] { "Test CPU", "Test GPU", "Test provider", "Test model", "logical cores", "Reading summary", "free memory", "\"pc." })
+                Assert.IsFalse(payload.Contains(fact), $"\"{fact}\" left on the old consent: {payload}");
+            if (GI_Subtitles.Services.Capture.DxgiScreenCapture.TryGetAdapterName(0, out string card) && !string.IsNullOrWhiteSpace(card))
+                Assert.IsFalse(payload.Contains(card), "this machine's graphics card left on the old consent");
+
+            // Names, not values: whatever a new SDK version adds by itself (2.7.0's sent memory and the core count) fails here.
+            using var doc = JsonDocument.Parse(payload);
+            JsonElement root = doc.RootElement;
+            Assert.IsFalse(root.TryGetProperty("breadcrumbs", out _), "log lines are no breadcrumbs");
+            Assert.IsFalse(root.TryGetProperty("extra", out _));
+            JsonElement contexts = root.GetProperty("contexts");
+            AssertOnly(contexts, "app", "device", "os", "runtime", "trace", "Current Culture", "Current UI Culture", "Dynamic Code");
+            AssertOnly(contexts.GetProperty("device"), "type", "timezone", "timezone_display_name", "boot_time");
+            AssertOnly(root.GetProperty("tags"), "context", "log_level", "activation_id");
+            Assert.IsFalse(root.TryGetProperty("user", out var user) && user.TryGetProperty("id", out _), "nobody signed in, yet an id of this PC left (the SDK's own)");
+        }
+
+        private static void AssertOnly(JsonElement element, params string[] allowed) =>
+            Assert.AreEqual("", string.Join(", ", element.EnumerateObject().Select(p => p.Name).Except(allowed)), "fields the first consent text does not cover");
+
+        /// <summary>Every log line and report of the PC check: the facts, the reader, a slow PC, an exhausted recovery, the summary.</summary>
+        private static void WriteEveryPcLine(string id)
+        {
+            var pc = new PcSnapshot(8_350_000_000UL, 600_000_000UL, 4, $"Test CPU {id}", X86Level.V3, new[] { new GpuFact($"Test GPU {id}", 128, false) }, "10.0.19045.0");
+            var reader = new ReaderFacts($"Test provider {id}", $"Test model {id}", false, 900);
+            PcSnapshot.SetCurrentForTests(pc, reader);
+            AppLogger.Log.Info(pc.Describe());
+            var check = new PcCheck(new MemorySettingsStore(), () => DateTimeOffset.UtcNow, () => 600_000_000UL, CrashReportingService.PcReports);
+            check.ReaderReady(reader);
+            check.SessionStarted();
+            for (int i = 0; i < PcVerdicts.WarmUpReads + PcVerdicts.SustainedReads; i++) check.RecordRead(1700, true);
+            check.RecoveryExhausted();
+            check.EndSession("stopped");
         }
 
         private static Exception Thrown(Exception ex)

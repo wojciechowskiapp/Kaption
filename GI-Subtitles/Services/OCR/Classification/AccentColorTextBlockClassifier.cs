@@ -22,10 +22,11 @@ namespace GI_Subtitles.Services.OCR.Classification
     ///
     /// <para>The hue/saturation thresholds, the band-bottom rule, the all-accent
     /// fallback and the role-text reclassification came across from
-    /// <c>ImageProcessor</c> unchanged. The one rule since revised is the
-    /// name-versus-highlight separation test, which compared box edges and so
+    /// <c>ImageProcessor</c> unchanged. Two rules were revised since. The
+    /// name-versus-highlight separation test compared box edges and so
     /// dropped the speaker on 29% of a recorded Genshin scene; it now compares
-    /// row centres. The <c>NpcClassifier_*</c> tests in
+    /// row centres. A row under the name joins it only when it is accent
+    /// about as much as the name is (<see cref="TitleAccentShare"/>). The <c>NpcClassifier_*</c> tests in
     /// <c>RuntimeRegressionTests</c> pin both behaviours and still call through
     /// <c>ImageProcessor</c>'s shim.</para>
     /// </summary>
@@ -52,6 +53,22 @@ namespace GI_Subtitles.Services.OCR.Classification
 
         private static readonly AccentColorTextBlockClassifier WithSideRowFilter =
             new AccentColorTextBlockClassifier(filterJunk: false, dropSideRows: true);
+
+        /// <summary>Accent share of a block's bright pixels from which it counts as coloured.</summary>
+        private const float AccentRatio = 0.20f;
+
+        /// <summary>The share from which the topmost row is accent all through.</summary>
+        private const float WholeRowAccentRatio = 0.70f;
+
+        /// <summary>
+        /// How much of the name's own accent share a row under it needs to be part of the name (a title). Relative,
+        /// because bright scenery washes both out. Measured on Genshin: a title keeps 0.62-1.0 of the name's share, the
+        /// first row of a line with a highlighted word 0.20-0.63.
+        /// </summary>
+        private const float TitleAccentShare = 0.65f;
+
+        /// <summary>A name row is at least this much taller than a glyph read off the art above it (measured: 1.26).</summary>
+        private const float StrayGlyphHeightRatio = 1.2f;
 
         private readonly bool _filterJunk;
         private readonly bool _dropSideRows;
@@ -109,24 +126,36 @@ namespace GI_Subtitles.Services.OCR.Classification
             if (_dropSideRows)
                 usable = WithoutSideRows(usable, colorFrame.Width);
 
-            var candidates = new List<(TextBlockInfo Info, bool IsNpcColor)>(usable.Count);
+            var candidates = new List<(TextBlockInfo Info, bool IsNpcColor, float Accent)>(usable.Count);
             foreach (var info in usable)
             {
-                bool isNpcColor = IsColoredTextBlock(hsvFrame, info.BoxPoints);
+                float accent = AccentShare(hsvFrame, info.BoxPoints);
+                bool isNpcColor = accent >= AccentRatio;
                 info.IsNpcText = isNpcColor;
-                candidates.Add((info, isNpcColor));
+                candidates.Add((info, isNpcColor, accent));
             }
 
             // NPC names occupy the first accent-coloured line above the body.
             // Genshin 7.0 also uses a light cyan name style. A highlighted word
             // or a coloured/HDR background lower in the crop
             // must remain dialogue instead of deleting most of the sentence.
-            var coloured = candidates.Where(candidate => candidate.IsNpcColor).ToList();
+            var coloured = candidates.Where(candidate => candidate.IsNpcColor)
+                .OrderBy(candidate => candidate.Info.BoundingRect.Top).ToList();
+            while (IsStrayGlyph(coloured, candidates))
+            {
+                TextBlockInfo stray = coloured[0].Info;
+                coloured.RemoveAt(0);
+                candidates.RemoveAll(candidate => ReferenceEquals(candidate.Info, stray));
+            }
             var nonColoured = candidates.Where(candidate => !candidate.IsNpcColor).ToList();
             float npcBandBottom = float.MinValue;
+            TextBlockInfo nameTop = null;
+            float titleAccent = 0f;
             if (coloured.Count > 0)
             {
-                var topmost = coloured.OrderBy(candidate => candidate.Info.BoundingRect.Top).First();
+                var topmost = coloured[0];
+                nameTop = topmost.Info;
+                titleAccent = topmost.Accent * TitleAccentShare;
                 float top = topmost.Info.BoundingRect.Top;
                 float topLineHeight = Math.Max(1f, topmost.Info.BoundingRect.Height);
 
@@ -144,11 +173,14 @@ namespace GI_Subtitles.Services.OCR.Classification
                 bool separatedFromBody = false;
                 if (nonColoured.Count > 0)
                 {
-                    float accentCentre = OcrBlockGeometry.CentreY(topmost.Info);
-                    float requiredSeparation = Math.Max(2f, topLineHeight * 0.5f);
-                    separatedFromBody = nonColoured.All(candidate =>
-                        Math.Abs(OcrBlockGeometry.CentreY(candidate.Info) - accentCentre)
-                            >= requiredSeparation);
+                    separatedFromBody = nonColoured.All(candidate => !SharesRow(topmost.Info, candidate.Info));
+                }
+                else if (topmost.Accent >= WholeRowAccentRatio)
+                {
+                    // Every row passed the gate. A name accent all through, over rows that are only partly so, is a
+                    // name above a line with highlighted words; anything less certain stays one text.
+                    separatedFromBody = coloured.Exists(candidate =>
+                        candidate.Accent < titleAccent && !SharesRow(topmost.Info, candidate.Info));
                 }
 
                 if (isolatedNameOnly || separatedFromBody)
@@ -157,7 +189,8 @@ namespace GI_Subtitles.Services.OCR.Classification
 
             foreach (var candidate in candidates)
             {
-                bool isNpc = candidate.IsNpcColor && candidate.Info.BoundingRect.Top <= npcBandBottom;
+                bool isNpc = candidate.IsNpcColor && candidate.Info.BoundingRect.Top <= npcBandBottom &&
+                    (SharesRow(nameTop, candidate.Info) || IsTitleRow(candidate.Info, candidates, titleAccent));
                 candidate.Info.IsNpcText = isNpc;
                 if (isNpc)
                     result.NpcBlocks.Add(candidate.Info);
@@ -182,8 +215,39 @@ namespace GI_Subtitles.Services.OCR.Classification
                 ReclassifyRoleTextBlocks(result);
             }
 
+            // The reader returns the pieces of one printed row in any order.
+            result.NpcBlocks = InReadingOrder(result.NpcBlocks);
+            result.DialogueBlocks = InReadingOrder(result.DialogueBlocks);
             return result;
         }
+
+        /// <summary>Top to bottom, and left to right within a printed row.</summary>
+        private static List<TextBlockInfo> InReadingOrder(List<TextBlockInfo> blocks) =>
+            blocks.Count < 2 ? blocks : GeometryTextBlockClassifier.GroupIntoRowBands(blocks).SelectMany(band => band).ToList();
+
+        /// <summary>The block's centre lies within half the name's height of the name's own.</summary>
+        private static bool SharesRow(TextBlockInfo name, TextBlockInfo other) =>
+            Math.Abs(OcrBlockGeometry.CentreY(other) - OcrBlockGeometry.CentreY(name))
+                < Math.Max(2f, name.BoundingRect.Height * 0.5f);
+
+        /// <summary>
+        /// The topmost accent block is a single character on a row of its own, above longer and taller accent text: a
+        /// glyph read off the art, not the speaker. A one-character name (魈) is the tallest text there itself.
+        /// </summary>
+        private static bool IsStrayGlyph(List<(TextBlockInfo Info, bool IsNpcColor, float Accent)> coloured,
+            List<(TextBlockInfo Info, bool IsNpcColor, float Accent)> candidates)
+        {
+            if (coloured.Count < 2 || coloured[0].Info.Text.Trim().Length != 1) return false;
+            TextBlockInfo top = coloured[0].Info;
+            return candidates.TrueForAll(other => ReferenceEquals(other.Info, top) || !SharesRow(top, other.Info)) &&
+                   coloured.Exists(other => other.Info.Text.Trim().Length > 1 &&
+                       other.Info.BoundingRect.Height >= top.BoundingRect.Height * StrayGlyphHeightRatio);
+        }
+
+        /// <summary>Accent enough, and so is everything beside it: a highlighted word read as a block of its own is not.</summary>
+        private static bool IsTitleRow(TextBlockInfo block,
+            List<(TextBlockInfo Info, bool IsNpcColor, float Accent)> candidates, float titleAccent) =>
+            candidates.TrueForAll(other => other.Accent >= titleAccent || !SharesRow(block, other.Info));
 
         /// <summary>
         /// Blocks of one row band further apart than this many block heights are separate pieces of the screen. Star
@@ -345,6 +409,10 @@ namespace GI_Subtitles.Services.OCR.Classification
         /// instead of carrying a copy that could drift.</para>
         /// </summary>
         internal static bool IsColoredTextBlock(Mat hsvFrame, PointF[] boxPoints)
+            => AccentShare(hsvFrame, boxPoints) >= AccentRatio;
+
+        /// <summary>The accent share of the block's bright pixels, 0 to 1; 0 when there is too little to judge.</summary>
+        private static float AccentShare(Mat hsvFrame, PointF[] boxPoints)
         {
             // Compute axis-aligned bounding rect from the 4 corners
             float minX = float.MaxValue, minY = float.MaxValue;
@@ -364,7 +432,7 @@ namespace GI_Subtitles.Services.OCR.Classification
             int y2 = Math.Min(hsvFrame.Height - 1, (int)maxY);
 
             if (x2 <= x1 || y2 <= y1)
-                return false;
+                return 0f;
 
             // Crop the bounding rect from the HSV frame
             var roi = new Rect(x1, y1, x2 - x1, y2 - y1);
@@ -384,7 +452,7 @@ namespace GI_Subtitles.Services.OCR.Classification
 
                 int brightCount = Cv2.CountNonZero(brightMask);
                 if (brightCount < 5)
-                    return false; // Not enough bright pixels to classify
+                    return 0f; // Not enough bright pixels to classify
 
                 // NPC names use a gold/amber or light-cyan hue. Saturation alone classified
                 // any bright HDR/coloured background as an NPC name and could
@@ -402,7 +470,7 @@ namespace GI_Subtitles.Services.OCR.Classification
                 Cv2.BitwiseAnd(accentTextMask, accentHueMask, accentTextMask);
 
                 int accentCount = Cv2.CountNonZero(accentTextMask);
-                return accentCount >= Math.Max(5, (int)Math.Ceiling(brightCount * 0.20));
+                return accentCount < 5 ? 0f : (float)accentCount / brightCount;
             }
             finally
             {

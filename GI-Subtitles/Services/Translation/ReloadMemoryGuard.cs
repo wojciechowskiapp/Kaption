@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 
 namespace GI_Subtitles.Services.Translation
 {
@@ -26,29 +25,7 @@ namespace GI_Subtitles.Services.Translation
         /// commit Windows will still grant (a capped page file leaves RAM free that cannot be committed). Zero when
         /// Windows does not say: the reload then stays out of the way.
         /// </summary>
-        public static long AvailableBytes()
-        {
-            var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
-            if (!GlobalMemoryStatusEx(ref status)) return 0;
-            return (long)Math.Min(status.AvailablePhysical, status.AvailablePageFile);
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MemoryStatusEx
-        {
-            public uint Length;
-            public uint MemoryLoad;
-            public ulong TotalPhysical;
-            public ulong AvailablePhysical;
-            public ulong TotalPageFile;
-            public ulong AvailablePageFile;
-            public ulong TotalVirtual;
-            public ulong AvailableVirtual;
-            public ulong AvailableExtendedVirtual;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+        public static long AvailableBytes() =>
+            GI_Subtitles.Services.Diagnostics.SystemMemory.Read() is { } status ? (long)Math.Min(status.AvailablePhysical, status.AvailablePageFile) : 0;
     }
 }

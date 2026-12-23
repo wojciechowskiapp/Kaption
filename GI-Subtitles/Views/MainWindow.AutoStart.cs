@@ -182,6 +182,8 @@ namespace GI_Subtitles.Views
                 if (_autoStart == null) return;
                 bool running = probe.Running;
                 bool foreground = requireFocus ? probe.Foreground : probe.Running;
+                data?.Study.Watch(running, App.LicenseService?.CurrentActivation?.UserId);
+                bool gameNowAbsent = !running && (!_watchPrimed || _lastGameRunning);
                 if (!_watchPrimed || running != _lastGameRunning)
                 {
                     _lastGameRunning = running;
@@ -193,6 +195,8 @@ namespace GI_Subtitles.Views
                     _autoStart.OnGameForeground(foreground);
                 }
                 _watchPrimed = true;
+                // The privacy question waits for a probe that says no game runs; the window may already be in front.
+                if (gameNowAbsent) data?.AskOwedPrivacyQuestion();
                 // The probe's own answer: with "running counts" on, a covered window still is not in front.
                 WatchDialogueArea(probe.Foreground, _gameProbe.GamePid);
                 if (_autoStart == null) return;

@@ -61,7 +61,8 @@ namespace GI_Test
                 try
                 {
                     Install("stary");
-                    var w = new SettingsWindow("2.5.0", null, 1.0);
+                    // Its own figure: a PC short of memory refuses the reload, and the test then fails on a null matcher.
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
                     try
                     {
                         // A context that is already there keeps the reload to the pack (no graph to fetch in a test).

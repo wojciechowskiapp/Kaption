@@ -34,12 +34,14 @@
 //    2. If the sidecar says we checked within the throttle window
 //       (<see cref="CheckThrottle"/>), skip entirely — no network call.
 //    3. Otherwise issue a conditional GET with If-None-Match (ETag) +
-//       If-Modified-Since (Last-Modified) populated from the sidecar.
-//       304 → stamp the new check timestamp in the sidecar and return.
-//    4. 200 → write the response body to a `.tmp` file, verify SHA-256,
-//       atomic-rename into place, delete every downstream `.gisub` cache
-//       derived from this TextMap so VoiceContentHelper rebuilds from the
-//       fresh plaintext on the user's next launch.
+//       If-Modified-Since (Last-Modified) populated from the sidecar; an
+//       unconditional one when the text itself is missing or empty.
+//    4. Genshin's text is two files, the second with dialogue. Both download
+//       to temp files and merge there; only a whole text replaces the one on
+//       disk, then the `.gisub` caches built from it go and the sidecars are
+//       saved. A file that is not a table of game text never gets that far.
+//       Any failure before that leaves the old text and its sidecars,
+//       so the next check tries again.
 //    5. Return a `CheckResult` carrying per-lang outcomes so the caller
 //       (MainWindow) can decide whether to prompt the user to restart.
 //
@@ -55,7 +57,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -144,6 +148,13 @@ namespace GI_Subtitles.Services.Translation
 
         [JsonPropertyName("file_size")]
         public long FileSize { get; set; }
+
+        /// <summary>
+        /// Genshin: the text on disk holds the dialogue file too. Older versions did not write this, so their
+        /// text fetches the dialogue file once more.
+        /// </summary>
+        [JsonPropertyName("merged")]
+        public bool Merged { get; set; }
     }
 
     /// <summary>
@@ -167,6 +178,10 @@ namespace GI_Subtitles.Services.Translation
         // can still finish a large TextMap safely.
         private static readonly TimeSpan ResponseHeadersTimeout = TimeSpan.FromSeconds(20);
 
+        // The body may take any time as long as bytes keep coming. Startup waits for this check, so a connection
+        // that goes silent must end.
+        private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+
         // Same shared HttpClient as elsewhere in the app.
         private static readonly HttpClient _http = BuildHttpClient();
 
@@ -178,16 +193,35 @@ namespace GI_Subtitles.Services.Translation
             return c;
         }
 
-        private static async Task<HttpResponseMessage> SendForHeadersAsync(
+        private readonly HttpClient _client = _http;
+        private readonly string _root = Data.GameDataPaths.Root;
+
+        public GameDataUpdateService() { }
+
+        /// <summary>Tests: their own server and their own folder.</summary>
+        internal GameDataUpdateService(HttpMessageHandler upstream, string root)
+        {
+            _client = new HttpClient(upstream);
+            _root = root;
+        }
+
+        private async Task<HttpResponseMessage> SendForHeadersAsync(
             HttpRequestMessage request, CancellationToken ct)
         {
             using (var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 headerCts.CancelAfter(ResponseHeadersTimeout);
-                return await _http.SendAsync(
-                    request,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    headerCts.Token).ConfigureAwait(false);
+                try
+                {
+                    return await _client.SendAsync(
+                        request,
+                        HttpCompletionOption.ResponseHeadersRead,
+                        headerCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"no answer from upstream for {ResponseHeadersTimeout.TotalSeconds} s");
+                }
             }
         }
 
@@ -196,8 +230,6 @@ namespace GI_Subtitles.Services.Translation
             try { return System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0"; }
             catch { return "0"; }
         }
-
-        private static readonly string KaptionRoot = Data.GameDataPaths.Root;
 
         // Languages Dimbreath's GitLab mirrors carry for Genshin and Star Rail.
         // User confirmed via directory listing on 2026-04-15. Polish is
@@ -257,7 +289,7 @@ namespace GI_Subtitles.Services.Translation
         internal static string UpstreamMirrorOf(string game) =>
             GameRegistry.Current.FindByWireId(game.ToLowerInvariant())?.Desktop?.UpstreamTextMap;
 
-        // The Genshin mirror splits each TextMap into a Small and a Medium shard; the others ship one file.
+        // The Genshin mirror splits each TextMap in two, dialogue in TextMap_Medium; the others ship one file.
         private static bool HasMediumShard(string game) =>
             !string.IsNullOrEmpty(game) && UpstreamMirrorOf(game) == GameDesktop.MirrorGenshin;
 
@@ -294,6 +326,25 @@ namespace GI_Subtitles.Services.Translation
                     // want it already keep it.
                     return (null, null);
             }
+        }
+
+        /// <summary>Where one language's text comes from. <c>DialogueUrl</c> is null when the text is one file.</summary>
+        private sealed record Upstream(string Source, string Url, string DialogueUrl, bool IsFallback);
+
+        private static Upstream GitLab(string game, string lang)
+        {
+            var (url, source) = ResolveUpstream(game, lang);
+            return new Upstream(source, url, HasMediumShard(game) ? url.Replace("/TextMap/TextMap", "/TextMap/TextMap_Medium") : null, false);
+        }
+
+        // The same author's GitHub copies, byte-identical when checked on 2026-12-22. Their `master` branch is an
+        // old copy; `main` is the current one.
+        private static Upstream GitHub(string game, string lang)
+        {
+            string repo = UpstreamMirrorOf(game) == GameDesktop.MirrorGenshin ? "DimbreathBot/AnimeGameData" : "DimbreathBot/TurnBasedGameData";
+            string folder = $"https://raw.githubusercontent.com/{repo}/main/TextMap/TextMap";
+            string file = $"{lang.ToUpperInvariant()}.json";
+            return new Upstream("github:" + repo, folder + file, HasMediumShard(game) ? folder + "_Medium" + file : null, true);
         }
 
         /// <summary>
@@ -337,251 +388,55 @@ namespace GI_Subtitles.Services.Translation
         {
             var r = new GameDataUpdateLanguageResult { Game = game, Language = lang };
 
-            var (url, source) = ResolveUpstream(game, lang);
-            if (string.IsNullOrEmpty(url))
+            if (!IsUpstreamMirrored(game, lang))
             {
                 r.Outcome = GameDataUpdateOutcome.NotMirrored;
                 return r;
             }
 
-            string gameDir = Path.Combine(KaptionRoot, game);
+            string gameDir = Path.Combine(_root, game);
             string jsonPath = Path.Combine(gameDir, $"TextMap{lang.ToUpperInvariant()}.json");
             string metaPath = Path.Combine(gameDir, $"TextMap{lang.ToUpperInvariant()}.meta.json");
             r.LocalPath = jsonPath;
 
             try
             {
-                if (!Directory.Exists(gameDir)) Directory.CreateDirectory(gameDir);
+                Directory.CreateDirectory(gameDir);
 
-                var sidecar = LoadSidecar(metaPath);
+                // Without the text its sidecar means nothing: "not modified" would leave the player with no text.
+                bool haveText = HasText(jsonPath);
+                var sidecar = haveText ? LoadSidecar(metaPath) : null;
 
-                // Throttle: if we checked recently AND we actually have the
-                // JSON on disk, skip the network call entirely.
                 long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 if (!forceCheck &&
                     sidecar != null &&
-                    File.Exists(jsonPath) &&
+                    (sidecar.Merged || !HasMediumShard(game)) &&
                     nowUnix - sidecar.CheckedAtUnix < CheckThrottle.TotalSeconds)
                 {
-                    // Upgrade path (2026-04-16+): users coming from a pre-shard
-                    // build have a 15 MB TextMapEN.json on disk that was
-                    // considered "current" under the old throttle. Force the
-                    // Medium-shard merge once if the file looks like the
-                    // Small-only shard (<30 MB). Subsequent launches are
-                    // cheap because the Medium shard has its own sidecar.
-                    if (HasMediumShard(game))
-                    {
-                        long sizeOnDisk = new FileInfo(jsonPath).Length;
-                        if (sizeOnDisk < 30L * 1024 * 1024)
-                        {
-                            Logger.Log.Info(
-                                $"GameDataUpdate: {game}/{lang} throttled but local file is " +
-                                $"{sizeOnDisk / 1024 / 1024} MB (Small-only) — fetching Medium shard once.");
-                            try
-                            {
-                                await FetchAndMergeMediumShardAsync(lang, jsonPath, ct).ConfigureAwait(false);
-                                InvalidateDownstreamCaches(gameDir, lang);
-                            }
-                            catch (Exception ex)
-                            {
-                                Logger.Log.Warn($"GameDataUpdate: {game}/{lang} upgrade-path Medium merge failed: {ex.Message}");
-                            }
-                        }
-                    }
-
                     r.Outcome = GameDataUpdateOutcome.Throttled;
-                    Logger.Log.Debug(
-                        $"GameDataUpdate: {game}/{lang} throttled " +
-                        $"(last checked {(nowUnix - sidecar.CheckedAtUnix) / 60} min ago).");
+                    if (Logger.IsDebugEnabled)
+                    {
+                        Logger.Log.Debug(
+                            $"GameDataUpdate: {game}/{lang} throttled " +
+                            $"(last checked {(nowUnix - sidecar.CheckedAtUnix) / 60} min ago).");
+                    }
                     return r;
                 }
 
-                Logger.Log.Info($"GameDataUpdate: checking {game}/{lang} upstream at {url}");
-
-                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                bool updated;
+                try
                 {
-                    // Conditional GET: GitHub honours both If-None-Match and
-                    // If-Modified-Since on raw.githubusercontent.com; GitLab
-                    // honours If-Modified-Since. Populate whichever we have.
-                    if (sidecar != null && !string.IsNullOrEmpty(sidecar.Etag))
-                    {
-                        try
-                        {
-                            req.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(sidecar.Etag, isWeak: sidecar.Etag.StartsWith("W/")));
-                        }
-                        catch (FormatException) { /* malformed sidecar etag — ignore, let the body comparison handle it */ }
-                    }
-                    if (sidecar != null && !string.IsNullOrEmpty(sidecar.LastModifiedHeader)
-                        && DateTimeOffset.TryParse(sidecar.LastModifiedHeader, out var lm))
-                    {
-                        req.Headers.IfModifiedSince = lm;
-                    }
-
-                    using (var resp = await SendForHeadersAsync(req, ct).ConfigureAwait(false))
-                    {
-                        if (resp.StatusCode == HttpStatusCode.NotModified)
-                        {
-                            // 304 — unchanged; stamp the sidecar so we honour
-                            // the throttle on the next launch.
-                            if (sidecar == null) sidecar = new GameDataMetaSidecar { Url = url, Source = source };
-                            sidecar.CheckedAtUnix = nowUnix;
-                            SaveSidecar(metaPath, sidecar);
-
-                            // Genshin's dialogue corpus lives in a separate
-                            // Medium shard whose version can change even when
-                            // the Small/UI TextMap returns 304. Probe it on the
-                            // same startup pass or newly added dialogue can be
-                            // missed until an unrelated Small-shard update.
-                            if (await RefreshGenshinMediumAfterUnchangedSmallAsync(
-                                    game, lang, jsonPath, gameDir, ct).ConfigureAwait(false))
-                            {
-                                r.Outcome = GameDataUpdateOutcome.Updated;
-                                return r;
-                            }
-
-                            r.Outcome = GameDataUpdateOutcome.UpToDate;
-                            Logger.Log.Info($"GameDataUpdate: {game}/{lang} is up-to-date (304).");
-                            return r;
-                        }
-
-                        if (!resp.IsSuccessStatusCode)
-                        {
-                            r.Outcome = GameDataUpdateOutcome.Failed;
-                            r.ErrorMessage = $"HTTP {(int)resp.StatusCode} from upstream";
-                            Logger.Log.Warn($"GameDataUpdate: {game}/{lang} upstream returned {(int)resp.StatusCode}.");
-                            return r;
-                        }
-
-                        // Fresh content — stream to temp, hash as we go,
-                        // atomic-rename on success. If something goes wrong
-                        // mid-stream we don't corrupt the existing good
-                        // copy.
-                        string tmpPath = jsonPath + ".tmp";
-                        long sizeBytes;
-                        string sha256Hex;
-                        try
-                        {
-                            using (var responseStream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                            using (var fileStream = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
-                            using (var sha = SHA256.Create())
-                            {
-                                var buf = new byte[64 * 1024];
-                                int read;
-                                long total = 0;
-                                while ((read = await responseStream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
-                                {
-                                    await fileStream.WriteAsync(buf, 0, read, ct).ConfigureAwait(false);
-                                    sha.TransformBlock(buf, 0, read, null, 0);
-                                    total += read;
-                                }
-                                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                                sizeBytes = total;
-                                sha256Hex = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
-                            }
-
-                            // SHA early-out — if the new bytes are byte-
-                            // identical to what we already have on disk, we
-                            // treat as UpToDate (even though the server
-                            // didn't give us a 304). This happens when
-                            // GitHub mirrors trip over cache busting but
-                            // the file is actually unchanged.
-                            if (sidecar != null && !string.IsNullOrEmpty(sidecar.FileSha256)
-                                && string.Equals(sidecar.FileSha256, sha256Hex, StringComparison.OrdinalIgnoreCase)
-                                && File.Exists(jsonPath))
-                            {
-                                TryDelete(tmpPath);
-                                sidecar.CheckedAtUnix = nowUnix;
-                                SaveSidecar(metaPath, sidecar);
-                                if (await RefreshGenshinMediumAfterUnchangedSmallAsync(
-                                        game, lang, jsonPath, gameDir, ct).ConfigureAwait(false))
-                                {
-                                    r.Outcome = GameDataUpdateOutcome.Updated;
-                                    return r;
-                                }
-                                r.Outcome = GameDataUpdateOutcome.UpToDate;
-                                Logger.Log.Info($"GameDataUpdate: {game}/{lang} body matched existing sha — skipping.");
-                                return r;
-                            }
-
-                            // Commit: replace the old file atomically.
-                            if (File.Exists(jsonPath)) File.Delete(jsonPath);
-                            File.Move(tmpPath, jsonPath);
-                        }
-                        catch
-                        {
-                            TryDelete(tmpPath);
-                            throw;
-                        }
-
-                        // Sidecar update
-                        string etag = null;
-                        if (resp.Headers.ETag != null) etag = resp.Headers.ETag.Tag;
-
-                        string lastModified = null;
-                        if (resp.Content.Headers.LastModified.HasValue)
-                            lastModified = resp.Content.Headers.LastModified.Value.ToString("R");
-
-                        SaveSidecar(metaPath, new GameDataMetaSidecar
-                        {
-                            Source = source,
-                            Url = url,
-                            Etag = etag,
-                            LastModifiedHeader = lastModified,
-                            DownloadedAtUnix = nowUnix,
-                            CheckedAtUnix = nowUnix,
-                            FileSha256 = sha256Hex,
-                            FileSize = sizeBytes,
-                        });
-
-                        // ── Genshin Medium-shard merge (2026-04-16+) ──
-                        //
-                        // DimbreathBot sharded its TextMap into
-                        // "TextMap<LANG>.json" (Small, ~15 MB, UI/items)
-                        // and "TextMap_Medium<LANG>.json" (~50 MB,
-                        // dialogue). Older builds only downloaded Small,
-                        // which meant ~70% of EN text (every hash that
-                        // appears in DialogGraph) was missing — NPC
-                        // names resolved to empty, HOT CACHE built with
-                        // 0 entries, matcher got no prediction assist.
-                        //
-                        // We always attempt the Medium shard after a
-                        // successful Small download (or when the local
-                        // Small file exists but is suspiciously small,
-                        // catching users who upgraded from a pre-shard
-                        // build with a 15 MB file on disk). Failure is
-                        // non-fatal — matcher still works on the Small
-                        // shard's corpus, just without full dialogue
-                        // coverage.
-                        if (HasMediumShard(game))
-                        {
-                            try
-                            {
-                                await FetchAndMergeMediumShardAsync(lang, jsonPath, ct).ConfigureAwait(false);
-                            }
-                            catch (Exception ex)
-                            {
-                                Logger.Log.Warn($"GameDataUpdate: {game}/{lang} Medium-shard merge failed (non-fatal): {ex.Message}");
-                            }
-                        }
-
-                        // Re-stat the (potentially merged) file so the
-                        // sidecar + log line show the real final size.
-                        long finalSize = File.Exists(jsonPath) ? new FileInfo(jsonPath).Length : sizeBytes;
-
-                        // Any downstream caches derived from this JSON are
-                        // now stale. Blow them away so VoiceContentHelper
-                        // rebuilds on next launch from the fresh bytes.
-                        int invalidated = InvalidateDownstreamCaches(gameDir, lang);
-
-                        Logger.Log.Info(
-                            $"GameDataUpdate: {game}/{lang} updated — {finalSize:N0} bytes on disk " +
-                            $"(Small payload was {sizeBytes:N0}, sha={sha256Hex.Substring(0, 12)}…), " +
-                            $"invalidated {invalidated} cache file(s).");
-
-                        r.Outcome = GameDataUpdateOutcome.Updated;
-                        return r;
-                    }
+                    updated = await UpdateFromAsync(GitLab(game, lang), game, lang, jsonPath, metaPath, sidecar, ct).ConfigureAwait(false);
                 }
+                catch (Exception ex) when (!haveText && IsUpstreamFailure(ex))
+                {
+                    // Old text beats a second host; no text means no subtitles at all.
+                    Logger.Log.Warn($"GameDataUpdate: {game}/{lang} not available from GitLab ({ex.Message}); trying the GitHub copy.");
+                    updated = await UpdateFromAsync(GitHub(game, lang), game, lang, jsonPath, metaPath, null, ct).ConfigureAwait(false);
+                }
+
+                r.Outcome = updated ? GameDataUpdateOutcome.Updated : GameDataUpdateOutcome.UpToDate;
+                return r;
             }
             catch (OperationCanceledException)
             {
@@ -593,37 +448,256 @@ namespace GI_Subtitles.Services.Translation
             {
                 r.Outcome = GameDataUpdateOutcome.Failed;
                 r.ErrorMessage = ex.Message;
-                Logger.Log.Warn($"GameDataUpdate: {game}/{lang} check failed: {ex.Message}");
+                Logger.Log.Warn($"GameDataUpdate: {game}/{lang} check failed, the text on disk stays as it was: {ex.Message}");
                 return r;
             }
         }
 
-        private async Task<bool> RefreshGenshinMediumAfterUnchangedSmallAsync(
-            string game, string lang, string jsonPath, string gameDir, CancellationToken ct)
+        /// <summary>
+        /// Brings the text on disk up to date from one upstream. True when it changed. Throws when any file it needs
+        /// did not arrive whole; the text and both sidecars are then untouched.
+        /// </summary>
+        /// <param name="known">The text's sidecar, or null when there is no text on disk.</param>
+        private async Task<bool> UpdateFromAsync(
+            Upstream upstream, string game, string lang, string jsonPath, string metaPath, GameDataMetaSidecar known, CancellationToken ct)
         {
-            if (!HasMediumShard(game))
-                return false;
+            string gameDir = Path.GetDirectoryName(jsonPath);
+            string dialogueMetaPath = Path.Combine(gameDir, $"TextMap_Medium{lang.ToUpperInvariant()}.meta.json");
+            string firstTmp = jsonPath + ".tmp", dialogueTmp = jsonPath + ".medium.tmp", mergedTmp = jsonPath + ".combined.tmp";
 
+            Logger.Log.Info($"GameDataUpdate: checking {upstream.Url}");
             try
             {
-                bool mediumUpdated = await FetchAndMergeMediumShardAsync(
-                    lang, jsonPath, ct).ConfigureAwait(false);
-                if (!mediumUpdated) return false;
+                var first = await DownloadAsync(upstream.Url, firstTmp, known, ct).ConfigureAwait(false);
+                bool firstChanged = first != null && !SameContent(first, known);
 
-                int invalidated = InvalidateDownstreamCaches(gameDir, lang);
-                Logger.Log.Info(
-                    $"GameDataUpdate: {game}/{lang} Medium shard updated while Small was unchanged; " +
-                    $"invalidated {invalidated} cache file(s).");
-                return true;
+                Upstream dialogueFrom = upstream;
+                Download dialogue = null;
+                GameDataMetaSidecar knownDialogue = null;
+                bool dialogueChanged = false;
+                if (upstream.DialogueUrl != null)
+                {
+                    // A new first file holds no dialogue, so "not modified" is no use then: ask for the whole file.
+                    if (!firstChanged && known is { Merged: true }) knownDialogue = LoadSidecar(dialogueMetaPath);
+                    try
+                    {
+                        dialogue = await DownloadAsync(upstream.DialogueUrl, dialogueTmp, knownDialogue, ct).ConfigureAwait(false);
+                    }
+                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        // Upstream has changed how it splits the files before. The text then starts, or goes on, with the
+                        // first file and without the mark, so each check looks for the dialogue again.
+                        if (!upstream.IsFallback)
+                        {
+                            dialogueFrom = GitHub(game, lang);
+                            dialogue = await TryDownloadTableAsync(dialogueFrom.DialogueUrl, dialogueTmp, knownDialogue, ct).ConfigureAwait(false);
+                        }
+                        if (dialogue == null && knownDialogue == null) Logger.Log.Warn($"GameDataUpdate: no dialogue file for {game}/{lang}, going on without it.");
+                    }
+                    dialogueChanged = dialogue != null && !SameContent(dialogue, knownDialogue);
+                }
+
+                bool changed = firstChanged || dialogueChanged;
+                if (changed)
+                {
+                    string next = mergedTmp;
+                    if (dialogueChanged)
+                    {
+                        Merge(firstChanged ? firstTmp : jsonPath, dialogueTmp, mergedTmp);
+                    }
+                    else if (upstream.DialogueUrl != null && HasText(jsonPath))
+                    {
+                        // No dialogue file to be had: keep the dialogue that the old text holds.
+                        Merge(jsonPath, firstTmp, mergedTmp);
+                    }
+                    else
+                    {
+                        CheckTable(firstTmp);
+                        next = firstTmp;
+                    }
+                    File.Move(next, jsonPath, overwrite: true);
+                    int invalidated = InvalidateDownstreamCaches(gameDir, lang);
+                    Logger.Log.Info(
+                        $"GameDataUpdate: {Path.GetFileName(jsonPath)} updated from {upstream.Source}, " +
+                        $"{new FileInfo(jsonPath).Length:N0} bytes on disk, invalidated {invalidated} cache file(s).");
+                }
+                else
+                {
+                    Logger.Log.Info($"GameDataUpdate: {Path.GetFileName(jsonPath)} is up to date.");
+                }
+
+                // Last, and the text's own sidecar after the dialogue one: a crash before this only costs another download.
+                bool hasDialogue = dialogue != null || knownDialogue != null;
+                if (hasDialogue)
+                    SaveSidecar(dialogueMetaPath, Describe(dialogueFrom, dialogueFrom.DialogueUrl, dialogue, knownDialogue));
+                var sidecar = Describe(upstream, upstream.Url, first, known);
+                sidecar.Merged = hasDialogue;
+                SaveSidecar(metaPath, sidecar);
+                return changed;
             }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            finally
             {
-                Logger.Log.Warn(
-                    $"GameDataUpdate: {game}/{lang} Medium-shard check failed (non-fatal): {ex.Message}");
-                return false;
+                TryDelete(firstTmp);
+                TryDelete(dialogueTmp);
+                TryDelete(mergedTmp);
             }
         }
+
+        private sealed record Download(string Sha256, long Size, string Etag, string LastModified);
+
+        private static bool SameContent(Download download, GameDataMetaSidecar known) =>
+            string.Equals(download.Sha256, known?.FileSha256, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The sidecar after a finished check; <paramref name="download"/> is null when the server said "not modified".</summary>
+        private static GameDataMetaSidecar Describe(Upstream upstream, string url, Download download, GameDataMetaSidecar known)
+        {
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (download == null)
+            {
+                known.CheckedAtUnix = nowUnix;
+                return known;
+            }
+
+            return new GameDataMetaSidecar
+            {
+                Source = upstream.Source,
+                Url = url,
+                Etag = download.Etag,
+                LastModifiedHeader = download.LastModified,
+                DownloadedAtUnix = nowUnix,
+                CheckedAtUnix = nowUnix,
+                FileSha256 = download.Sha256,
+                FileSize = download.Size,
+            };
+        }
+
+        /// <summary>
+        /// Streams one file to <paramref name="path"/>. Null when the server says it is still the one
+        /// <paramref name="known"/> describes. The request is unconditional without <paramref name="known"/>, and when
+        /// that came from another address: one host's tag or date means nothing to the other.
+        /// </summary>
+        private async Task<Download> DownloadAsync(string url, string path, GameDataMetaSidecar known, CancellationToken ct)
+        {
+            if (known?.Url != url) known = null;
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrEmpty(known?.Etag))
+            {
+                try
+                {
+                    request.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(known.Etag, isWeak: known.Etag.StartsWith("W/")));
+                }
+                catch (FormatException) { /* malformed sidecar etag: the content comparison handles it */ }
+            }
+            if (DateTimeOffset.TryParse(known?.LastModifiedHeader, out var lastModified))
+                request.Headers.IfModifiedSince = lastModified;
+
+            using var response = await SendForHeadersAsync(request, ct).ConfigureAwait(false);
+            if (known != null && response.StatusCode == HttpStatusCode.NotModified) return null;
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"HTTP {(int)response.StatusCode} from upstream", null, response.StatusCode);
+
+            long size = 0;
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using (var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                var buffer = new byte[64 * 1024];
+                while (true)
+                {
+                    int read;
+                    stall.CancelAfter(StallTimeout);
+                    try
+                    {
+                        read = await body.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"the download sent nothing for {StallTimeout.TotalSeconds} s");
+                    }
+                    catch (IOException ex)
+                    {
+                        // Told apart from a disk error, which another host would not fix.
+                        throw new HttpRequestException("the download was cut off", ex);
+                    }
+                    stall.CancelAfter(Timeout.InfiniteTimeSpan); // a slow disk is not a silent server
+                    if (read == 0) break;
+                    sha.AppendData(buffer, 0, read);
+                    await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    size += read;
+                }
+            }
+            if (size == 0) throw new InvalidDataException("upstream sent an empty file");
+
+            return new Download(
+                Convert.ToHexStringLower(sha.GetHashAndReset()),
+                size,
+                response.Headers.ETag?.Tag,
+                response.Content.Headers.LastModified?.ToString("R"));
+        }
+
+        /// <summary>One more host asked for a file Kaption can go on without: null when it has no readable or no newer one.</summary>
+        private async Task<Download> TryDownloadTableAsync(string url, string path, GameDataMetaSidecar known, CancellationToken ct)
+        {
+            try
+            {
+                var download = await DownloadAsync(url, path, known, ct).ConfigureAwait(false);
+                if (download != null) CheckTable(path);
+                return download;
+            }
+            catch (Exception ex) when (IsUpstreamFailure(ex))
+            {
+                Logger.Log.Info($"GameDataUpdate: {url} not available either: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>The host did not give a usable file; a disk error is not one of these.</summary>
+        private static bool IsUpstreamFailure(Exception ex) =>
+            ex is HttpRequestException or TimeoutException or JsonException or InvalidDataException;
+
+        /// <summary>
+        /// Writes the union of two files to <paramref name="mergedPath"/>; <paramref name="overPath"/> wins where they
+        /// share an id. JsonNode values take Genshin's {"value": ...} wrapper and plain strings alike.
+        /// </summary>
+        private static void Merge(string basePath, string overPath, string mergedPath)
+        {
+            var merged = ReadTable(basePath);
+            foreach (var (id, text) in ReadTable(overPath)) merged[id] = text;
+            using var file = File.Create(mergedPath);
+            JsonSerializer.Serialize(file, merged, JsonDefaults.Options);
+        }
+
+        private static Dictionary<string, JsonNode> ReadTable(string path)
+        {
+            using var file = File.OpenRead(path);
+            var table = JsonSerializer.Deserialize<Dictionary<string, JsonNode>>(file, JsonDefaults.Options);
+            return table != null && table.Keys.Any(IsTextId) ? table : throw NotText(path);
+        }
+
+        /// <summary>
+        /// Throws unless the whole file is JSON with text ids at its top level: a sign-in page, an error message or a
+        /// file that ends early must not replace the text. Reads token by token, so the table is never held in memory.
+        /// </summary>
+        private static void CheckTable(string path)
+        {
+            using var reader = new Utf8StreamJsonReader(File.OpenRead(path));
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw NotText(path);
+
+            int depth = 1;
+            bool hasText = false;
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray) depth++;
+                else if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) depth--;
+                else if (depth == 1 && !hasText && reader.TokenType == JsonTokenType.PropertyName) hasText = IsTextId(reader.GetString());
+            }
+            if (!hasText || depth != 0) throw NotText(path);
+        }
+
+        private static bool IsTextId(string key) => ulong.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+
+        private static InvalidDataException NotText(string path) => new($"{Path.GetFileName(path)} is not a table of game text");
 
         // ────────────────────────────────────────────────────────────────────
         //  Cache invalidation
@@ -716,8 +790,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 var tmp = path + ".tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(s, JsonDefaults.Indented));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                File.Move(tmp, path, overwrite: true);
             }
             catch (Exception ex)
             {
@@ -725,178 +798,13 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
+        private static bool HasText(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
+
         private static void TryDelete(string path)
         {
             try { if (File.Exists(path)) File.Delete(path); }
             catch (IOException) { /* benign */ }
             catch (UnauthorizedAccessException) { /* benign */ }
-        }
-
-        // ────────────────────────────────────────────────────────────────────
-        //  Genshin Medium-shard support (2026-04-16+)
-        //
-        //  DimbreathBot sharded TextMap into Small + Medium some time in
-        //  early 2026. The Medium shard holds dialogue lines referenced by
-        //  DialogGraph; without it DialogueContextEngine builds empty
-        //  indexes and HOT CACHE is a no-op. We download Medium whenever we
-        //  refresh Small (or once, on the upgrade path where the local
-        //  file is suspiciously small) and merge into the canonical
-        //  TextMap<LANG>.json so every downstream consumer (VoiceContent
-        //  Helper, DialogueContextEngine, DialogGraphDownloader.BuildGraph)
-        //  sees the full corpus transparently.
-        // ────────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Download the Medium shard for the given Genshin language and
-        /// merge it into <paramref name="jsonPath"/>. Idempotent: if the
-        /// file on disk already contains the Medium entries (size already
-        /// large), the Medium sidecar's conditional GET returns 304 and we
-        /// skip. Throws on network / parse failure so the caller can log.
-        /// </summary>
-        private async Task<bool> FetchAndMergeMediumShardAsync(string lang, string jsonPath, CancellationToken ct)
-        {
-            string LANG = (lang ?? string.Empty).ToUpperInvariant();
-            if (string.IsNullOrEmpty(LANG)) return false;
-
-            string mediumUrl = $"https://gitlab.com/Dimbreath/animegamedata2/-/raw/main/TextMap/TextMap_Medium{LANG}.json";
-            string gameDir = Path.GetDirectoryName(jsonPath);
-            string mediumSidecarPath = Path.Combine(gameDir, $"TextMap_Medium{LANG}.meta.json");
-            string mediumTmp = jsonPath + ".medium.tmp";
-
-            var mediumSidecar = LoadSidecar(mediumSidecarPath);
-
-            using (var req = new HttpRequestMessage(HttpMethod.Get, mediumUrl))
-            {
-                // Conditional GET — Medium shards rarely change between
-                // patches, so 304 is the common case after first install.
-                if (mediumSidecar != null && !string.IsNullOrEmpty(mediumSidecar.Etag))
-                {
-                    try
-                    {
-                        req.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(mediumSidecar.Etag,
-                            isWeak: mediumSidecar.Etag.StartsWith("W/")));
-                    }
-                    catch (FormatException) { /* ignore bad sidecar */ }
-                }
-                if (mediumSidecar != null &&
-                    !string.IsNullOrEmpty(mediumSidecar.LastModifiedHeader) &&
-                    DateTimeOffset.TryParse(mediumSidecar.LastModifiedHeader, out var mediumLastModified))
-                {
-                    req.Headers.IfModifiedSince = mediumLastModified;
-                }
-
-                using (var resp = await SendForHeadersAsync(req, ct).ConfigureAwait(false))
-                {
-                    if (resp.StatusCode == HttpStatusCode.NotModified)
-                    {
-                        // The sidecar says we're up to date. But we must still
-                        // verify jsonPath on disk actually contains the merged
-                        // content (user could have manually replaced the file,
-                        // or the merge failed on a previous run). The size
-                        // check is cheap and catches both cases.
-                        long sizeOnDisk = File.Exists(jsonPath) ? new FileInfo(jsonPath).Length : 0;
-                        if (sizeOnDisk >= 30L * 1024 * 1024)
-                        {
-                            mediumSidecar.CheckedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                            SaveSidecar(mediumSidecarPath, mediumSidecar);
-                            if (Logger.IsDebugEnabled)
-                            {
-                                Logger.Log.Debug($"GameDataUpdate: Medium_{LANG} 304 and local file ≥30 MB — skipped.");
-                            }
-                            return false;
-                        }
-                        Logger.Log.Info($"GameDataUpdate: Medium_{LANG} 304 but local file is {sizeOnDisk / 1024 / 1024} MB — forcing re-fetch.");
-                        // Fall through to re-fetch by re-issuing without
-                        // If-None-Match. Rare path, not worth optimizing.
-                    }
-
-                    HttpResponseMessage fetchResp = resp;
-                    HttpRequestMessage forcedReq = null;
-                    try
-                    {
-                        if (resp.StatusCode == HttpStatusCode.NotModified)
-                        {
-                            forcedReq = new HttpRequestMessage(HttpMethod.Get, mediumUrl);
-                            fetchResp = await SendForHeadersAsync(forcedReq, ct).ConfigureAwait(false);
-                        }
-
-                        if (!fetchResp.IsSuccessStatusCode)
-                        {
-                            throw new IOException($"Medium shard HTTP {(int)fetchResp.StatusCode}");
-                        }
-
-                        // Stream Medium shard to temp file.
-                        using (var rs = await fetchResp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var fs = new FileStream(mediumTmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
-                        {
-                            await rs.CopyToAsync(fs, 65536, ct).ConfigureAwait(false);
-                        }
-
-                        // Merge: parse both, union entries (Medium wins on
-                        // conflict since it holds the authoritative
-                        // dialogue form), serialize combined back to
-                        // jsonPath. Using JsonNode-valued dict tolerates the
-                        // Genshin "value":"..." wrapper and plain string
-                        // shapes alike.
-                        Dictionary<string, JsonNode> combined, medium;
-                        using (var smallStream = File.OpenRead(jsonPath))
-                        {
-                            combined = JsonSerializer.Deserialize<Dictionary<string, JsonNode>>(smallStream, JsonDefaults.Options)
-                                       ?? new Dictionary<string, JsonNode>();
-                        }
-                        using (var mediumStream = File.OpenRead(mediumTmp))
-                        {
-                            medium = JsonSerializer.Deserialize<Dictionary<string, JsonNode>>(mediumStream, JsonDefaults.Options)
-                                     ?? new Dictionary<string, JsonNode>();
-                        }
-
-                        int added = 0, replaced = 0;
-                        foreach (var kv in medium)
-                        {
-                            if (combined.ContainsKey(kv.Key)) replaced++;
-                            else added++;
-                            combined[kv.Key] = kv.Value;
-                        }
-
-                        // Atomic write: temp → swap.
-                        string combinedTmp = jsonPath + ".combined.tmp";
-                        using (var combinedStream = File.Create(combinedTmp))
-                        {
-                            JsonSerializer.Serialize(combinedStream, combined, JsonDefaults.Options);
-                        }
-                        if (File.Exists(jsonPath)) File.Delete(jsonPath);
-                        File.Move(combinedTmp, jsonPath);
-                        TryDelete(mediumTmp);
-
-                        long finalSize = new FileInfo(jsonPath).Length;
-                        Logger.Log.Info(
-                            $"GameDataUpdate: merged Medium_{LANG} — {medium.Count:N0} entries " +
-                            $"({added:N0} new + {replaced:N0} overrides) → {finalSize:N0} bytes total.");
-
-                        // Update Medium sidecar.
-                        string etag = fetchResp.Headers.ETag?.Tag;
-                        string lastModified = fetchResp.Content.Headers.LastModified?.ToString("R");
-                        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                        SaveSidecar(mediumSidecarPath, new GameDataMetaSidecar
-                        {
-                            Source = "gitlab:Dimbreath/animegamedata2#TextMap_Medium",
-                            Url = mediumUrl,
-                            Etag = etag,
-                            LastModifiedHeader = lastModified,
-                            DownloadedAtUnix = nowUnix,
-                            CheckedAtUnix = nowUnix,
-                            FileSha256 = null,   // sidecar is Medium-specific; sha of combined file changes every merge
-                            FileSize = 0,
-                        });
-                        return true;
-                    }
-                    finally
-                    {
-                        forcedReq?.Dispose();
-                        if (!object.ReferenceEquals(fetchResp, resp)) fetchResp?.Dispose();
-                    }
-                }
-            }
         }
     }
 }

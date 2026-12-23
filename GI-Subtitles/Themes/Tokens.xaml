@@ -72,6 +72,10 @@
     <!-- Name tag: a neutral pill unless the speaker's element is known. -->
     <Color x:Key="OverlayNameFillColor">#29FFFFFF</Color>
     <Color x:Key="OverlayNameTextColor">#F2F4F8</Color>
+    <!-- The word pair beside the name: amber, so it never reads as a second name. -->
+    <Color x:Key="OverlayWordFillColor">#29FFC247</Color>
+    <Color x:Key="OverlayWordEdgeColor">#73FFC247</Color>
+    <Color x:Key="OverlayWordTextColor">#FFD27A</Color>
     <Color x:Key="OverlayAnswerColor">#B0E8D8A0</Color>
     <Color x:Key="OverlaySeparatorColor">#30FFFFFF</Color>
     <!-- The looks' sample tiles: a bright scene (sky over stone), where the outline and the panel make their difference. -->

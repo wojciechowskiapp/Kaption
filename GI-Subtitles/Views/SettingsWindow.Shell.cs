@@ -90,6 +90,7 @@ namespace GI_Subtitles.Views
             InitializeWhatsNewLead();
             InitializeGuessNotify();
             InitializeNewStory();
+            InitializePcCheck();
             InitializeCodesCard();
             InitializeLearnPage();
             InitializeStaminaCard();
@@ -1209,6 +1210,8 @@ namespace GI_Subtitles.Views
                 meta.Text = note.NewLines > 0
                     ? date + " · " + Plural.Format(L("shell_Plural_NewLines", "{0:N0} new line|{0:N0} new lines|{0:N0} new lines"), note.NewLines, culture)
                     : date;
+            if (note.PartMissing && find("WhatsNewMeta") is TextBlock partMeta)
+                partMeta.Text += " · " + L("shell_WhatsNew_PartMissing", "part of the story is still in English, Polish will follow");
             if (find("WhatsNewAccent") is Border accent) accent.Background = brush(AccentKeyFor(note.Game));
             card.Visibility = Visibility.Visible;
             return true;

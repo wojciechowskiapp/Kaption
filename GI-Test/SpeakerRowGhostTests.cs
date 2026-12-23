@@ -61,6 +61,26 @@ namespace GI_Test
         }
 
         [TestMethod]
+        [DataRow("Yes.", "Yes.", "Tak.", DisplayName = "a whole reply")]
+        [DataRow("Got it. Le", "Got it. Leave it to me.", "Jasne. Zostaw to mnie.", DisplayName = "the only line that starts so")]
+        public void ShortReplyUnderASpeakerName_IsPainted(string read, string line, string linePl)
+        {
+            // About as wide as the name above it, so the classifier cannot tell the two rows apart.
+            var split = GeometryTextBlockClassifier.Instance.Classify(null, new List<TextBlock>
+            {
+                Block("Perlica", 612f, 119f, 116f, 37f),
+                Block(read, 641f, 175f, 60f, 37f),
+            });
+            Assert.AreEqual(0, split.NpcBlocks.Count, "precondition: the name is still in the body");
+
+            var engine = LoadEngine();
+            var corpus = new Dictionary<string, string> { [line] = linePl, [Name] = NamePl, [OurLady] = OurLadyPl };
+            using var matcher = new OptimizedMatcher(corpus, "EN");
+
+            Assert.AreEqual(linePl, new SubtitleResolver().Resolve(split.DialogueText, split.NpcName, engine, matcher, corpus).Content);
+        }
+
+        [TestMethod]
         public void LineAboveMoreRows_IsStillPainted()
         {
             // The dialogue above a choice list: its first row is a whole line, not a name.

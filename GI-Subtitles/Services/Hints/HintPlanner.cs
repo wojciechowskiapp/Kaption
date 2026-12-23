@@ -362,6 +362,18 @@ namespace GI_Subtitles.Services.Hints
         }
 
         /// <summary>
+        /// The player closed the card with its ×: it was read (<see cref="Stayed"/>), and a teaching tip is over for
+        /// good. The "why no line shows" tips are only said for this run: the next one may need them again.
+        /// </summary>
+        public static (HintState State, HintRun Run) Closed(HintShowing what, HintEntry entry, HintState state, HintRun run, DateTimeOffset now)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            return what == HintShowing.Tip && entry?.Kind == HintEntryKind.TeachingTip
+                ? (state.WithTipOver(entry.Id, now), run)
+                : Stayed(what, entry, state, run, now);
+        }
+
+        /// <summary>
         /// The player hid a sheet, or let go of a pinned one: no welcome sheet follows it in this run. The day is not
         /// counted, because Kaption did not show that sheet on its own.
         /// </summary>

@@ -4,10 +4,19 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.8.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.8.0)
+
+- **One English word next to your subtitles.** Open Learn and pick “Subtitles and a word”. You keep the whole Polish line and see one pair with it, like help → pomóc. In “Words only”, a small “Words” tag stays up when a line has no word for you, so you know Kaption is still on.
+- **Kaption tells you when your PC can't keep up.** When subtitles keep coming late because the computer is busy, Home says why and what helps, like closing the browser.
+- **The subtitle panel stays out of the way.** You can drag or click the panel and the game keeps your keyboard. The panel goes away when you stop translating, and the red “subtitles cover the dialogue” warning no longer sits over the browser.
+- **Crash reports without your Windows name.** If you agreed to send crash reports, Kaption now takes your Windows user name and folder paths out of them before they leave your computer.
+- **Short replies get their line too.** In Arknights: Endfield, a short “Yes.” or “Got it.” under a character's name now has its Polish line. In Genshin Impact, Kaption no longer skips the first row of a line when it has a coloured word.
+- **Genshin subtitles survive patch day.** After a game update, Kaption swaps its copy of the game's text only once all of it has arrived. If the download breaks off, the old text stays and Kaption tries again.
+
 ## [2.7.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.7.0)
 
 - **Read dialogue in a second language.** For Genshin Impact or Honkai: Star Rail, open Game and subtitles → Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version.
-- **Spot the words you want to learn.** With English dialogue and Polish subtitles, open Learn and select “Words and phrases only”. Pick words to practise and see one match at a time, like clues → wskazówki.
+- **Spot the words you want to learn.** With English dialogue and Polish subtitles, open Learn and select “Subtitles and a word” or “Words only”. You see one pair at a time, like clues → wskazówki. Words you tick go first.
 - **Check who signed Kaption.** The installer, app and updater are digitally signed. To check the publisher in Windows, open the file’s Properties and select Digital Signatures.
 - **New messages in the Tavern.** In Chat settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.
 - **Plan a lesson after playing.** In Learn, pick a course and set aside 20, 30 or 40 minutes. Select “Start lesson” to open it in your browser. The automatic option uses recent subtitles to suggest a topic on your device.

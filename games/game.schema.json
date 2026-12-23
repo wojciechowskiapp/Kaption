@@ -255,6 +255,7 @@
         "staminaScreen": { "$ref": "#/$defs/staminaScreen" },
         "assist": { "$ref": "#/$defs/assist" },
         "answers": { "$ref": "#/$defs/answers" },
+        "study": { "$ref": "#/$defs/study" },
         "notes": {
           "description": "For maintainers: which values are measured and which are provisional. No consumer reads it.",
           "type": "array",
@@ -440,6 +441,24 @@
           "items": { "type": "string", "pattern": "^[1-9][0-9]?:[1-9][0-9]?$" }
         },
         "source": { "description": "Which frames, and where the record is.", "type": "string", "minLength": 8, "maxLength": 300 }
+      }
+    },
+    "study": {
+      "description": "The game's conversations can become a lesson on Kaption Learn (GI-Subtitles/Services/Study). Leave the block out until that was tried on the game's real screen; without it nothing is collected.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "playerRole": {
+          "description": "The dialogue-graph role (the bundle's `rt`) of the player's own replies, compared exactly. Left out: a lesson does not mention replies. It does not switch on `answers`.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "noticeLines": {
+          "description": "Lines a session needs before the app itself mentions the lesson. Left out: 150.",
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 500
+        }
       }
     },
     "answers": {

@@ -1,0 +1,72 @@
+<Window x:Class="GI_Subtitles.Views.PrivacyQuestionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Kaption"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        SizeToContent="Height"
+        Width="520"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Icon="../Resources/kaption.ico"
+        KeyDown="Window_KeyDown">
+
+    <!-- The privacy question (PrivacyQuestionWindow.xaml.cs): asked once, from the main window, never over a running game
+         or on a start into the tray. One row per choice with its own switch, all off until the player turns one on; the
+         next stream adds anonymous usage counts as a second row of the same list. -->
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Resources/ModernStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Border CornerRadius="12" Background="{DynamicResource SurfaceBrush}" Margin="16"
+            BorderBrush="{DynamicResource OverlayBorderBrush}" BorderThickness="1"
+            TextElement.Foreground="{DynamicResource TextBrush}" UseLayoutRounding="True"
+            MouseLeftButtonDown="Border_MouseLeftButtonDown">
+        <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="0" Opacity="0.28"/>
+        </Border.Effect>
+
+        <StackPanel Margin="24,20,16,20">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TitleText" Style="{DynamicResource CardTitle}" VerticalAlignment="Center"
+                           AutomationProperties.HeadingLevel="Level1"/>
+                <Button x:Name="CloseButton" Grid.Column="1" Style="{DynamicResource IconButton}" Click="Close_Click"
+                        ToolTip="{DynamicResource shell_Action_Dismiss}" AutomationProperties.Name="{DynamicResource shell_Action_Dismiss}">
+                    <Path Data="{DynamicResource IconClose}" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+            </Grid>
+            <TextBlock x:Name="LeadText" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,6,8,16"/>
+
+            <ItemsControl x:Name="Choices" Focusable="False" Margin="0,0,8,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,14">
+                            <CheckBox Style="{DynamicResource ToggleSwitch}" IsChecked="{Binding On, Mode=TwoWay}"
+                                      AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Body}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding Body}" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </CheckBox>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Button x:Name="SaveButton" Style="{DynamicResource ModernButton}" HorizontalAlignment="Right" Margin="0,8,8,0"
+                    MinWidth="96" IsDefault="True" Click="Save_Click"/>
+        </StackPanel>
+    </Border>
+</Window>

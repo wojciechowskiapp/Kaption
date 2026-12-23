@@ -157,8 +157,6 @@ namespace GI_Subtitles.Views
         private NotifyIcon notifyIcon;
         string lastHeader = null;
         string lastContent = null;
-        private LearnWords _lastLearnWords;
-        private bool _quietLearnLine;
         // Track recently shown content to suppress blink when same text
         // re-appears after a brief empty OCR frame
         string _recentContent = null;
@@ -360,7 +358,6 @@ namespace GI_Subtitles.Views
         private volatile DetectedTextResult _lastDetectedText;
 
         // P2: Auto-hide subtitle after idle
-        private System.Windows.Threading.DispatcherTimer _idleHideTimer;
         private bool _subtitleVisible = false;
         private DateTime _lastContentChangeTime = DateTime.MinValue;
         private bool _hiddenForFocusLoss = false;
@@ -450,6 +447,10 @@ namespace GI_Subtitles.Views
 
             Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
                 "Subtitles in recordings", () => $"{CaptureStatus} (Windows: {_windowsHideAnswer})");
+
+            Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
+                "PC", () => "\n" + (Services.Diagnostics.PcSnapshot.Current?.DescribeBlock(
+                    Services.Diagnostics.PcSnapshot.Reader, Services.Diagnostics.PcCheck.Default.Stored) ?? "(not read yet)"));
         }
 
         /// <summary>
@@ -474,6 +475,7 @@ namespace GI_Subtitles.Views
             // Listen to window messages
             HwndSource source = HwndSource.FromHwnd(handle);
             source.AddHook(WndProc);
+            NeverTakeFocus(handle);
             // Click-through is OFF by default — WPF AllowsTransparency with Background="Transparent"
             // on the Grid already passes clicks through transparent areas to the game.
             // Only the opaque SubtitleBackground catches mouse input (for drag-to-reposition).
@@ -547,7 +549,8 @@ namespace GI_Subtitles.Views
                 // Invalidate in-flight OCR and cached answers as well as predictions. A still frame
                 // needs another read even when the game text hasn't changed since the switch.
                 ResetOcrPipelineState(clearImageCaches: true);
-                lastContent = lastHeader = null;
+                lastContent = null;
+                ForgetSpeaker();
                 AnswerSeparator.Visibility = AnswerText.Visibility = Visibility.Collapsed;
             };
             data.OnToggleOCR = () =>
@@ -558,9 +561,10 @@ namespace GI_Subtitles.Views
                     // able to turn off what's already running.
                     OCRTimer.Stop();
                     UITimer.Stop();
+                    EndReadingSession("subtitles stopped");
                     ResetOcrPipelineState(clearImageCaches: true);
                     ResetActiveOcrWindow();
-                    ClearReadyPlaceholderIfActive();
+                    HideSubtitleNow();
                     // Clear the "Continue anyway" override so the next Start
                     // gets a fresh overlap evaluation. Without this, a user
                     // who bypassed once stays bypassed for the whole app
@@ -619,15 +623,13 @@ namespace GI_Subtitles.Views
             };
             data.OnToggleSubtitles = () =>
             {
-                ShowText = !ShowText;
-                SubtitleText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
-                HeaderText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
+                ToggleSubtitles();
                 // Silent: the hint card's echo answers a key, the window shows the state.
-                if (!ShowText) ClearReadyPlaceholderIfActive();
                 OnHintSubtitlesToggledInWindow();
                 data.UpdateDashboardStatus();
             };
             data.IsOcrRunning = () => OCRTimer.IsEnabled;
+            data.IsGameRunning = () => _watchPrimed ? _lastGameRunning : null;
             data.IsSubtitleVisible = () => ShowText;
             data.IsEngineReady = () => _engineReady;
             data.OverlayScreenAreas = OverlayAreasForOneOffRead;
@@ -701,7 +703,7 @@ namespace GI_Subtitles.Views
             // InferenceSession construction can take 2–10 seconds on cold
             // boot. Status transitions (Loading → Ready / Failed) are
             // surfaced on data.Engine + data.EngineStatusChanged, which the
-            // Dashboard and the overlay loading strip both subscribe to.
+            // Dashboard and the tray icon follow.
             KickOffEngineInit();
 
             OCRTimer.Interval = MinOcrInterval;
@@ -740,113 +742,12 @@ namespace GI_Subtitles.Views
             // Panel opacity, face, outline and spacing were applied with the style above (ApplyOverlayStyle).
 
             // P2: idle-hide timer — fade out subtitle after 1s of no new text
-            _idleHideTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(SubtitleOverlayDefaults.IdleHideSeconds)
-            };
-            _idleHideTimer.Tick += (s, args) =>
-            {
-                _idleHideTimer.Stop();
+            InitOverlayPanel();
 
-                // The overlap recovery card is an interactive handle, not a
-                // subtitle waiting to expire. A hide countdown may already
-                // have been armed just before the overlap was detected; do
-                // not let that stale tick make the only draggable window
-                // disappear behind the full-screen warning overlay.
-                if (_inRuntimeOverlapDragMode)
-                {
-                    EnsureRuntimeOverlapHandleVisible();
-                    return;
-                }
-
-                if (_subtitleVisible)
-                {
-                    var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(1, 0, SubtitleCard.Fade(SubtitleOverlayDefaults.IdleFadeOutMs));
-                    SubtitleBackground.BeginAnimation(OpacityProperty, fadeOut);
-                }
-                _subtitleVisible = false;
-                _quietLearnLine = false;
-
-                // Clear retained text so EI mode doesn't re-show stale content
-                lastContent = null;
-                lastHeader = null;
-
-                // Hide answer elements on fade-out
-                _translatedAnswers = null;
-                AnswerSeparator.Visibility = Visibility.Collapsed;
-                AnswerText.Visibility = Visibility.Collapsed;
-
-                // Reset dialogue prediction context when conversation ends
-                data?.ContextEngine?.Reset();
-                _subtitleResolver.ClearCache();
-            };
-
-            // Show the main window immediately so the user sees the loading indicator.
+            // Nothing on the overlay while the reader loads or when it fails: the line sat over whatever was on screen.
+            // Start and the tray icon say it, and a start explains what is wrong.
             this.Opacity = 1;
-
-            // Start hidden, then show a transient loading message while the OCR engine initialises.
             SubtitleBackground.Opacity = 0;
-
-            // Show inline loading indicator on the subtitle overlay. Prior
-            // implementation polled `_engineReady` on a 500 ms timer; now we
-            // subscribe to data.EngineStatusChanged so the fade-out fires
-            // the instant the background init completes (no up-to-500 ms
-            // delay) and doesn't tick forever on a failed load.
-            if (data.Engine == SettingsWindow.EngineStatus.Ready)
-            {
-                // Hot-restart / retry case — engine may already be live by
-                // the time we hit this codepath. Keep the overlay idle.
-                SubtitleText.Text = "";
-                SubtitleBackground.Opacity = 0;
-                _subtitleVisible = false;
-            }
-            else
-            {
-                SubtitleText.Text = LocalizedString(
-                    "Overlay_EngineLoading",
-                    "Starting the dialogue reader…");
-                SubtitleBackground.Opacity = 0.7;
-                _subtitleVisible = true;
-
-                // Stable handler reference so we can unhook on Ready.
-                EventHandler onEngineChanged = null;
-                onEngineChanged = (ls, le) =>
-                {
-                    try
-                    {
-                        var state = data.Engine;
-                        if (state == SettingsWindow.EngineStatus.Ready)
-                        {
-                            data.EngineStatusChanged -= onEngineChanged;
-                            SubtitleText.Text = "";
-                            var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(
-                                0.7, 0, TimeSpan.FromMilliseconds(300));
-                            SubtitleBackground.BeginAnimation(OpacityProperty, fadeOut);
-                            _subtitleVisible = false;
-                        }
-                        else if (state == SettingsWindow.EngineStatus.Failed)
-                        {
-                            // Swap the hint to a short failure line. Don't
-                            // unsubscribe — a Retry click will flip us back
-                            // to Loading and then Ready, at which point the
-                            // Ready branch above finishes the job.
-                            SubtitleText.Text = LocalizedString(
-                                "Overlay_EngineFailed",
-                                "Translator failed to load — see Settings.");
-                        }
-                        else // Loading
-                        {
-                            SubtitleText.Text = LocalizedString(
-                                "Overlay_EngineLoading",
-                                "Starting the dialogue reader…");
-                            SubtitleBackground.Opacity = 0.7;
-                            _subtitleVisible = true;
-                        }
-                    }
-                    catch (Exception ex) { Logger.Log.Warn($"Overlay engine-status handler threw: {ex.Message}"); }
-                };
-                data.EngineStatusChanged += onEngineChanged;
-            }
         }
 
         /// <summary>
@@ -855,7 +756,7 @@ namespace GI_Subtitles.Views
         /// the UI stays responsive while ONNX Runtime spins up DirectML
         /// sessions (2–10 s on cold boot). Status transitions are published
         /// via <see cref="SettingsWindow.SetEngineStatus"/> so the Dashboard
-        /// pill + overlay loading strip can react without a polling timer.
+        /// pill can react without a polling timer.
         ///
         /// Used by the initial Loaded path AND by the Dashboard's Retry /
         /// "Fallback to CPU" buttons — safe to call repeatedly; the previous
@@ -938,6 +839,9 @@ namespace GI_Subtitles.Views
                     }
                     _engineReady = true;
                     _ocrRecoveryPolicy.Reset();
+                    if (data.engine is { } ready)
+                        Services.Diagnostics.PcCheck.Default.ReaderReady(new Services.Diagnostics.ReaderFacts(
+                            ready.ExecutionProvider, ready.ModelName, ready.IsUsingGpu, (long)ready.LastWarmUp.TotalMilliseconds));
                     Interlocked.Exchange(ref _runtimeOcrRecoveryLevel, runtimeRecoveryLevel);
                     Interlocked.Exchange(ref _runtimeOcrRecoveryInFlight, 0);
                     if (deviceLossNote != null)
@@ -1014,6 +918,35 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
+        /// The PC check found that reading cannot keep up: one tray balloon, built like the GPU notice. It answers what
+        /// is happening right now, so it does not go through NoticeGate; PcCheck keeps it to one a run and a week.
+        /// </summary>
+        private void NotePcCheck(bool tellNow)
+        {
+            if (tellNow) ShowPcCheckBalloon(Services.Diagnostics.PcCheck.Default.Stored?.Reason ?? Services.Diagnostics.PcReason.ReadingSlow);
+        }
+
+        private void ShowPcCheckBalloon(Services.Diagnostics.PcReason reason)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    var (key, fallback) = Services.Diagnostics.PcAdvice.LineFor(reason, data?.CurrentReaderState() ?? default);
+                    if (key == null) return;
+                    if (notify?.ShowBalloonTip(
+                            LocalizedString("PcCheck_Balloon_Title", "Subtitles can't keep up"),
+                            LocalizedString(key, fallback)) == true)
+                        Services.Diagnostics.PcCheck.Default.BalloonShown(reason);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log.Warn($"PC check balloon failed: {ex.Message}");
+                }
+            }));
+        }
+
+        /// <summary>
         /// Single accounting point for a live-frame OCR timeout: feed the
         /// recovery policy, log both counters, and escalate when either
         /// trigger fires. Both call sites in <see cref="TriggerOcrAsync"/> go
@@ -1081,9 +1014,9 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                Logger.Log.Error(
-                    "OCR timed out repeatedly even on the CPU compatibility model; " +
-                    "automatic runtime recovery is exhausted.");
+                // Once per run: a Warn line, one report and the Start line (PcCheck), plus the tray at most once a week.
+                if (Services.Diagnostics.PcCheck.Default.RecoveryExhausted())
+                    ShowPcCheckBalloon(Services.Diagnostics.PcReason.RecoveryExhausted);
                 return;
             }
 
@@ -1348,6 +1281,8 @@ namespace GI_Subtitles.Views
                     {
                         OCRTimer.Stop();
                         UITimer.Stop();
+                        EndReadingSession("region cleared");
+                        HideSubtitleNow();
                         SwitchIcon("kaption.ico");
                         Logger.Log.Warn("OCR stopped: capture region was cleared while running.");
                         Dispatcher.BeginInvoke(new Action(() =>
@@ -1759,7 +1694,7 @@ namespace GI_Subtitles.Views
             // "Start translating" in the setup wizard before selecting a
             // region crashed with IndexOutOfRangeException.
             // Mirrors the same check already present in UpdateWindowHeightAndTop.
-            if (notify?.Region == null || notify.Region.Length < 4) return;
+            if (notify?.Region == null || notify.Region.Length < 4 || _dragging) return;
 
             // Base vertical position near the OCR region; precise Top/Height
             // will be adjusted later. Default matches the layout-engine
@@ -1781,14 +1716,14 @@ namespace GI_Subtitles.Views
                 _referenceWindowHeight,
                 this.Height > 0 && !double.IsNaN(this.Height) ? this.Height : _referenceWindowHeight);
 
-            if (PanelScreen() is var (_, scale, centre))
+            if (PanelScreen() is var (screen, scale, centre))
             {
                 // Width based on OCR region width with extra padding
                 double width = Convert.ToInt16(notify.Region[2]) / scale + 200;
 
                 // Automatic mode: centred on the game's window, so the panel stays over a windowed game. The offset a drag
                 // saves is measured from this same centre (PersistManualPadAfterDrag), so an area change never moves it.
-                this.Left = OverlayPlacement.WindowLeft(centre, width, Config.GetPadHorizontal());
+                this.Left = OverlayPlacement.WindowLeft(centre, width, ReachablePad(scale, centre));
                 this.Width = width;
                 this.Top = baseTop;
             }
@@ -1829,7 +1764,7 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                if (notify?.Region == null || notify.Region.Length < 4) return;
+                if (notify?.Region == null || notify.Region.Length < 4 || _dragging) return;
 
                 // The monitor the panel is on (UpdateWindowPosition): the game's, for a windowed game across two.
                 Screen targetScreen = PanelScreen()?.Screen ?? Screen.PrimaryScreen;
@@ -1844,7 +1779,8 @@ namespace GI_Subtitles.Views
                 var layoutParams = new SubtitleLayoutParams
                 {
                     Text = SubtitleText.Text,
-                    Header = HeaderText.Visibility == Visibility.Visible ? HeaderText.Text : null,
+                    // A pair with nobody named stands in the name's place and takes the same height.
+                    Header = HeaderText.Visibility == Visibility.Visible ? HeaderText.Text : SubtitleBackground.WordText.Text,
                     FontSize = fontSize,
                     CaptureRegion = new int[]
                     {
@@ -1982,6 +1918,7 @@ namespace GI_Subtitles.Views
                 if (!relayout) return;
                 UpdateWindowPosition();
                 UpdateWindowHeightAndTopNow();
+                CheckRuntimeOverlapAndApply(byPlayer: true);
             }
             catch (Exception ex)
             {
@@ -2095,28 +2032,37 @@ namespace GI_Subtitles.Views
                     if (shown.Records && layers != null)
                         RememberShownLine(layers, shown.Key, shown.Layered, shown.PackText);
 
+                    if (_lineCounter.IsNew(shown, resolution.IsPartial, ocrText, data?.Matcher?.isEng != false, DateTime.UtcNow))
+                    {
+                        data?.CountTranslatedLine();
+                        NoteHintLineShown();
+                    }
+
+                    // For "Lesson from your last game": the pack's texts, without fixes or the player's name.
+                    if (ShowText) data?.Study.Shown(shown, resolution.IsPartial, data.ContextEngine, data.contentDict);
+
                     // Only the painted text changes. A fix still edits the complete pack line.
                     var words = data?.ActiveLearnWords;
-                    if (words != null)
+                    LearnMode mode = words?.Mode ?? LearnMode.Full;
+                    string pair = words?.Pair(shown, resolution.IsPartial) ?? "";
+                    bool tagOnly = false; // words only, and this line is being typed or has none: the tag says it was read
+                    if (mode == LearnMode.Words)
                     {
-                        header = "";
-                        content = words.Hint(shown, resolution.IsPartial);
+                        (content, pair) = (WordOfTheLine(shown, resolution.IsPartial, pair), "");
+                        tagOnly = shown.Records && content.Length == 0;
+                        header = tagOnly ? WordsTag() : "";
                         displayingPrediction = false;
                     }
                     // This read gave the line before any brief empty read is filled in below.
                     bool readGaveTheLine = hasOcrText && !displayingPrediction && !string.IsNullOrEmpty(content);
-                    bool modeChanged = words != _lastLearnWords;
-                    _lastLearnWords = words;
-                    bool skipLine = words != null && shown.Records && content.Length == 0;
+                    bool modeChanged = SetLearnMode(mode);
                     bool uncertainLocal = data?.Matcher?.LocalExactOnly == true && (_rejectedLocalDialogue || hasOcrText && content.Length == 0);
-                    if (skipLine || (modeChanged && content.Length == 0) || uncertainLocal)
+                    if (!_placeholderActive && (modeChanged && content.Length == 0 && !tagOnly || uncertainLocal))
                     {
-                        // A new line without a hint cannot inherit the last word. Keep the
-                        // dialogue context until the game actually goes quiet.
                         _idleHideTimer.Stop();
                         // Switching modes on an empty frame must still let the idle timer
                         // reset the old dialogue context, even after hiding the overlay.
-                        _quietLearnLine |= skipLine || _subtitleVisible;
+                        _quietLearnLine |= _subtitleVisible;
                         if (_subtitleVisible)
                         {
                             SubtitleBackground.BeginAnimation(OpacityProperty, null);
@@ -2128,7 +2074,7 @@ namespace GI_Subtitles.Views
                     // When content becomes empty but subtitle is visible, keep showing
                     // the current text to prevent flicker from brief empty OCR frames.
                     // But restart the idle timer so the subtitle hides after the delay.
-                    else if (string.IsNullOrEmpty(content) && !string.IsNullOrEmpty(lastContent))
+                    else if (string.IsNullOrEmpty(content) && !tagOnly && !(string.IsNullOrEmpty(lastContent) && string.IsNullOrEmpty(lastHeader)))
                     {
                         content = lastContent;
                         header = lastHeader;
@@ -2139,7 +2085,7 @@ namespace GI_Subtitles.Views
                             _idleHideTimer.Start();
                         }
                     }
-                    else if (!string.IsNullOrEmpty(content))
+                    else if (tagOnly || !string.IsNullOrEmpty(content))
                     {
                         // Real content arrived — stop idle timer, reset timestamp
                         _idleHideTimer.Stop();
@@ -2147,8 +2093,13 @@ namespace GI_Subtitles.Views
                     }
 
                     // Check whether the content has changed (mainly check content, which is the main text)
-                    bool contentChanged = content != lastContent;
-                    bool headerChanged = header != lastHeader;
+                    // No line yet (null) and an empty read ("") are the same: the ready box stays.
+                    bool contentChanged = (content ?? "") != (lastContent ?? "");
+                    bool headerChanged = (header ?? "") != (lastHeader ?? "");
+                    // A tag replaces what the panel still holds: the ready box, or a line that went quiet.
+                    contentChanged |= tagOnly && !string.IsNullOrEmpty(SubtitleText.Text);
+                    // The same line keeps its pair through an empty read or one that looks half typed again.
+                    if (pair.Length == 0 && !contentChanged && !modeChanged) pair = _linePair;
                     _selfRead.LineDecided(ocrText, readGaveTheLine, contentChanged);
 
                     // Consolidate layout updates: each call queues a Dispatcher.BeginInvoke
@@ -2168,7 +2119,7 @@ namespace GI_Subtitles.Views
                                 HeaderText.Text = header;
                                 HeaderText.Visibility = Visibility.Visible;
                                 // The tag takes the speaker's element colour only when the character data already knows them.
-                                SubtitleBackground.SetSpeakerHue(SpeakerHue.For(Game, _detectedNpcName));
+                                SubtitleBackground.SetSpeakerHue(tagOnly ? null : SpeakerHue.For(Game, _detectedNpcName));
                             }
                             else
                             {
@@ -2194,12 +2145,7 @@ namespace GI_Subtitles.Views
                             bool isPredictionRefinement = _lastDisplayedWasPredicted && ocrText.Length > 1
                                 && !displayingPrediction;
 
-                            // A new line on screen (not a restore or a refinement of the same line) counts for "Tłumaczę · 37 linii".
-                            if (!string.IsNullOrEmpty(content) && !isRecentRestore && !isPredictionRefinement)
-                            {
-                                data?.CountTranslatedLine();
-                                NoteHintLineShown();
-                            }
+                            if (mode == LearnMode.Words && content.Length > 0) WordsWereSeen();
 
                             if (!isRecentRestore && !isPredictionRefinement)
                             {
@@ -2222,12 +2168,7 @@ namespace GI_Subtitles.Views
                             // but clears the internal placeholder flag so the
                             // next OCR stop doesn't re-blank text the user
                             // is actively reading.
-                            if (_placeholderActive)
-                            {
-                                _placeholderActive = false;
-                                _placeholderMadeContainerVisible = false;
-                                _readyPlaceholderText = null;
-                            }
+                            if (_placeholderActive) ForgetReadyBox();
 
                             // Track whether what we're painting is a prediction — next update
                             // consults this to decide whether to skip the fade-in handoff.
@@ -2254,7 +2195,7 @@ namespace GI_Subtitles.Views
 
                                 // Log matched translation to dialogue log (skip for predicted display —
                                 // wait until OCR confirms the actual match to avoid logging guesses).
-                                if (!displayingPrediction && words == null)
+                                if (!displayingPrediction && mode != LearnMode.Words)
                                     Services.DialogueLog.Log(header, content);
                             }
                         }
@@ -2264,13 +2205,15 @@ namespace GI_Subtitles.Views
                         if (hasContent2) needsLayoutUpdate = true;
                     }
 
+                    needsLayoutUpdate |= PaintPair(pair, contentChanged, headerChanged);
+
                     // --- Answer Translation Display (runs every tick, independent of content changes) ---
                     // Belt-and-suspenders: only render answers if the feature flag is on,
                     // the user has explicitly enabled it in config, AND an answer region is
                     // configured. The feature flag (first clause) short-circuits both Config
                     // reads and region parsing while the feature is temporarily disabled.
                     bool answerDisplayAllowed = FeatureAnswerTranslationEnabled
-                        && words == null
+                        && mode != LearnMode.Words
                         && Config.Get("EnableAnswerTranslation", false)
                         && notify?.AnswerRegion != null && notify.AnswerRegion.Length == 4
                         && int.TryParse(notify.AnswerRegion[2], out int _ansW) && _ansW > 0
@@ -2321,18 +2264,28 @@ namespace GI_Subtitles.Views
                             _lastContentChangeTime = DateTime.UtcNow;
                             SubtitleBackground.Visibility = Visibility.Visible;
                             SubtitleBackground.BeginAnimation(OpacityProperty, null);
-                            var fadeIn = new System.Windows.Media.Animation.DoubleAnimation(0, 1, SubtitleCard.Fade(SubtitleOverlayDefaults.ContainerFadeInMs));
+                            var fadeIn = new System.Windows.Media.Animation.DoubleAnimation(0, 1, SubtitleCard.Fade(tagOnly ? 0 : SubtitleOverlayDefaults.ContainerFadeInMs));
                             SubtitleBackground.BeginAnimation(OpacityProperty, fadeIn);
                             _subtitleVisible = true;
                         }
                     }
+                    else if (_placeholderActive)
+                    {
+                        CountReadyBoxDown();
+                    }
                     else
                     {
                         // No content — start fade-out timer if not already running
-                        if (!skipLine && (_subtitleVisible || _quietLearnLine) && !_idleHideTimer.IsEnabled)
+                        if ((_subtitleVisible || _quietLearnLine) && !_idleHideTimer.IsEnabled)
                         {
                             _idleHideTimer.Start();
                         }
+                    }
+                    // Switched while nobody talks: the sample shows what the new choice looks like.
+                    if (modeChanged && !hasContent && OCRTimer.IsEnabled)
+                    {
+                        if (!_placeholderActive) SubtitleText.Text = string.Empty; // a line that went quiet leaves its words in the hidden panel
+                        ShowReadyPlaceholderIfEmpty();
                     }
                     // The scene behind the panel changes as the camera moves: look again about once a second.
                     if (hasContent && _subtitleVisible) SampleBackdropSoon();
@@ -2901,8 +2854,10 @@ namespace GI_Subtitles.Views
                 bool wasRunning = OCRTimer != null && OCRTimer.IsEnabled;
                 if (OCRTimer != null && OCRTimer.IsEnabled) OCRTimer.Stop();
                 if (UITimer != null && UITimer.IsEnabled) UITimer.Stop();
+                if (wasRunning) EndReadingSession("stopped by the account check");
                 ResetActiveOcrWindow();
                 ResetOcrPipelineState(clearImageCaches: true);
+                HideSubtitleNow();
                 try { SwitchIcon("kaption.ico"); } catch { /* non-fatal */ }
                 try { data?.UpdateDashboardStatus(); } catch { /* non-fatal */ }
                 if (wasRunning)
@@ -3376,9 +3331,17 @@ namespace GI_Subtitles.Views
             data?.ResetSessionCheck();
             // Subtitles over the game's text: the first capture tick proves it by reading (a no-op without the key).
             OnTranslationStarting();
+            Services.Diagnostics.PcCheck.Default.SessionStarted();
             OCRTimer.Start();
             UITimer.Start();
             OnHintRunStarted();
+        }
+
+        /// <summary>Subtitles stopped, from any path: the reading summary for the session goes to app.log.</summary>
+        private static void EndReadingSession(string why)
+        {
+            try { Services.Diagnostics.PcCheck.Default.EndSession(why); }
+            catch (Exception ex) { Logger.Log.Warn($"Reading summary skipped: {ex.Message}"); }
         }
 
         /// <summary>
@@ -3632,16 +3595,11 @@ namespace GI_Subtitles.Views
                 if (!string.IsNullOrWhiteSpace(SubtitleText.Text) && SubtitleText.Text != _readyPlaceholderText)
                     return; // real translation already on screen — don't overwrite
 
-                _readyPlaceholderText = LocalizedString(
-                    "Runtime_ReadyPlaceholder",
-                    "⇕  Kaption — ready. Drag me to reposition.");
+                _readyPlaceholderText = BeginReadyBox();
                 SubtitleText.Text = _readyPlaceholderText;
                 SubtitleText.Visibility = System.Windows.Visibility.Visible;
                 if (SubtitleBackground != null)
                 {
-                    _placeholderMadeContainerVisible =
-                        SubtitleBackground.Visibility != System.Windows.Visibility.Visible ||
-                        SubtitleBackground.Opacity <= 0.01;
                     SubtitleBackground.BeginAnimation(OpacityProperty, null);
                     SubtitleBackground.Opacity = 1;
                     SubtitleBackground.Visibility = System.Windows.Visibility.Visible;
@@ -3652,6 +3610,7 @@ namespace GI_Subtitles.Views
                 if (this.ActualWidth < 320) this.Width = 360;
                 if (this.ActualHeight < 48) this.Height = 56;
                 _placeholderActive = true;
+                UpdateWindowHeightAndTop();
             }
             catch (Exception ex)
             {
@@ -3671,24 +3630,14 @@ namespace GI_Subtitles.Views
                 if (SubtitleText != null && SubtitleText.Text == _readyPlaceholderText)
                 {
                     SubtitleText.Text = string.Empty;
-                    SubtitleText.Visibility = System.Windows.Visibility.Collapsed;
+                    HidePanelNow();
                 }
-                if (_placeholderMadeContainerVisible && SubtitleBackground != null)
-                {
-                    SubtitleBackground.BeginAnimation(OpacityProperty, null);
-                    SubtitleBackground.Opacity = 0;
-                    SubtitleBackground.Visibility = System.Windows.Visibility.Collapsed;
-                    _subtitleVisible = false;
-                }
-                _placeholderActive = false;
-                _placeholderMadeContainerVisible = false;
-                _readyPlaceholderText = null;
+                ForgetReadyBox();
             }
             catch { /* cosmetic, never fatal */ }
         }
 
         private bool _placeholderActive;
-        private bool _placeholderMadeContainerVisible;
         private string _readyPlaceholderText;
 
         /// <summary>
@@ -3714,7 +3663,8 @@ namespace GI_Subtitles.Views
         /// start-OCR gate, the runtime guard also steps aside — we don't
         /// second-guess a deliberate decision.</para>
         /// </summary>
-        private void CheckRuntimeOverlapAndApply()
+        /// <param name="byPlayer">The player moved something. While translation is stopped only that turns the box red.</param>
+        private void CheckRuntimeOverlapAndApply(bool byPlayer = false)
         {
             try
             {
@@ -3731,7 +3681,7 @@ namespace GI_Subtitles.Views
                 var check = EvaluateOverlayRegionOverlap();
                 if (check.HasOverlap)
                 {
-                    EnterRuntimeOverlapState(check);
+                    if (byPlayer || _inRuntimeOverlapDragMode || OCRTimer.IsEnabled) EnterRuntimeOverlapState(check);
                 }
                 else
                 {
@@ -3756,6 +3706,9 @@ namespace GI_Subtitles.Views
             if (!_inRuntimeOverlapDragMode)
             {
                 _inRuntimeOverlapDragMode = true;
+                _overlapAway = _hotkeyScopeTimer != null
+                    && ClassifyForegroundWindow(GetForegroundWindow()) == GI_Subtitles.Services.Detection.ForegroundTarget.Other;
+                ApplyPanelVisibility();
                 try
                 {
                     if (SubtitleBackground != null)
@@ -3802,6 +3755,7 @@ namespace GI_Subtitles.Views
                         _headerVisibilityBeforeOverlap = HeaderText.Visibility;
                         HeaderText.Text = string.Empty;
                         HeaderText.Visibility = System.Windows.Visibility.Collapsed;
+                        SubtitleBackground.HidePair();
                     }
                     // SubtitleBackground can be collapsed by the game-
                     // lost-focus path (GetOCR ~line 694). It can also be
@@ -3847,6 +3801,7 @@ namespace GI_Subtitles.Views
             // A fade animation or queued layout callback may have been
             // scheduled before the guard became active.
             EnsureRuntimeOverlapHandleVisible();
+            if (_overlapAway) return;
 
             if (_overlapAlertOverlay == null)
                 _overlapAlertOverlay = new OverlapAlertOverlay(Scale);
@@ -3921,6 +3876,7 @@ namespace GI_Subtitles.Views
             if (_inRuntimeOverlapDragMode)
             {
                 _inRuntimeOverlapDragMode = false;
+                ApplyPanelVisibility();
                 try
                 {
                     if (SubtitleBackground != null)
@@ -3966,6 +3922,7 @@ namespace GI_Subtitles.Views
                         // panel used to stay behind after the overlap cleared).
                         SubtitleBackground.BeginAnimation(OpacityProperty, null);
                         SubtitleBackground.Opacity = _subtitleBgOpacityBeforeOverlap;
+                        _subtitleVisible = _subtitleBgVisibilityBeforeOverlap == System.Windows.Visibility.Visible && _subtitleBgOpacityBeforeOverlap > 0;
                     }
 
                     // Restore opacity only if the user had a lower preference.
@@ -3997,7 +3954,7 @@ namespace GI_Subtitles.Views
                 // this before the Warn dialog means the dialog ALSO
                 // reflects the new state (if the user's edit resolved the
                 // overlap, the warning simply doesn't fire).
-                CheckRuntimeOverlapAndApply();
+                CheckRuntimeOverlapAndApply(byPlayer: true);
 
                 var check = EvaluateOverlayRegionOverlap();
                 if (!check.HasOverlap) return;
@@ -4448,6 +4405,7 @@ namespace GI_Subtitles.Views
             bool wasCacheHit = false;
             bool fadedRead = false;
             bool inferenceAttempted = false;
+            long readTicks = 0;
             bool inferenceTimedOut = false;
             Exception inferenceError = null;
             PaddleOCREngine readEngine = null;
@@ -4480,7 +4438,9 @@ namespace GI_Subtitles.Views
                             // showed old lines on similar frames; the stability gate already makes frames identical.
                             inferenceAttempted = true;
                             readEngine = data.engine;
+                            long readStart = Stopwatch.GetTimestamp();
                             OCRResult ocrResult = readEngine.DetectTextFromMat(frameToProcess, cts.Token);
+                            readTicks = Stopwatch.GetTimestamp() - readStart;
 
                             // Speaker-name vs dialogue split. Which signal separates
                             // them is per-game: Genshin and Star Rail print the name
@@ -4647,6 +4607,7 @@ namespace GI_Subtitles.Views
                                     inferenceTimedOut = cts.IsCancellationRequested || IsOcrTimeout(inferenceError);
                                     if (inferenceTimedOut)
                                     {
+                                        NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordTimeout(OcrInferenceTimeoutSeconds * 1000.0));
                                         RecordOcrTimeout(
                                             data.engine?.ExecutionProvider,
                                             data.engine?.ModelName);
@@ -4665,6 +4626,9 @@ namespace GI_Subtitles.Views
                             else if (inferenceAttempted)
                             {
                                 _ocrRecoveryPolicy.RecordSuccess();
+                                // The text read alone (not the cache, not the answer area): one number into a fixed array.
+                                NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordRead(
+                                    Stopwatch.GetElapsedTime(0, readTicks).TotalMilliseconds, detectedText.Length > 1));
                             }
 
                             _rejectedLocalDialogue = rejectedLocalDialogue;
@@ -4756,6 +4720,7 @@ namespace GI_Subtitles.Views
 
                         // Force immediate translation instead of waiting for next UI timer tick (saves 0-200ms)
                         UpdateText(null, null);
+                        HideForcedLineLater();
                     }
                     catch (Exception ex)
                     {
@@ -4771,6 +4736,7 @@ namespace GI_Subtitles.Views
                 // invoked from — the UI thread for the timer and hotkey paths —
                 // so the pipeline-state lock is what makes the backoff write
                 // safe either way.
+                NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordTimeout(OcrInferenceTimeoutSeconds * 1000.0));
                 RecordOcrTimeout(data?.engine?.ExecutionProvider, data?.engine?.ModelName);
                 lock (_ocrPipelineStateLock)
                 {
@@ -4924,29 +4890,7 @@ namespace GI_Subtitles.Views
                 _overlapAlertOverlay.Hide();
             }
 
-            bool dragCompleted = false;
-            try
-            {
-                DragMove(); // blocking until mouse released
-                dragCompleted = true;
-                e.Handled = true;
-            }
-            catch (InvalidOperationException ex)
-            {
-                // DragMove can reject a stale mouse-down during a rapid
-                // visibility/focus transition. Do not leave the overlay in
-                // a broken state; the next click can retry.
-                if (Logger.IsDebugEnabled)
-                {
-                    Logger.Log.Debug($"Overlay DragMove was not started: {ex.Message}");
-                }
-            }
-
-            // Persist once after the drop. The old LocationChanged handler
-            // rewrote Config.json on nearly every mouse-move event, which
-            // made dragging stutter badly and could look completely stuck.
-            if (dragCompleted)
-                PersistManualPadAfterDrag();
+            DragPanel(e);
 
             // If the user just dragged the subtitle box out of the runtime
             // overlap state, re-evaluate it. If clear now, translation
@@ -5008,6 +4952,7 @@ namespace GI_Subtitles.Views
             // ticks keeps shutdown snappy — we only wait on the current Run.
             try { OCRTimer?.Stop(); } catch { }
             try { UITimer?.Stop(); } catch { }
+            EndReadingSession("app exit");
             CloseQuickTranslatePopup();
             try { ResetOcrPipelineState(clearImageCaches: true); } catch { }
             try { _captureBackend?.Dispose(); } catch { }
@@ -5036,6 +4981,11 @@ namespace GI_Subtitles.Views
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             const int WM_HOTKEY = 0x0312;
+            if (msg == WM_MOUSEACTIVATE)
+            {
+                handled = true;
+                return new IntPtr(MA_NOACTIVATE);
+            }
             if (msg == WM_HOTKEY)
             {
                 if (IsStaleScopedHotkey(wParam.ToInt32()))
@@ -5051,9 +5001,10 @@ namespace GI_Subtitles.Views
                     {
                         OCRTimer.Stop();
                         UITimer.Stop();
+                        EndReadingSession("subtitles stopped");
                         ResetOcrPipelineState(clearImageCaches: true);
                         ResetActiveOcrWindow();
-                        ClearReadyPlaceholderIfActive();
+                        HideSubtitleNow();
                         _overlapOverrideAccepted = false;
                         SwitchIcon("kaption.ico");
                     }
@@ -5092,10 +5043,7 @@ namespace GI_Subtitles.Views
                 }
                 else if (wParam.ToInt32() == HOTKEY_ID_3)
                 {
-                    ShowText = !ShowText;
-                    SubtitleText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
-                    HeaderText.Visibility = ShowText ? Visibility.Visible : Visibility.Collapsed;
-                    if (!ShowText) ClearReadyPlaceholderIfActive();
+                    ToggleSubtitles();
                     data.UpdateDashboardStatus();
                     OnHintSubtitlesToggledByKey(ShowText);
                 }

@@ -88,7 +88,7 @@ namespace GI_Subtitles.Views
             _syncingRadios = true;
             (UiLanguage.Current == UiLanguage.Polish ? LangPl : LangEn).IsChecked = true;
             _syncingRadios = false;
-            CrashCheck.IsChecked = Config.Get("CrashReportingEnabled", false);
+            CrashCheck.IsChecked = GI_Subtitles.Services.Observability.CrashConsent.Default.SetupBoxTicked(mode == OnboardingMode.Rerun);
             if (mode == OnboardingMode.Rerun || EulaAcceptanceWindow.IsAcceptanceCurrent())
             {
                 _flow.EulaAccepted = true;
@@ -239,10 +239,9 @@ namespace GI_Subtitles.Views
                         Config.Set("EulaAcceptedAtUnix", now);
                         Logger.Log.Info($"EULA accepted in the setup window (version={EulaAcceptanceWindow.CurrentEulaVersion}, crash_opt_in={crash}).");
                     }
-                    Config.Set("CrashReportingEnabled", crash);
-                    Config.Set("CrashReportingPromptShown", true);
-                    Config.Set("CrashReportingPromptShownAtUnix", now);
-                    try { GI_Subtitles.Services.Observability.CrashReportingService.RefreshConsent(); }
+                    // A rerun that left the box as it was answers nothing: a yes to the old text stays what it was.
+                    var consent = GI_Subtitles.Services.Observability.CrashConsent.Default;
+                    try { if (Mode == OnboardingMode.FirstRun || crash != consent.Enabled) consent.Answer(crash, "setup"); }
                     catch (Exception ex) { Logger.Log.Warn($"Crash consent refresh failed: {ex.Message}"); }
                     break;
                 case OnboardingStep.Game:

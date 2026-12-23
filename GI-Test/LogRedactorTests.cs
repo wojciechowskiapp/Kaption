@@ -1,14 +1,18 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  LogRedactorTests.cs
 //  ---------------------------------------------------------------------------
-//  Every diagnostic bundle a user sends us passes through LogRedactor, so these
-//  tests are the thing standing between a support request and a leaked session
-//  token. They cover the four categories it strips (tokens, secret-shaped
+//  Every diagnostic bundle a user sends us and every crash report passes through
+//  LogRedactor, so these tests are the thing standing between a support request
+//  and a leaked session token. They cover the four categories it strips (tokens, secret-shaped
 //  config values, emails, Windows usernames) and — just as importantly — assert
 //  that the diagnostic payload itself survives, since a redactor that eats the
 //  logs is a redactor nobody will keep enabled.
 // ─────────────────────────────────────────────────────────────────────────────
 
+using System;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using GI_Subtitles.Services.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -61,12 +65,37 @@ namespace GI_Test
         [DataRow("  \"BuildCard.Uid.Genshin\": \"735366201\",", "735366201")]
         [DataRow("\"BuildCard.Uid.ZZZ\":\"1300025292\"", "1300025292")]
         [DataRow("  \"ShowcaseUid_Genshin\": \"735366201\",", "735366201")]
+        [DataRow("sent {\\\"access_token\\\":\\\"tok 9f8e7d6c\\\"}", "9f8e7d6c")] // JSON inside a string
+        [DataRow("GET https://example.com/back?state=x1&code=4_0AfJoh", "4_0AfJoh")]
         public void Scrub_SecretShapedAssignments_LoseTheirValue(string input, string secret)
         {
             string result = LogRedactor.Scrub(input);
 
             Assert.IsFalse(result.Contains(secret), $"Secret survived redaction: {result}");
             StringAssert.Contains(result, LogRedactor.RedactedValue);
+        }
+
+        /// <summary>A shape of secret the services learn to hide is hidden in what a player sends us as well.</summary>
+        [TestMethod]
+        public void Scrub_HidesWhatTheServicesSharedTableHides()
+        {
+            using var table = JsonDocument.Parse(SharedFixture.Read("tools/fixtures/observability/redaction-cases.json", "redaction-cases.json"));
+            int secrets = 0;
+            foreach (var c in table.RootElement.EnumerateArray())
+            {
+                // The table's output says where the secrets are: what its markers stand for. [ip] is left out (LogRedactor says why).
+                string input = c.GetProperty("in").GetString();
+                string shape = string.Join("(.+)", Regex.Split(c.GetProperty("out").GetString(), @"(?:Bearer )?\[(?:redacted|jwt|webhook|email)\]").Select(Regex.Escape));
+                string result = LogRedactor.Scrub(input);
+                foreach (Group g in Regex.Match(input, "^" + shape + "$").Groups.Cast<Group>().Skip(1))
+                {
+                    string secret = g.Value.Split(' ')[^1]; // after "Bearer"
+                    if (secret.Length < 4) continue; // "v" is in every line
+                    secrets++;
+                    Assert.IsFalse(result.Contains(secret), $"{c.GetProperty("name").GetString()}: {result}");
+                }
+            }
+            Assert.IsTrue(secrets >= 20, $"only {secrets} secrets of the table were checked");
         }
 
         [TestMethod]
@@ -113,6 +142,12 @@ namespace GI_Test
         [DataRow(@"C:\Users\player\AppData\Roaming\Kaption\app.log", "player")]
         [DataRow(@"D:\Users\Jan Kowalski\Desktop\thing.txt", "Kowalski")]
         [DataRow(@"\\fileserver\Users\akowalska\share", "akowalska")]
+        [DataRow(@"{""path"":""C:\\Users\\Jan Kowalski\\AppData\\x.json""}", "Kowalski")]
+        [DataRow("file:///C:/Users/player/AppData/x.json", "player")]
+        [DataRow(@"'C:\Users\Jan O'Neil\x.json' is denied", "Neil")]
+        [DataRow(@"Could not find a part of the path 'C:\Users\Jan O'Neil'.", "Neil")]
+        [DataRow(@"C:\Users\Anna' Nowak\x.json failed, retry 1/3", "Nowak")]
+        [DataRow(@"Access to the path 'C:\Users\Anna' Nowak\x.json' is denied. Retry 1/3", "Nowak")]
         public void Scrub_UserPaths_LoseTheUsername(string input, string username)
         {
             string result = LogRedactor.Scrub(input);
@@ -131,14 +166,34 @@ namespace GI_Test
             StringAssert.Contains(result, @"AppData\Roaming\Kaption\app.log");
         }
 
+        /// <summary>A crash report keeps what failed and why, and none of the folders, also when a folder has an apostrophe.</summary>
+        [TestMethod]
+        [DataRow(@"Access to the path 'C:\Users\Jan\AppData\Local\Kaption' is denied. Retry 1/3", "Access to the path 'Kaption' is denied. Retry 1/3")]
+        [DataRow(@"Access to the path 'C:\Users\Jan O'Neil\Kaption' is denied. Retry 1/3", "Access to the path 'Kaption' is denied. Retry 1/3")]
+        [DataRow(@"Access to the path 'D:\James' games\Kaption\x.json' is denied. Retry 1/3", "Access to the path 'x.json' is denied. Retry 1/3")]
+        [DataRow(@"Copying 'D:\Anna\Kaption' to 'E:\Anna' s copy\Kaption' failed", "Copying 'Kaption' to 'Kaption' failed")]
+        [DataRow(@"Saving D:\James' games\Kaption\x.json failed", "Saving x.json failed")]
+        public void ScrubForReport_KeepsTheReasonAndDropsTheFolders(string input, string expected) =>
+            Assert.AreEqual(expected, LogRedactor.ScrubForReport(input));
+
+        /// <summary>The PC's own name is taken out first, and the folders behind it must still go.</summary>
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("-nas")]
+        public void ScrubForReport_DropsTheFoldersOfAShareNamedAfterThisPc(string suffix) =>
+            Assert.AreEqual("Saving x.json failed", LogRedactor.ScrubForReport($@"Saving \\{Environment.MachineName}{suffix}\Games\Anna Nowak\x.json failed"));
+
         // ── the payload must survive ───────────────────────────────────────
 
         [TestMethod]
         public void Scrub_OrdinaryLogLine_IsUntouched()
         {
-            const string line = "[INFO ] OCR engine loaded and ready (DirectML, 2.4s)";
-
-            Assert.AreEqual(line, LogRedactor.Scrub(line));
+            foreach (string line in new[]
+            {
+                "[INFO ] OCR engine loaded and ready (DirectML, 2.4s)",
+                "Sync failed: statusCode=503, state=Retrying, code=5, design=2, sessions=3",
+            })
+                Assert.AreEqual(line, LogRedactor.Scrub(line));
         }
 
         [TestMethod]

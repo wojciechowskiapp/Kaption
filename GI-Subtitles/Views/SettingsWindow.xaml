@@ -361,6 +361,30 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
+                        <!-- The PC check (Services/Diagnostics/PcCheck, SettingsWindow.PcCheck.cs): one calm line when this PC
+                             may not keep up with the dialogue, and what helps. Closed, it stays closed until the reason changes. -->
+                        <Border x:Name="PcCheckCard" Visibility="Collapsed" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Margin="0,12" CornerRadius="0,2,2,0" Background="{DynamicResource WarnBrush}"/>
+                                <Path Grid.Column="1" Data="{StaticResource IconWarning}" Width="16" Height="16" Stretch="None" VerticalAlignment="Top"
+                                      Margin="16,14,0,0" Stroke="{DynamicResource WarnBrush}" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                <TextBlock x:Name="PcCheckLine" Grid.Column="2" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextBrush}"
+                                           TextWrapping="Wrap" Margin="12,12,12,12" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                <Button Grid.Column="3" Style="{StaticResource IconButton}" Click="PcCheckDismiss_Click" VerticalAlignment="Center" Margin="0,0,10,0"
+                                        ToolTip="{DynamicResource shell_Action_Dismiss}" AutomationProperties.Name="{DynamicResource shell_Action_Dismiss}">
+                                    <Path Data="{StaticResource IconClose}" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Button>
+                            </Grid>
+                        </Border>
                         <!-- Returning users, once: what 2.5 changes, with the auto-start switch right there. New installs
                              learn it in the setup window and never see this card. -->
                         <Border x:Name="Intro25Card" Visibility="Collapsed" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="0">
@@ -1724,22 +1748,38 @@
                                            Text="{DynamicResource LearnHint}" Margin="0,8,0,0"/>
                             </Grid>
                         </Border>
+                        <Border x:Name="LearnLastGameCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="LearnLastGameTitle" Style="{StaticResource CardTitle}" Text="{DynamicResource LearnLastGame}"/>
+                                <TextBlock x:Name="LearnLastGameInfo" Style="{StaticResource BodyText}"/>
+                                <StackPanel x:Name="LearnLastGameReady" Visibility="Collapsed">
+                                    <Button x:Name="LearnLastGame" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,12,0,0"
+                                            Content="{DynamicResource LearnLastGame}" AutomationProperties.HelpText="{DynamicResource LearnLastGameNote}"/>
+                                    <TextBlock Text="{DynamicResource LearnLastGameNote}" Style="{StaticResource HintText}" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <Border x:Name="LearnInGameCard" Style="{StaticResource Card}">
                             <StackPanel>
                                 <WrapPanel AutomationProperties.Name="{DynamicResource LearnInGame}">
                                     <TextBlock Width="170" Style="{StaticResource CardTitle}" VerticalAlignment="Center"
                                                Margin="0" Text="{DynamicResource LearnInGame}"/>
                                     <RadioButton x:Name="LearnFullLines" GroupName="StudyOverlay" Style="{StaticResource SegmentRadio}"
-                                                 IsChecked="True" Content="{DynamicResource LearnFullLines}"/>
+                                                 Content="{DynamicResource LearnFullLines}" AutomationProperties.HelpText="{DynamicResource LearnFullHint}"/>
+                                    <RadioButton x:Name="LearnBothLines" GroupName="StudyOverlay" Style="{StaticResource SegmentRadio}"
+                                                 Content="{DynamicResource LearnBothLines}" AutomationProperties.HelpText="{DynamicResource LearnBothHint}"/>
                                     <RadioButton x:Name="LearnWordsOnly" GroupName="StudyOverlay" Style="{StaticResource SegmentRadio}"
                                                  Content="{DynamicResource LearnWordsOnly}" AutomationProperties.HelpText="{DynamicResource LearnWordHint}"/>
-                                    <TextBlock x:Name="LearnWordExample" Style="{StaticResource BodyText}" Margin="12,0,0,0" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold" Text="{DynamicResource LearnWordExample}"/>
                                 </WrapPanel>
-                                <TextBlock x:Name="LearnWordHelp" Style="{StaticResource BodyText}" Text="{DynamicResource LearnWordHint}" Margin="0,8,0,0"/>
+                                <DockPanel Margin="0,8,0,0">
+                                    <TextBlock x:Name="LearnWordExample" Style="{StaticResource BodyText}" Margin="0,0,12,0" Visibility="Collapsed"
+                                               Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold" Text="{DynamicResource LearnWordExample}"/>
+                                    <TextBlock x:Name="LearnWordHelp" Style="{StaticResource BodyText}" Text="{DynamicResource LearnFullHint}"/>
+                                </DockPanel>
                                 <Expander x:Name="LearnPickWords" Style="{StaticResource AdvancedExpander}" Visibility="Collapsed"
                                           Header="{DynamicResource LearnPickWords}">
                                     <StackPanel>
+                                        <TextBlock Style="{StaticResource HintText}" Text="{DynamicResource LearnPickedFirst}" Margin="0,0,0,8"/>
                                         <DockPanel Margin="0,0,0,8">
                                             <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource LearnWordFilter}" Margin="0,0,12,0"/>
                                             <Button x:Name="LearnWordAll" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Margin="16,0,0,0"

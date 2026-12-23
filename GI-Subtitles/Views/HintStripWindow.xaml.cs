@@ -14,6 +14,8 @@ namespace GI_Subtitles.Views
         Sheet,
         /// <summary>Over an echo or a tip: move, hide.</summary>
         Line,
+        /// <summary>Over a teaching tip: move, and an × that means never again.</summary>
+        Teaching,
         /// <summary>For a few seconds after a sheet was hidden: "Don't show again".</summary>
         Never,
     }
@@ -77,6 +79,7 @@ namespace GI_Subtitles.Views
             NeverButton.Visibility = mode == HintStripMode.Never ? Visibility.Visible : Visibility.Collapsed;
             PinButton.Visibility = mode == HintStripMode.Sheet ? Visibility.Visible : Visibility.Collapsed;
             MoveButton.Visibility = CloseButton.Visibility = mode == HintStripMode.Never ? Visibility.Collapsed : Visibility.Visible;
+            CloseButton.SetResourceReference(ToolTipProperty, (mode == HintStripMode.Teaching ? HintCatalog.StripNeverThis : HintCatalog.StripHide).Key);
             PinButton.IsChecked = pinned;
             PinButton.SetResourceReference(ToolTipProperty, (pinned ? HintCatalog.StripUnpin : HintCatalog.StripPin).Key);
         }

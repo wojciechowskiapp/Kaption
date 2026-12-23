@@ -259,6 +259,71 @@ namespace GI_Test
         }
 
         /// <summary>
+        /// Boxes of a recorded Genshin frame (genshin-jester-council, 391 and 457): a highlighted name makes a fifth of
+        /// the first row accent, the reader returns that row's right piece first, and a glyph read off the art sits
+        /// above the speaker. A title row is accent all through and stays with the name.
+        /// </summary>
+        [TestMethod]
+        public void NpcClassifier_PartlyColouredFirstRow_StaysInTheLine()
+        {
+            var gold = new Scalar(40, 190, 255);
+            using var frame = new Mat(312, 1536, MatType.CV_8UC3, Scalar.Black);
+            Cv2.Rectangle(frame, new Rect(744, 64, 16, 27), gold, -1);
+            Cv2.Rectangle(frame, new Rect(696, 136, 143, 50), gold, -1);
+            Cv2.Rectangle(frame, new Rect(143, 196, 1030, 42), Scalar.White, -1);
+            Cv2.Rectangle(frame, new Rect(1180, 196, 212, 42), Scalar.White, -1);
+            Cv2.Rectangle(frame, new Rect(1180, 196, 100, 42), gold, -1);
+            Cv2.Rectangle(frame, new Rect(270, 240, 994, 35), Scalar.White, -1);
+
+            var line = ImageProcessor.ClassifyTextBlocksWithPositions(frame, new List<TextBlock>
+            {
+                Block("今", 744, 64, 16, 27),
+                Block("Paimon", 696, 136, 143, 50),
+                Block("Paimon fell", 1180, 196, 212, 42),
+                Block("It's the weirdest thing —", 143, 196, 1030, 42),
+                Block("asleep earlier, and when she woke up, she found herself here...", 270, 240, 994, 35),
+            });
+
+            Assert.AreEqual("Paimon", line.NpcName);
+            Assert.AreEqual("It's the weirdest thing —\nPaimon fell\nasleep earlier, and when she woke up, she found herself here...",
+                line.DialogueText);
+
+            Cv2.Rectangle(frame, new Rect(143, 190, 1250, 48), Scalar.Black, -1);
+            Cv2.Rectangle(frame, new Rect(560, 190, 420, 30), gold, -1);
+            var titled = ImageProcessor.ClassifyTextBlocksWithPositions(frame, new List<TextBlock>
+            {
+                Block("Ying'er", 696, 136, 143, 50),
+                Block("Shop Assistant, Scent of Spring", 560, 190, 420, 30),
+                Block("Relax... I know why you're here, and what you came for.", 270, 240, 994, 35),
+            });
+
+            Assert.AreEqual("Ying'er Shop Assistant, Scent of Spring", titled.NpcName);
+            Assert.AreEqual("Relax... I know why you're here, and what you came for.", titled.DialogueText);
+
+            // Bright scenery behind both: the title stays part of a name that is as washed out as it is.
+            Cv2.Rectangle(frame, new Rect(696, 136, 60, 50), Scalar.White, -1);
+            Cv2.Rectangle(frame, new Rect(560, 190, 230, 30), Scalar.White, -1);
+            var washedOut = ImageProcessor.ClassifyTextBlocksWithPositions(frame, new List<TextBlock>
+            {
+                Block("Ying'er", 696, 136, 143, 50),
+                Block("Shop Assistant, Scent of Spring", 560, 190, 420, 30),
+                Block("Relax... I know why you're here, and what you came for.", 270, 240, 994, 35),
+            });
+
+            Assert.AreEqual("Ying'er Shop Assistant, Scent of Spring", washedOut.NpcName);
+
+            // A one-character name is the tallest text there, so it is no stray glyph above accent text.
+            var single = ImageProcessor.ClassifyTextBlocksWithPositions(frame, new List<TextBlock>
+            {
+                Block("魈", 760, 136, 50, 50),
+                Block("护法夜叉大将", 800, 190, 180, 30),
+                Block("无事退下，此处不宜久留。", 270, 240, 994, 35),
+            });
+
+            Assert.AreEqual("魈 护法夜叉大将", single.NpcName);
+        }
+
+        /// <summary>
         /// A choice menu renders above the dialogue box. It is not the body, so
         /// it must neither suppress the speaker nor be absorbed into it — the
         /// latter would delete it from the match input.

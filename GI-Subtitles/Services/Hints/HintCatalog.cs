@@ -135,6 +135,8 @@ namespace GI_Subtitles.Services.Hints
         public static readonly HintText StripUnpin = new("Hint_Strip_Unpin", "Unpin");
         public static readonly HintText StripMove = new("Hint_Strip_Move", "Move to another spot");
         public static readonly HintText StripHide = new("Hint_Strip_Hide", "Hide");
+        /// <summary>The × of a teaching tip: closing one means it never returns.</summary>
+        public static readonly HintText StripNeverThis = new("Hint_Strip_NeverThis", "Don't show this again");
         public static readonly HintText StripNever = new("Hint_Strip_Never", "Don't show again");
 
         /// <summary>Every line that can name a shortcut.</summary>
@@ -147,7 +149,7 @@ namespace GI_Subtitles.Services.Hints
 
         /// <summary>Every string without a shortcut in it.</summary>
         public static IReadOnlyList<HintText> Labels { get; } =
-            new[] { SheetHeader, SheetFooterNoKey, StripPin, StripUnpin, StripMove, StripHide, StripNever };
+            new[] { SheetHeader, SheetFooterNoKey, StripPin, StripUnpin, StripMove, StripHide, StripNeverThis, StripNever };
 
         /// <summary>Whether the sheet has anything to show: with no shortcut bound there is no sheet.</summary>
         public static bool HasRows(HintBindings bindings)

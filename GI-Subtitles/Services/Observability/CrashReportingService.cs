@@ -3,7 +3,7 @@
 //  ---------------------------------------------------------------------------
 //  Opt-in crash reporting through the official Sentry .NET SDK to the
 //  kaption-desktop project on sentry.io, EU region (events are stored in
-//  Frankfurt). Free Developer plan: 5,000 errors a month, kept 30 days.
+//  Frankfurt). Free Developer plan: 5,000 events a month, kept 30 days.
 //  App versions before 2.5.8 sent to GlitchTip, which speaks the same wire
 //  format; the switch was one DSN string.
 //
@@ -11,7 +11,8 @@
 //    * AutoSessionTracking = false — session tracking is usage analytics,
 //      and the owner's rule is no analytics: only opt-in crash reports.
 //    * TracesSampleRate = 0 — no performance tracing either, for the same
-//      reason; every event we send is an error.
+//      reason. Every event is an error, except the PC check's one warning a
+//      day ("reading cannot keep up on this PC", PcCheck).
 //
 //  What this file actually does:
 //    1. Initialize()      — reads consent + DSN from Config, calls SentrySdk.Init
@@ -20,20 +21,32 @@
 //    2. RefreshConsent()  — re-reads Config, starts or stops the SDK on the fly
 //                            so toggling the Settings checkbox takes effect
 //                            without a relaunch.
-//    3. SetUserContext()  — attaches an anonymous user id (activation_id) so
-//                            multiple crashes from one install group cleanly.
-//                            Email is deliberately dropped — we never ship PII.
+//    3. SetUserContext()  — keeps the activation id, which every report then
+//                            carries so crashes from one install group. It is
+//                            random, but our database links it to the device:
+//                            not anonymous, and the consent text says so.
+//                            Email is never sent.
 //    4. ReportException() — SentrySdk.CaptureException with a context tag,
 //                            plus a local [CRASH-REPORT:*] log line so evidence
 //                            survives even if the SDK's HTTP path is unhappy.
 //    5. Shutdown()        — SentrySdk.CloseAsync with a 2 s flush window.
 //
-//  Privacy invariants (important — we committed to these in the opt-in copy):
-//    * Never ship email, Windows username, machine name, or file paths.
-//    * Never ship request bodies, Config values, or OCR text.
+//  Privacy invariants (the opt-in text promises these; CrashConsent owns it):
+//    * Never ship email, Windows username, machine name, tokens, or file
+//      paths beyond the file's name (ReportScrubber). A report that could not
+//      be cleaned is dropped.
+//    * Never ship request bodies, Config values, or screen images.
 //    * SendDefaultPii is hard-coded false.
+//    * PC facts (memory, cores, processor and graphics card names, the reader
+//      and its read times) only for a yes to consent text v2 or newer; a yes
+//      to the first text sends what that text said (AddPcFacts).
 //    * User can flip the opt-in at any time; RefreshConsent() tears the
 //      SDK down immediately.
+//
+//  Volume: Sentry's free plan takes 5,000 events a month for the whole org.
+//  Error lines and reported exceptions share at most 20 a day (ReportBudget);
+//  the PC check adds at most one warning a day per install and the
+//  exhausted-recovery event once a run.
 //
 //  Threading: Sentry's SDK is thread-safe by design. Our wrapper uses `volatile`
 //  on primitive flags and a single _initLock around the start/stop handshake.
@@ -44,6 +57,7 @@ using System.Reflection;
 using System.Threading;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Logging;
 using Sentry;
 
 namespace GI_Subtitles.Services.Observability
@@ -61,8 +75,12 @@ namespace GI_Subtitles.Services.Observability
         private static volatile bool _initialized;
         private static volatile bool _enabled;
         private static volatile bool _sdkStarted;
+        private static volatile bool _pcFacts;
         private static volatile string _userId;
         private static readonly object _initLock = new object();
+
+        /// <summary>One budget for every error, whichever way it goes out. Tests put in one with their own clock.</summary>
+        internal static ReportBudget Budget { get; set; } = new(() => DateTimeOffset.UtcNow);
 
         /// <summary>Default env name when Config["SentryEnvironment"] is not set.</summary>
         private const string DefaultEnvironment = "production";
@@ -111,6 +129,7 @@ namespace GI_Subtitles.Services.Observability
                 try
                 {
                     _enabled = Config.Get("CrashReportingEnabled", false);
+                    _pcFacts = CrashConsent.Default.Level == CrashReportLevel.WithPcFacts;
                     // Fall back to the baked default when Config doesn't carry
                     // an explicit key. This is what makes a vanilla install
                     // report to our Sentry project once the user opts in.
@@ -168,6 +187,7 @@ namespace GI_Subtitles.Services.Observability
                     bool newValue = Config.Get("CrashReportingEnabled", false);
                     bool prev = _enabled;
                     _enabled = newValue;
+                    _pcFacts = CrashConsent.Default.Level == CrashReportLevel.WithPcFacts;
                     if (prev != newValue)
                         Logger.Log.Info($"CrashReportingService consent changed: {prev} → {newValue}");
 
@@ -191,10 +211,12 @@ namespace GI_Subtitles.Services.Observability
         }
 
         /// <summary>
-        /// Attach an anonymous user identifier (activation id, not email) so the
-        /// backend can correlate multiple crashes from the same install without
-        /// ever seeing PII. Email is accepted for API symmetry but is intentionally
-        /// dropped — we never ship it to the crash backend.
+        /// Keep the activation id (random, not the email) so crashes from one
+        /// install group together. Our database links it to the device, so it is
+        /// not anonymous and the consent text says so. Email is accepted for API
+        /// symmetry but is intentionally dropped — we never ship it. Every report
+        /// reads the id as it leaves, so it does not matter whether the player
+        /// signed in before or after switching reports on.
         /// </summary>
         public static void SetUserContext(string userId, string email)
         {
@@ -203,23 +225,6 @@ namespace GI_Subtitles.Services.Observability
             if (Logger.IsDebugEnabled)
             {
                 Logger.Log.Debug($"CrashReportingService user context set: id={userId ?? "(null)"}");
-            }
-
-            if (!_sdkStarted) return;
-
-            try
-            {
-                // User shape is {Id} only — no Email, no Username, no IP. The
-                // SDK respects SendDefaultPii=false so it won't try to enrich
-                // this server-side either.
-                SentrySdk.ConfigureScope(scope =>
-                {
-                    scope.User = new SentryUser { Id = userId };
-                });
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Warn($"CrashReportingService.SetUserContext failed: {ex.Message}");
             }
         }
 
@@ -233,8 +238,11 @@ namespace GI_Subtitles.Services.Observability
         /// the SDK is running — that way bug reports that arrive via email
         /// (user sends us app.log) still contain the trace we need, and we can
         /// grep server-side post-mortem logs for the same tag.
+        ///
+        /// Counts against the day's budget; <paramref name="endsApp"/> says the
+        /// app closes over this one, so it goes out even when the day is used up.
         /// </summary>
-        public static void ReportException(Exception ex, string contextTag = null)
+        public static void ReportException(Exception ex, string contextTag = null, bool endsApp = false)
         {
             if (ex == null) return;
 
@@ -247,7 +255,7 @@ namespace GI_Subtitles.Services.Observability
                 // own app.log. That's what the Logs tab surfaces.
                 Logger.Log.Error($"[CRASH-REPORT:{tag}] {ex.GetType().Name}: {ex.Message}\n{ex}");
 
-                if (!IsEnabled) return;
+                if (!IsEnabled || !MaySend(ex, ex.Message, endsApp)) return;
 
                 SentrySdk.CaptureException(ex, scope =>
                 {
@@ -263,6 +271,14 @@ namespace GI_Subtitles.Services.Observability
                 try { Logger.Log.Warn($"CrashReportingService.ReportException failed: {inner.Message}"); }
                 catch { /* truly last resort — give up */ }
             }
+        }
+
+        /// <summary>Whether the budget has room for this error; says once in the local log when it has not.</summary>
+        internal static bool MaySend(Exception ex, string line, bool endsApp = false)
+        {
+            if (Budget.TryTake(ReportBudget.KeyFor(ex, line), endsApp, out string note)) return true;
+            if (note != null) Logger.Log.Warn(note);
+            return false;
         }
 
         /// <summary>
@@ -388,6 +404,10 @@ namespace GI_Subtitles.Services.Observability
             o.SetBeforeSendLog(_ => null);
             o.SetBeforeSendMetric(_ => null);
 
+            // The SDK would send every unobserved task exception by itself, past the
+            // budget. App's own handler reports them.
+            o.DisableUnobservedTaskExceptionCapture();
+
             // Disable Sentry's own diagnostic logger — it pipes into
             // System.Diagnostics.Trace by default, which we don't use,
             // and it would double-log transport errors that already
@@ -398,43 +418,112 @@ namespace GI_Subtitles.Services.Observability
             // more than a handful of events per session.
             o.MaxBreadcrumbs = 50;
 
-            // Redact exception messages before send: free-form .NET
-            // exception messages occasionally include absolute file
-            // paths (IOException) which can leak the Windows username
-            // (e.g. C:\Users\<name>\...). BeforeSend lets us scrub
-            // without turning off the rest of Sentry's enrichment.
+            // Every text of a report is cleaned as it leaves: .NET messages and
+            // the SDK's own list of loaded files hold paths, and a path holds
+            // the Windows username. One that cannot be cleaned stays here.
+            o.SetBeforeBreadcrumb(b =>
+            {
+                try { return ReportScrubber.Clean(b); }
+                catch { return null; }
+            });
             o.SetBeforeSend((SentryEvent e, SentryHint _) =>
             {
-                try { ScrubUserPath(e); }
-                catch { /* never block the send path on a scrub failure */ }
+                try { ReportScrubber.Clean(e); }
+                catch (Exception ex)
+                {
+                    Logger.Log.Warn($"A crash report could not be cleaned and was not sent: {ex.GetType().Name}");
+                    return null;
+                }
+                // The activation id or nothing: without one the SDK puts in an id of its own, which can be the network card's address.
+                e.User = new SentryUser { Id = _userId };
+                // The one place every event passes (appender, ReportException, the PC check): facts only on the new consent.
+                // The SDK adds the machine's memory ("Memory Info") and the thread pool's minimum, which is the core
+                // count ("ThreadPool Info"), by itself: only the new text names them.
+                try
+                {
+                    if (_pcFacts) AddPcFacts(e);
+                    else { e.Contexts.Remove("Memory Info"); e.Contexts.Remove("ThreadPool Info"); }
+                }
+                catch { /* a report without facts still goes */ }
                 return e;
             });
         }
 
-        /// <summary>
-        /// Replace the current Windows username in any free-form text on the
-        /// event with a literal "<user>" marker. Covers the most common PII
-        /// leak vector in .NET exception messages (IOException surfaces the
-        /// full offending path). We deliberately do NOT run a general-purpose
-        /// regex sweep — that would be a footgun on user-submitted content.
-        /// </summary>
-        private static void ScrubUserPath(SentryEvent e)
+        /// <summary>The PC check's reports, through the player's consent.</summary>
+        public static Services.Diagnostics.IPcReports PcReports { get; } = new SentryPcReports();
+
+        private sealed class SentryPcReports : Services.Diagnostics.IPcReports
         {
-            string userName = Environment.UserName;
-            if (string.IsNullOrEmpty(userName)) return;
-            string needle = $"\\{userName}\\";
-
-            if (e.Message != null && !string.IsNullOrEmpty(e.Message.Message))
-                e.Message.Message = e.Message.Message.Replace(needle, "\\<user>\\");
-
-            if (e.SentryExceptions != null)
+            public bool CannotKeepUp(Services.Diagnostics.PcReason reason)
             {
-                foreach (var ex in e.SentryExceptions)
+                // It is about the PC, so it needs the consent that names PC facts.
+                if (!IsEnabled || !_pcFacts) return false;
+                try
                 {
-                    if (!string.IsNullOrEmpty(ex.Value))
-                        ex.Value = ex.Value.Replace(needle, "\\<user>\\");
+                    SentrySdk.CaptureMessage("Reading cannot keep up on this PC", scope =>
+                    {
+                        scope.SetFingerprint(new[] { "pc-cannot-keep-up" });
+                        scope.SetTag("context", "pc-check");
+                        scope.SetTag("pc_check.reason", reason.ToString());
+                    }, SentryLevel.Warning);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log.Warn($"PC check report failed: {ex.Message}");
+                    return false;
                 }
             }
+
+            public void RecoveryExhausted()
+            {
+                // The Error line this replaces went out on any consent; so does this event, with facts only on the new one.
+                if (!IsEnabled) return;
+                try
+                {
+                    SentrySdk.CaptureMessage("Reading timed out even on the processor with the compatibility model", scope =>
+                    {
+                        scope.SetFingerprint(new[] { "ocr-recovery-exhausted" });
+                        scope.SetTag("context", "ocr-recovery");
+                    }, SentryLevel.Error);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log.Warn($"Recovery-exhausted report failed: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>Memory, cores, processor and graphics card, the reader and its read times: tags to filter by, a context to read.</summary>
+        private static void AddPcFacts(SentryEvent e)
+        {
+            var pc = Services.Diagnostics.PcSnapshot.Current;
+            var reader = Services.Diagnostics.PcSnapshot.Reader;
+            var context = new System.Collections.Generic.Dictionary<string, object>();
+            if (pc != null)
+            {
+                e.SetTag("pc.memory_gb", Services.Diagnostics.PcSnapshot.Gb(pc.TotalMemoryBytes));
+                e.SetTag("pc.cores", pc.LogicalCores.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!string.IsNullOrWhiteSpace(pc.CpuName)) e.SetTag("pc.cpu", pc.CpuName.Trim());
+                if (pc.MainGpu is { } gpu) e.SetTag("pc.gpu", gpu.Name);
+                context["memory_gb"] = Services.Diagnostics.PcSnapshot.Gb(pc.TotalMemoryBytes);
+                if (Services.Diagnostics.SystemMemory.Read() is { } now)
+                    context["free_memory_gb"] = Services.Diagnostics.PcSnapshot.Gb(now.AvailablePhysical);
+                context["logical_cores"] = pc.LogicalCores;
+                context["cpu"] = pc.CpuName;
+                // Names only: the consent text and the policy name no graphics memory or processor level.
+                context["gpus"] = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(pc.Gpus, g => g.Name));
+                context["windows"] = pc.WindowsVersion;
+            }
+            if (reader != null)
+            {
+                e.SetTag("reader.provider", reader.Provider);
+                e.SetTag("reader.model", reader.Model);
+                context["reader_warm_up_ms"] = reader.WarmUpMs;
+                double median = Services.Diagnostics.PcCheck.Default.RecentMedianMs;
+                if (median > 0) context["median_read_ms"] = Math.Round(median);
+            }
+            if (context.Count > 0) e.Contexts["pc"] = context;
         }
 
         /// <summary>Close the SDK. Caller must hold <see cref="_initLock"/>.</summary>

@@ -83,6 +83,9 @@ namespace PaddleOCRSharp
         /// </summary>
         public string ModelName { get; private set; } = "PaddleOCR";
 
+        /// <summary>How long the last completed warm-up took (zero before one), for the PC facts line.</summary>
+        public TimeSpan LastWarmUp { get; private set; }
+
         // Detection model parameters
         private const int DetMinSize = 3;
 
@@ -951,6 +954,7 @@ namespace PaddleOCRSharp
                     $"(provider={ExecutionProvider}, model={ModelName}, " +
                     $"det={detWidth}x{detHeight}, rec={WarmUpRecognitionWidth}, " +
                     $"shapes={shapesWarmed}/{totalShapes}){budgetNote}.");
+                LastWarmUp = timer.Elapsed;
                 return timer.Elapsed;
             }
             catch (Exception ex) when (cts.IsCancellationRequested)

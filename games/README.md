@@ -191,6 +191,13 @@ shapes it reuses.
 - `checked` is the record: version, window shapes and where the measurement is. Add a shape only after its menu was
   seen inside the box on real frames.
 
+`desktop.study` (optional) says that the game's conversations can become a lesson on Kaption Learn
+(`GI-Subtitles/Services/Study`). Add it after a try on the game's real screen; without it nothing is collected.
+When you copy another game's manifest for a new game, delete its `desktop.study` block until that try.
+`playerRole` is the dialogue graph's role of the player's own replies, when somebody checked it. It is apart from
+`desktop.answers.optionRoles`, which switches on translating the choices on screen. `noticeLines` (150 when left out)
+is how many lines a session needs before the app itself mentions the lesson.
+
 The old `desktop.answer` rectangle (fractions of the 16:9 band) is still required and read by nothing; it goes once
 the answers card ships.
 

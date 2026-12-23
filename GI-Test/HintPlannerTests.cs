@@ -169,6 +169,29 @@ namespace GI_Test
 
         /// <summary>Reads wait for a window that cannot carry the frame: the card says why, once per run, before any other "why no line".</summary>
         [TestMethod]
+        public void ATeachingTipClosedByThePlayer_NeverReturns_ButWhyNoLineShowsDoes()
+        {
+            // Closed on day one; asked again days later, after a restart that read the memory back.
+            HintDecision AfterARestart(HintEntry tip, HintSignals s)
+            {
+                HintRun run = HintRun.Start(Noon);
+                DateTimeOffset at = Noon.AddSeconds(200);
+                AssertShows(Next(s, Untaught, run, at), HintShowing.Tip, tip);
+                HintState kept = HintPlanner.Closed(HintShowing.Tip, tip, Untaught, run, at).State;
+                kept = HintState.FromJson(System.Text.Json.Nodes.JsonNode.Parse(kept.ToJson().ToJsonString()));
+                // The other tip is not in question here.
+                foreach (HintEntry other in HintCatalog.TeachingTips)
+                    if (!ReferenceEquals(other, tip)) kept = kept.WithKeyUsed(other.KeyId);
+                return Next(s, kept, HintRun.Start(Noon.AddDays(5)), Noon.AddDays(5).AddSeconds(200));
+            }
+
+            Assert.AreEqual(HintAction.Keep, AfterARestart(HintCatalog.TipQuickTranslate, InGame).Action);
+            Assert.AreEqual(HintAction.Keep, AfterARestart(HintCatalog.TipFixLine, InGame with { LinesShown = 40, SecondsSinceLine = 5 }).Action);
+            AssertShows(AfterARestart(HintCatalog.TipNoDialogue, InGame with { Check = SessionCheckKind.NoDialogue }),
+                HintShowing.Tip, HintCatalog.TipNoDialogue, "the player still needs to know why no line shows");
+        }
+
+        [TestMethod]
         public void AHeldRead_SaysWhy_OncePerRun_AndBeforeAnyOtherWhy()
         {
             foreach (var (hold, tip) in new[]

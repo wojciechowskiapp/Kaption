@@ -26,6 +26,7 @@
     "dialogueContext": "passthrough",
     "upstreamTextMap": "none",
     "displayModeTip": false,
+    "study": {},
     "sample": {
       "speaker": "Belle",
       "en": "Ah, good morning, Wise! How'd you sleep?",

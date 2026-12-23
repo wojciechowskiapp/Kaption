@@ -62,7 +62,7 @@ namespace GI_Test
             {
                 ("Views/ModernDialog.xaml", 460, double.NaN),
                 ("Views/LoginWindow.xaml", 480, 560),
-                ("Views/EulaAcceptanceWindow.xaml", 560, 580),
+                ("Views/EulaAcceptanceWindow.xaml", 560, 620),
                 ("Views/SendFeedbackWindow.xaml", 520, 520),
                 ("Views/FileProtectionBootstrapWindow.xaml", 420, 220),
                 ("Views/ReferralsWindow.xaml", 560, 640),

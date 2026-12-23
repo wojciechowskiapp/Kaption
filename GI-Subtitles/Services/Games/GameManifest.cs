@@ -122,6 +122,8 @@ namespace GI_Subtitles.Services.Games
         public GameAssist Assist { get; set; }
         /// <summary>Where the game draws the player's dialogue choices (Services/Answers); null until measured, and then no answers.</summary>
         public GameAnswers Answers { get; set; }
+        /// <summary>The game's conversations can become a lesson (Services/Study); null until that was tried on a real screen.</summary>
+        public GameStudy Study { get; set; }
         /// <summary>The real line setup shows before the game is on screen (desktop.sample); every listed game has one.</summary>
         public GameSampleLine Sample { get; set; }
 
@@ -460,6 +462,21 @@ namespace GI_Subtitles.Services.Games
         /// <summary>Canvas pixels from the top of an option's text box up to the top of its panel.</summary>
         public int PillPad { get; set; }
         public GameAssistChecked Checked { get; set; }
+    }
+
+    /// <summary>desktop.study: what a lesson from the game knows beyond the lines themselves.</summary>
+    public sealed class GameStudy
+    {
+        /// <summary>
+        /// The dialogue-graph role of the player's own replies; null when nobody checked it. Not
+        /// <see cref="GameAnswers.OptionRoles"/>: that one switches on translating the choices on screen.
+        /// </summary>
+        public string PlayerRole { get; set; }
+        /// <summary>
+        /// How many lines a session needs before the app itself mentions the lesson (the tray message that comes with
+        /// saving on the account). Measured: at 150 a lesson comes out in 85-89% of tries, in Genshin 92% at 100.
+        /// </summary>
+        public int NoticeLines { get; set; } = 150;
     }
 
     /// <summary>How option text is told from the scenery behind it.</summary>

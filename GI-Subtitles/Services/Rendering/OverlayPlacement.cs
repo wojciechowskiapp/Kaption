@@ -72,6 +72,18 @@ namespace GI_Subtitles.Services.Rendering
             return monitor.Left / scale + monitor.Width / scale / 2;
         }
 
+        /// <summary>
+        /// The saved horizontal offset, or 0 when no monitor holds the panel's middle any more (an offset saved with a second
+        /// monitor that is gone): the panel is whole again, centred. One put on another monitor stays there.
+        /// </summary>
+        public static int ReachablePad(IReadOnlyList<Rectangle> monitors, double scale, double centre, int pad)
+        {
+            double middle = (centre + pad) * scale;
+            foreach (Rectangle m in monitors)
+                if (middle >= m.Left && middle < m.Right) return pad;
+            return 0;
+        }
+
         /// <summary>The window's left edge for a panel of <paramref name="width"/> centred on <paramref name="centre"/> and moved by the saved offset.</summary>
         public static double WindowLeft(double centre, double width, int padHorizontal) => centre - width / 2 + padHorizontal;
 

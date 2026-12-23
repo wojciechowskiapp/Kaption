@@ -401,7 +401,7 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        private static int PickFreeLoopbackPort()
+        internal static int PickFreeLoopbackPort()
         {
             // Bind a TcpListener to port 0, let the OS pick, read the port, release.
             // There's a tiny race window between release and HttpListener.Start() but
@@ -419,7 +419,7 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        private static string GenerateStateNonce()
+        internal static string GenerateStateNonce()
         {
             // 32 bytes = 256 bits of entropy, rendered as 64 hex chars.
             // Net8: RandomNumberGenerator.Fill replaces the obsolete

@@ -57,7 +57,6 @@ namespace GI_Subtitles.Services.OCR.Classification
             if (textBlocks == null || textBlocks.Count == 0)
                 return result;
 
-            // OCR order is kept for the output: the body is joined in it, as on the accent path.
             var usable = new List<TextBlockInfo>(textBlocks.Count);
             foreach (var block in textBlocks)
             {
@@ -95,13 +94,16 @@ namespace GI_Subtitles.Services.OCR.Classification
                     headIsName = IsAccentRow(colorFrame, head);
             }
 
-            foreach (var info in usable)
+            // Row by row, left to right: the reader returns the pieces of one printed row in any order.
+            foreach (var row in column)
             {
-                if (!InColumn(column, info)) continue;
-                bool isName = headIsName && head.Contains(info);
-                info.IsNpcText = isName;
-                if (isName) result.NpcBlocks.Add(info);
-                else result.DialogueBlocks.Add(info);
+                bool isName = headIsName && ReferenceEquals(row, head);
+                foreach (var info in row)
+                {
+                    info.IsNpcText = isName;
+                    if (isName) result.NpcBlocks.Add(info);
+                    else result.DialogueBlocks.Add(info);
+                }
             }
             return result;
         }
@@ -113,15 +115,6 @@ namespace GI_Subtitles.Services.OCR.Classification
             foreach (var block in row)
             {
                 if (AccentColorTextBlockClassifier.IsColoredTextBlock(hsvFrame, block.BoxPoints)) return true;
-            }
-            return false;
-        }
-
-        private static bool InColumn(List<List<TextBlockInfo>> column, TextBlockInfo info)
-        {
-            foreach (var row in column)
-            {
-                if (row.Contains(info)) return true;
             }
             return false;
         }

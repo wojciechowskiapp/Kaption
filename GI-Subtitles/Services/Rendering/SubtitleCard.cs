@@ -21,6 +21,9 @@ namespace GI_Subtitles.Services.Rendering
     {
         public OutlinedTextBlock HeaderText { get; }
         public Border HeaderPill { get; }
+        /// <summary>One word pair to learn, right of the name (<see cref="ShowPair"/>).</summary>
+        public OutlinedTextBlock WordText { get; }
+        public Border WordPill { get; }
         public OutlinedTextBlock SubtitleText { get; }
         public Border AnswerSeparator { get; }
         public OutlinedTextBlock AnswerText { get; }
@@ -52,6 +55,11 @@ namespace GI_Subtitles.Services.Rendering
         private Color _speakerHue = Colors.Transparent;
         private bool _hasSpeakerHue;
         private Size _lastSize;
+        private readonly NameRow _nameRow;
+        private bool _tagOnly;
+
+        /// <summary>The panel holds a tag and no line.</summary>
+        public bool ShowsOnlyTheTag => _tagOnly;
 
         public SubtitleCard()
         {
@@ -76,6 +84,9 @@ namespace GI_Subtitles.Services.Rendering
                 Visibility = Visibility.Collapsed,
                 SnapsToDevicePixels = true,
             };
+            WordText = new OutlinedTextBlock { Name = "WordText", TextWrapping = TextWrapping.NoWrap };
+            WordPill = new Border { Name = "WordPill", Child = WordText, Visibility = Visibility.Collapsed, SnapsToDevicePixels = true };
+            _nameRow = new NameRow(HeaderPill, WordPill);
             SubtitleText = new OutlinedTextBlock
             {
                 Name = "SubtitleText",
@@ -104,7 +115,7 @@ namespace GI_Subtitles.Services.Rendering
             };
 
             var stack = new StackPanel();
-            stack.Children.Add(HeaderPill);
+            stack.Children.Add(_nameRow);
             stack.Children.Add(SubtitleText);
             stack.Children.Add(AnswerSeparator);
             stack.Children.Add(AnswerText);
@@ -115,13 +126,115 @@ namespace GI_Subtitles.Services.Rendering
             var text = DependencyPropertyDescriptor.FromProperty(OutlinedTextBlock.TextProperty, typeof(OutlinedTextBlock));
             visibility.AddValueChanged(HeaderText, (_, __) => SyncHeaderPill());
             text.AddValueChanged(HeaderText, (_, __) => SyncHeaderPill());
+            text.AddValueChanged(SubtitleText, (_, __) => SyncTagOnly());
 
             ApplyStyle(OverlayStyle.Default);
         }
 
-        private void SyncHeaderPill() =>
+        private void SyncHeaderPill()
+        {
             HeaderPill.Visibility = HeaderText.Visibility == Visibility.Visible && !string.IsNullOrEmpty(HeaderText.Text)
                 ? Visibility.Visible : Visibility.Collapsed;
+            SyncTagOnly();
+        }
+
+        /// <summary>A tag with no line under it ("Słówka": this line has no word to teach) sits in a panel of its own size.</summary>
+        private void SyncTagOnly()
+        {
+            bool tagOnly = HeaderPill.Visibility == Visibility.Visible && string.IsNullOrEmpty(SubtitleText.Text);
+            if (tagOnly == _tagOnly) return;
+            _tagOnly = tagOnly;
+            ApplyTagOnly();
+        }
+
+        private void ApplyTagOnly()
+        {
+            SubtitleText.Height = _tagOnly ? 0 : double.NaN;
+            // The name tag's own margin is the space under it.
+            Padding = _tagOnly ? new Thickness(9 * Look.Scale, 6 * Look.Scale, 9 * Look.Scale, 0) : Look.Padding;
+        }
+
+        /// <summary>
+        /// Puts the pair right of the name, which never moves for it, or on a row of its own when nobody is named: over
+        /// the line, or under it when the panel's top is the fixed edge, so the text stays where it is being read. With
+        /// the line already up a pair wider than the panel is left out.
+        /// </summary>
+        /// <param name="room">The widest the row may be when the line is painted together with its pair.</param>
+        /// <returns>True when the pair is on the panel.</returns>
+        public bool ShowPair(string pair, bool lineIsUp, double room)
+        {
+            HidePair();
+            if (string.IsNullOrEmpty(pair)) return false;
+            bool named = HeaderPill.Visibility == Visibility.Visible;
+            PlaceNameRow(under: !named && !GrowsUpward);
+            WordText.Text = pair;
+            WordPill.Visibility = Visibility.Visible;
+            if (lineIsUp) room = DesiredSize.Width - Padding.Left - Padding.Right;
+            if (_nameRow.WidthWithPair() <= room) return true;
+            HidePair();
+            return false;
+        }
+
+        public void HidePair()
+        {
+            WordPill.Visibility = Visibility.Collapsed;
+            WordText.Text = string.Empty;
+            PlaceNameRow(under: false);
+        }
+
+        private bool NameRowIsUnder => ((StackPanel)Child).Children.IndexOf(_nameRow) != 0;
+
+        private void PlaceNameRow(bool under)
+        {
+            WordPill.Margin = under ? new Thickness(0, HeaderPill.Margin.Bottom, 0, 0) : HeaderPill.Margin;
+            if (under == NameRowIsUnder) return;
+            var parts = ((StackPanel)Child).Children;
+            parts.Remove(_nameRow);
+            parts.Insert(under ? parts.IndexOf(SubtitleText) + 1 : 0, _nameRow);
+        }
+
+        /// <summary>The name in the middle and the pair on its right, never lower than the name alone.</summary>
+        private sealed class NameRow : Panel
+        {
+            private const double Gap = 8;
+            private readonly UIElement _name, _pair;
+
+            public NameRow(UIElement name, UIElement pair)
+            {
+                Children.Add(_name = name);
+                Children.Add(_pair = pair);
+            }
+
+            private bool Named => _name.Visibility == Visibility.Visible;
+            private bool Paired => _pair.Visibility == Visibility.Visible;
+
+            /// <summary>As much is kept free on the left as the pair takes on the right: the name stays in the middle.</summary>
+            private double RowWidth(double name, double pair) => !Paired ? name : !Named ? pair : name + 2 * (Gap + pair);
+
+            public double WidthWithPair()
+            {
+                var free = new Size(double.PositiveInfinity, double.PositiveInfinity);
+                _name.Measure(free);
+                _pair.Measure(free);
+                return RowWidth(_name.DesiredSize.Width, _pair.DesiredSize.Width);
+            }
+
+            protected override Size MeasureOverride(Size available)
+            {
+                _name.Measure(available);
+                _pair.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double width = RowWidth(_name.DesiredSize.Width, _pair.DesiredSize.Width);
+                return new Size(Math.Min(width, available.Width), Named ? _name.DesiredSize.Height : _pair.DesiredSize.Height);
+            }
+
+            protected override Size ArrangeOverride(Size final)
+            {
+                double name = _name.DesiredSize.Width, pair = _pair.DesiredSize.Width;
+                _name.Arrange(new Rect((final.Width - name) / 2, 0, name, final.Height));
+                _pair.Arrange(new Rect(Named ? (final.Width + name) / 2 + Gap : (final.Width - pair) / 2, 0, pair, final.Height));
+                return final;
+            }
+        }
 
         /// <summary>Face, sizes, outline, shadow, spacing, panel tint and padding from a style.</summary>
         public void ApplyStyle(OverlayStyle style)
@@ -149,13 +262,26 @@ namespace GI_Subtitles.Services.Rendering
             HeaderText.StrokeThickness = Math.Round(style.StrokeThickness * 0.6, 2);
             HeaderText.ShadowBrush = null;
 
+            WordText.FontFamily = family;
+            WordText.FontWeight = HeaderText.FontWeight;
+            WordText.LetterSpacing = HeaderText.LetterSpacing;
+            WordText.StrokeBrush = outline;
+            WordText.StrokeThickness = HeaderText.StrokeThickness;
+            WordText.Foreground = OverlayTokens.Brush(OverlayTokens.WordText);
+
             AnswerText.FontFamily = family;
             AnswerText.StrokeThickness = Math.Max(0.6, style.StrokeThickness * 1.2);
 
-            Padding = style.Padding;
             CornerRadius = new CornerRadius(style.CornerRadius);
             HeaderPill.Padding = new Thickness(8 * style.Scale, 1 * style.Scale, 8 * style.Scale, 2 * style.Scale);
             HeaderPill.Margin = new Thickness(0, 0, 0, 6 * style.Scale);
+            // The edge is drawn inside the name tag's own height.
+            WordPill.Padding = new Thickness(7 * style.Scale, Math.Max(0, HeaderPill.Padding.Top - 1), 7 * style.Scale, Math.Max(0, HeaderPill.Padding.Bottom - 1));
+            PlaceNameRow(NameRowIsUnder);
+            WordPill.BorderThickness = new Thickness(1);
+            WordPill.Background = OverlayTokens.Brush(OverlayTokens.WordFill);
+            WordPill.BorderBrush = OverlayTokens.Brush(OverlayTokens.WordEdge);
+            ApplyTagOnly();
             AnswerSeparator.Margin = new Thickness(0, 8 * style.Scale, 0, 6 * style.Scale);
             Background = OverlayTokens.Brush(OverlayTokens.Panel, (byte)Math.Clamp(style.BackgroundOpacity, 0, 255));
             ApplySpeakerTint();
@@ -171,6 +297,7 @@ namespace GI_Subtitles.Services.Rendering
             double face = OverlayFonts.FaceScale(Look.FontFamily);
             SubtitleText.FontSize = Math.Max(1, size * face);
             HeaderText.FontSize = Math.Max(11, Math.Round(size * 0.68)) * face;
+            WordText.FontSize = HeaderText.FontSize;
             AnswerText.FontSize = Math.Max(12, size - 3) * face;
         }
 
@@ -205,6 +332,7 @@ namespace GI_Subtitles.Services.Rendering
             }
             double pillHeight = HeaderText.FontSize * 1.4 + HeaderPill.Padding.Top + HeaderPill.Padding.Bottom;
             HeaderPill.CornerRadius = new CornerRadius(Math.Max(4, pillHeight / 2));
+            WordPill.CornerRadius = HeaderPill.CornerRadius;
         }
 
         /// <summary>The panel colour actually drawn: the saved tint, darkened over bright scenes when allowed.</summary>
@@ -246,7 +374,7 @@ namespace GI_Subtitles.Services.Rendering
                 rect.Inflate(-t / 2, -t / 2);
             }
             dc.DrawRoundedRectangle(EffectivePanelBrush(), pen, rect, r, r);
-            if (Look.Mark) DrawMark(dc, drawn);
+            if (Look.Mark && !_tagOnly) DrawMark(dc, drawn);
         }
 
         /// <summary>

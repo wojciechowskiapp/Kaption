@@ -39,9 +39,6 @@ namespace GI_Subtitles.Views
 
         private const string ConfigKeyVersion = "EulaAcceptedVersion";
         private const string ConfigKeyAcceptedAt = "EulaAcceptedAtUnix";
-        private const string ConfigKeyCrashOptIn = "CrashReportingEnabled";
-        private const string ConfigKeyCrashPrompted = "CrashReportingPromptShown";
-        private const string ConfigKeyCrashPromptedAt = "CrashReportingPromptShownAtUnix";
 
         /// <summary>
         /// True when the app may proceed past the acceptance gate (either
@@ -137,17 +134,10 @@ namespace GI_Subtitles.Views
                 Config.Set(ConfigKeyVersion, CurrentEulaVersion);
                 Config.Set(ConfigKeyAcceptedAt, now);
 
-                // Record the crash-reporting answer NOW, plus mark the
-                // crash prompt as shown so PromptCrashReportingIfFirstRun()
-                // in App.xaml.cs is a no-op. Rolling the two prompts into
-                // one first-run dialog is the whole point of this window —
-                // if we left the other prompt alive we'd ask twice.
+                // The crash answer is recorded here too, so the privacy question is not asked again.
                 bool crashOptIn = CbCrashReports.IsChecked == true;
-                Config.Set(ConfigKeyCrashOptIn, crashOptIn);
-                Config.Set(ConfigKeyCrashPrompted, true);
-                Config.Set(ConfigKeyCrashPromptedAt, now);
-                // Opting in here must take effect in this session too, not only after a restart.
-                GI_Subtitles.Services.Observability.CrashReportingService.RefreshConsent();
+                // Stamped with the consent text this window shows; takes effect in this session too.
+                GI_Subtitles.Services.Observability.CrashConsent.Default.Answer(crashOptIn, "licence window");
 
                 Logger.Log.Info(
                     $"EULA accepted (version={CurrentEulaVersion}, crash_opt_in={crashOptIn}).");

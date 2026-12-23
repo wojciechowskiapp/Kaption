@@ -48,6 +48,17 @@ namespace GI_Test
                     Assert.AreSame(host.TryFindResource("GameGenshinBrush"), ((Border)window.FindName("NewStoryAccent")).Background, "the game's accent on the edge");
                     written.Add(SaveReview(Snapshot(host), $"newstory/start-line-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
 
+                    // Part of the story still in English: the longer sentence, whole at the narrowest window too.
+                    SettingsWindow.ApplyNewStoryLineTo(window.FindName, new("wuwa", new GameVersion(4, 0), Genshin72.RaisedAt) { PartMissing = true },
+                        L, key => host.TryFindResource(key) as Brush);
+                    var note = new ReleaseNote { ReleaseId = "r", Game = "wuwa", GameVersion = "4.0", Kind = "new_version", NewLines = 5701, FallbackLines = 2462, PublishedAt = Genshin72.RaisedAt };
+                    SettingsWindow.ApplyWhatsNewTo(window.FindName, note, null, note.PublishedAt, L, new System.Globalization.CultureInfo(lang), key => host.TryFindResource(key) as Brush);
+                    foreach (int width in new[] { 1280, 960 })
+                    {
+                        Layout(host, width, 800);
+                        written.Add(SaveReview(Snapshot(host), $"newstory/start-part-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}-{width}.png"));
+                    }
+
                     SettingsWindow.ApplyNewStoryLineTo(window.FindName, null, L, key => host.TryFindResource(key) as Brush);
                     Assert.AreEqual(Visibility.Collapsed, card.Visibility, "closed again");
                 }

@@ -30,14 +30,10 @@
 //
 //  Quota / abuse protection. Sentry's free Developer plan allows 5,000
 //  errors a month for the whole org, and per-key rate limits are a
-//  Business-plan feature, so these client-side limits are the only guard:
-//    * Per-session cap: MaxEventsPerSession events then the appender drops
-//      silently. Prevents a runaway OCR-loop exception from burning a
-//      month's quota in a few minutes.
-//    * Client-side dedup: `(exceptionType + first stack frame)` within a
-//      60 s sliding window is suppressed. Sentry server-side fingerprinting
-//      groups duplicates anyway, but each event still counts against quota
-//      on the wire — this saves the round-trip.
+//  Business-plan feature, so ReportBudget is the only guard, shared with
+//  CrashReportingService.ReportException: at most 3 events a day of one error,
+//  20 a day in all, and none within 60 s of the same one. Sentry groups
+//  duplicates anyway, but each still counts against the quota.
 //
 //  Recursion guard:
 //    * CrashReportingService.ReportException emits a `[CRASH-REPORT:*]` log
@@ -53,8 +49,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System;
-using System.Collections.Generic;
-using System.Threading;
 using GI_Subtitles.Services.Observability;
 using log4net.Appender;
 using log4net.Core;
@@ -69,15 +63,6 @@ namespace GI_Subtitles.Core.Logging
     /// </summary>
     public class SentryAppender : AppenderSkeleton
     {
-        /// <summary>Hard ceiling on events per process lifetime. Tunable.</summary>
-        private const int MaxEventsPerSession = 20;
-
-        /// <summary>Sliding window for client-side dedup of identical events.</summary>
-        private static readonly TimeSpan DedupWindow = TimeSpan.FromSeconds(60);
-
-        /// <summary>How many recent keys we'll track before sweeping.</summary>
-        private const int DedupMapSizeLimit = 128;
-
         /// <summary>
         /// Marker on log lines we emit ourselves — filtered out to break the
         /// CrashReportingService.ReportException → Logger.Log.Error → appender
@@ -100,11 +85,6 @@ namespace GI_Subtitles.Core.Logging
             finally { _notForwarded = outer; }
         }
 
-        private static int _eventCount;
-        private static readonly Dictionary<string, DateTime> _recentKeys =
-            new Dictionary<string, DateTime>();
-        private static readonly object _dedupLock = new object();
-
         protected override void Append(LoggingEvent loggingEvent)
         {
             // Bail as cheaply as possible when we won't forward anyway.
@@ -125,17 +105,7 @@ namespace GI_Subtitles.Core.Logging
 
                 Exception ex = loggingEvent.ExceptionObject;
 
-                string dedupKey = BuildDedupKey(ex, message);
-                if (!ShouldEmit(dedupKey)) return;
-
-                // Per-session cap: increment first, decrement back if over,
-                // so we don't permanently lose budget on a contended check.
-                int current = Interlocked.Increment(ref _eventCount);
-                if (current > MaxEventsPerSession)
-                {
-                    Interlocked.Decrement(ref _eventCount);
-                    return;
-                }
+                if (!CrashReportingService.MaySend(ex, message)) return;
 
                 string loggerName = loggingEvent.LoggerName ?? "log4net";
                 string contextTag = "log4net:" + loggerName;
@@ -147,7 +117,7 @@ namespace GI_Subtitles.Core.Logging
                         scope.SetTag("context", contextTag);
                         scope.SetTag("log_level", loggingEvent.Level.Name);
                         if (!string.IsNullOrEmpty(message))
-                            scope.SetExtra("log_message", Truncate(message, 2000));
+                            scope.SetExtra("log_message", message); // cleaned, then cut, in ReportScrubber
                     });
                 }
                 else
@@ -157,7 +127,7 @@ namespace GI_Subtitles.Core.Logging
                     // the 2-arg Error(message, exception) overload. We still
                     // get an event, just with looser grouping (by message hash).
                     SentrySdk.CaptureMessage(
-                        Truncate(message, 2000),
+                        message,
                         scope =>
                         {
                             scope.SetTag("context", contextTag);
@@ -171,71 +141,6 @@ namespace GI_Subtitles.Core.Logging
                 // Never let an appender throw — log4net would loop trying to
                 // log the failure. Silent drop is the right answer here.
             }
-        }
-
-        /// <summary>
-        /// Build a key for client-side dedup. For exceptions we use
-        /// <c>type:firstStackFrame</c> so a single bug looping doesn't burn
-        /// quota; for message-only events we use the first 200 chars of the
-        /// message since that's all we have to identify it by.
-        /// </summary>
-        private static string BuildDedupKey(Exception ex, string message)
-        {
-            if (ex != null)
-            {
-                string firstFrame = ExtractFirstFrame(ex);
-                return ex.GetType().FullName + "|" + firstFrame;
-            }
-            return "msg|" + Truncate(message, 200);
-        }
-
-        /// <summary>
-        /// Return true when this key hasn't been emitted in the dedup window.
-        /// Atomically updates the recent-keys map. Caller holds no locks.
-        /// </summary>
-        private static bool ShouldEmit(string key)
-        {
-            DateTime now = DateTime.UtcNow;
-            lock (_dedupLock)
-            {
-                if (_recentKeys.TryGetValue(key, out var ts) && (now - ts) < DedupWindow)
-                    return false;
-                _recentKeys[key] = now;
-
-                // Sweep when the map gets large. O(N) but N is bounded so
-                // it's cheap and runs at most occasionally.
-                if (_recentKeys.Count > DedupMapSizeLimit)
-                {
-                    DateTime cutoff = now - DedupWindow;
-                    var toRemove = new List<string>();
-                    foreach (var kv in _recentKeys)
-                        if (kv.Value < cutoff) toRemove.Add(kv.Key);
-                    foreach (var k in toRemove) _recentKeys.Remove(k);
-                }
-                return true;
-            }
-        }
-
-        private static string ExtractFirstFrame(Exception ex)
-        {
-            try
-            {
-                string st = ex.StackTrace;
-                if (string.IsNullOrEmpty(st)) return "(no-stack)";
-                int newline = st.IndexOf('\n');
-                string firstLine = newline > 0 ? st.Substring(0, newline) : st;
-                return firstLine.Trim();
-            }
-            catch
-            {
-                return "(unknown-frame)";
-            }
-        }
-
-        private static string Truncate(string s, int max)
-        {
-            if (string.IsNullOrEmpty(s)) return s ?? string.Empty;
-            return s.Length <= max ? s : s.Substring(0, max);
         }
     }
 }

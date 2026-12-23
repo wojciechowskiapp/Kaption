@@ -430,7 +430,7 @@ namespace GI_Subtitles.Services.Translation
             // A new game version's pack is news for the player: one notice per game and version (NewStoryNotices).
             // Before the manifest is saved: stopped between the two, the next sync still sees the old version, reports
             // the step again and the once-only mark keeps it to one notice. The other order would lose it for good.
-            try { Notices.NewStoryNotices.Default.Offer(result.VersionChanges, DateTimeOffset.UtcNow); }
+            try { await TellNewStoryAsync(Notices.NewStoryNotices.Default, game, language, result, ct).ConfigureAwait(false); }
             catch (Exception ex) { Logger.Log.Warn($"DictionarySync: new story notice failed (non-fatal): {ex.Message}"); }
 
             SaveManifest(manifest);
@@ -673,6 +673,19 @@ namespace GI_Subtitles.Services.Translation
             };
             result.Downloaded++;
             NoteVersionChange(result, meta, existing?.Version);
+        }
+
+        /// <summary>
+        /// Raises the new-story notice. Only on the way to one does it ask the release notes how much of the version is
+        /// still in English; without an answer the version counts as complete and a missing part stays missing.
+        /// </summary>
+        private static async Task TellNewStoryAsync(Notices.NewStoryNotices notices, string game, string language, DictionarySyncResult result, CancellationToken ct)
+        {
+            long? missing = notices.VersionToCheck(game, language, result.VersionChanges) is { } version
+                ? await Views.Shell.DashboardFeeds.MissingLinesAsync(game, version, ct).ConfigureAwait(false) : null;
+            notices.Offer(result.VersionChanges, DateTimeOffset.UtcNow, missing >= Notices.NewStoryRules.PartMissingMin);
+            // Not after a failed or refused download: the notes then speak of a pack this PC does not have.
+            if (missing < Notices.NewStoryRules.PartMissingMin && result is { Failed: 0, Skipped: 0 }) notices.RestArrived(game, DateTimeOffset.UtcNow);
         }
 
         /// <summary>Records a version move of a pack that was installed before; the notice rules decide if it is news.</summary>

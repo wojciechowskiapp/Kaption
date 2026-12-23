@@ -175,6 +175,8 @@ namespace GI_Subtitles.Views
         public Action OnOverlaySizeUserChanged;
         // Dashboard state queries — MainWindow sets these
         public Func<bool> IsOcrRunning;
+        /// <summary>The game watcher's last probe: null before the first one.</summary>
+        public Func<bool?> IsGameRunning;
         public Func<bool> IsSubtitleVisible;
         public Func<bool> IsEngineReady;
 
@@ -545,7 +547,7 @@ namespace GI_Subtitles.Views
 
             // Boolean flags
             EnableAnswerTranslationCheckBox.IsChecked = Config.Get("EnableAnswerTranslation", false);
-            CrashReportingCheckBox.IsChecked = Config.Get("CrashReportingEnabled", false);
+            SyncCrashCheckBox();
             PlayerNameTextBox.Text = Config.Get<string>("PlayerName", "");
             InitializeQuickTranslateCard();
 
@@ -3838,6 +3840,7 @@ namespace GI_Subtitles.Views
             if (OcrGpuQuarantineHint != null)
                 OcrGpuQuarantineHint.Visibility = Visibility.Collapsed;
             UpdateEngineCard();
+            RefreshPcCheckLine();
             if (OcrModelRestartHint != null)
                 OcrModelRestartHint.Visibility = Visibility.Visible;
         }
@@ -3870,14 +3873,23 @@ namespace GI_Subtitles.Views
         //  Crash reporting opt-in
         // ───────────────────────────────────────────────────────────────────
 
+        private bool _syncingCrashCheckBox;
+
+        /// <summary>Shows the stored answer without answering anything (the privacy question may have changed it).</summary>
+        internal void SyncCrashCheckBox()
+        {
+            if (CrashReportingCheckBox == null) return;
+            _syncingCrashCheckBox = true;
+            try { CrashReportingCheckBox.IsChecked = GI_Subtitles.Services.Observability.CrashConsent.Default.Enabled; }
+            finally { _syncingCrashCheckBox = false; }
+        }
+
         private void CrashReportingCheckBox_Changed(object sender, RoutedEventArgs e)
         {
+            if (_syncingCrashCheckBox) return;
             bool enabled = CrashReportingCheckBox.IsChecked == true;
-            Config.Set("CrashReportingEnabled", enabled);
-            // Tell the scaffold to re-read consent so the change takes effect
-            // immediately — no restart required. Once Sentry is wired up this
-            // is where the SDK starts/stops.
-            try { GI_Subtitles.Services.Observability.CrashReportingService.RefreshConsent(); }
+            // The box sits next to the current text: either answer is an answer to it, and takes effect at once.
+            try { GI_Subtitles.Services.Observability.CrashConsent.Default.Answer(enabled, "Help › Privacy"); }
             catch (Exception ex) { Logger.Log.Warn($"CrashReporting refresh failed: {ex.Message}"); }
         }
 

@@ -214,6 +214,7 @@ namespace GI_Subtitles.Views
                 Background = Brushes.Transparent,
                 Topmost = true,
                 ShowInTaskbar = false,
+                ShowActivated = false,
                 ResizeMode = ResizeMode.NoResize,
                 IsHitTestVisible = false,
                 Focusable = false,

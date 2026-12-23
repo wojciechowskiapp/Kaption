@@ -496,7 +496,7 @@ namespace GI_Test
                 foreach (string palette in WindowRenderTests.Palettes)
                 {
                     foreach (string lang in new[] { "pl-PL", "en-US" })
-                    foreach (var (view, w, h) in new[] { ("Views/LoginWindow.xaml", 480.0, 560.0), ("Views/EulaAcceptanceWindow.xaml", 560.0, 580.0) })
+                    foreach (var (view, w, h) in new[] { ("Views/LoginWindow.xaml", 480.0, 560.0), ("Views/EulaAcceptanceWindow.xaml", 560.0, 620.0) })
                     {
                         var host = LoadLooseWindow(view, lang, out var window, palette);
                         if (File.Exists(art)) ((Image)window.FindName("Backdrop")).Source = AmbienceArt.LoadFile(art);

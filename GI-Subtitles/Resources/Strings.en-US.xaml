@@ -87,16 +87,27 @@
     <sys:String x:Key="LearnLead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Read a dialogue, try a reply and practise the phrases you missed.</sys:String>
     <sys:String x:Key="LearnStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start lesson</sys:String>
     <sys:String x:Key="LearnWeb" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opens Kaption Learn in your browser</sys:String>
+    <sys:String x:Key="LearnLastGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lesson from your last game</sys:String>
+    <sys:String x:Key="LearnLastGameInfo" xmlns:sys="clr-namespace:System;assembly=mscorlib">A short English lesson made from the conversations you last saw in {0}.</sys:String>
+    <sys:String x:Key="LearnLastGameNote" xmlns:sys="clr-namespace:System;assembly=mscorlib">Opens in your browser, nothing is saved to your account</sys:String>
+    <sys:String x:Key="LearnLastGameFew" xmlns:sys="clr-namespace:System;assembly=mscorlib">Play with subtitles on. Once you have seen {1} lines of dialogue, a short English lesson made from them will be here. So far: {0}.</sys:String>
+    <sys:String x:Key="LearnLastGameLanguages" xmlns:sys="clr-namespace:System;assembly=mscorlib">For now: English in the game and Kaption's Polish subtitles</sys:String>
+    <sys:String x:Key="LearnLastGameGames" xmlns:sys="clr-namespace:System;assembly=mscorlib">For now, lessons work with: {0}</sys:String>
     <sys:String x:Key="LearnInGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Learn while playing</sys:String>
-    <sys:String x:Key="LearnFullLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Full subtitles</sys:String>
-    <sys:String x:Key="LearnWordsOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words and phrases only</sys:String>
-    <sys:String x:Key="LearnWordHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">In word mode, see one EN → PL pair per line. If nothing matches, the overlay stays blank.</sys:String>
-    <sys:String x:Key="LearnWordUnsupported" xmlns:sys="clr-namespace:System;assembly=mscorlib">Word mode needs English dialogue and Polish subtitles. Other languages keep full subtitles.</sys:String>
+    <sys:String x:Key="LearnFullLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles only</sys:String>
+    <sys:String x:Key="LearnBothLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles and a word</sys:String>
+    <sys:String x:Key="LearnWordsOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words only</sys:String>
+    <sys:String x:Key="LearnFullHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Everything in Polish, as always.</sys:String>
+    <sys:String x:Key="LearnBothHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">You read in Polish and see one English word with its translation next to the subtitle.</sys:String>
+    <sys:String x:Key="LearnWordHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">No Polish subtitles, just one word or phrase. The “Words” tag alone means nothing fits this line.</sys:String>
+    <sys:String x:Key="LearnWordUnsupported" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words only work with English game text and Kaption's Polish subtitles.</sys:String>
+    <sys:String x:Key="LearnWordTwoLanguages" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words work with one subtitle language, and you have two on.</sys:String>
     <sys:String x:Key="LearnWordExample" xmlns:sys="clr-namespace:System;assembly=mscorlib">clues → wskazówki</sys:String>
-    <sys:String x:Key="LearnPickWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose words · all included</sys:String>
-    <sys:String x:Key="LearnPickedWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose words · {0} selected</sys:String>
+    <sys:String x:Key="LearnPickWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your words · Tick the ones you care about</sys:String>
+    <sys:String x:Key="LearnPickedWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your words · {0} picked</sys:String>
+    <sys:String x:Key="LearnPickedFirst" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ticked words go first. Others show up too.</sys:String>
     <sys:String x:Key="LearnWordFilter" xmlns:sys="clr-namespace:System;assembly=mscorlib">Find a word</sys:String>
-    <sys:String x:Key="LearnWordAll" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use all words</sys:String>
+    <sys:String x:Key="LearnWordAll" xmlns:sys="clr-namespace:System;assembly=mscorlib">Untick all</sys:String>
     <sys:String x:Key="LearnWordMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">No match in this word list.</sys:String>
     <sys:String x:Key="LearnTrack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Course</sys:String>
     <sys:String x:Key="LearnDuration" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lesson length</sys:String>
@@ -215,6 +226,7 @@
     <sys:String x:Key="shell_WhatsNew_NewVersion" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1} in Polish: {2}</sys:String>
     <sys:String x:Key="shell_WhatsNew_NewVersionNoTagline" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1} in Polish: what's new</sys:String>
     <sys:String x:Key="shell_WhatsNew_Revision" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1} in Polish: subtitle fixes</sys:String>
+    <sys:String x:Key="shell_WhatsNew_PartMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">part of the story is still in English, Polish will follow</sys:String>
     <sys:String x:Key="shell_Empty_Translations" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick a game and a language to see the packs.</sys:String>
     <sys:String x:Key="shell_Empty_Logs" xmlns:sys="clr-namespace:System;assembly=mscorlib">No entries yet. Start translating and the log fills up.</sys:String>
     <sys:String x:Key="shell_Empty_Hotkeys" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading shortcuts…</sys:String>
@@ -342,8 +354,8 @@
     <sys:String x:Key="onb_Welcome_Eula_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">I accept the {0} and the {1}.</sys:String>
     <sys:String x:Key="onb_Welcome_Eula_Link1" xmlns:sys="clr-namespace:System;assembly=mscorlib">licence terms</sys:String>
     <sys:String x:Key="onb_Welcome_Eula_Link2" xmlns:sys="clr-namespace:System;assembly=mscorlib">privacy policy</sys:String>
-    <sys:String x:Key="onb_Welcome_Crash" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send anonymous crash reports</sys:String>
-    <sys:String x:Key="onb_Welcome_CrashHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">No personal data, nothing from your screen. Change it any time under Help › Privacy.</sys:String>
+    <sys:String x:Key="onb_Welcome_Crash" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send crash reports</sys:String>
+    <sys:String x:Key="onb_Welcome_CrashHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">A report has the error, the app and Windows versions, your PC's memory, processor, graphics card and reading speed, and a random install ID we can match to your device. It may hold a line of game text Kaption was reading. If reading is too slow on this PC, Kaption tells us that too, at most once a day. No email, no screen images. Change it any time under Help › Privacy.</sys:String>
     <sys:String x:Key="onb_Rerun_Eula" xmlns:sys="clr-namespace:System;assembly=mscorlib">You've already accepted the licence terms.</sys:String>
     <sys:String x:Key="onb_Game_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show Kaption your game</sys:String>
     <sys:String x:Key="onb_Game_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pick your game. If it's already running, Kaption spots it and sets the dialogue frame for you.</sys:String>
@@ -654,8 +666,6 @@
     <sys:String x:Key="Dash_EngineFailed_Runtime_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows couldn't load a component Kaption needs to read on-screen text (error {0}). Try restarting Kaption first. If it keeps happening, check that your antivirus hasn't quarantined any Kaption files, then reinstall from kaption.one.</sys:String>
     <sys:String x:Key="Dash_EngineFailed_Restart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart Kaption</sys:String>
     <sys:String x:Key="Dash_EngineFailed_Restart_Tooltip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Close and reopen Kaption. Only a fresh start can load this component again.</sys:String>
-    <sys:String x:Key="Overlay_EngineLoading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Starting the dialogue reader…</sys:String>
-    <sys:String x:Key="Overlay_EngineFailed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translator failed to load. See Settings.</sys:String>
     <sys:String x:Key="Dialog_EngineLoading_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">The text reader is still starting</sys:String>
     <sys:String x:Key="Dialog_EngineLoading_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption is still starting the text reader. It takes a few seconds, then you can start translating.</sys:String>
     <sys:String x:Key="Dialog_EngineFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">The text reader didn't start</sys:String>
@@ -691,6 +701,9 @@
     <!-- Text shown INSIDE the subtitle box itself in the two "please grab me" states. -->
     <sys:String x:Key="Runtime_OverlapDragHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">⇕  Drag me out of the dialogue area</sys:String>
     <sys:String x:Key="Runtime_ReadyPlaceholder" xmlns:sys="clr-namespace:System;assembly=mscorlib">⇕  Subtitles show up here. Drag to move them.</sys:String>
+    <sys:String x:Key="Runtime_WordsSample" xmlns:sys="clr-namespace:System;assembly=mscorlib">⇕  Words go here, like really → naprawdę. You can move this.</sys:String>
+    <sys:String x:Key="Runtime_WordsOn" xmlns:sys="clr-namespace:System;assembly=mscorlib">⇕  Words are on</sys:String>
+    <sys:String x:Key="Runtime_WordsTag" xmlns:sys="clr-namespace:System;assembly=mscorlib">Words</sys:String>
 
     <!-- Generic restart prompt — shared by language change, game change,
          translation-pack update, any future restart trigger. -->
@@ -704,12 +717,21 @@
     <sys:String x:Key="Dash_LangData_Section" xmlns:sys="clr-namespace:System;assembly=mscorlib">Language Data</sys:String>
 
     <!-- Crash reporting opt-in (Settings → General + first-run dialog) -->
-    <sys:String x:Key="CrashReporting_Setting_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send anonymous crash reports</sys:String>
-    <sys:String x:Key="CrashReporting_Setting_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">Helps us fix bugs faster. No personal data, no screen content, just the error and your Windows version.</sys:String>
-    <sys:String x:Key="CrashReporting_Prompt_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Help improve Kaption</sys:String>
-    <sys:String x:Key="CrashReporting_Prompt_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption can send anonymous crash reports so we can fix bugs faster. No personal data, no screen content, just the error and your Windows version. You can change this later in Help.</sys:String>
-    <sys:String x:Key="CrashReporting_Prompt_Accept" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send crash reports</sys:String>
-    <sys:String x:Key="CrashReporting_Prompt_Decline" xmlns:sys="clr-namespace:System;assembly=mscorlib">No thanks</sys:String>
+    <sys:String x:Key="CrashReporting_Setting_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send crash reports</sys:String>
+    <sys:String x:Key="CrashReporting_Setting_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">If something breaks, Kaption sends us the error, the app and Windows versions, and what your PC has: memory, processor, graphics card and how fast it reads the game's text. A report may hold a line of game text Kaption was reading. If reading is too slow on this PC, Kaption tells us that too, at most once a day. It carries a random install ID we can match to your device, but never your email or a screen image.</sys:String>
+    <!-- The privacy question (Views/PrivacyQuestionWindow) and the PC check (Services/Diagnostics/PcCheck). -->
+    <sys:String x:Key="Privacy_Question_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">What Kaption may send</sys:String>
+    <sys:String x:Key="Privacy_Question_Lead_Again" xmlns:sys="clr-namespace:System;assembly=mscorlib">Crash reports now say a bit more about your PC, so we're asking again. Switch on what you're happy to send. If you close this window, your earlier answer stays. You can change this any time under Help › Privacy.</sys:String>
+    <sys:String x:Key="Privacy_Question_Lead_First" xmlns:sys="clr-namespace:System;assembly=mscorlib">Choose what Kaption may send us. Nothing is sent unless you switch it on. You can change this any time under Help › Privacy.</sys:String>
+    <sys:String x:Key="Privacy_Question_Save" xmlns:sys="clr-namespace:System;assembly=mscorlib">Save</sys:String>
+    <sys:String x:Key="PcCheck_Balloon_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles can't keep up</sys:String>
+    <sys:String x:Key="PcCheck_Line_MemoryShort" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your PC ran low on memory while you played, so subtitles came late. Closing the browser and other heavy programs helps.</sys:String>
+    <sys:String x:Key="PcCheck_Line_CannotKeepUp" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles couldn't keep up on this PC. Close the browser and other heavy programs, lower the game's graphics a little, then start subtitles again.</sys:String>
+    <sys:String x:Key="PcCheck_Line_SlowOnGpu" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reading the game's text was slow, so some lines came late. Lowering the game's graphics a little leaves more room for Kaption.</sys:String>
+    <sys:String x:Key="PcCheck_Line_SlowGpuOff" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reading the game's text was slow on the processor. Tick “Use GPU acceleration” under Help › Advanced to let the graphics card do it.</sys:String>
+    <sys:String x:Key="PcCheck_Line_SlowOnCpu" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reading the game's text was slow, so some lines came late. Closing other heavy programs and lowering the game's graphics a little helps.</sys:String>
+    <sys:String x:Key="PcCheck_Line_SmallMemory" xmlns:sys="clr-namespace:System;assembly=mscorlib">This PC has 8 GB of memory or less, so subtitles may come late while a game runs. Closing the browser helps.</sys:String>
+    <sys:String x:Key="PcCheck_Line_FewCores" xmlns:sys="clr-namespace:System;assembly=mscorlib">This PC has few processor cores and no graphics card Kaption can use, so subtitles may come late.</sys:String>
 
     <!-- Auto-update banner + dialogs -->
     <sys:String x:Key="Update_Available_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Update available</sys:String>
@@ -789,8 +811,8 @@
     <sys:String x:Key="Eula_Intro" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption reads the game's dialogue off your screen and shows a translated subtitle on top of the game. It is an independent community tool, not affiliated with miHoYo, HoYoverse or Cognosphere.</sys:String>
     <sys:String x:Key="Eula_LinkEula" xmlns:sys="clr-namespace:System;assembly=mscorlib">EULA</sys:String>
     <sys:String x:Key="Eula_LinkPrivacy" xmlns:sys="clr-namespace:System;assembly=mscorlib">Privacy Policy</sys:String>
-    <sys:String x:Key="Eula_CrashOptIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send anonymous crash reports to help fix bugs.</sys:String>
-    <sys:String x:Key="Eula_CrashOptInHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">No personal data and nothing from your screen. You can change it later under Help › Privacy.</sys:String>
+    <sys:String x:Key="Eula_CrashOptIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send crash reports to help fix bugs.</sys:String>
+    <sys:String x:Key="Eula_CrashOptInHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">A report has the error, the app and Windows versions, your PC's memory, processor, graphics card and reading speed, and a random install ID we can match to your device. It may hold a line of game text Kaption was reading. If reading is too slow on this PC, Kaption tells us that too, at most once a day. No email, no screen images. Change it later under Help › Privacy.</sys:String>
     <sys:String x:Key="Eula_LegalMicrocopyAction" xmlns:sys="clr-namespace:System;assembly=mscorlib">Accept &amp; continue</sys:String>
     <sys:String x:Key="Eula_Decline" xmlns:sys="clr-namespace:System;assembly=mscorlib">Decline and quit</sys:String>
     <sys:String x:Key="Eula_Continue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Accept &amp; continue</sys:String>
@@ -1312,7 +1334,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
 
     <sys:String x:Key="Tip_Settings_AutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption starts when you sign in to Windows and waits in the tray, next to the clock. Open the window from its icon.</sys:String>
     <sys:String x:Key="Tip_Settings_HideSubs" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start with the subtitle box hidden. Use Ctrl+Shift+H in-game to show it.</sys:String>
-    <sys:String x:Key="Tip_Settings_CrashReports" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send anonymous crash reports so we can fix bugs faster. No personal data is included.</sys:String>
+    <sys:String x:Key="Tip_Settings_CrashReports" xmlns:sys="clr-namespace:System;assembly=mscorlib">Send crash reports so we can fix bugs faster.</sys:String>
     <sys:String x:Key="Tip_Settings_PlayerName" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your character's in-game name. Lines spoken to you use it. Leave it empty to keep the game's default name.</sys:String>
     <sys:String x:Key="Tip_Settings_OcrInterval" xmlns:sys="clr-namespace:System;assembly=mscorlib">Milliseconds between screen captures. Lower = faster reaction but more CPU.</sys:String>
     <sys:String x:Key="Tip_Settings_OcrRefresh" xmlns:sys="clr-namespace:System;assembly=mscorlib">Milliseconds before re-scanning an unchanged frame. Prevents flicker on static text.</sys:String>
@@ -1798,11 +1820,13 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <!-- The come-back loop: start with Windows offered in setup, one notice per new game version. -->
     <sys:String x:Key="onb_Done_StartWithWindows" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start Kaption with Windows, so subtitles are there when you launch the game.</sys:String>
     <sys:String x:Key="NewStory_Line_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: the new story is in Polish now</sys:String>
+    <sys:String x:Key="NewStory_Line_Part_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: part of the new story is still in English, Polish will follow</sys:String>
     <sys:String x:Key="NewStory_Balloon_Title_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}</sys:String>
     <sys:String x:Key="NewStory_Balloon_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">The new story is in Polish now. Click to see what's in it.</sys:String>
+    <sys:String x:Key="NewStory_Balloon_Body_Part" xmlns:sys="clr-namespace:System;assembly=mscorlib">Part of the new story is still in English. We'll let you know when the rest is in Polish.</sys:String>
     <sys:String x:Key="NewStory_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">See what's new</sys:String>
     <sys:String x:Key="NewStory_Toggle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tell me when a new game version's story is in Polish</sys:String>
-    <sys:String x:Key="NewStory_Toggle_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">One notice per game version, here and next to the clock. Never for subtitle fixes.</sys:String>
+    <sys:String x:Key="NewStory_Toggle_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">One notice per game version, here and next to the clock, and one more if part of the story comes later. Never for subtitle fixes.</sys:String>
     <!-- New in Kaption and the notice of the day (Services/Notices; the entries' own words are Resources/WhatsNew/entries.json). -->
     <sys:String x:Key="WhatsNew_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">New in Kaption</sys:String>
     <sys:String x:Key="WhatsNew_List_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">What's new in Kaption</sys:String>
@@ -1857,6 +1881,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Hint_Strip_Unpin" xmlns:sys="clr-namespace:System;assembly=mscorlib">Unpin</sys:String>
     <sys:String x:Key="Hint_Strip_Move" xmlns:sys="clr-namespace:System;assembly=mscorlib">Move to another spot</sys:String>
     <sys:String x:Key="Hint_Strip_Hide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Hide</sys:String>
+    <sys:String x:Key="Hint_Strip_NeverThis" xmlns:sys="clr-namespace:System;assembly=mscorlib">Don't show this again</sys:String>
     <sys:String x:Key="Hint_Strip_Never" xmlns:sys="clr-namespace:System;assembly=mscorlib">Don't show again</sys:String>
     <sys:String x:Key="Hints_Setting_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">In-game hints</sys:String>
     <sys:String x:Key="Hints_Setting_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">A short list of shortcuts and one sentence when something is not working. It shows only over the game.</sys:String>

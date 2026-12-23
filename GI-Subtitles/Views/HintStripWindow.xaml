@@ -31,7 +31,7 @@
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
             <Button x:Name="CloseButton" Style="{StaticResource QtIconButton}" Content="&#xE8BB;" FontSize="10"
-                    ToolTip="{DynamicResource Hint_Strip_Hide}" Click="CloseButton_Click"/>
+                    Click="CloseButton_Click"/>
         </StackPanel>
     </Border>
 </Window>
