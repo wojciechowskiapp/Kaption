@@ -357,13 +357,13 @@ namespace GI_Subtitles.Services.Characters
                 sb.AppendLine().AppendLine(Both(s.EnglishName, s.Name));
                 sb.AppendLine(string.IsNullOrEmpty(s.Short) ? s.Description : s.Short);
             }
-            if (HasOfficialBuild)
+            if (HasBuild)
             {
                 sb.AppendLine().AppendLine(L("Char_Section_Build", "Recommended build"));
                 foreach (var g in SetGroups)
                     sb.AppendLine($"{g.PiecesText}: {string.Join(g.Combine ? " + " : " / ", g.Options.Select(o => Both(o.EnglishName, o.Name)))}");
                 foreach (var m in MainStats)
-                    sb.AppendLine($"{m.Slot}: {string.Join(" / ", m.Stats.Select((s, i) => Both(i < m.EnglishStats.Count ? m.EnglishStats[i] : "", s)))}");
+                    sb.AppendLine($"{L(m.SlotKey, m.Slot)}: {string.Join(" / ", m.Stats.Select((s, i) => Both(i < m.EnglishStats.Count ? m.EnglishStats[i] : "", s)))}");
                 if (SubStats.Count > 0)
                     sb.AppendLine(string.Join(", ", SubStats.Select((s, i) => Both(i < SubStatsEnglish.Count ? SubStatsEnglish[i] : "", s))));
                 if (Weapons.Count > 0) sb.AppendLine(string.Join(" / ", Weapons.Select(w => Both(w.EnglishName, w.Name))));

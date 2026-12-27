@@ -39,6 +39,7 @@
       "DropsSideRows": false,
       "RequiresDialogueEvidence": true,
       "RejectsFadedReads": true,
+      "WatchesTyping": true,
       "CheckBlackSeconds": 30,
       "CheckUnmatchedReads": 20,
       "CheckQuietSeconds": 60
@@ -76,6 +77,7 @@
       "DropsSideRows": true,
       "RequiresDialogueEvidence": false,
       "RejectsFadedReads": false,
+      "WatchesTyping": false,
       "CheckBlackSeconds": 30,
       "CheckUnmatchedReads": 20,
       "CheckQuietSeconds": 60
@@ -119,6 +121,7 @@
       "DropsSideRows": false,
       "RequiresDialogueEvidence": false,
       "RejectsFadedReads": false,
+      "WatchesTyping": false,
       "CheckBlackSeconds": 30,
       "CheckUnmatchedReads": 20,
       "CheckQuietSeconds": 60
@@ -153,6 +156,7 @@
     "DropsSideRows": false,
     "RequiresDialogueEvidence": false,
     "RejectsFadedReads": false,
+    "WatchesTyping": false,
     "CheckBlackSeconds": 30,
     "CheckUnmatchedReads": 20,
     "CheckQuietSeconds": 60
@@ -186,6 +190,7 @@
     "DropsSideRows": false,
     "RequiresDialogueEvidence": false,
     "RejectsFadedReads": false,
+    "WatchesTyping": false,
     "CheckBlackSeconds": 30,
     "CheckUnmatchedReads": 20,
     "CheckQuietSeconds": 60

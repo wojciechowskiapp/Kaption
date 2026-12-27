@@ -10,7 +10,7 @@ public enum OcrGpuStatus
     Quarantined,
     /// <summary>DirectML did not start at all (old driver, unsupported device, missing DirectML.dll).</summary>
     Unavailable,
-    /// <summary>One failed or unfit warm-up: CPU for this session only, DirectML retried at the next launch.</summary>
+    /// <summary>One failed or unfit warm-up, or reads that failed in play: CPU for this session only, DirectML retried at the next launch.</summary>
     RetryNextLaunch,
 }
 

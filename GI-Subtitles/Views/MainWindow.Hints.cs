@@ -16,6 +16,7 @@ using GI_Subtitles.Services.Hints;
 using GI_Subtitles.Services.Notices;
 using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Views.Shell;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -500,6 +501,7 @@ namespace GI_Subtitles.Views
             _hintNoPlaceFor = null;
             _hintNoPlaceSizes = null;
             _hintTally.Shown(decision.What, decision.Entry, placed.Place);
+            if (decision.What == HintShowing.AskedSheet) Count(UsageItems.FrameSheet); // a card that comes by itself is no use
             if (ReferenceEquals(decision.Entry, HintCatalog.EchoSubtitlesHidden)) _hintHiddenEchoAtMs = nowMs;
             if (decision.What == HintShowing.Tip) _hintLastTip = (decision.Entry, nowMs);
         }

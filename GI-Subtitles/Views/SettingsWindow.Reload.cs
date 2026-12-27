@@ -7,6 +7,8 @@ using System.Windows;
 using System.Windows.Threading;
 using GI_Subtitles.Core.UI;
 using GI_Subtitles.Core.Runtime;
+using GI_Subtitles.Services.Security;
+using GI_Subtitles.Common;
 using GI_Subtitles.Services.Translation;
 using Logger = GI_Subtitles.Common.Logger;
 
@@ -55,7 +57,8 @@ namespace GI_Subtitles.Views
 
         private async Task<bool> RunReloadAsync(TranslationReloadScope scope, string reason)
         {
-            int generation = Interlocked.Increment(ref _stackGeneration);
+            using var load = BeginLoad();
+            int generation = load.Generation;
             Logger.Log.Info($"Translation reload ({scope}): {reason}.");
             BuiltStack stack = null;
             TranslationStackRequest request = null;
@@ -200,13 +203,23 @@ namespace GI_Subtitles.Views
             catch (Exception ex)
             {
                 var cause = (ex as TranslationDictionaryException)?.InnerException ?? ex;
-                // A stale machine key heals itself at the next start (the start's path wipes and re-downloads), so it is
-                // a Warn; anything else is something a person should look at.
-                if (IsCryptographicFailure(cause)) Logger.Log.Warn($"Translation reload failed (the running subtitles stay): {cause.Message}", cause);
+                // The next start downloads an unreadable pack again and a held file is let go, so those are a Warn;
+                // anything else is something a person should look at.
+                if (CryptoFailure.IsCryptographic(cause) || CryptoFailure.IsDamaged(cause) || SafeFile.IsHeld(cause)) Logger.Log.Warn($"Translation reload failed (the running subtitles stay): {cause.Message}", cause);
                 else Logger.Log.Error($"Translation reload failed (the running subtitles stay): {cause.Message}", cause);
                 try { stack?.Matcher?.Dispose(); } catch { /* best-effort */ }
                 if (!Dispatcher.HasShutdownStarted)
-                    await Dispatcher.InvokeAsync(RestartIfCurrent);
+                {
+                    bool firstLoad = false;
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        firstLoad = request is { LocalPair: null } && Matcher is not { EntryCount: > 0 };
+                        if (firstLoad) finished = true;
+                        else RestartIfCurrent();
+                    });
+                    // Nothing was running, so there is nothing a restart would add: the Start card offers the way out.
+                    if (firstLoad) await ShowLoadFailedAsync(request, IsCurrent);
+                }
                 return false;
             }
         }

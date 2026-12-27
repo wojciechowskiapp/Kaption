@@ -199,9 +199,10 @@ namespace GI_Subtitles.Services.Today
         private static string ShortOf(TalentStep s) =>
             !string.IsNullOrEmpty(s.Short) ? s.Short : s.Kind switch { "basic" => "NA", "skill" => "E", "ultimate" => "Q", _ => s.Kind };
 
-        /// <summary>A character with no release day is out (the data lists none for the launch roster).</summary>
+        /// <summary>A character with no release day is out (the data lists none for the launch roster), unless the data
+        /// calls it upcoming: its banner's day is not known yet.</summary>
         public static bool IsReleased(CharacterRecord c, DateTimeOffset now) =>
-            string.IsNullOrEmpty(c.ReleaseDate) ||
+            string.IsNullOrEmpty(c.ReleaseDate) ? !c.Upcoming :
             !DateTime.TryParseExact(c.ReleaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ||
             d <= now.UtcDateTime;
 

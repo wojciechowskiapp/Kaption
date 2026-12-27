@@ -37,7 +37,6 @@
 
 using System;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using GI_Subtitles.Views;
@@ -153,23 +152,8 @@ namespace GI_Subtitles.Views
         /// </summary>
         public static void Restart()
         {
-            try
-            {
-                string exePath = ResolveExePath();
-                if (!string.IsNullOrEmpty(exePath))
-                {
-                    var psi = new ProcessStartInfo(exePath)
-                    {
-                        UseShellExecute = true,
-                        WorkingDirectory = System.IO.Path.GetDirectoryName(exePath),
-                    };
-                    Process.Start(psi);
-                }
-            }
-            catch (Exception ex)
-            {
-                TryLog($"AppRestartPrompt: relaunch failed: {ex.Message}");
-            }
+            App.StopAnsweringOtherStarts();
+            Relaunch(Services.Startup.StartupArguments.Restarted);
 
             try
             {
@@ -183,29 +167,25 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Prefer MainModule.FileName (the full exe path including extension)
-        /// over Assembly.Location (which under single-file publish may point
-        /// at a bundled .dll that Windows refuses to ShellExecute). Falls
-        /// back to the assembly location when MainModule is unavailable.
-        /// </summary>
-        private static string ResolveExePath()
+        /// <summary>Starts another Kaption with <paramref name="arguments"/>; false when Windows did not start it. This copy keeps running.</summary>
+        internal static bool Relaunch(string arguments)
         {
             try
             {
-                var mainModule = Process.GetCurrentProcess().MainModule;
-                if (mainModule != null && !string.IsNullOrEmpty(mainModule.FileName))
-                    return mainModule.FileName;
+                string exePath = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(exePath)) return false;
+                Process.Start(new ProcessStartInfo(exePath)
+                {
+                    UseShellExecute = true,
+                    Arguments = arguments,
+                    WorkingDirectory = System.IO.Path.GetDirectoryName(exePath),
+                });
+                return true;
             }
-            catch { /* some sandboxed hosts throw on MainModule — fall through */ }
-
-            try
+            catch (Exception ex)
             {
-                return Assembly.GetEntryAssembly()?.Location ?? Assembly.GetExecutingAssembly().Location;
-            }
-            catch
-            {
-                return null;
+                TryLog($"AppRestartPrompt: relaunch failed: {ex.Message}");
+                return false;
             }
         }
 

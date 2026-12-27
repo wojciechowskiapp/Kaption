@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Services.Cards;
 using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Stamina;
 
@@ -24,8 +25,12 @@ namespace GI_Subtitles.Services.Today
         /// <summary>The selected game's manifest; null for a game this build does not list.</summary>
         public static GameManifest ActiveGame() => GameRegistry.Current.Find(Config.Get<string>("Game", "Genshin"));
 
-        /// <summary>The server id the player chose ("europe"); a game without that server uses its first.</summary>
-        public static string ServerId => Config.Get<string>(FarmCardSettings.RegionKey, null);
+        /// <summary>
+        /// The server id the player chose ("europe"), else the one their UID is on (Genshin's first); null when neither
+        /// says. A game without that server uses its first.
+        /// </summary>
+        public static string ServerId => Config.Get<string>(FarmCardSettings.RegionKey, null) is { Length: > 0 } chosen ? chosen
+            : BuildCardMemory.All().Select(u => GameRegistry.Current.Find(u.GameId)?.Resets?.ServerOfUid(u.Uid)?.Id).FirstOrDefault(id => id != null);
 
         /// <summary>Saves the server choice; an id that is not a server's shape is not written.</summary>
         public static bool SetServer(string id)

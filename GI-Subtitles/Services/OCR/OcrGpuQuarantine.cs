@@ -38,7 +38,12 @@ namespace GI_Subtitles.Services.OCR
         public const string StrikesKey = "OcrGpuStrikes";
         public const string StrikesVersionKey = "OcrGpuStrikesVersion";
 
+        /// <summary>The version of the last session whose GPU stalled on live reads. Apart from the start-up strikes:
+        /// a good warm-up clears those, and a card that stalls in play warms up well every time.</summary>
+        public const string RuntimeStrikeVersionKey = "OcrGpuRuntimeStrikeVersion";
+
         private static int _strikeThisSession;
+        private static int _runtimeStrikeThisSession;
 
         /// <summary>True after this process fell back to CPU on a strike that did not quarantine.</summary>
         public static bool StrikeThisSession => Volatile.Read(ref _strikeThisSession) == 1;
@@ -139,6 +144,32 @@ namespace GI_Subtitles.Services.OCR
         }
 
         /// <summary>
+        /// The GPU stalled on live reads and the processor takes over. One such session can be a bad evening, so the
+        /// quarantine comes only when a second session of this version stalls too.
+        /// </summary>
+        /// <param name="counts">False when something else explains the stall (memory full).</param>
+        public static void RuntimeStall(string reason, bool counts)
+        {
+            NoteProcessorSession();
+            if (!counts || Interlocked.Exchange(ref _runtimeStrikeThisSession, 1) == 1) return;
+            try
+            {
+                string version = CurrentAppVersion;
+                if (string.Equals(Config.Get<string>(RuntimeStrikeVersionKey, null), version, StringComparison.Ordinal))
+                    Engage(reason + ", in a second session");
+                else
+                    Config.Set(RuntimeStrikeVersionKey, version);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Could not persist a GPU OCR strike: {ex.Message}");
+            }
+        }
+
+        /// <summary>The rest of this session reads on the processor; Start then says the GPU gets another try.</summary>
+        public static void NoteProcessorSession() => Interlocked.Exchange(ref _strikeThisSession, 1);
+
+        /// <summary>
         /// Drops the quarantine so the next engine load tries DirectML again.
         /// Called when the user explicitly asks for a retry.
         /// </summary>
@@ -147,6 +178,8 @@ namespace GI_Subtitles.Services.OCR
             try
             {
                 ClearStrikes();
+                Interlocked.Exchange(ref _runtimeStrikeThisSession, 0);
+                if (Config.Has(RuntimeStrikeVersionKey)) Config.Remove(RuntimeStrikeVersionKey);
                 if (!Config.Has(FlagKey) && !Config.Has(VersionKey)) return;
                 ClearKeys();
                 Interlocked.Exchange(ref _pendingUserNotice, 0);

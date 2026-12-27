@@ -343,6 +343,7 @@ namespace GI_Test
                 (new StartCardInputs { Reader = ReaderState.Failed, PackOnDisk = true }, StartCardKind.ReaderFailed),
                 (new StartCardInputs { PackMissing = true, PackComing = true, Reader = ReaderState.Ready }, StartCardKind.PackComing),
                 (new StartCardInputs { PackMissing = true, Reader = ReaderState.Ready }, StartCardKind.PackMissing),
+                (new StartCardInputs { PackUnreadable = true, PackOnDisk = true, Reader = ReaderState.Ready }, StartCardKind.PackUnreadable),
                 (new StartCardInputs { IndexBuilding = true, Reader = ReaderState.Loading, PackOnDisk = true }, StartCardKind.BuildingIndex),
                 (new StartCardInputs { Reader = ReaderState.Loading, PackOnDisk = true }, StartCardKind.StartingReader),
                 (new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, AutoStartBlockedBy = GI_Subtitles.Services.Automation.StartGate.Region }, StartCardKind.AutoStartBlocked),
@@ -354,7 +355,7 @@ namespace GI_Test
                 var withCheck = new StartCardInputs
                 {
                     Reader = inputs.Reader, PackOnDisk = inputs.PackOnDisk, GameSwitchPending = inputs.GameSwitchPending, Offline = inputs.Offline,
-                    Downloading = inputs.Downloading, PackMissing = inputs.PackMissing, PackComing = inputs.PackComing,
+                    Downloading = inputs.Downloading, PackMissing = inputs.PackMissing, PackUnreadable = inputs.PackUnreadable, PackComing = inputs.PackComing,
                     IndexBuilding = inputs.IndexBuilding, AutoStartBlockedBy = inputs.AutoStartBlockedBy, WaitingForGame = inputs.WaitingForGame,
                     SessionCheck = SessionCheckKind.NoMatch, FirstLineShown = true,
                 };
@@ -363,6 +364,10 @@ namespace GI_Test
 
             Assert.AreEqual(StartCardKind.Translating, StartCardModel.Compute(Translating()).Kind);
             Assert.AreEqual(StartCardAction.Stop, StartCardModel.Compute(Translating()).Action);
+
+            // A reader that still reads: without Start here only the shortcut could start translation again.
+            Assert.AreEqual(StartCardAction.Start,
+                StartCardModel.Compute(new StartCardInputs { Reader = ReaderState.Failed, ReaderUsable = true, PackOnDisk = true }).Action);
         }
 
         [TestMethod]
@@ -372,7 +377,6 @@ namespace GI_Test
             // them present, advice about the game's language or the area would point the player the wrong way.
             var problems = new[]
             {
-                new StartCardInputs { Translating = true, Reader = ReaderState.Failed, PackOnDisk = true, SessionCheck = SessionCheckKind.NoMatch },
                 new StartCardInputs { Translating = true, Reader = ReaderState.Unavailable, PackOnDisk = true, SessionCheck = SessionCheckKind.FullScreen },
                 new StartCardInputs { Translating = true, Reader = ReaderState.Ready, Offline = true, PackOnDisk = false, SessionCheck = SessionCheckKind.NoDialogue },
                 new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackMissing = true, SessionCheck = SessionCheckKind.NoMatch },

@@ -183,7 +183,8 @@ namespace GI_Subtitles.Services.Security
         /// Quick read of the format-version byte from a .gisub file. Returns
         /// 0 if the file is missing, too short, or not a recognised .gisub.
         /// Useful for "do I need to migrate this file?" cheap-scans without
-        /// triggering a full HMAC verification.
+        /// triggering a full HMAC verification. A file that cannot be opened (held by
+        /// another program, access denied) throws: that says nothing about its content.
         /// </summary>
         public static byte PeekFormatVersion(string filePath)
         {
@@ -202,7 +203,7 @@ namespace GI_Subtitles.Services.Security
                     return head[4];
                 }
             }
-            catch
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or EndOfStreamException)
             {
                 return 0;
             }

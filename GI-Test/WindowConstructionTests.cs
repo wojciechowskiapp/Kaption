@@ -58,6 +58,7 @@ namespace GI_Test
                 AppConfig.Set(SettingsWindow.AutoStartTranslationKey, false);
                 AppConfig.Set(SettingsWindow.AutoStartFocusKey, false);
                 AppConfig.Set(SettingsWindow.Intro25SeenKey, false); // a returning user who has not dismissed the 2.5 card
+                AppConfig.Remove("Region");
 
                 // Settings builds its file protection while it is constructed; see TestProtection.UseFakeLicense.
                 using var license = TestProtection.UseFakeLicense();
@@ -72,6 +73,27 @@ namespace GI_Test
                     Assert.AreEqual(false, toggle.IsChecked, "the switch shows the saved setting, not the XAML default");
                     Assert.AreEqual(false, card.IsChecked);
                     Assert.AreEqual(false, focus.IsChecked);
+
+                    // No frame is saved: the four boxes are empty, and tabbing through them saves none. They showed made-up
+                    // numbers, which leaving a box turned into "exactly as typed", off the dialogue on most screens.
+                    var boxes = new[] { "RegionX", "RegionY", "RegionWidth", "RegionHeight" }.Select(name => Find<TextBox>(w, name)).ToArray();
+                    string Shown() => string.Join(",", boxes.Select(box => box.Text));
+                    void Leave(TextBox box) => box.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.UIElement.LostFocusEvent));
+                    Assert.AreEqual(",,,", Shown());
+                    foreach (var box in boxes) Leave(box);
+                    Assert.AreEqual("", AppConfig.Get("Region", ""));
+
+                    // Typed numbers are the player's exact frame.
+                    foreach (var (box, number) in boxes.Zip(new[] { "10", "20", "300", "40" })) box.Text = number;
+                    Leave(boxes[3]);
+                    Assert.AreEqual(("10,20,300,40", "exact"), (AppConfig.Get("Region", ""), AppConfig.Get("Region.Mode", "")));
+
+                    // Kaption places its own frame while the player only stands in a box: leaving it changes nothing.
+                    AppConfig.Set("Region", "50,60,700,80");
+                    AppConfig.Set("Region.Mode", "auto");
+                    Leave(boxes[0]);
+                    Assert.AreEqual(("50,60,700,80", "auto"), (AppConfig.Get("Region", ""), AppConfig.Get("Region.Mode", "")), "nothing was typed");
+                    Assert.AreEqual("50,60,700,80", Shown());
 
                     // The user's own changes still write, from either switch, and both show them.
                     toggle.IsChecked = true;
@@ -94,6 +116,8 @@ namespace GI_Test
                 finally
                 {
                     w.Close();
+                    AppConfig.Remove("Region");
+                    AppConfig.Remove("Region.Mode");
                 }
             });
         }
@@ -321,11 +345,11 @@ namespace GI_Test
                     Assert.IsFalse(string.IsNullOrWhiteSpace(note.Text));
                     Assert.IsFalse(AppConfig.Has("BuildCard.Uid.Genshin"));
 
-                    // The UID on screen: read, opened with it, kept; the line goes away.
+                    // The UID on screen: read, opened with it, kept; the line names it.
                     onScreen = "735366201";
                     Click(tile);
                     Assert.AreEqual("https://kaption.one/pl/moj-build/?game=genshin&uid=735366201", opened.Last());
-                    Assert.AreEqual(System.Windows.Visibility.Collapsed, note.Visibility);
+                    StringAssert.Contains(note.Text, "735366201");
                     Assert.AreEqual("735366201", AppConfig.Get<string>("BuildCard.Uid.Genshin", null));
                     Assert.AreEqual(2, reads);
 
@@ -435,12 +459,12 @@ namespace GI_Test
                     string plain = Line(GI_Subtitles.Services.Cards.UidReadOutcome.NotFound, "Genshin");
                     Assert.IsTrue(note.Text.StartsWith(plain) && note.Text.Length > plain.Length, "the plain line and where the menu shows the UID");
 
-                    // A UID on screen: opened with it, no line.
+                    // A UID on screen: opened with it, and the line names it.
                     answer = new GI_Subtitles.Services.Cards.UidReadResult("809162009", GI_Subtitles.Services.Cards.UidReadOutcome.Read,
                         GI_Subtitles.Services.Cards.UidCorner.BottomLeft, System.TimeSpan.FromMilliseconds(30));
                     Click();
                     Assert.AreEqual("https://kaption.one/pl/moj-build/?game=starrail&uid=809162009", opened.Last());
-                    Assert.AreEqual(System.Windows.Visibility.Collapsed, note.Visibility);
+                    StringAssert.Contains(note.Text, "809162009");
                 }
                 finally
                 {

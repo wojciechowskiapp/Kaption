@@ -42,6 +42,16 @@ namespace GI_Subtitles.Common
 
         public static bool IsActive => DataDir != null;
 
+        /// <summary>Set beside <see cref="DataDirVariable"/>: the run's copies keep each other to one, under this name.</summary>
+        public const string OneCopyVariable = "KAPTION_E2E_ONE_COPY";
+
+        /// <summary>
+        /// The name the one-copy guard runs under: the player's own, or null in the test mode (the suite runs beside the
+        /// player's Kaption), unless the run asks for a guard among its own copies.
+        /// </summary>
+        public static string OneCopyName => !IsActive ? Services.Startup.SingleInstance.AppName
+            : Environment.GetEnvironmentVariable(OneCopyVariable) is { Length: > 0 } run ? "Kaption-E2E-" + run : null;
+
         /// <summary>%APPDATA%\Kaption, the profile the suite must never use.</summary>
         internal static string LiveProfile() =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Kaption");

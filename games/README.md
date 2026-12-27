@@ -48,11 +48,12 @@ A new dialogue game needs both halves.
    - Set `desktop.upstreamTextMap` to `"none"`. A copy of `genshin.json` or `starrail.json` keeps that game's value,
      and the client would download that game's text into your game's folder; with `none` the text comes from the
      server (below).
-   - A copy of `genshin.json` brings four more. Set `desktop.displayModeTip` to `false`: `true` holds the first start
+   - A copy of `genshin.json` brings five more. Set `desktop.displayModeTip` to `false`: `true` holds the first start
      until the player acknowledges a tip to play borderless or windowed, which only Genshin Impact asks for. Delete
      `desktop.vision.dialogueEvidence` (a line shows only when the game's dialogue data vouches for it) and
      `desktop.vision.fadedReadFilter` (a barely lit read counts as a line fading out): both filters are Genshin
-     Impact's alone so far, and left out they stay off. Delete `desktop.endgameTeams`: it adds an Endgame teams button
+     Impact's alone so far, and left out they stay off. Delete `desktop.vision.typingWatch` too: it is measured on
+     Genshin Impact's typed lines only. Delete `desktop.endgameTeams`: it adds an Endgame teams button
      that reads the site's endgame guides for the game, which only Genshin Impact has.
    - Point `source` at your game's text (below), give `look.accent` your game's colour, and leave `site` out: it is
      optional, and its names, such as `site.hub` and `site.guessName`, must not repeat another game's. Keep `news` and
@@ -127,7 +128,7 @@ timer. Every value is checked against the game data and `checked` says in which 
 `ref`): change the numbers only together with that line.
 
 `resets` (optional) is when the game's day and week turn over: `servers` (id, English name, fixed `utcOffset` in
-whole hours, the default first), `dailyHour` and `weeklyDay` (0 Sunday to 6 Saturday), both in server time. The
+whole hours, and `uidPrefixes`, what a UID on it starts with; the default first), `dailyHour` and `weeklyDay` (0 Sunday to 6 Saturday), both in server time. The
 desktop's Today card and its "once per game day" read it, and so does the site's today page. Nothing else may
 hard-code a reset. `checked` names the publisher's own page (`at`, `ref`) and says what could not be confirmed.
 A game whose reset is not confirmed on its publisher's pages leaves the block out: it then shows no reset countdown

@@ -110,7 +110,8 @@
             "properties": {
               "id": { "description": "What Config and the site's saved choice hold.", "type": "string", "pattern": "^[a-z][a-z0-9]{1,15}$" },
               "name": { "description": "The server's English name.", "type": "string", "minLength": 2, "maxLength": 24 },
-              "utcOffset": { "description": "Whole hours from UTC.", "type": "integer", "minimum": -12, "maximum": 14 }
+              "utcOffset": { "description": "Whole hours from UTC.", "type": "integer", "minimum": -12, "maximum": 14 },
+              "uidPrefixes": { "description": "What stands before the last eight digits of a UID on this server: without a chosen server the app takes the day from it. TW, HK and MO (9, ZZZ 17) share Asia's clock. Checked 2026-12-23 in genshin.py's `utility/uid.py` (Genshin's also in miHoYo-API's `util/uid.rs`); no official page lists them.", "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^[1-9][0-9]?$" } }
             }
           }
         },
@@ -209,7 +210,8 @@
             "ocrJunkFilter": { "description": "Drop HUD readouts, watermarks and stray glyphs (OcrTextJunkFilter) before the speaker/body split on every frame. The geometry classifier always does.", "type": "boolean" },
             "sideRowFilter": { "description": "Accent classifier: drop rows that start right of 0.62 of the read area (HUD prompts, choice options, the phone panel), after the junk filter. Centred dialogue rows start left of the centre. The speaker-row classifier always does.", "type": "boolean" },
             "dialogueEvidence": { "description": "Paint a match only when the dialogue data vouches for it: a dialogue-graph line, or a known speaker saying something that reads as speech. Map labels, menus and item text are TextMap keys too.", "type": "boolean" },
-            "fadedReadFilter": { "description": "Treat a read whose body boxes are barely lit (under 2% of pixels past the binary threshold) as empty: the line is fading out, and keeping it would hide the fade from the change gate.", "type": "boolean" }
+            "fadedReadFilter": { "description": "Treat a read whose body boxes are barely lit (under 2% of pixels past the binary threshold) as empty: the line is fading out, and keeping it would hide the fade from the change gate.", "type": "boolean" },
+            "typingWatch": { "description": "The game types lines letter by letter at full brightness: when a read of a moving picture matches a whole line, look just right of the text once more before showing it, so the first words of a long line do not show the translation of a short one. Leave it out for a game whose letters fade in.", "type": "boolean" }
           }
         },
         "sessionCheck": {

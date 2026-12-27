@@ -19,7 +19,6 @@ using System.Net.Http;
 using System.Windows.Forms;
 using static System.Windows.Forms.VisualStyles.VisualStyleElement.StartPanel;
 using System.Collections.ObjectModel;
-using System.Reflection;
 using PaddleOCRSharp;
 using System.Drawing;
 using System.Threading;
@@ -40,6 +39,7 @@ using GI_Subtitles.Common;
 using GI_Subtitles.Core.Logging;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.OCR;
+using GI_Subtitles.Services.Usage;
 using static GI_Subtitles.Core.Config.Config;
 // Explicit alias: PaddleOCRSharp also exports a `Logger`, so a bare `Logger` is ambiguous here.
 using Logger = GI_Subtitles.Common.Logger;
@@ -102,7 +102,6 @@ namespace GI_Subtitles.Views
         readonly string outpath = Path.Combine(dataDir, "out");
         public PaddleOCREngine engine;
         private readonly object _engineLoadLock = new object();
-        private Bitmap bitmap;
         double Scale = 1;
         INotifyIcon notifyIcon;
         private readonly string _version;
@@ -496,16 +495,7 @@ namespace GI_Subtitles.Views
             UiRefreshTextBox.Text = Config.Get<int>("UiRefreshInterval", 150).ToString();
             InitializeOcrModelSelector();
 
-            // Region: parse the string "x,y,w,h"
-            var regionStr = Config.Get("Region", "763,1797,2226,110");
-            var parts = regionStr.Split(',');
-            if (parts.Length == 4)
-            {
-                RegionX.Text = parts[0];
-                RegionY.Text = parts[1];
-                RegionWidth.Text = parts[2];
-                RegionHeight.Text = parts[3];
-            }
+            ShowFrameBoxes();
 
             // Display Zone settings
             int maxHeight = Config.Get<int>("MaxOverlayHeight", 0);
@@ -797,6 +787,7 @@ namespace GI_Subtitles.Views
         {
             // App startup owns the update probe. Wait for it before bootstrap
             // or matcher construction so no reader races an atomic TextMap swap.
+            var over = _firstLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var initialSync = App.InitialSyncTask;
             _loadAwaitedSync = initialSync;
             if (initialSync != null)
@@ -811,8 +802,12 @@ namespace GI_Subtitles.Views
             // The previous flow bailed out silently on fresh installs
             // (FileExists()==false → no matcher → infinite "Matcher not
             // loaded yet" warnings).
-            await EnsureGameDataReadyAsync();
-            await CheckDataAsync();
+            try
+            {
+                await EnsureGameDataReadyAsync();
+                await CheckDataAsync();
+            }
+            finally { over.TrySetResult(); }
         }
 
         /// <summary>
@@ -866,9 +861,10 @@ namespace GI_Subtitles.Views
                     {
                         // Where the player looks: the Start card's "no subtitles" state and the banner on Gra i napisy.
                         _bootstrapPackStatus = result.PackStatus;
+                        _missingBytes = result.MissingBytes;
                         _pendingSyncStatus ??= result.PackStatus;
-                        string line = result.PackStatus is { } s && Services.Translation.DictionarySyncNotice.For(s) is { } n
-                            ? L(n.Key, n.Fallback)
+                        string line = result.PackStatus is { } s && Services.Translation.DictionarySyncNotice.For(s, hasPack: false) is { } n
+                            ? Services.Translation.DictionarySyncNotice.Fill(L(n.Key, n.Fallback), _missingBytes)
                             : result.FailureReason ?? "Language data not ready.";
                         if (Status != null) Status.Content = line;
                         if (DownloadProgressBar != null) DownloadProgressBar.Visibility = Visibility.Collapsed;
@@ -1113,10 +1109,39 @@ namespace GI_Subtitles.Views
         private int _stackGeneration;
         /// <summary>The newest generation that applied a stack; only touched on the UI thread.</summary>
         private int _appliedGeneration;
+        /// <summary>The writers at work now, by generation. A repair waits here for the newer ones.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource> _runningLoads = new();
 
-        public async Task CheckDataAsync(bool renew = false, bool isCryptoRetry = false)
+        /// <summary>One writer's number, and its place in <see cref="_runningLoads"/> until it is disposed.</summary>
+        internal readonly struct RunningLoad(SettingsWindow window, int generation) : IDisposable
+        {
+            public int Generation => generation;
+            public void Dispose()
+            {
+                if (window._runningLoads.TryRemove(generation, out var over)) over.TrySetResult();
+                window.ShowPackUseSoon();
+            }
+        }
+
+        internal RunningLoad BeginLoad()
         {
             int generation = Interlocked.Increment(ref _stackGeneration);
+            _runningLoads[generation] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ShowPackUseSoon();
+            return new RunningLoad(this, generation);
+        }
+
+        /// <summary>Until no writer that started after <paramref name="generation"/> is at work. Only an older one ever waits for a newer.</summary>
+        private async Task NewerLoadsOverAsync(int generation)
+        {
+            while (_runningLoads.FirstOrDefault(l => l.Key > generation).Value is { } newer) await newer.Task;
+        }
+
+        public async Task CheckDataAsync(bool renew = false, RepairStage repair = RepairStage.Allowed)
+        {
+            using var load = BeginLoad();
+            int generation = load.Generation;
+            bool IsCurrent() => generation == Volatile.Read(ref _stackGeneration);
 
             // Create progress handler that updates UI.
             // Must use Dispatcher explicitly because CheckDataAsync may be called from a background
@@ -1145,7 +1170,7 @@ namespace GI_Subtitles.Views
                 }));
             });
 
-            await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+            await Dispatcher.InvokeAsync(() =>
             {
                 Status.Content = "Data loading...";
                 Logger.Log.Debug(Status.Content);
@@ -1177,50 +1202,46 @@ namespace GI_Subtitles.Views
                 catch (TranslationDictionaryException failure)
                 {
                     var ex = failure.InnerException ?? failure;
-                    // The first HMAC failure self-heals below, so it is a Warn; Error (and Sentry) only when that retry fails too.
-                    bool willSelfHeal = IsCryptographicFailure(ex) && !isCryptoRetry;
-                    if (willSelfHeal) Logger.Log.Warn($"Failed to load dictionary: {ex.Message}", ex);
+                    // A pack sealed under another device key (new hardware, a copied or restored profile) or broken on disk
+                    // (a power cut) fails like this on every start, so it is downloaded again, once. A file another
+                    // program holds is neither: nothing is known about its content.
+                    bool held = SafeFile.IsHeld(ex);
+                    IReadOnlyList<UnreadablePack> packs = null;
+                    if (repair == RepairStage.Allowed && !held && (CryptoFailure.IsCryptographic(ex) || CryptoFailure.IsDamaged(ex)))
+                        packs = await Task.Run(() => TranslationStackBuilder.PacksToRepair(request));
+
+                    // Error, so Sentry, only when nothing here is going to mend it.
+                    if (packs != null || held || repair == RepairStage.Failed) Logger.Log.Warn($"Failed to load dictionary: {ex.Message}", ex);
                     else Logger.Log.Error($"Failed to load dictionary: {ex.Message}", ex);
 
-                    // A CryptographicException here is HMAC verification failing in
-                    // ServerKeyFileProtectionService: a cached .gisub was encrypted
-                    // under a different device key / machine fingerprint than the one
-                    // we derive now (HW change, OS reinstall, %APPDATA%\Kaption copied
-                    // or restored from another PC, or a rotated device secret). The
-                    // bytes are intact but undecryptable on this box, and nothing else
-                    // deletes the stale file, so the failure repeats on every launch.
-                    // First time we hit it, self-heal by wiping the machine-bound
-                    // caches and re-downloading. isCryptoRetry guards against looping
-                    // if the rebuilt data still won't decrypt.
-                    if (willSelfHeal)
+                    if (packs != null)
                     {
-                        // A newer writer started meanwhile (a download may have replaced the very file that failed): it reads
-                        // what is on disk now, and recovery here would wipe the new pack.
-                        if (generation != Volatile.Read(ref _stackGeneration))
+                        // A newer writer started meanwhile (a download may have replaced the very file that failed): it
+                        // reads what is on disk now.
+                        if (!IsCurrent())
                         {
-                            Logger.Log.Info("Dictionary decrypt failed for a build that a newer load superseded: no recovery from it.");
+                            Logger.Log.Info("Dictionary read failed for a build that a newer load superseded: no recovery from it.");
                             return;
                         }
-                        var paths = failure.Paths;
-                        await RecoverFromStaleEncryptedCacheAsync(
-                            renew, paths.OutputPath, paths.EffectiveOutputPath, paths.CachePath, paths.IndexPath);
+                        await RepairPacksAsync(request, renew, packs, generation);
                         return;
                     }
 
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        Status.Content = IsCryptographicFailure(ex)
-                            ? "Couldn't prepare translation data on this device. "
-                              + "Open Settings → Translations to re-download the pack, or re-activate."
-                            : $"Error loading data: {ex.Message}";
-                        DownloadProgressBar.Visibility = Visibility.Collapsed;
-                    });
+                    await ShowLoadFailedAsync(request, IsCurrent);
                     return;
                 }
+                catch (Exception ex) when (request.LocalPair == null)
+                {
+                    Logger.Log.Error($"Failed to load dictionary: {ex.Message}", ex);
+                    await ShowLoadFailedAsync(request, IsCurrent);
+                    return;
+                }
+                // Files that are there and give nothing: a cut-off one reads as empty.
+                if (dictionary.Entries.Count == 0 && request.LocalPair == null && await ShowLoadFailedAsync(request, IsCurrent, onlyDamaged: true)) return;
             }
 
             var newDictionary = dictionary.Entries;
-            await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+            await Dispatcher.InvokeAsync(() =>
             {
                 if (request.LocalPair != null || string.IsNullOrEmpty(OutputLanguage2))
                 {
@@ -1256,7 +1277,7 @@ namespace GI_Subtitles.Views
                     Logger.Log.Info($"Matcher corpus: {newDictionary.Count:N0} entries for {request.Game}/{request.InputLanguage}→{request.OutputLanguage}.");
                     GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("after TextMap parse");
                     for (int i = 0; i < samples.Count; i++)
-                        Logger.Log.Info($"  sample[{i}]: {samples[i]}");
+                        Logger.Log.Info(Logger.Dialogue($"sample[{i}]: {samples[i]}"));
                 }
             }
             catch (Exception ex)
@@ -1270,7 +1291,14 @@ namespace GI_Subtitles.Views
             _ = Dispatcher.BeginInvoke(new Action(MarkIndexBuildStarted));
 
             // The matcher from the cached index when there is one (much faster than rebuilding), else built and saved.
-            OptimizedMatcher newMatcher = await Task.Run(() => TranslationStackBuilder.BuildMatcher(request, newDictionary));
+            OptimizedMatcher newMatcher;
+            try { newMatcher = await Task.Run(() => TranslationStackBuilder.BuildMatcher(request, newDictionary)); }
+            catch (Exception ex) when (request.LocalPair == null)
+            {
+                Logger.Log.Error($"Failed to build the matcher: {ex.Message}", ex);
+                await ShowLoadFailedAsync(request, IsCurrent);
+                return;
+            }
 
             bool applied = false;
             bool statusShown = await TryInvokeAsyncUnlessClosing(() =>
@@ -1343,7 +1371,6 @@ namespace GI_Subtitles.Views
                             // match against dialogue. See
                             // DialogueContextBase.EnsureLoadedCore.
                             Logger.Log.Info("DialogueContextEngine prepared — HOT CACHE will materialise on first OCR match (deferred load).");
-                            GI_Subtitles.Core.Runtime.RamDiag.AggressiveReclaim("startup complete");
                         }
                         else
                         {
@@ -1352,6 +1379,8 @@ namespace GI_Subtitles.Views
                         }
                         UpdateDashboardStatus();
                     });
+                    // Only a log line: the load and the build of the index have cleaned up on their own thread.
+                    GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("startup complete");
                 }
                 catch (Exception ex) when (DispatcherShutdown.IsShutdownCancellation(ex, Dispatcher.HasShutdownStarted))
                 {
@@ -1415,6 +1444,8 @@ namespace GI_Subtitles.Views
             if (stale)
             {
                 Logger.Log.Info("Translation stack discarded: a newer load or another selection took over while it was built.");
+                // Nobody else is still building: the Start card must not wait for it.
+                if (Math.Max(generation, _appliedGeneration) == Volatile.Read(ref _stackGeneration)) _indexBuildStartedUtc = null;
                 try { stack.Matcher?.Dispose(); } catch { /* best-effort */ }
                 return false;
             }
@@ -1423,8 +1454,11 @@ namespace GI_Subtitles.Views
             var previous = TranslationStackSwap.Swap(ref contentDict, ref Matcher, ref ContextEngine, stack, newContext, resetStayingContext: live);
             ActiveLocalPair = built.LocalPair;
             _appliedLocalName = built.LocalPlayerName;
+            _appliedPack = built.LocalPair == null ? (built.Game, built.OutputLanguage) : default;
             ActiveLocalPair?.RetireAfterLoad();
             LocalIndexUnavailable = false;
+            _unreadableFiles = null;
+            _indexBuildStartedUtc = null;   // an empty stack ends the build too: a start without a pack applies one
             RefreshLocalFiles();
             ApplyLearnLanguage(built);
             // A start loads the game's context after this; the previous game's must not be read meanwhile.
@@ -1473,93 +1507,46 @@ namespace GI_Subtitles.Views
 
             // The sync only checks that bundle files exist, so a bundle encrypted under
             // another device key would stay unreadable on every launch. Re-fetch it once.
-            if (allowDownload && _gamedataRecoveryGate.TryBegin(game, engine.LastPrepareFailure))
-            {
-                engine = await RecoverFromStaleGamedataBundleAsync(game, gameDataDir, textMapEnPath, engineProgress);
-            }
+            var failure = engine.LastPrepareFailure;
+            if (allowDownload && failure == DialoguePrepareFailure.DamagedFile && !GamedataSyncService.MayRepairDamage(game))
+                Logger.Log.Error($"Gamedata bundle for {game} is damaged again after it was downloaded a second time — prediction stays offline.");
+            else if (allowDownload && _gamedataRecoveryGate.TryBegin(game, failure))
+                engine = await RecoverGamedataBundleAsync(engine, game, gameDataDir, textMapEnPath, engineProgress);
             return engine;
-        }
-
-        /// <summary>
-        /// Self-heal after a cached .gisub failed HMAC verification (encrypted
-        /// under a stale device key / different machine). Deletes the offending
-        /// machine-bound caches for the current game/language pair so
-        /// <c>DictionarySync</c> sees them as "cache-missing", re-downloads the
-        /// distribution bundle, and re-encrypts under the current device key —
-        /// then rebuilds once. The caller passes <c>isCryptoRetry: true</c> into
-        /// the retry so a second failure surfaces an error instead of looping.
-        /// Input maps are intentionally left alone: they are plaintext/public and
-        /// re-downloading them would cost a ~67 MB round-trip for nothing.
-        /// </summary>
-        private async Task RecoverFromStaleEncryptedCacheAsync(
-            bool renew, string outputFilePath1, string effectiveOutputPath,
-            string jsonFilePath, string indexPath)
-        {
-            Logger.Log.Warn(
-                "Dictionary decrypt failed HMAC check — clearing stale machine-bound "
-                + "caches and re-downloading translation data under the current device key.");
-
-            try
-            {
-                // Encrypted output translation pack(s).
-                _protectionHelper.DeleteBothVariants(outputFilePath1);
-                if (!string.IsNullOrEmpty(OutputLanguage2))
-                {
-                    string outputFilePath2 = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage2}.json";
-                    _protectionHelper.DeleteBothVariants(outputFilePath2);
-                }
-                // Merged multi-output json (only differs when two outputs selected).
-                if (!string.Equals(effectiveOutputPath, outputFilePath1, StringComparison.OrdinalIgnoreCase))
-                    _protectionHelper.DeleteBothVariants(effectiveOutputPath);
-                // Derived per-pair dictionary cache + serialized matcher indexes
-                // (.gsmx GSMX index and .kmx FST/mmap blob — both machine-bound).
-                _protectionHelper.DeleteBothVariants(jsonFilePath);
-                TryDeleteFile(indexPath);
-                TryDeleteFile(Path.Combine(Path.GetDirectoryName(jsonFilePath),
-                    Path.GetFileNameWithoutExtension(jsonFilePath) + ".kmx.gisub"));
-            }
-            catch (Exception wipeEx)
-            {
-                Logger.Log.Error($"Failed to clear stale caches after HMAC failure: {wipeEx.Message}");
-            }
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                Status.Content = "Translation data was from another device — re-downloading...";
-            });
-
-            await EnsureGameDataReadyAsync();
-            await CheckDataAsync(renew, isCryptoRetry: true);
         }
 
         // Static: "once per game" has to hold for the whole process.
         private static readonly GamedataRecoveryGate _gamedataRecoveryGate = new GamedataRecoveryGate();
 
         /// <summary>
-        /// Self-heal for a gamedata bundle that fails HMAC here: wipes its machine-bound files,
-        /// forgets the install, re-syncs and prepares the engine once more. Returns the new
-        /// engine, or null when the app is closing or the game was switched meanwhile.
+        /// Self-heal for a gamedata bundle that cannot be read here: downloads it again over the old files, without a
+        /// time limit, and prepares the engine once more. Returns the new engine, <paramref name="failed"/> when nothing
+        /// came, or null when the app is closing or the game was switched meanwhile.
         /// </summary>
-        private async Task<IGameDialogueContext> RecoverFromStaleGamedataBundleAsync(
-            string game, string gameDataDir, string textMapEnPath,
+        private async Task<IGameDialogueContext> RecoverGamedataBundleAsync(
+            IGameDialogueContext failed, string game, string gameDataDir, string textMapEnPath,
             IProgress<(int percent, string message)> engineProgress)
         {
             if (Dispatcher.HasShutdownStarted)
                 return null;
 
-            Logger.Log.Warn(
-                $"Gamedata bundle for {game} failed HMAC check — clearing its machine-bound files "
-                + "and re-downloading it under the current device key.");
-            foreach (string path in GamedataSyncService.MachineBoundDialogueFiles(game))
-                _protectionHelper.DeleteBothVariants(path);
-            GamedataSyncService.ForgetInstalled(game);
-
+            bool damaged = failed.LastPrepareFailure == DialoguePrepareFailure.DamagedFile;
+            Logger.Log.Warn($"Gamedata bundle for {game} cannot be read ({failed.LastPrepareFailure}): downloading it again.");
             await Dispatcher.InvokeAsync(() =>
             {
-                Status.Content = L("Status_DialogueDataFromAnotherDevice",
-                    "Dialogue data was from another device — re-downloading…");
+                Status.Content = damaged
+                    ? L("Status_SubtitlesAgain", "The subtitle file on this PC can't be read. Downloading it again…")
+                    : L("Status_DialogueDataFromAnotherDevice", "Dialogue data was from another device — re-downloading…");
             });
-            await EnsureGameDataReadyAsync();
+            if (App.LicenseService is not { } license) return failed;
+            var result = await new GamedataSyncService(new Services.Network.KaptionApiClient(), license, FileProtectionFactory.Create()).SyncAsync(
+                game, CancellationToken.None, DictionarySyncService.GetInstalledFileVersionId(game, OutputLanguage),
+                repair: damaged ? FileRepair.Damaged : FileRepair.OtherKey);
+            if (!result.Downloaded)
+            {
+                Logger.Log.Warn($"Gamedata bundle for {game} was not replaced ({result.Status}): the old files stay and the next sync tries again.");
+                return failed;
+            }
 
             if (Dispatcher.HasShutdownStarted || !string.Equals(Game, game, StringComparison.OrdinalIgnoreCase))
             {
@@ -1569,10 +1556,10 @@ namespace GI_Subtitles.Views
 
             var engine = GameDialogueContextFactory.Create(game);
             engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper);
-            if (engine.LastPrepareFailure == DialoguePrepareFailure.StaleMachineBoundFile)
+            if (engine.LastPrepareFailure is DialoguePrepareFailure.StaleMachineBoundFile or DialoguePrepareFailure.DamagedFile)
             {
                 Logger.Log.Error(
-                    $"Gamedata bundle for {game} still fails HMAC after wiping and re-syncing it — "
+                    $"Gamedata bundle for {game} still cannot be read ({engine.LastPrepareFailure}) after a new download — "
                     + "prediction stays offline this session.");
             }
             return engine;
@@ -1612,15 +1599,6 @@ namespace GI_Subtitles.Views
                 return false;
             }
         }
-
-        /// <summary>
-        /// True when <paramref name="ex"/> (or anything in its inner-exception
-        /// chain) is a <see cref="System.Security.Cryptography.CryptographicException"/>
-        /// — i.e. a .gisub failed HMAC verification because it was encrypted
-        /// under a different device key / machine fingerprint. Walks the chain
-        /// in case the decrypt failure is wrapped before it reaches us.
-        /// </summary>
-        private static bool IsCryptographicFailure(Exception ex) => CryptoFailure.IsCryptographic(ex);
 
         private static void TryDeleteFile(string path)
         {
@@ -1934,7 +1912,7 @@ namespace GI_Subtitles.Views
 
         private void RestartButton_Click(object sender, RoutedEventArgs e)
         {
-            string executablePath = Assembly.GetEntryAssembly().Location;
+            string executablePath = Environment.ProcessPath;
             Process.Start(executablePath, "Restart");
             Environment.Exit(0);
         }
@@ -2017,8 +1995,7 @@ namespace GI_Subtitles.Views
                 ? Config.Get("OcrModelProfile", OcrModelProfiles.RecommendedId)
                 : profileOverride;
             OcrModelProfile requested = OcrModelProfiles.Resolve(requestedId, input);
-            string assemblyRoot = System.IO.Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
-            string inferenceRoot = System.IO.Path.Combine(assemblyRoot, "inference");
+            string inferenceRoot = System.IO.Path.Combine(AppContext.BaseDirectory, "inference");
 
             PaddleOCREngine CreateEngine(OcrModelProfile profile)
             {
@@ -2056,6 +2033,7 @@ namespace GI_Subtitles.Views
                 var held = new List<PaddleOCREngine>();
                 PaddleOCREngine Build(OCRParameter parameters)
                 {
+                    if (parameters.use_gpu) parameters.may_add_rec_session = OcrSessionMemory.RuleFor(parameters.gpu_id);
                     var built = new PaddleOCREngine(config, parameters);
                     held.Add(built);
                     return built;
@@ -2292,31 +2270,6 @@ namespace GI_Subtitles.Views
             GI_Subtitles.Services.Capture.DxgiScreenCapture.TryGetAdapterName(gpuId, out string name)
                 ? name
                 : $"adapter {gpuId} (name unavailable)";
-        public void SetImage(Bitmap bitmap)
-        {
-            using (MemoryStream ms = new MemoryStream())
-            {
-                // Build the WPF preview before taking ownership. If encoding
-                // fails, the caller still owns and can safely return bitmap.
-                bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                ms.Position = 0;
-
-                BitmapImage bitmapImage = new BitmapImage();
-                bitmapImage.BeginInit();
-                bitmapImage.CacheOption = BitmapCacheOption.OnLoad;
-                bitmapImage.UriSource = null;
-                bitmapImage.StreamSource = ms;
-                bitmapImage.EndInit();
-                bitmapImage.Freeze(); // Freeze, so it can be used in multiple threads
-
-                // Set the Source property of the Image control
-                Capture.Source = bitmapImage;
-                Bitmap previous = this.bitmap;
-                this.bitmap = bitmap;
-                if (previous != null && !ReferenceEquals(previous, bitmap))
-                    GI_Subtitles.Core.Pooling.BitmapPool.Default.Return(previous);
-            }
-        }
 
         private void RegionButton_Click(object sender, RoutedEventArgs e)
         {
@@ -2430,6 +2383,8 @@ namespace GI_Subtitles.Views
                     };
                 })
             );
+
+            FollowShortcutRecording(_hotkeys);
 
             // In some design-time or early-initialization scenarios, the ListView
             // may not yet be created; guard against null to avoid crashes.
@@ -2549,7 +2504,7 @@ namespace GI_Subtitles.Views
         private void ApplyHotkeyPlan(HashSet<int> refusedBefore, bool forceNotify)
         {
             bool chatOn = GI_Subtitles.Services.Chat.PlayerChatClient.SwitchedOn;
-            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive, chatOn);
+            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive, chatOn, _recordingShortcut);
             foreach (int id in unregister)
             {
                 UnregisterHotKey(_windowHandle, id);
@@ -3024,16 +2979,6 @@ namespace GI_Subtitles.Views
             notifyIcon.ShowRegionOverlay(TimeSpan.FromSeconds(5));
             UpdateDashboardRegionInfo();
 
-            // Update region text boxes in Settings tab
-            var parts = result.DialogueRegion.Split(',');
-            if (parts.Length == 4)
-            {
-                RegionX.Text = parts[0];
-                RegionY.Text = parts[1];
-                RegionWidth.Text = parts[2];
-                RegionHeight.Text = parts[3];
-            }
-
             // Post-change validation: fires on the UI thread after the Region has been persisted so MainWindow can
             // compare its overlay bounds against the new capture rectangle.
             OnCaptureRegionUserChanged?.Invoke();
@@ -3087,12 +3032,18 @@ namespace GI_Subtitles.Views
             // user's current UI language ("Tłumaczenia" in PL, etc.).
             if (_cardState?.Kind == Shell.StartCardKind.ReaderFailed)
             {
-                OnRetryEngineLoad?.Invoke(true);
+                // "Run on the processor", or "Try again" where the first button starts translation.
+                OnRetryEngineLoad?.Invoke(_cardState.Action == Shell.StartCardAction.RetryReader);
                 return;
             }
             if (_cardState != null && Shell.StartCardModel.OffersAreaAsSecondFix(_cardState.Kind, _cardState.AreaAutomatic))
             {
                 OpenDialogueAreaFromCheck();
+                return;
+            }
+            if (_cardState?.OffersStartAnyway == true)
+            {
+                OnToggleOCR?.Invoke();
                 return;
             }
             SelectTabByTag(Shell.SettingsNavigation.Game);
@@ -3269,14 +3220,7 @@ namespace GI_Subtitles.Views
                     DashRegionInfo.Text += $"\nAnswer: X: {ax}   Y: {ay}   W: {aw}   H: {ah}";
                 }
 
-                // Also sync the region text boxes on the Settings tab
-                if (RegionX != null && notifyIcon?.Region != null && notifyIcon.Region.Length == 4)
-                {
-                    RegionX.Text = notifyIcon.Region[0];
-                    RegionY.Text = notifyIcon.Region[1];
-                    RegionWidth.Text = notifyIcon.Region[2];
-                    RegionHeight.Text = notifyIcon.Region[3];
-                }
+                ShowFrameBoxes();
                 SyncExactFrameCheck();
             }
             catch (Exception ex)
@@ -3481,11 +3425,37 @@ namespace GI_Subtitles.Views
         /// </summary>
         private void UpdateMainWindowLayout() => OverlayLookChanged(syncControls: false);
 
+        /// <summary>
+        /// The four boxes show the saved frame, and stay empty until there is one: made-up numbers there looked like a
+        /// frame, and tabbing through them saved them as the player's own. Numbers being typed are left alone.
+        /// </summary>
+        private void ShowFrameBoxes()
+        {
+            var boxes = new[] { RegionX, RegionY, RegionWidth, RegionHeight };
+            if (boxes.Any(b => b == null) || (boxes.Any(b => b.IsKeyboardFocused) && FrameInBoxes() != _shownFrame)) return;
+            string region = Config.Get<string>("Region", "");
+            string[] numbers = CaptureRegionValidator.TryParse(region, out _, out _, out _, out _) ? region.Split(',') : new[] { "", "", "", "" };
+            for (int i = 0; i < boxes.Length; i++) boxes[i].Text = numbers[i].Trim();
+            _shownFrame = FrameInBoxes();
+        }
+
+        // What Kaption itself last put in the four boxes: anything else in them was typed.
+        private string _shownFrame = ",,,";
+
+        private string FrameInBoxes() => $"{RegionX.Text.Trim()},{RegionY.Text.Trim()},{RegionWidth.Text.Trim()},{RegionHeight.Text.Trim()}";
+
         private void RegionField_LostFocus(object sender, RoutedEventArgs e)
         {
-            string region = $"{RegionX.Text.Trim()},{RegionY.Text.Trim()},{RegionWidth.Text.Trim()},{RegionHeight.Text.Trim()}";
+            string region = FrameInBoxes();
+            // Boxes that lose focus unchanged are not a choice: only a real edit makes the area "exactly as typed". Kaption
+            // may have moved its own frame while the player stood in a box, so the old numbers go, never into the settings.
+            if (region == _shownFrame)
+            {
+                ShowFrameBoxes();
+                return;
+            }
             if (!CaptureRegionValidator.TryParse(region, out _, out _, out _, out _)) return;
-            // Boxes that lose focus unchanged are not a choice: only a real edit makes the area "exactly as typed".
+            _shownFrame = region;
             if (region == Config.Get<string>("Region", "")) return;
             DialogueAreaStore.Commit(region, DialogueAreaMode.Exact, AreaOrigin.Typed, quiet: false);
             OnCaptureRegionUserChanged?.Invoke();
@@ -4116,12 +4086,13 @@ namespace GI_Subtitles.Views
                 _onUpdateBannerRemind = onRemindLater;
 
                 UpdateBannerTitle.Text = string.IsNullOrEmpty(version)
-                    ? "Update available"
-                    : $"Kaption {version} is available";
+                    ? L("Update_Available_Title", "Update available")
+                    : FormatL("Update_Banner_Title_Format", "Kaption {0} is available", version);
                 UpdateBannerBody.Text = string.IsNullOrEmpty(releaseNotesUrl)
-                    ? "A newer version is ready to install. This will close Kaption briefly."
-                    : "A newer version is ready to install. See what's new before installing.";
+                    ? L("Update_Banner_Body_NoNotes", "A newer version is ready to install. This will close Kaption briefly.")
+                    : L("Update_Banner_Body_WithNotes", "A newer version is ready to install. See what's new before installing.");
                 UpdateBanner.Visibility = Visibility.Visible;
+                UsageCounters.Default.AddDaily(UsageItems.UpdateOffered); // every check brings the banner back
 
                 // No auto-dismiss. Update-available is an actionable
                 // notification — it should persist on the Dashboard until
@@ -4330,16 +4301,20 @@ namespace GI_Subtitles.Views
             ReportProblemButton.IsEnabled = false;
             string originalLabel = ReportProblemButton.Content as string;
             ReportProblemButton.Content = L("Logs_ReportProblem_Working", "Collecting…");
+            bool withDialogue = ReportProblemAddDialogue.IsChecked == true;
+            ReportProblemAddDialogue.IsEnabled = false;
 
             try
             {
-                var result = await Services.Diagnostics.DiagnosticBundle.CreateAsync(null);
+                var result = await Services.Diagnostics.DiagnosticBundle.CreateAsync(null, withDialogue);
 
                 string body = string.Format(
                     L("Logs_ReportProblem_DoneBody",
                         "Your diagnostic file is ready.\n\nSupport ID: {0}\n\n" +
                         "Send the file to us on Discord or at contact@kaption.one, and quote the support ID."),
-                    result.SupportId);
+                    result.SupportId) + " " + (withDialogue
+                        ? L("Logs_ReportProblem_WithDialogue", "It also holds the recent game dialogue, as you chose.")
+                        : L("Logs_ReportProblem_NoDialogue", "There is no game dialogue in it."));
 
                 string details = result.FilePath
                     + (result.Notes.Count > 0
@@ -4364,6 +4339,8 @@ namespace GI_Subtitles.Views
             }
             finally
             {
+                ReportProblemAddDialogue.IsChecked = false; // the choice was for that one file
+                ReportProblemAddDialogue.IsEnabled = true;
                 ReportProblemButton.Content = originalLabel;
                 ReportProblemButton.IsEnabled = true;
             }
@@ -4459,6 +4436,8 @@ namespace GI_Subtitles.Views
         private Services.Translation.DictionarySyncStatus? _pendingSyncStatus;
         /// <summary>Why the start's pack bootstrap left nothing; the Start card says it with "no subtitles".</summary>
         private Services.Translation.DictionarySyncStatus? _bootstrapPackStatus;
+        /// <summary>With a DiskFull in either of the two above: how much more free space the last download takes.</summary>
+        private long _missingBytes;
 
         /// <summary>
         /// Wire up the list + kick off an initial background scan. Runs once
@@ -4568,11 +4547,12 @@ namespace GI_Subtitles.Views
                     SetTranslationsSummary(summary);
 
                     // RemoteQueryError stays English for the log; a download that just failed keeps its line over the scan's.
-                    var notice = Services.Translation.DictionarySyncNotice.ForBanner(_pendingSyncStatus, scan.RemoteStatus);
+                    var notice = Services.Translation.DictionarySyncNotice.ForBanner(_pendingSyncStatus, scan.RemoteStatus,
+                        hasPack: GameDataPaths.HasAnyTextMap(Game, OutputLanguage));
                     _pendingSyncStatus = null;
                     if (notice is { } n)
                     {
-                        TranslationsNoticeText.Text = L(n.Key, n.Fallback);
+                        TranslationsNoticeText.Text = Services.Translation.DictionarySyncNotice.Fill(L(n.Key, n.Fallback), _missingBytes);
                         TranslationsNoticeBanner.Visibility = Visibility.Visible;
                     }
                     else
@@ -4729,6 +4709,29 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // The game and target language of the pack that runs now, from ApplyStack; none with the player's own files.
+        private (string Game, string Language) _appliedPack;
+
+        /// <summary>A load started or ended, maybe on another thread: the selected row follows.</summary>
+        private void ShowPackUseSoon()
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(ShowPackUse));
+        }
+
+        private void ShowPackUse()
+        {
+            foreach (var pack in _translationPacks)
+            {
+                if (!pack.IsActiveTarget) continue;
+                bool loaded = IsMatcherReady && string.Equals(_appliedPack.Game, pack.Game, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(_appliedPack.Language, pack.Language, StringComparison.OrdinalIgnoreCase);
+                pack.Use = loaded ? Models.PackUse.InUse
+                    : !_runningLoads.IsEmpty ? Models.PackUse.Loading
+                    : _translationRestartPending || GameSwitchAwaitsRestart?.Invoke() == true ? Models.PackUse.AfterRestart
+                    : Models.PackUse.SelectedOnly;
+            }
+        }
+
         /// <summary>
         /// Paint the three rows of pill controls (Game + Input + active-
         /// target in the output list) to reflect current Config. Called
@@ -4760,6 +4763,7 @@ namespace GI_Subtitles.Views
                         pack.Game.Equals(currentGame, StringComparison.OrdinalIgnoreCase) &&
                         pack.Language.Equals(currentOutput, StringComparison.OrdinalIgnoreCase);
                 }
+                ShowPackUse();
 
                 // Dashboard's "Active translation" strip reads Config["Game"],
                 // Config["Input"], Config["Output"] — but it's only refreshed
@@ -5058,6 +5062,7 @@ namespace GI_Subtitles.Views
                     if (success && string.Equals(pack.Game, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase))
                         _bootstrapPackStatus = null;
+                    if (result.MissingBytes > 0) _missingBytes = result.MissingBytes;
                     _pendingSyncStatus = success ? null
                         : result.Status == Services.Translation.DictionarySyncStatus.Ok
                             ? Services.Translation.DictionarySyncStatus.Failed
@@ -5123,7 +5128,7 @@ namespace GI_Subtitles.Views
             // need to restore the button state ourselves.
             string originalContent = btn.Content as string ?? "Download";
             btn.IsEnabled = false;
-            btn.Content = "Downloading\u2026";
+            btn.Content = L("Translations_Row_Downloading", "Downloading\u2026");
 
             SetTranslationsSummary($"Downloading {pack.LanguageDisplayName} for {pack.GameDisplayName}\u2026");
 
@@ -5200,6 +5205,7 @@ namespace GI_Subtitles.Views
         public void RealClose()
         {
             REAL_CLOSE = true;
+            _subtitleWatchStop.Cancel();
             try
             {
                 engine.Dispose();
@@ -5215,8 +5221,8 @@ namespace GI_Subtitles.Views
         {
             string logPath = Services.DialogueLog.GetCurrentLogPath();
             string dir = System.IO.Path.GetDirectoryName(logPath);
-            if (System.IO.Directory.Exists(dir))
-                System.Diagnostics.Process.Start("explorer.exe", dir);
+            System.IO.Directory.CreateDirectory(dir); // no line has been written yet
+            System.Diagnostics.Process.Start("explorer.exe", dir);
         }
     }
 }

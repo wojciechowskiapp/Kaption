@@ -55,6 +55,9 @@ namespace GI_Subtitles.Services.Data
 
         /// <summary>How the translation-pack sync ended when it left no pack, for a localized line (DictionarySyncNotice).</summary>
         public DictionarySyncStatus? PackStatus { get; internal set; }
+
+        /// <summary>With <see cref="DictionarySyncStatus.DiskFull"/>: how much more free space the download takes.</summary>
+        public long MissingBytes { get; internal set; }
     }
 
     /// <summary>
@@ -71,6 +74,27 @@ namespace GI_Subtitles.Services.Data
             var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(StepBudget);
             return cts;
+        }
+
+        /// <summary>Why a public mirror's download left no file, for the player's line; null when nobody said.</summary>
+        internal static (DictionarySyncStatus Status, long Missing) WhyMirrorFailed(Exception ex, string dir) =>
+            // The mirrors list no size: Genshin's text is the largest at about 70 MB.
+            SafeFile.IsDiskFull(ex) ? (DictionarySyncStatus.DiskFull, SafeFile.MissingOr(ex, dir, 70L << 20, 70L << 20))
+                // A host that answers 404 or 503 is a failed download, not a PC without internet.
+                // A connection lost while the file comes in throws the last two.
+                : SafeFile.Any(ex, e => e is System.Net.Http.HttpRequestException { StatusCode: null } or ApiUnavailableException
+                    or System.Net.Http.HttpIOException or System.Net.Sockets.SocketException) ? (DictionarySyncStatus.Offline, 0)
+                : (DictionarySyncStatus.Failed, 0);
+
+        private static void FailedOn(GameDataBootstrapResult result, Exception ex, string game) =>
+            (result.PackStatus, result.MissingBytes) = WhyMirrorFailed(ex, GameDataPaths.GameDir(game));
+
+        private static void LogThrown(GameDataBootstrapResult result, Exception ex, string message)
+        {
+            // A busy or failing host heals itself, and so does a cancelled or timed-out download; a 404 means the file moved, and that a person should see.
+            var busy = SafeFile.Any(ex, e => e is OperationCanceledException || e is System.Net.Http.HttpRequestException { StatusCode: var code } && (int?)code is 408 or 429 or >= 500);
+            if (busy || result.PackStatus is DictionarySyncStatus.DiskFull or DictionarySyncStatus.Offline) Logger.Log.Warn(message);
+            else Logger.Log.Error(message);
         }
 
         private readonly LicenseService _license;
@@ -161,6 +185,7 @@ namespace GI_Subtitles.Services.Data
             bool inputMirrored = GameDataUpdateService.IsUpstreamMirrored(game, inputLang);
             progress?.Report((5, $"Checking input language ({inputLang})..."));
             bool haveInput = File.Exists(GameDataPaths.TextMapJson(game, inputLang));
+            Exception mirrorError = null;
 
             if (!inputMirrored)
             {
@@ -176,13 +201,15 @@ namespace GI_Subtitles.Services.Data
                 try
                 {
                     var updater = new GameDataUpdateService();
-                    await updater.CheckAndUpdateAsync(game, inputLang, outputLang: null, mirrorCts.Token).ConfigureAwait(false);
+                    var update = await updater.CheckAndUpdateAsync(game, inputLang, outputLang: null, mirrorCts.Token).ConfigureAwait(false);
+                    mirrorError = update.Languages.Find(l => l.Error != null)?.Error;
                     result.InputDownloaded = File.Exists(GameDataPaths.TextMapJson(game, inputLang));
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error($"Bootstrap: input download threw: {ex.Message}");
                     result.FailureReason = $"Input download failed: {ex.Message}";
+                    FailedOn(result, ex, game);
+                    LogThrown(result, ex, $"Bootstrap: input download threw: {ex.Message}");
                     return result;
                 }
             }
@@ -197,6 +224,7 @@ namespace GI_Subtitles.Services.Data
             if (inputMirrored && !File.Exists(GameDataPaths.TextMapJson(game, inputLang)))
             {
                 result.FailureReason = $"Could not obtain TextMap{inputLang.ToUpperInvariant()}.json from upstream.";
+                FailedOn(result, mirrorError, game);
                 Logger.Log.Warn($"Bootstrap: {result.FailureReason}");
                 return result;
             }
@@ -219,13 +247,21 @@ namespace GI_Subtitles.Services.Data
                     try
                     {
                         var updater = new GameDataUpdateService();
-                        await updater.CheckAndUpdateAsync(game, inputLang, outputLang, mirrorCts.Token).ConfigureAwait(false);
+                        var update = await updater.CheckAndUpdateAsync(game, inputLang, outputLang, mirrorCts.Token).ConfigureAwait(false);
                         result.OutputDownloaded = GameDataPaths.HasAnyTextMap(game, outputLang);
+                        if (!result.OutputDownloaded)
+                        {
+                            result.FailureReason = $"Could not obtain TextMap{outputLang.ToUpperInvariant()}.json from upstream.";
+                            FailedOn(result, update.Languages.FindLast(l => l.Error != null)?.Error, game);
+                            Logger.Log.Warn($"Bootstrap: {result.FailureReason} ({result.PackStatus})");
+                            return result;
+                        }
                     }
                     catch (Exception ex)
                     {
-                        Logger.Log.Error($"Bootstrap: mirrored output download threw: {ex.Message}");
                         result.FailureReason = $"Output download failed: {ex.Message}";
+                        FailedOn(result, ex, game);
+                        LogThrown(result, ex, $"Bootstrap: mirrored output download threw: {ex.Message}");
                         return result;
                     }
                 }
@@ -248,6 +284,7 @@ namespace GI_Subtitles.Services.Data
                             // Its own status says which (Kaption is free: never a tier).
                             var status = syncResult.Status == DictionarySyncStatus.Ok ? DictionarySyncStatus.Failed : syncResult.Status;
                             result.PackStatus = status;
+                            result.MissingBytes = syncResult.MissingBytes;
                             result.FailureReason = DictionarySyncNotice.For(status)?.Fallback
                                                    ?? $"No {outputLang.ToUpperInvariant()} translation pack was installed.";
                             Logger.Log.Warn($"Bootstrap: no {outputLang.ToUpperInvariant()} pack installed ({status}).");
@@ -318,6 +355,7 @@ namespace GI_Subtitles.Services.Data
             // produces the same filenames, so the two paths are
             // mutually exclusive by construction.
             progress?.Report((75, "Checking dialogue prediction bundle..."));
+            var bundleStatus = DictionarySyncStatus.Failed;
             try
             {
                 var gamedataSync = new GamedataSyncService(
@@ -330,7 +368,9 @@ namespace GI_Subtitles.Services.Data
                 // Needed where the bundle is the only source of the TextMap it carries (English, no upstream mirror)
                 // and that file is missing; otherwise optional (prediction indexes, a refresh).
                 bool bundleNeeded = !inputMirrored && !File.Exists(GameDataPaths.TextMapJson(game, "EN"));
-                var gamedataResult = await gamedataSync.SyncAsync(game, bundleNeeded ? ct : Optional(), pairId).ConfigureAwait(false);
+                var gamedataResult = await gamedataSync.SyncAsync(game, bundleNeeded ? ct : Optional(), pairId, showProgress: bundleNeeded).ConfigureAwait(false);
+                if (gamedataResult.Status != DictionarySyncStatus.Ok) bundleStatus = gamedataResult.Status;
+                result.MissingBytes = gamedataResult.MissingBytes;
                 result.GraphDownloaded = gamedataResult.Downloaded;
 
                 if (gamedataResult.Failed)
@@ -371,6 +411,7 @@ namespace GI_Subtitles.Services.Data
                     : $"TextMap{inputLang.ToUpperInvariant()}.json for {game} ships inside the gamedata " +
                       "bundle, and no bundle was installed. Check the gamedata sync log lines above " +
                       "(no bundle published for this game, offline, or tier-gated).";
+                if (!bundleLanded) result.PackStatus = bundleStatus;
                 Logger.Log.Warn($"Bootstrap: {result.FailureReason}");
                 return result;
             }

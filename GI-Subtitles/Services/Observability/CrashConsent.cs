@@ -24,7 +24,7 @@ namespace GI_Subtitles.Services.Observability
         /// <summary>Version of the consent text the app shows now. Raise it when what a report carries changes.</summary>
         public const int CurrentTextVersion = 2;
 
-        /// <summary>Version of the privacy question window. The next stream raises it when it adds a choice.</summary>
+        /// <summary>Version of the crash-report row of the privacy question window (usage counts: Services/Usage/UsageConsent.cs).</summary>
         public const int CurrentQuestionVersion = 2;
 
         public const string EnabledKey = "CrashReportingEnabled";

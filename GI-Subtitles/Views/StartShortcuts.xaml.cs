@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Codes;
 using GI_Subtitles.Services.Games;
+using GI_Subtitles.Services.Usage;
 
 namespace GI_Subtitles.Views
 {
@@ -50,8 +51,12 @@ namespace GI_Subtitles.Views
 
         private void Open_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button { Visibility: Visibility.Visible, Tag: string url })
-                OpenUrl?.Invoke(url);
+            if (sender is not Button { Visibility: Visibility.Visible, Tag: string url }) return;
+            OpenUrl?.Invoke(url);
+            UsageCounters.Default.Add(sender == Library ? UsageItems.LinkLibrary
+                : sender == Quests ? UsageItems.LinkQuests
+                : sender == OnlineCodes ? UsageItems.CodesOpen
+                : UsageItems.LinkOther);
         }
 
         private void Learn_Click(object sender, RoutedEventArgs e) => OpenLearn?.Invoke();

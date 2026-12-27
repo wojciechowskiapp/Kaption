@@ -85,6 +85,8 @@ namespace GI_Test
             var s = StartCardModel.Compute(new StartCardInputs { Reader = ReaderState.Failed, PackOnDisk = true });
             Assert.AreEqual(StartCardKind.ReaderFailed, s.Kind);
             Assert.AreEqual(StartCardAction.RetryReader, s.Action);
+            s = StartCardModel.Compute(new StartCardInputs { Reader = ReaderState.Failed, PackOnDisk = true, Translating = true });
+            Assert.AreEqual(StartCardAction.RetryReader, s.Action, "a player without subtitles is not told that Kaption translates");
         }
 
         [TestMethod]
@@ -97,11 +99,16 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void PackMissing_PointsAtThePacks()
+        public void NothingToTranslateWith_OffersTheStepThatFixesIt()
         {
-            var s = StartCardModel.Compute(new StartCardInputs { PackMissing = true, Reader = ReaderState.Ready });
-            Assert.AreEqual(StartCardKind.PackMissing, s.Kind);
-            Assert.AreEqual(StartCardAction.OpenPacks, s.Action);
+            StartCardState Card(bool missing = false, bool unreadable = false, bool damaged = false, bool own = false, bool offline = false) => StartCardModel.Compute(
+                new StartCardInputs { PackMissing = missing, PackUnreadable = unreadable || damaged, PackDamaged = damaged, OwnSubtitles = own, Offline = offline, PackOnDisk = unreadable || damaged, Reader = ReaderState.Ready });
+
+            Assert.AreEqual((StartCardKind.PackMissing, StartCardAction.DownloadPack), (Card(missing: true).Kind, Card(missing: true).Action));
+            Assert.AreEqual(StartCardAction.OpenPacks, Card(missing: true, own: true).Action, "Kaption cannot download the player's own files");
+            Assert.AreEqual((StartCardKind.PackUnreadable, StartCardAction.DownloadAgain), (Card(damaged: true).Kind, Card(damaged: true).Action));
+            Assert.AreEqual(StartCardAction.Retry, Card(damaged: true, offline: true).Action, "nothing can be downloaded offline");
+            Assert.AreEqual((StartCardKind.PackUnreadable, StartCardAction.Retry), (Card(unreadable: true).Kind, Card(unreadable: true).Action), "no file is damaged: a download would not help");
         }
 
         [TestMethod]
@@ -123,6 +130,27 @@ namespace GI_Test
             Assert.AreEqual(StartCardAction.StartAnyway, s.Action);
             Assert.IsTrue(s.ShowCpuNote);
             Assert.IsFalse(StartCardModel.Compute(new StartCardInputs { Reader = ReaderState.Loading, ReaderOnCpu = true }).ShowCpuNote);
+        }
+
+        [TestMethod]
+        public void AnotherSupportedGameRunning_OffersTheSwitch_AndNeverHidesWhatMattersMore()
+        {
+            StartCardInputs With(bool translating = false, bool waiting = false, bool packMissing = false, bool switchPending = false, SessionProblem session = SessionProblem.None) => new()
+            {
+                Reader = ReaderState.Ready, PackOnDisk = !packMissing, PackMissing = packMissing, OtherRunningGame = "Honkai: Star Rail",
+                GameName = "Genshin Impact", Translating = translating, WaitingForGame = waiting, GameSwitchPending = switchPending, Session = session,
+            };
+            foreach (var i in new[] { With(), With(waiting: true), With(packMissing: true) })
+            {
+                var s = StartCardModel.Compute(i);
+                Assert.AreEqual((StartCardKind.OtherGameRunning, StartCardAction.SwitchGame), (s.Kind, s.Action), "not 'waiting for Genshin Impact'");
+            }
+            Assert.IsTrue(StartCardModel.Compute(With()).OffersStartAnyway, "a game that only sits in the background does not block Start");
+            Assert.IsFalse(StartCardModel.Compute(With(packMissing: true)).OffersStartAnyway, "nothing to start with");
+            Assert.AreEqual(StartCardKind.Translating, StartCardModel.Compute(With(translating: true)).Kind);
+            Assert.AreEqual(StartCardKind.GameSwitchPending, StartCardModel.Compute(With(switchPending: true)).Kind);
+            foreach (var session in new[] { SessionProblem.SignedOut, SessionProblem.NoAnswer, SessionProblem.WrongClock })
+                Assert.AreEqual((StartCardKind.SessionLost, StartCardAction.ResolveGate), (StartCardModel.Compute(With(session: session)).Kind, StartCardModel.Compute(With(session: session)).Action), "no game gets subtitles before the sign-in is back");
         }
 
         [TestMethod]

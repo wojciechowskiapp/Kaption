@@ -54,7 +54,7 @@ namespace GI_Subtitles.Views
                 string uid = FarmCardSettings.Uid;
                 string suggested = FarmCardSettings.SuggestedUid;
                 UidBox.Text = uid ?? suggested ?? "";
-                ForgetButton.IsEnabled = uid != null;
+                ForgetButton.IsEnabled = UidBox.Text.Length > 0 || FarmTodayData.HasLeftovers;
                 if (uid == null && suggested != null)
                     Note(string.Format(CultureInfo.CurrentCulture, L("FarmBlock_Suggested_Format", "Kaption read {0} from the game screen. Save it to use it here."), suggested), muted: true);
                 else Note(null);
@@ -82,6 +82,7 @@ namespace GI_Subtitles.Views
                 if (schedule == null)
                 {
                     Tiles.ItemsSource = null;
+                    Lead.Text = L("FarmBlock_Unavailable", "Today's books will show once Kaption can reach kaption.one.");
                     return;
                 }
                 var catalog = await CharacterCatalogService.GetAsync(FarmCardSettings.GameId);
@@ -131,23 +132,36 @@ namespace GI_Subtitles.Views
                 return;
             }
             Logger.Log.Info("Farm card: UID saved.");
-            ForgetButton.IsEnabled = true;
+            ShowChange();
             Note(L("FarmBlock_Saved", "Saved. The card now shows your characters."), muted: true);
         }
 
         private void ForgetButton_Click(object sender, RoutedEventArgs e)
         {
-            FarmTodayData.ForgetPlayer();
-            UidBox.Text = "";
-            ForgetButton.IsEnabled = false;
-            Note(L("FarmBlock_Forgotten", "Removed. Kaption no longer reads your showcase."), muted: true);
+            bool gone = FarmTodayData.ForgetPlayer();
+            ShowChange();
+            if (gone) Note(L("FarmBlock_Forgotten", "Removed. Kaption no longer reads your showcase."), muted: true);
+            else Note(L("FarmBlock_ForgetFailed", "Windows is still holding a file with your data. Try again in a moment."), muted: false);
+        }
+
+        // The UID may change the server and with it the day: this block, Start's block and its build card row follow.
+        private void ShowChange()
+        {
+            FillSettings();
+            ShowDay();
+        }
+
+        private void ShowDay()
+        {
+            _ = LoadBooksAsync(++_refresh);
+            (Window.GetWindow(this) as SettingsWindow)?.OnPlayerChanged();
         }
 
         private void RegionBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_filling || !IsLoaded || !(RegionBox.SelectedItem is ComboBoxItem item)) return;
             FarmCardSettings.Region = ServerDay.Parse(item.Tag as string);
-            _ = LoadBooksAsync(++_refresh);
+            ShowDay(); // the form stays: a UID typed and not saved yet is the player's
         }
 
         private void EnabledBox_Click(object sender, RoutedEventArgs e)

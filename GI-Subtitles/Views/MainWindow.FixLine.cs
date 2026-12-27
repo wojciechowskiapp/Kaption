@@ -3,6 +3,7 @@ using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
 using GI_Subtitles.Services.Community;
 using GI_Subtitles.Services.Translation;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -91,6 +92,7 @@ namespace GI_Subtitles.Views
                 _suggestFixWindow = window;
                 window.Show();
                 window.Activate();
+                Count(UsageItems.FixOpen);
             }
             catch (Exception ex)
             {

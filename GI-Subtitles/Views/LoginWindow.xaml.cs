@@ -9,8 +9,8 @@ using GI_Subtitles.Services.Security;
 namespace GI_Subtitles.Views
 {
     /// <summary>
-    /// Modal sign-in window shown before <see cref="MainWindow"/> when the app
-    /// has no active license or the session has hard-expired.
+    /// Modal sign-in window: before <see cref="MainWindow"/> when this PC has no sign-in or the server refused it, and
+    /// from Start while the app runs. There closing it changes nothing, so its buttons do not say "quit".
     ///
     /// States (driven by Visibility swaps on three sibling panels):
     ///   Initial — "Sign in with browser" call-to-action + quit.
@@ -19,7 +19,7 @@ namespace GI_Subtitles.Views
     ///
     /// DialogResult:
     ///   true  — activation succeeded, app should proceed.
-    ///   false — user explicitly quit. App.xaml.cs will Shutdown(1).
+    ///   false — user closed it. Before the main window App.xaml.cs ends the start.
     ///   null  — window was closed some other way (treat as quit).
     /// </summary>
     public partial class LoginWindow : Window
@@ -29,10 +29,11 @@ namespace GI_Subtitles.Views
         private bool _isActivating;
         private bool _succeeded;
 
-        public LoginWindow(LicenseService licenseService)
+        public LoginWindow(LicenseService licenseService, bool appRunning = false)
         {
             _licenseService = licenseService ?? throw new ArgumentNullException(nameof(licenseService));
             InitializeComponent();
+            if (appRunning) BtnQuit.Content = BtnQuitError.Content = L("WhatsNew_NotNow", "Not now");
             ShowInitialState();
             Loaded += async (_, __) => Backdrop.Source = await Shell.AmbienceArt.LoadAsync(Shell.AmbienceArt.Welcome);
         }
@@ -138,6 +139,10 @@ namespace GI_Subtitles.Views
             if (result.Success)
             {
                 _succeeded = true;
+                // A new sign-in has no file key yet, and the next pack would say "check your connection". Still loading
+                // on screen; without the key the sign-in counts all the same, and it is asked for again later.
+                await Shell.DeviceKeyBootstrap.EnsureAsync(_licenseService, TimeSpan.FromSeconds(15));
+                if (!IsLoaded) return;   // closed meanwhile, and that already answered
                 DialogResult = true;
                 Close();
                 return;
@@ -162,6 +167,8 @@ namespace GI_Subtitles.Views
                 ("Login_Error_Timeout", "We didn't hear back from your browser in time. Please try again.")),
             ActivationFailureReason.NetworkError => (("Login_Error_Title_Network", "Can't reach Kaption"),
                 ("Login_Error_Network", "We couldn't reach Kaption's servers. Check your internet and try again.")),
+            ActivationFailureReason.WrongClock => (("shell_Card_Clock", "Check the date on this PC"),
+                ("Login_Error_Clock", "The date or time on this PC looks wrong, so Kaption can't connect safely. Set them right and try again.")),
             ActivationFailureReason.MaxDevicesReached => (("Login_Error_Title_MaxDevices", "Device limit reached"),
                 ("Login_Error_MaxDevices", "You've reached the maximum number of devices for your account. Sign out on another device and try again.")),
             ActivationFailureReason.ServerRejected => (("Login_Error_Title_ServerRejected", "Sign-in was rejected"),
@@ -205,6 +212,12 @@ namespace GI_Subtitles.Views
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            if (_succeeded)
+            {
+                // Signed in already, only the file key is on its way: close now, it is stored when it comes.
+                DialogResult = true;
+                return;
+            }
             try { _cts?.Cancel(); }
             catch (Exception ex) { Logger.Log.Warn($"LoginWindow: cancel cts failed: {ex.Message}"); }
             // The awaiting SignIn_Click will observe cancellation, hit the

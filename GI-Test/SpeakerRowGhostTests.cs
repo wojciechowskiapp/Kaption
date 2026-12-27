@@ -107,13 +107,14 @@ namespace GI_Test
         [TestMethod]
         public void NameSaidAboveAChoiceList_WithTheSpeakerSplitOff_IsStillPainted()
         {
-            // The classifier already took the speaker's row out, so the body's first row is speech.
+            // The classifier already took the speaker's row out, so the body's first row is speech. A longer row under so
+            // short a one reads as the line, with an answer above it (OptimizedMatcher.FirstRows).
             const string shout = "Perlica!";
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [shout] = "Perlico!" };
             using var matcher = new OptimizedMatcher(corpus, "EN");
 
-            var shown = new SubtitleResolver().Resolve(shout + "\nWhat brings you here?\nLet's go.", "Job Rusher", engine, matcher, corpus);
+            var shown = new SubtitleResolver().Resolve(shout + "\nYes?", "Job Rusher", engine, matcher, corpus);
 
             Assert.AreEqual("Perlico!", shown.Content);
         }

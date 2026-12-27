@@ -102,6 +102,7 @@ namespace GI_Subtitles.Services.Translation
         {
             if (existing == null) return (PackSyncAction.Download, "new");
             if (!localExists) return (PackSyncAction.Download, "cache-missing");
+            if (existing.Refetch) return (PackSyncAction.Download, "the installed pack cannot be read");
 
             bool sameVersion = string.Equals(existing.Version, meta.Version, StringComparison.Ordinal);
             bool shaMatches = !string.IsNullOrEmpty(existing.FileSha256)

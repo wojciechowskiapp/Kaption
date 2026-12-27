@@ -18,7 +18,7 @@
     "dialogue": { "x": 0.10, "y": 0.66, "w": 0.80, "h": 0.29, "text": { "x": 0.168, "y": 0.748, "w": 0.662, "h": 0.194 } },
     "answer": { "x": 0.58, "y": 0.38, "w": 0.35, "h": 0.38 },
     "pacing": { "ocrIntervalMs": 100, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.25 },
-    "vision": { "dialogueEvidence": true, "fadedReadFilter": true },
+    "vision": { "dialogueEvidence": true, "fadedReadFilter": true, "typingWatch": true },
     "dialogueContext": "passthrough",
     "upstreamTextMap": "dimbreath-genshin",
     "displayModeTip": true,
@@ -86,9 +86,9 @@
   },
   "resets": {
     "servers": [
-      { "id": "europe", "name": "Europe", "utcOffset": 1 },
-      { "id": "america", "name": "America", "utcOffset": -5 },
-      { "id": "asia", "name": "Asia", "utcOffset": 8 }
+      { "id": "europe", "name": "Europe", "utcOffset": 1, "uidPrefixes": ["7"] },
+      { "id": "america", "name": "America", "utcOffset": -5, "uidPrefixes": ["6"] },
+      { "id": "asia", "name": "Asia", "utcOffset": 8, "uidPrefixes": ["8", "18", "9"] }
     ],
     "dailyHour": 4,
     "weeklyDay": 1,

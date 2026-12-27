@@ -76,6 +76,14 @@ namespace GI_Subtitles.Views
             Logger.Log.Info("Restart notice shown as a tray notice.");
         }
 
+        /// <summary>Opens the app window on Start; false while it does not exist yet.</summary>
+        internal bool ShowStartPage()
+        {
+            if (data == null) return false;
+            data.ShowStartPage();
+            return true;
+        }
+
         private void ShowSettingsForRestart()
         {
             try

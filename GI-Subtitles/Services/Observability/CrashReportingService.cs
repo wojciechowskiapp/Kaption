@@ -9,7 +9,7 @@
 //
 //  Divergence from the SDK defaults (see StartSdk for the exact wiring):
 //    * AutoSessionTracking = false — session tracking is usage analytics,
-//      and the owner's rule is no analytics: only opt-in crash reports.
+//      and a crash report is not a usage count (Services/Usage has those, with their own switch).
 //    * TracesSampleRate = 0 — no performance tracing either, for the same
 //      reason. Every event is an error, except the PC check's one warning a
 //      day ("reading cannot keep up on this PC", PcCheck).
@@ -388,7 +388,7 @@ namespace GI_Subtitles.Services.Observability
             o.AttachStacktrace = true;
 
             // Session tracking reports every app start and how it
-            // ended: usage analytics. Owner rule: no analytics, only
+            // ended: usage analytics, which has its own switch (Services/Usage). This one sends only
             // the crash reports the user opted in to. Off for good.
             o.AutoSessionTracking = false;
 

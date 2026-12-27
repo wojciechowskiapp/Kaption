@@ -131,6 +131,9 @@
                                     <CheckBox x:Name="CrashCheck" Style="{StaticResource ModernCheckBox}" Margin="0,14,0,0"
                                               Content="{DynamicResource onb_Welcome_Crash}"/>
                                     <TextBlock Text="{DynamicResource onb_Welcome_CrashHint}" Style="{StaticResource HintText}" Margin="28,4,0,0"/>
+                                    <CheckBox x:Name="UsageCheck" Style="{StaticResource ModernCheckBox}" Margin="0,14,0,0"
+                                              Content="{DynamicResource UsageCounts_Setting_Label}"/>
+                                    <TextBlock Text="{DynamicResource UsageCounts_Setting_Description}" Style="{StaticResource HintText}" Margin="28,4,0,0"/>
                                 </StackPanel>
                             </Border>
 

@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Models;
+using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Services.Translation
@@ -436,7 +437,12 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public void SerializeToStream(Stream output)
         {
-            using (var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true))
+            // An encrypting stream pays a full call per write and BinaryWriter makes one per primitive. Not disposed: that
+            // would close the caller's stream. The writer's Dispose flushes it.
+            Stream sink = output is MemoryStream || output is BufferedStream
+                ? output
+                : new BufferedStream(output, 1 << 16);
+            using (var writer = new BinaryWriter(sink, Encoding.UTF8, leaveOpen: true))
             {
                 // Header
                 writer.Write(GSMX_MAGIC);
@@ -458,10 +464,7 @@ namespace GI_Subtitles.Services.Translation
 
                 // Short keys indices
                 writer.Write(_shortKeysIndices.Length);
-                for (int i = 0; i < _shortKeysIndices.Length; i++)
-                {
-                    writer.Write(_shortKeysIndices[i]);
-                }
+                WriteInt32s(writer, _shortKeysIndices);
 
                 // N-gram index. Wire format is length-prefix + int items,
                 // unchanged from the List<int>-valued era — the on-disk
@@ -473,10 +476,7 @@ namespace GI_Subtitles.Services.Translation
                     writer.Write(kvp.Key);
                     int[] ids = kvp.Value;
                     writer.Write(ids.Length);
-                    for (int i = 0; i < ids.Length; i++)
-                    {
-                        writer.Write(ids[i]);
-                    }
+                    WriteInt32s(writer, ids);
                 }
 
                 // SymSpell index
@@ -506,11 +506,13 @@ namespace GI_Subtitles.Services.Translation
         /// <param name="shareStringsWith">The pack dictionary the app keeps alive alongside the matcher.
         /// Entries whose original key and value are ordinal-equal to its own reuse its string instances
         /// instead of holding a second copy (~200 MB on Genshin). Content, order and matching never change.</param>
+        /// <param name="minEntries">An index that holds fewer entries is not read past its head: null comes back.</param>
         /// <returns>A fully initialized OptimizedMatcher ready for queries</returns>
         public static OptimizedMatcher DeserializeFromStream(
             Stream input,
             IProgress<(int percent, string message)> progress = null,
-            Dictionary<string, string> shareStringsWith = null)
+            Dictionary<string, string> shareStringsWith = null,
+            int minEntries = 0)
         {
             // CryptoStream pays a full read round trip per call and BinaryReader issues one per
             // primitive: 9 s for the 354 MB Genshin cache. Not disposed: that would close the caller's stream.
@@ -544,6 +546,7 @@ namespace GI_Subtitles.Services.Translation
                 // Entries — pre-size everything off the count header. No intermediate
                 // List<Entry>; write directly into the final pre-allocated Entry[].
                 int entryCount = reader.ReadInt32();
+                if (entryCount < minEntries) return null;
                 var entries = new Entry[entryCount];
 
                 // No origKey→value side index is built here. It existed only to
@@ -790,6 +793,17 @@ namespace GI_Subtitles.Services.Translation
                 return;
             }
             for (int i = 0; i < target.Length; i++) target[i] = reader.ReadInt32();
+        }
+
+        /// <summary>The same bytes as one <see cref="BinaryWriter"/> call per number, in one write.</summary>
+        internal static void WriteInt32s(BinaryWriter writer, int[] source)
+        {
+            if (BitConverter.IsLittleEndian)
+            {
+                writer.Write(MemoryMarshal.AsBytes(source.AsSpan()));
+                return;
+            }
+            for (int i = 0; i < source.Length; i++) writer.Write(source[i]);
         }
 
 #if KAPTION_KMX
@@ -1421,7 +1435,7 @@ namespace GI_Subtitles.Services.Translation
         /// <summary>
         /// The one translation of every key that normalises like <paramref name="text"/> (case and punctuation
         /// ignored). Keys that are the text itself (<see cref="SameSurfaceText"/>) win over the rest; keys that
-        /// disagree give nothing. Off the OCR tick (dialogue choices, one call per row).
+        /// disagree give nothing. Not for every tick: dialogue choices ask once per row, subtitles once per new text.
         /// </summary>
         public bool TryGetNormalizedUnique(string text, out string key, out string value)
         {
@@ -1467,16 +1481,17 @@ namespace GI_Subtitles.Services.Translation
 
         /// <summary>
         /// Two texts read the same on screen: equal once whitespace is skipped and typographic quotes are folded
-        /// to plain ones; case and every other mark count ("Okay" is not "Okay?"). No allocation.
+        /// to plain ones; case and every other mark count ("Okay" is not "Okay?"). No allocation. With
+        /// <paramref name="orStart"/> it is enough that <paramref name="a"/> starts with <paramref name="b"/>.
         /// </summary>
-        internal static bool SameSurfaceText(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+        internal static bool SameSurfaceText(ReadOnlySpan<char> a, ReadOnlySpan<char> b, bool orStart = false)
         {
             int i = 0, j = 0;
             while (true)
             {
                 while (i < a.Length && char.IsWhiteSpace(a[i])) i++;
                 while (j < b.Length && char.IsWhiteSpace(b[j])) j++;
-                if (i == a.Length || j == b.Length) return i == a.Length && j == b.Length;
+                if (i == a.Length || j == b.Length) return j == b.Length && (orStart || i == a.Length);
                 if (FoldQuote(a[i]) != FoldQuote(b[j])) return false;
                 i++;
                 j++;
@@ -1601,9 +1616,12 @@ namespace GI_Subtitles.Services.Translation
 
             // --- Stage 2: Exact Distance Calculation ---
 
-            int globalBestDistance = int.MaxValue;
-            float globalBestWeightedDist = float.MaxValue;
+            // Nothing beyond Reach is ever accepted, so the search starts from it and leaves a hopeless key early.
+            int globalBestDistance = isEng ? (int)Reach(inputLen) + 1 : int.MaxValue;
+            float globalBestWeightedDist = globalBestDistance;
             int bestIndex = -1;
+            int firstRows = -1; // the longest key that is exactly the read's first rows, with answers under it
+            int settled = 0;    // its letters, once only a key that starts with them can still be the line
 
 
             // A complete key wins outright. A truncated typewriter frame resolves only
@@ -1648,7 +1666,7 @@ namespace GI_Subtitles.Services.Translation
             if (symIdx >= 0)
             {
                 string symValue = GetSymSpellValue(symIdx);
-                if (!string.IsNullOrEmpty(symValue))
+                if (!string.IsNullOrEmpty(symValue) && (!isEng || IsSameLine(input, normInput, symIdx)))
                 {
                     Key = _symSpellIndex.GetOriginalKey(symIdx);
                     isPartialMatch = GetKeyLength(symIdx) > inputLen;
@@ -1660,6 +1678,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 string normKey = GetNormKey(id);
                 int keyLen = GetKeyLength(id);
+                if (settled > 0 && !normKey.AsSpan().StartsWith(normInput.AsSpan(0, settled))) continue;
 
                 int currentDistance;
 
@@ -1667,7 +1686,8 @@ namespace GI_Subtitles.Services.Translation
                 // scored by substring containment or by distance over its prefix.
                 if (keyLen >= inputLen)
                 {
-                    if (inputLen > 10 && keyLen <= 150 && normKey.Contains(normInput))
+                    // A read cut at its edges is still most of its line; a few words in the middle of a long one are not it.
+                    if (inputLen > 10 && keyLen <= (isEng ? Math.Min(150, inputLen * 2) : 150) && normKey.Contains(normInput))
                     {
                         currentDistance = 0;
                     }
@@ -1698,13 +1718,46 @@ namespace GI_Subtitles.Services.Translation
                 }
                 else
                 {
-                    if ((inputLen - keyLen) > globalBestDistance) continue;
+                    bool near = inputLen - keyLen <= globalBestDistance;
+                    if (!near && !isEng) continue;
 
                     if (normInput.StartsWith(normKey, StringComparison.Ordinal))
                     {
                         // A shorter key the read starts with is the whole answer only where an OCR line ends (the
                         // dialogue above a choice list). Mid-line, "Very well. In the interests" is not "...Very well.".
-                        currentDistance = EndsAtLineBreak(input, keyLen, isEng) ? 0 : inputLen - keyLen;
+                        bool wholeRows = EndsAtLineBreak(input, keyLen, isEng);
+                        int below = 0;
+                        if (wholeRows && isEng)
+                        {
+                            (bool sure, bool possible, below) = FirstRows(input, keyLen, inputLen);
+                            // A word or two below is no line's end: "UID" is as close to "Did he..." as a misread is.
+                            if (!sure || below > MinRowLetters)
+                            {
+                                if (!possible || (firstRows >= 0 && keyLen <= GetKeyLength(firstRows))) continue;
+                                firstRows = id;
+                                if (!sure) continue;
+                                // The line may go on into the rows below, misread: look on, but only for a key that
+                                // starts the same and has at least half of their letters.
+                                settled = keyLen;
+                                if (bestIndex >= 0 && !GetNormKey(bestIndex).StartsWith(normKey, StringComparison.Ordinal))
+                                {
+                                    bestIndex = -1;
+                                    globalBestWeightedDist = globalBestDistance = (int)Reach(inputLen) + 1;
+                                }
+                                globalBestDistance = Math.Min(globalBestDistance, inputLen - keyLen - below / 2 + 1);
+                                globalBestWeightedDist = Math.Min(globalBestWeightedDist, globalBestDistance);
+                                continue;
+                            }
+                        }
+                        else if (!near)
+                        {
+                            continue;
+                        }
+                        currentDistance = wholeRows ? 0 : inputLen - keyLen;
+                    }
+                    else if (!near)
+                    {
+                        continue;
                     }
                     else
                     {
@@ -1732,6 +1785,7 @@ namespace GI_Subtitles.Services.Translation
                 if (currentDistance < globalBestDistance)
                 {
                     globalBestDistance = currentDistance;
+                    globalBestWeightedDist = currentDistance;
                     bestIndex = id;
                     if (currentDistance == 0) break;
                 }
@@ -1739,28 +1793,115 @@ namespace GI_Subtitles.Services.Translation
 
             // --- Stage 3: Verification ---
 
+            bool accepted = bestIndex != -1 && (globalBestDistance == 0 ||
+                (isEng ? IsSameLine(input, normInput, bestIndex, settled) : globalBestDistance <= Math.Max(2, inputLen * 0.4)));
+            if (!accepted) bestIndex = firstRows;
             if (bestIndex != -1)
             {
-                // Dynamic threshold: English needs more tolerance due to OCR noise.
-                //
-                // A second, nominally stricter gate on globalBestWeightedDist
-                // (Math.Max(4, inputLen * 0.35)) used to run first. It could never
-                // reject anything this gate accepts — globalBestDistance is at most
-                // Ceiling(globalBestWeightedDist), and Ceiling(Max(4, 0.35L)) <=
-                // Max(5, 0.4L) at every length — so 0.4 has always been the real
-                // acceptance threshold. Reinstating a tighter weighted gate would
-                // reject matches the app accepts today.
-                double threshold = isEng ? Math.Max(5, inputLen * 0.4) : Math.Max(2, inputLen * 0.4);
-                if (globalBestDistance <= threshold)
-                {
-                    Key = GetOriginalKey(bestIndex);
-                    isPartialMatch = GetKeyLength(bestIndex) > inputLen;
-                    return GetValue(bestIndex);
-                }
+                Key = GetOriginalKey(bestIndex);
+                isPartialMatch = GetKeyLength(bestIndex) > inputLen;
+                return GetValue(bestIndex);
             }
 
             Key = "";
             return "";
+        }
+
+        // How many of a read's letters may be wrong for a line to count as the one on screen, one letter at least. A read
+        // that stops 3 letters or more before the key ends gets less: most lines start like some longer line. Measured on
+        // five games (.plan/in-progress/APP-NO-WRONG-LINE.md): above this nearly every answer was another line's text.
+        private const float WholeLineShare = 0.2f, LineStartShare = 0.15f;
+
+        // An answer may stand over the line, a button or the account number under it. The line is then the rows with this
+        // share of the read's letters, and more than MinRowLetters of them: a word or two is the start of too many lines.
+        private const float LineRowsShare = 0.6f, LongerRow = 1.4f;
+        private const int MinRowLetters = 8, MaxRows = 24;
+
+        /// <summary>
+        /// What the pack's English lines hold where the game prints the player's name ("{NICKNAME}", "Rover"). The letters
+        /// of a name say nothing about the line, so a line with one is held to the wide limit.
+        /// </summary>
+        internal string NameStandIn { get; set; } = GameDesktop.DefaultPackNameToken;
+
+        private static float Reach(int inputLen) => Math.Max(5f, inputLen * 0.4f);
+
+        /// <summary>
+        /// Whether the nearest key is the line that was read, and not only the nearest of the pack: on a patch day, and in
+        /// some cutscenes, the line on screen is not in the pack at all, and its neighbour would be painted. English only.
+        /// </summary>
+        /// <param name="above">Letters of the first rows another key holds exactly: this one must also have what follows.</param>
+        private bool IsSameLine(string input, string read, int id, int above = 0)
+        {
+            string key = GetNormKey(id);
+            bool named = !string.IsNullOrEmpty(NameStandIn) &&
+                         GetOriginalKey(id)?.Contains(NameStandIn, StringComparison.Ordinal) == true;
+
+            Span<int> ends = stackalloc int[MaxRows + 1], words = stackalloc int[MaxRows + 1];
+            int rows = SplitRows(input, ends, words);
+            Span<float> best = read.Length < 512 ? stackalloc float[read.Length + 1] : new float[read.Length + 1];
+            for (int first = 0; first < rows && words[rows] - words[first] >= LineRowsShare * words[rows]; first++)
+            {
+                ReadOnlySpan<char> rest = read.AsSpan(ends[first]);
+                OcrWeightedDistance.CalculateToStart(rest, key, best);
+                for (int last = rows; last > first && words[last] - words[first] >= LineRowsShare * words[rows]; last--)
+                {
+                    int length = ends[last] - ends[first];
+                    if ((length <= MinRowLetters && length < read.Length) || ends[last] <= above) break;
+                    float limit = named ? Reach(length)
+                        : key.Length > length + 2 ? length * LineStartShare : Math.Max(1f, length * WholeLineShare);
+                    if (above > 0) limit = Math.Min(limit, (ends[last] - above) / 2f);
+                    if (best[length] <= limit) return true;
+                    // The first words are missing from the read; the same bound as for the whole read in the search.
+                    if (key.Length <= length * 2 && key.AsSpan().IndexOf(rest.Slice(0, length)) >= 0) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the read's first <paramref name="length"/> letters, whole rows, are the line. Possible: no much longer row
+        /// stands below; one that does is the line, and these are an answer above it. Settled: no rows without these can be
+        /// the line, the rest is too little for <see cref="LineRowsShare"/>. Below: the letters under them, digits aside.
+        /// </summary>
+        private static (bool Settled, bool Possible, int Below) FirstRows(string input, int length, int inputLen)
+        {
+            Span<int> ends = stackalloc int[MaxRows + 1], words = stackalloc int[MaxRows + 1];
+            int rows = SplitRows(input, ends, words);
+            int row = ends.Slice(0, rows + 1).IndexOf(length);
+            int rest = row <= 0 ? inputLen - length : words[rows] - words[row];
+            if (inputLen - length <= Reach(inputLen)) return (true, true, rest);
+            if (row <= 0) return (false, false, rest);
+            if (words[row] >= LineRowsShare * words[rows]) return (true, true, rest);
+            if (length <= MinRowLetters) return (false, false, rest);
+            for (int below = row + 1; below <= rows; below++)
+                if (words[below] - words[below - 1] > length * LongerRow) return (false, false, rest);
+            return (words[row] > (1 - LineRowsShare) * words[rows], true, rest);
+        }
+
+        /// <summary>
+        /// Rows with letters in them. ends[r] is the read's normalized length up to the end of row r, words[r] the same
+        /// without the rows that are mostly digits.
+        /// </summary>
+        private static int SplitRows(string input, Span<int> ends, Span<int> words)
+        {
+            int rows = 0, letters = 0, digits = 0;
+            ends[0] = words[0] = 0;
+            for (int i = 0; i <= input.Length; i++)
+            {
+                if (i < input.Length && (input[i] != '\n' || rows == MaxRows - 1)) // the last row takes what is left
+                {
+                    if (!CountsWhenNormalized(input[i], true)) continue;
+                    letters++;
+                    if (char.IsAsciiDigit(input[i])) digits++;
+                    continue;
+                }
+                if (letters == 0) continue;
+                rows++;
+                ends[rows] = ends[rows - 1] + letters;
+                words[rows] = words[rows - 1] + (digits * 2 > letters ? 0 : letters);
+                letters = digits = 0;
+            }
+            return rows;
         }
 
         /// <summary>
@@ -1949,9 +2090,10 @@ namespace GI_Subtitles.Services.Translation
             string bodyText = string.Join("\n", lines.Skip(maxIndex));
 
             string bodyMatch = FindClosestMatch(bodyText, out string bodyKey, out bool isPartial);
-            if (string.IsNullOrEmpty(bodyMatch) && maxIndex > 1)
+            // English: a short row that ends like a sentence is no name but the line's first words, "Oh... okay.".
+            if (string.IsNullOrEmpty(bodyMatch) && (isEng ? maxIndex > 0 && lines[0].TrimEnd() is [.., '.' or '!' or '?' or ',' or '…'] : maxIndex > 1))
             {
-                bodyMatch = FindClosestMatch(string.Join("\n", lines.Skip(1)), out bodyKey, out isPartial);
+                bodyMatch = FindClosestMatch(string.Join("\n", isEng ? lines : lines.Skip(1)), out bodyKey, out isPartial);
             }
             key = bodyKey;
             result.Content = bodyMatch;

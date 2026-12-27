@@ -78,6 +78,7 @@ namespace GI_Subtitles.Views
                 _areaMode = c.Mode;
                 // A new array: FitDetectorToArea and the tick key on the reference.
                 if (notify != null) notify.Region = c.Region.Split(',');
+                RestoreFastCaptureFor(notify?.Region);
                 // Whoever saved it (the watch, the tick, Detect, setup): the caches hold the window it was placed for, or
                 // look again when it was placed for none.
                 DialogueArea.SyncCaches(c, _areaFollow, _areaWatch);

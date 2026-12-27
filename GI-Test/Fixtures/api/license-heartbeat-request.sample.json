@@ -1,0 +1,16 @@
+{
+  "active_seconds": 3412,
+  "usage": {
+    "v": 1,
+    "day": "2026-12-16",
+    "events": [
+      { "e": "app_day", "f": 1 },
+      { "e": "play_seconds", "g": "genshin", "n": 3380, "f": 1 },
+      { "e": "lines_shown", "g": "genshin", "n": 612 },
+      { "e": "quick_translate", "d": "new", "g": "genshin", "n": 3, "f": 1 },
+      { "e": "pc_memory", "d": "16", "f": 1 },
+      { "e": "read_speed", "d": "fine", "g": "genshin", "f": 1 },
+      { "e": "start_blocked", "d": "game_not_running", "g": "genshin", "n": 1, "f": 1, "day": "2026-12-15" }
+    ]
+  }
+}

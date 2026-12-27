@@ -34,8 +34,28 @@ namespace GI_Test
         /// KAPTION_RENDER_STAMP to choose the name), so a review copy is never overwritten by another agent's run.
         /// </summary>
         public static string ReviewDir => ReviewDirValue.Value;
-        private static readonly Lazy<string> ReviewDirValue = new(() => Path.Combine(Path.GetTempPath(), "kaption-w26", "renders",
-            Environment.GetEnvironmentVariable("KAPTION_RENDER_STAMP") is { Length: > 0 } stamp ? stamp : DateTime.Now.ToString("yyyyMMdd-HHmm")));
+        private static readonly Lazy<string> ReviewDirValue = new(() =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "kaption-w26", "renders");
+            DropOldRuns(root);
+            return Path.Combine(root, Environment.GetEnvironmentVariable("KAPTION_RENDER_STAMP") is { Length: > 0 } stamp
+                ? stamp : DateTime.Now.ToString("yyyyMMdd-HHmm"));
+        });
+
+        private const int DatedRunsKept = 10;
+
+        /// <summary>Each run is about 50 MB: 78 of them took 4.5 GB of the system drive by 22 December. Named folders stay.</summary>
+        private static void DropOldRuns(string root)
+        {
+            if (!Directory.Exists(root)) return;
+            foreach (string run in Directory.GetDirectories(root, "????????-????")
+                         .Where(d => Path.GetFileName(d).All(c => c == '-' || char.IsAsciiDigit(c)))
+                         .OrderDescending(StringComparer.Ordinal).Skip(DatedRunsKept))
+            {
+                try { Directory.Delete(run, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
 
         /// <summary>Writes a review render into <see cref="ReviewDir"/> (sub-folder allowed in the name); returns the path.</summary>
         public static string SaveReview(BitmapSource bitmap, string name)

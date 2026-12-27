@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Models;
@@ -9,6 +10,7 @@ using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
 using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
 using AppConfig = GI_Subtitles.Core.Config.Config;
@@ -31,6 +33,221 @@ namespace GI_Test
                 Thread.Sleep(5);
             }
             task.GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// A player with nothing to translate with (a damaged file, or a start without internet) gets subtitles from the
+        /// Start card or the returning connection, in the same run, and never loses a file to a download that brought
+        /// nothing. Star Rail: its missing dialogue graph is not downloaded.
+        /// </summary>
+        [TestMethod]
+        public void NoUsableSubtitles_AreRepairedWithoutARestart_AndOnlyTheDamagedFileIsReplaced()
+        {
+            RunSta(() =>
+            {
+                using var license = TestProtection.UseFakeLicense();
+                AppConfig.Set("Game", "StarRail");
+                AppConfig.Set("Input", "EN");
+                AppConfig.Set("Output", "PL");
+                AppConfig.Remove("Output2");
+                string dir = Directory.CreateDirectory(GameDataPaths.GameDir("StarRail")).FullName;
+                string source = GameDataPaths.TextMapJson("StarRail", "EN"), pack = GameDataPaths.TextMapJson("StarRail", "PL");
+                var helper = new FileProtectionHelper(FileProtectionFactory.Create());
+                // Keyed by text id, so a load needs the game's own text too.
+                void WriteSource() => File.WriteAllText(source, "{" + string.Join(",", Enumerable.Range(1, 40).Select(i => $"\"{i}\":\"{(i == 1 ? Line : "line " + i)}\"")) + "}");
+                void WritePack() => helper.SaveDictionary(Enumerable.Range(1, 40).ToDictionary(i => $"{i}", _ => "nowy"), pack, "PL");
+                string zeroed = new('\0', 5000);   // what a power cut leaves
+                void Clear() { foreach (string f in Directory.GetFiles(dir, "TextMap*")) File.Delete(f); }
+
+                (bool Source, bool Pack) there = default;
+                int fetches = 0;
+                bool serverAnswers = true;
+                Task Fetch()   // the app's own skips a file that is there
+                {
+                    fetches++;
+                    there = (File.Exists(source), helper.FileExists(pack));
+                    if (serverAnswers && !there.Source) WriteSource();
+                    if (serverAnswers && !there.Pack) WritePack();
+                    return Task.CompletedTask;
+                }
+                void Run(Action<SettingsWindow> steps)
+                {
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { FetchGameData = Fetch, NetworkSettle = TimeSpan.Zero, AvailableMemory = () => 32L << 30 };
+                    try { steps(w); } finally { w.RealClose(); }
+                }
+                void PumpToSubtitles(SettingsWindow w, Func<Task> retry)
+                {
+                    var shown = new List<StartCardKind?>();
+                    var title = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(System.Windows.Controls.TextBlock.TextProperty, typeof(System.Windows.Controls.TextBlock));
+                    EventHandler note = (_, _) => shown.Add(w.CardKind);
+                    title.AddValueChanged(w.StateCardTitle, note);
+                    try
+                    {
+                        Task work = retry();
+                        shown.Insert(0, w.CardKind);   // a card that does not change raises nothing
+                        Pump(work);
+                    }
+                    finally { title.RemoveValueChanged(w.StateCardTitle, note); }
+                    string cards = string.Join(", ", shown);
+                    Assert.IsTrue(shown.Contains(StartCardKind.BuildingIndex), $"the player does not see that the subtitles are being prepared: {cards}");
+                    Assert.IsFalse(shown.Contains(StartCardKind.PackMissing) || shown.Contains(StartCardKind.PackUnreadable), $"the card asks for the download again while it works: {cards}");
+                    Assert.IsTrue(w.IsMatcherReady);
+                    Assert.AreEqual("nowy", w.contentDict[Line]);
+                }
+                try
+                {
+                    Clear();
+                    Run(w =>
+                    {
+                        // A fresh install without a pack: the start has put an empty matcher in place.
+                        Pump(w.CheckDataAsync());
+                        Assert.AreEqual((true, 0), (w.Matcher.Loaded, w.Matcher.EntryCount));
+                        Assert.AreEqual(StartCardKind.PackMissing, w.CardKind);
+                        PumpToSubtitles(w, w.RetryPackWhenBackOnlineAsync);
+                        Pump(w.RetryPackWhenBackOnlineAsync());
+                        Assert.AreEqual(1, fetches, "a connection that comes back while subtitles are loaded downloads nothing");
+                    });
+
+                    foreach (string damage in new[] { zeroed, "{\"1\":\"The wi" })
+                    {
+                        Clear();
+                        File.WriteAllText(source, damage);
+                        WritePack();
+                        Run(w =>
+                        {
+                            Pump(w.CheckDataAsync());
+                            Assert.IsTrue(w.PackDamaged, "the card has to say the file is damaged, not that it is loading");
+                            PumpToSubtitles(w, w.RetryPackAsync);
+                            Assert.AreEqual((false, true), there, "the game's text is the damaged file, the pack is healthy");
+                        });
+                    }
+
+                    Clear();
+                    WriteSource();
+                    File.WriteAllText(pack, zeroed);
+                    Run(w =>
+                    {
+                        Pump(w.CheckDataAsync());
+                        serverAnswers = false;
+                        Pump(w.RetryPackAsync());
+                        Assert.IsTrue(helper.FileExists(pack), "nothing came, so the file has to stay");
+                        Assert.IsTrue(w.PackDamaged);
+                        serverAnswers = true;
+                        PumpToSubtitles(w, w.RetryPackAsync);
+                        Assert.AreEqual((true, false), there);
+                        Assert.IsFalse(w.PackUnreadable);
+                        Assert.AreEqual(0, Directory.GetFiles(dir, "*.old").Length, "the damaged file is left behind");
+                    });
+                }
+                finally
+                {
+                    AppConfig.Set("Game", "Genshin");
+                    try { Clear(); } catch { /* best-effort */ }
+                }
+            });
+        }
+
+        /// <summary>
+        /// A pack broken by a power cut comes back by itself at the start, once: a published file that is broken again costs
+        /// no third 100 MB. A pack this PC cannot open stays on the disk until its replacement is there, so a start
+        /// without internet loses nothing. The real sync against a loopback server.
+        /// </summary>
+        [TestMethod]
+        public void AnUnreadablePack_IsReplacedByItself_Once_AndStaysWhenNothingComes()
+        {
+            RunSta(() =>
+            {
+                using var license = TestProtection.UseFakeLicense();
+                var activation = GI_Subtitles.App.LicenseService.CurrentActivation;
+                activation.DeviceSessionJwt = "fake-jwt-for-tests";
+                activation.DistributionKey = new byte[32];
+
+                byte[] published = System.Text.Encoding.UTF8.GetBytes($$"""{"{{Line}}":"nowy"}""");
+                string listing = $$"""{"items":[{"id":"fv1","game":"starrail","language":"pl","version":"4.0","file_size":{{published.Length}},"file_sha256":"{{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(published))}}"}]}""";
+                bool online = true;
+                int downloads = 0;
+                Action onDownload = null;
+                using var server = new StubApi(path =>
+                {
+                    if (!online) return (503, "{}"u8.ToArray());
+                    if (path.Contains("/files?")) return (200, System.Text.Encoding.UTF8.GetBytes(listing));
+                    if (!path.Contains("/download/") || path.Contains("gamedata")) return (404, "{}"u8.ToArray());
+                    downloads++;
+                    onDownload?.Invoke();
+                    return (200, published);
+                });
+                AppConfig.Set("ApiUrl", server.BaseUrl);
+                AppConfig.Set("Game", "StarRail");
+                AppConfig.Set("Input", "EN");
+                AppConfig.Set("Output", "PL");
+                AppConfig.Remove("Output2");
+                string dir = Directory.CreateDirectory(GameDataPaths.GameDir("StarRail")).FullName;
+                string pack = Path.Combine(dir, "TextMapPL.gisub");
+                void Clear()
+                {
+                    foreach (string f in Directory.GetFiles(dir, "TextMap*")) File.Delete(f);
+                    File.Delete(GameDataPaths.ManifestFile);
+                }
+                void Start(Action<SettingsWindow> check)
+                {
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
+                    try { Pump(w.CheckDataAsync()); check(w); } finally { w.RealClose(); }
+                }
+                void Subtitles(SettingsWindow w)
+                {
+                    Assert.IsTrue(w.IsMatcherReady, "no subtitles");
+                    Assert.AreEqual("nowy", w.contentDict[Line]);
+                }
+                try
+                {
+                    Clear();
+                    File.WriteAllText(GameDataPaths.TextMapJson("StarRail", "EN"), $$"""{"1":"{{Line}}"}""");
+                    var install = new DictionarySyncService(new GI_Subtitles.Services.Network.KaptionApiClient(), GI_Subtitles.App.LicenseService, FileProtectionFactory.Create());
+                    Pump(Task.Run(() => install.SyncAsync("StarRail", "PL", CancellationToken.None)));
+                    Assert.AreEqual(1, downloads);
+
+                    File.WriteAllBytes(pack, new byte[5000]);
+                    Start(Subtitles);
+                    Assert.AreEqual(2, downloads, "the damaged pack was not downloaded again");
+                    File.WriteAllBytes(pack, new byte[5000]);
+                    Start(w => Assert.IsTrue(w.PackDamaged));
+                    Assert.AreEqual(2, downloads, "the same published file is repeated once");
+
+                    TestProtection.Create(seed: 7).EncryptBytes(published, pack);   // sealed on another PC
+                    byte[] before = File.ReadAllBytes(pack);
+                    online = false;
+                    Start(w => Assert.IsTrue(w.PackUnreadable));
+                    CollectionAssert.AreEqual(before, File.ReadAllBytes(pack), "nothing came, so the file has to stay");
+                    online = true;
+                    Start(Subtitles);
+                    Assert.AreEqual(3, downloads);
+
+                    // A live reload reads the old file while its replacement downloads, and fails: the repair still ends with subtitles.
+                    TestProtection.Create(seed: 7).EncryptBytes(published, pack);
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
+                    using var reloaded = new ManualResetEventSlim();
+                    var started = new TaskCompletionSource();
+                    onDownload = () => { started.TrySetResult(); reloaded.Wait(TimeSpan.FromSeconds(20)); };
+                    try
+                    {
+                        Task load = w.CheckDataAsync();
+                        Pump(started.Task);
+                        Pump(w.ReloadTranslationAsync(TranslationReloadScope.Pack, "a sync refreshed the text"));
+                        Assert.IsTrue(w.PackUnreadable, "the reload was to fail on the old file");
+                        reloaded.Set();
+                        Pump(load);
+                        Subtitles(w);
+                    }
+                    finally { reloaded.Set(); onDownload = null; w.RealClose(); }
+                }
+                finally
+                {
+                    AppConfig.Remove("ApiUrl");
+                    AppConfig.Set("Game", "Genshin");
+                    PackAvailability.Reset();
+                    try { Clear(); } catch { /* best-effort */ }
+                }
+            });
         }
 
         [TestMethod]

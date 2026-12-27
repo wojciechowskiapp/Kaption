@@ -10,10 +10,15 @@ namespace GI_Subtitles.Services.OCR
         private long _lastFailure;
         private bool _notified;
 
+        private const int OutOfMemoryResult = unchecked((int)0x8007000E);
+
         public static bool IsAllocationFailure(Exception error)
         {
             for (; error != null; error = error.InnerException)
-                if (error is OpenCVException { Status: ErrorCode.StsNoMem })
+                if (error is OpenCVException { Status: ErrorCode.StsNoMem } or OutOfMemoryException ||
+                    error.HResult == OutOfMemoryResult ||
+                    // ONNX Runtime has no result code of its own for it: DirectML's stands in the message.
+                    error.Message?.Contains("8007000E", StringComparison.OrdinalIgnoreCase) == true)
                     return true;
             return false;
         }

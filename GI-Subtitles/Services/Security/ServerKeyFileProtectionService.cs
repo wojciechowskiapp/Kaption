@@ -132,9 +132,9 @@ namespace GI_Subtitles.Services.Security
                         stream, iv, hmac, category,
                         ProtectedFileFormat.HeaderVersion2ServerKey);
                     stream.Write(ciphertext, 0, ciphertext.Length);
+                    stream.Flush(flushToDisk: true);
                 }
-                if (File.Exists(encryptedPath)) File.Delete(encryptedPath);
-                File.Move(tmp, encryptedPath);
+                GI_Subtitles.Common.SafeFile.Replace(tmp, encryptedPath);
             }
             catch
             {
@@ -164,37 +164,22 @@ namespace GI_Subtitles.Services.Security
             if (data.Length < ProtectedFileFormat.HeaderSize)
                 throw new InvalidDataException("File too short to be a valid .gisub file");
 
+            byte[] iv, storedHmac;
             using (var headerStream = new MemoryStream(data, 0, ProtectedFileFormat.HeaderSize))
-            {
-                var (_, iv, storedHmac, _) = ProtectedFileFormat.ReadHeaderAny(headerStream);
+                (_, iv, storedHmac, _) = ProtectedFileFormat.ReadHeaderAny(headerStream);
 
-                int ctLen = data.Length - ProtectedFileFormat.HeaderSize;
-                byte[] ciphertext = new byte[ctLen];
-                Buffer.BlockCopy(data, ProtectedFileFormat.HeaderSize, ciphertext, 0, ctLen);
+            // The whole file is authenticated before a byte of it is decrypted.
+            Span<byte> payload = data.AsSpan(ProtectedFileFormat.HeaderSize);
+            if (!ConstantTimeEquals(storedHmac, HMACSHA256.HashData(_hmacKey, payload)))
+                throw new CryptographicException(
+                    "HMAC verification failed — file tampered or encrypted on a different machine");
 
-                byte[] computed;
-                using (var sha = new HMACSHA256(_hmacKey))
-                {
-                    computed = sha.ComputeHash(ciphertext);
-                }
-                if (!ConstantTimeEquals(storedHmac, computed))
-                    throw new CryptographicException(
-                        "HMAC verification failed — file tampered or encrypted on a different machine");
-
-                using (var aes = Aes.Create())
-                {
-                    aes.KeySize = 256;
-                    aes.Mode = CipherMode.CBC;
-                    aes.Padding = PaddingMode.PKCS7;
-                    aes.Key = _encryptionKey;
-                    aes.IV = iv;
-                    using (var dec = aes.CreateDecryptor())
-                    {
-                        byte[] plaintext = dec.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
-                        return new MemoryStream(plaintext, writable: false);
-                    }
-                }
-            }
+            // Decrypted over the ciphertext, so a pack takes its own size once. The overloads that return an array, and
+            // TransformFinalBlock, borrow pack-sized buffers from the shared pool, which keeps them (128 MB each for Genshin).
+            using var aes = Aes.Create();
+            aes.Key = _encryptionKey;
+            int length = aes.DecryptCbc(payload, iv, payload, PaddingMode.PKCS7);
+            return new MemoryStream(data, ProtectedFileFormat.HeaderSize, length, writable: false);
         }
 
         public Stream OpenDecryptStream(string encryptedPath)

@@ -291,10 +291,10 @@ namespace GI_Test
                 Assert.AreEqual(notRead + " " + menu, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "ZZZ", true, pl));
                 // No read at all (a game the maker has no cards for): the plain line, nothing about menus.
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(null), "WutheringWaves", false, pl));
-                // With a UID the page needs nothing: no line.
+                // With a UID, read now or kept from before: which one, so a misread one is seen.
                 var opened = new BuildCardTarget("https://kaption.one/pl/moj-build/?game=starrail&uid=809162009", "809162009", UidSource.Screen, UidReadOutcome.Read);
-                Assert.IsNull(SettingsWindow.BuildCardLine(opened, "StarRail", false, pl));
-                Assert.IsNull(SettingsWindow.BuildCardLine(opened with { Source = UidSource.Remembered, ReadOutcome = null }, "StarRail", false, pl));
+                StringAssert.Contains(SettingsWindow.BuildCardLine(opened, "StarRail", false, pl), opened.Uid);
+                StringAssert.Contains(SettingsWindow.BuildCardLine(opened with { Source = UidSource.Remembered, ReadOutcome = null }, "StarRail", false, pl), opened.Uid);
 
                 var en = Lookup("en-US");
                 Assert.AreEqual("Couldn't read the UID from the game screen. Type it on the page. " +

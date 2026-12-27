@@ -13,8 +13,27 @@ namespace GI_Subtitles.Services.Startup
         /// <summary>Start in the tray: icon and overlay come up, the app window stays closed. Written by "Start with Windows".</summary>
         public const string Tray = "--tray";
 
-        public static bool IsTrayStart(IEnumerable<string> args) =>
-            args != null && args.Any(a => string.Equals(a?.Trim(), Tray, StringComparison.OrdinalIgnoreCase));
+        /// <summary>Kaption restarted itself: the copy that started this one is still closing, wait for it.</summary>
+        public const string Restarted = "--restarted";
+
+        /// <summary>
+        /// Kaption started itself again because Windows had stopped drawing the last copy's windows. The new copy carries
+        /// it, so it never does the same a second time (<see cref="DrawingRecovery"/>).
+        /// </summary>
+        public const string DrawingStopped = "--drawing-stopped";
+
+        /// <param name="tray">The app window stays closed.</param>
+        public static string AfterDrawingStopped(bool tray) =>
+            string.Join(' ', tray ? [Restarted, DrawingStopped, Tray] : new[] { Restarted, DrawingStopped });
+
+        public static bool IsAfterDrawingStopped(IEnumerable<string> args) => Has(args, DrawingStopped);
+
+        public static bool IsTrayStart(IEnumerable<string> args) => Has(args, Tray);
+
+        public static bool IsRestart(IEnumerable<string> args) => Has(args, Restarted);
+
+        private static bool Has(IEnumerable<string> args, string name) =>
+            args != null && args.Any(a => string.Equals(a?.Trim(), name, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The values under the current user's Run key, behind a seam so tests never touch the real registry.</summary>
@@ -178,7 +197,7 @@ namespace GI_Subtitles.Services.Startup
         {
             try
             {
-                string exe = ResolveExecutable(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location, File.Exists);
+                string exe = ResolveExecutable(Environment.ProcessPath, Environment.GetCommandLineArgs()[0], File.Exists);
                 RemoveForUninstall(E2EMode.IsActive, exe, () => new RegistryRunKeyStore());
             }
             catch { /* the uninstall goes on */ }
@@ -206,7 +225,7 @@ namespace GI_Subtitles.Services.Startup
         {
             try
             {
-                string exe = ResolveExecutable(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location, File.Exists);
+                string exe = ResolveExecutable(Environment.ProcessPath, Environment.GetCommandLineArgs()[0], File.Exists);
                 if (!MayTouchRunKey(E2EMode.IsActive, exe))
                 {
                     // The Run key belongs to the player's own Kaption. The end-to-end suite has its own settings (off),

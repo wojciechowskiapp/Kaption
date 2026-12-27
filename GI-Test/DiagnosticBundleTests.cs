@@ -18,6 +18,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
+using GI_Subtitles.Common;
+using GI_Subtitles.Core.Logging;
+using GI_Subtitles.Services;
 using GI_Subtitles.Services.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -221,15 +224,53 @@ namespace GI_Test
         [TestMethod]
         public async Task Create_RedactsSecretsInsideCollectedLogs()
         {
-            WriteLog("app.log", "[INFO ] auth ok for player@example.com from C:\\Users\\player\\AppData");
+            const string player = "Zdzislawa", line = "The wind remembers you";
+            WriteLog("Config.json", "{ \"PlayerName\": \"" + player + "\", \"Game\": \"Genshin\" }");
+            WriteLog("app.log",
+                "[INFO ] Time：2026-12-22 20:00:00,000 Content：auth ok for player@example.com from C:\\Users\\player\\AppData\n" +
+                // An older version's detailed log: the line, and its second row on a line of its own.
+                $"[DEBUG] Time：2026-12-22 20:00:01,000 Content：OCR Content: {player}\n{line}\n" +
+                $"[INFO ] Time：2026-12-22 20:00:02,000 Content：hello {player}, engine ready\n");
+            Directory.CreateDirectory(Path.Combine(_root, "logs"));
+            File.WriteAllText(Path.Combine(_root, "logs", "dialogue_2026-12-22.txt"), $"[20:00:01] {player}: {line}");
+            LogBuffer.Add(DateTime.Now, "DEBUG", Logger.Dialogue($"HOT CACHE HIT for \"{player}\n{line}\""));
 
             using (var zip = await BuildAsync())
             {
                 string text = ReadEntry(zip, "logs/app.log");
-                Assert.IsFalse(text.Contains("player"), "A username survived inside a collected log.");
                 Assert.IsFalse(text.Contains("player@"), "An email survived inside a collected log.");
+                Assert.IsFalse(text.Contains("Users\\player"), "A username survived inside a collected log.");
                 StringAssert.Contains(text, "@example.com", "The domain should be kept for triage.");
+                StringAssert.Contains(text, "engine ready", "The record after a dialogue line is kept.");
+                foreach (var entry in zip.Entries)
+                {
+                    string all = ReadEntry(zip, entry.FullName);
+                    Assert.IsFalse(all.Contains(line), $"A dialogue line reached {entry.FullName}.");
+                    Assert.IsFalse(all.Contains(player), $"The player's name reached {entry.FullName}.");
+                }
             }
+
+            // Only the player's choice for this one file puts the dialogue in, and the name stays out even then.
+            var chosen = await DiagnosticBundle.CreateAsync(null, includeDialogue: true);
+            using (var zip = ZipFile.OpenRead(chosen.FilePath))
+            {
+                StringAssert.Contains(ReadEntry(zip, "logs/dialogue_2026-12-22.txt"), line);
+                Assert.IsFalse(zip.Entries.Any(e => ReadEntry(zip, e.FullName).Contains(player)), "The name went out with the dialogue.");
+            }
+        }
+
+        [TestMethod]
+        public void DialogueHistory_ChangesFileAtMidnight()
+        {
+            // An evening's play: before, the whole night went into the file of the day Kaption was started on.
+            var evening = new DateTime(2026, 12, 31, 23, 59, 58);
+            DialogueLog.Write(_root, evening, "Paimon", "Good night");
+            DialogueLog.Write(_root, evening.AddSeconds(4), "Paimon", "Good morning");
+
+            StringAssert.Contains(File.ReadAllText(DialogueLog.FileFor(_root, evening)), "Good night");
+            string nextDay = File.ReadAllText(Path.Combine(_root, "dialogue_2027-01-01.txt"));
+            StringAssert.Contains(nextDay, "Good morning");
+            Assert.IsFalse(nextDay.Contains("Good night"));
         }
 
         // ── resilience ─────────────────────────────────────────────────────

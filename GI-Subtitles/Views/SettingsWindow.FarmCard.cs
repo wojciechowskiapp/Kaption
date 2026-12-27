@@ -12,6 +12,13 @@ namespace GI_Subtitles.Views
         /// <summary>After "Don't show" on the card: the block's switch follows.</summary>
         internal void RefreshFarmBlock() => CharactersPage?.FarmBlock.Refresh(Config.Get("Game", Game) ?? "Genshin");
 
+        /// <summary>The UID or the server changed: Start's Today block and its build card row show it.</summary>
+        internal void OnPlayerChanged()
+        {
+            RefreshBuildCardMemory();
+            if (IsVisible) RefreshTodayBlock();
+        }
+
         /// <summary>"Add UID" on the card: the Characters page with the UID field open and focused.</summary>
         internal void ShowFarmBlockUid()
         {

@@ -213,7 +213,7 @@ namespace GI_Subtitles.Views
         private void RunWhatsNewAction(WhatsNewRow row)
         {
             if (row.Entry.Action == WhatsNewActions.TodayCard) OnShowFarmCard?.Invoke();
-            else if (row.Entry.Action == WhatsNewActions.ChatSettings) SelectTabByTag(SettingsNavigation.SectionChat);
+            else if (WhatsNewActions.SectionOf(row.Entry.Action) is { } section) SelectTabByTag(section);
             else if (row.Entry.Action == WhatsNewActions.StartWithWindowsOff)
             {
                 // One click: off, stored like Settings stores it. The change event marks the row done; this covers

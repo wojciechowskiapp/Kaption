@@ -22,7 +22,7 @@
 //  Defense-in-depth on failure:
 //    * Network errors → log, continue with remaining files.
 //    * SHA mismatch → DownloadFileAsync throws; we log and skip the file.
-//    * Disk full / permissions → log, count as failure, don't crash.
+//    * Disk full → its own status with the missing bytes, checked before the download too.
 //    * Any partially-downloaded .part file is cleaned up by DownloadFileAsync.
 //
 //  Threading:
@@ -44,6 +44,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,6 +65,8 @@ namespace GI_Subtitles.Services.Translation
         Offline,
         NothingListed,
         Failed,
+        /// <summary>The disk has no room; <see cref="DictionarySyncResult.MissingBytes"/> says how much more it takes.</summary>
+        DiskFull,
     }
 
     /// <summary>
@@ -76,19 +79,36 @@ namespace GI_Subtitles.Services.Translation
         /// The Translations banner after an inventory scan. A download that left nothing installed keeps its line
         /// across the scan that follows it; otherwise the scan's own remote state decides.
         /// </summary>
-        public static (string Key, string Fallback)? ForBanner(DictionarySyncStatus? download, DictionarySyncStatus scan) =>
-            (download is { } d ? For(d) : null) ?? For(scan);
+        public static (string Key, string Fallback)? ForBanner(DictionarySyncStatus? download, DictionarySyncStatus scan, bool hasPack = true) =>
+            (download is { } d ? For(d, hasPack) : null) ?? For(scan, hasPack);
 
-        public static (string Key, string Fallback)? For(DictionarySyncStatus status) => status switch
+        /// <param name="hasPack">False when the player has no subtitles yet: the usual offline line says that they still work.</param>
+        public static (string Key, string Fallback)? For(DictionarySyncStatus status, bool hasPack = true) => status switch
         {
+            DictionarySyncStatus.Offline when !hasPack => ("shell_Card_Offline_NoPack", "I need the internet to download the subtitles."),
             DictionarySyncStatus.NotConfigured => ("Sync_Status_NotConfigured", "Pick a game and a language first, then try again."),
             DictionarySyncStatus.NotSignedIn => ("Sync_Status_NotSignedIn", "Sign in to your Kaption account to download translation packs."),
             DictionarySyncStatus.KeyMissing => ("Sync_Status_KeyMissing", "Your sign-in needs a refresh. Sign out, sign in again and retry."),
             DictionarySyncStatus.Offline => ("Sync_Status_Offline", "Can't reach Kaption right now. The packs you already have still work."),
             DictionarySyncStatus.NothingListed => ("Sync_Status_NothingListed", "No translation pack is out for this game and language yet. It will download on its own once it's ready."),
             DictionarySyncStatus.Failed => ("Sync_Status_Failed", "The download didn't finish. Try again in a moment."),
+            DictionarySyncStatus.DiskFull => ("Sync_Status_DiskFull", "Not enough space on the disk. Free up {0} MB more, then try again."),
             _ => null,
         };
+
+        /// <summary>The line as shown: only DiskFull has a {0}, the missing megabytes, never under one.</summary>
+        public static string Fill(string line, long missingBytes) =>
+            line.Replace("{0}", Math.Max(1, (long)Math.Ceiling(missingBytes / 1048576.0)).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Why an installed file has to be downloaded again although the server's version has not changed.</summary>
+    public enum FileRepair
+    {
+        None,
+        /// <summary>Sealed under another device key.</summary>
+        OtherKey,
+        /// <summary>Its content is broken. Repeated once per published file, remembered in the manifest.</summary>
+        Damaged,
     }
 
     /// <summary>Outcome counters from one <see cref="DictionarySyncService.SyncAsync"/> call.</summary>
@@ -102,6 +122,8 @@ namespace GI_Subtitles.Services.Translation
         public int Relabelled { get; internal set; }
         public int Skipped { get; internal set; }     // tier-gated, etc.
         public int Failed { get; internal set; }
+        /// <summary>With <see cref="DictionarySyncStatus.DiskFull"/>: how much more free space the download takes.</summary>
+        public long MissingBytes { get; internal set; }
         public List<string> Messages { get; } = new List<string>();
         /// <summary>Installed packs whose version moved in this sync, downloaded or relabelled; never a first install.</summary>
         public List<Notices.PackVersionChange> VersionChanges { get; } = new List<Notices.PackVersionChange>();
@@ -147,7 +169,7 @@ namespace GI_Subtitles.Services.Translation
 
         public sealed record DownloadProgressInfo(string Game, string Language, double Fraction, long TotalBytes);
 
-        private static void PublishProgress(DownloadProgressInfo info)
+        internal static void PublishProgress(DownloadProgressInfo info)
         {
             CurrentDownload = info;
             try { DownloadProgress?.Invoke(info); }
@@ -155,7 +177,7 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>Synchronous IProgress (no SynchronizationContext hop), throttled to whole percents.</summary>
-        private sealed class PackProgress : IProgress<double>
+        internal sealed class PackProgress : IProgress<double>
         {
             private readonly string _game, _language;
             private readonly long _total;
@@ -236,9 +258,11 @@ namespace GI_Subtitles.Services.Translation
         /// Callable from any thread. Internally kicks off network + disk IO so
         /// the caller should await on a background Task — don't run on the UI
         /// thread.
+        /// <paramref name="repair"/>: the installed pack cannot be read, so it is downloaded again; the old file stays
+        /// until the new one is in place, and an interrupted repair is finished by the next sync.
         /// </summary>
         public async Task<DictionarySyncResult> SyncAsync(
-            string game, string language, CancellationToken ct)
+            string game, string language, CancellationToken ct, FileRepair repair = FileRepair.None)
         {
             var result = new DictionarySyncResult();
             var syncWatch = Stopwatch.StartNew();
@@ -259,6 +283,7 @@ namespace GI_Subtitles.Services.Translation
             await _syncGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+            if (repair != FileRepair.None) SaveManifest(MarkForRepair(LoadManifest(), game, language, repair));
 
             // Bail early when there's no session — the API would 401 anyway,
             // and skipping the network round-trip keeps offline launches quiet.
@@ -306,11 +331,9 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedException ex)
             {
                 Logger.Log.Warn($"DictionarySync: file listing returned 401 — session likely revoked. {ex.Message}");
-                // Notify LicenseService so the re-login dialog fires from
-                // App.OnActivationStateChanged. Before this, a revocation
-                // between heartbeat ticks silently 401'd every /files call
-                // with zero UX feedback.
-                try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}"); } catch { /* best-effort */ }
+                // LicenseService tells the player (App.OnActivationStateChanged); a revocation between two heartbeats
+                // would otherwise fail every call without a word.
+                try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
                 result.Messages.Add("Sync failed: please sign in again.");
                 result.Status = DictionarySyncStatus.NotSignedIn;
                 result.Failed++;
@@ -338,7 +361,8 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"DictionarySync: unexpected listing failure: {ex}");
+                if (IsRateLimit(ex)) Logger.Log.Warn($"DictionarySync: the listing was rate limited: {ex.Message}");
+                else Logger.Log.Error($"DictionarySync: unexpected listing failure: {ex}");
                 result.Messages.Add("Sync failed: " + ex.Message);
                 result.Status = DictionarySyncStatus.Failed;
                 result.Failed++;
@@ -371,6 +395,7 @@ namespace GI_Subtitles.Services.Translation
 
             GameDataPaths.EnsureRoot();
             var manifest = LoadManifest();
+            if (repair != FileRepair.None) MarkForRepair(manifest, game, language, repair);   // a full disk may have kept the first save out
 
             foreach (var meta in remoteFiles)
             {
@@ -403,6 +428,29 @@ namespace GI_Subtitles.Services.Translation
                     Logger.Log.Info(
                         $"DictionarySync: {meta.Game}/{meta.Language} 403 on download — tier-gated: {ex.Message}");
                     result.Skipped++;
+                }
+                catch (UnauthorizedException ex)
+                {
+                    Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} download returned 401 — session likely revoked. {ex.Message}");
+                    try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                    result.Messages.Add("Sync failed: please sign in again.");
+                    result.Status = DictionarySyncStatus.NotSignedIn;
+                    result.Failed++;
+                }
+                catch (Exception ex) when (SafeFile.IsDiskFull(ex))
+                {
+                    result.MissingBytes = SafeFile.MissingOr(ex, GameDataPaths.GameDir(meta.Game), BytesNeeded(meta), meta.Size);
+                    Logger.Log.Warn($"DictionarySync: no room for {meta.Game}/{meta.Language}: {result.MissingBytes:N0} bytes more needed.");
+                    result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: the disk is full.");
+                    result.Status = DictionarySyncStatus.DiskFull;
+                    result.Failed++;
+                }
+                catch (Exception ex) when (IsRateLimit(ex) || SafeFile.IsHeld(ex))
+                {
+                    Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} not installed this time, the next sync tries again: {ex.Message}");
+                    result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: {ex.Message}");
+                    result.Status = DictionarySyncStatus.Failed;
+                    result.Failed++;
                 }
                 catch (ApiUnavailableException ex)
                 {
@@ -445,6 +493,9 @@ namespace GI_Subtitles.Services.Translation
             finally
             {
                 _syncGate.Release();
+                // Offline or signed out is not a failed download.
+                if (result.Status is DictionarySyncStatus.Failed or DictionarySyncStatus.DiskFull)
+                    Usage.UsageCounters.Default.Add(Usage.UsageItems.SyncFailed);
             }
         }
 
@@ -487,6 +538,7 @@ namespace GI_Subtitles.Services.Translation
                     GameDataPaths.EnsureGameDir(game);
                     return GameDataPaths.TextMapGisub(game, language.ToUpperInvariant());
                 },
+                CheckRoom = m => SafeFile.RequireRoom(GameDataPaths.GameDir(m.Game), BytesNeeded(m)),
             };
             return SyncOneCoreAsync(meta, manifest, result, ops, ct);
         }
@@ -503,7 +555,48 @@ namespace GI_Subtitles.Services.Translation
             /// <summary>Removes the matcher index and merged caches built from the previous pack; returns how many.</summary>
             public Func<string, string, int> InvalidateCaches;
             public Func<string, string, string> FinalPath;
+            /// <summary>Throws when the disk has no room for the pack.</summary>
+            public Action<FileMetadata> CheckRoom;
         }
+
+        /// <summary>The matcher's index is about 3.5 times the pack (Genshin 371 MB on 106 MB).</summary>
+        private const double IndexToPack = 3.5;
+
+        /// <summary>The pack twice (the plain copy beside the sealed one) and the index built from it, less what is already there.</summary>
+        internal static long BytesNeeded(FileMetadata meta)
+        {
+            var dir = new DirectoryInfo(GameDataPaths.GameDir(meta.Game));
+            string lang = meta.Language.ToUpperInvariant();
+            long part = 0;
+            bool hasIndex = false;
+            if (dir.Exists)
+            {
+                part = dir.EnumerateFiles($"TextMap{lang}.gisub.plain*.part").Sum(f => f.Length);
+                hasIndex = dir.EnumerateFiles($"*_TextMap{lang}*.gsmx.gisub").Any();
+            }
+            return Math.Max(0, 2 * meta.Size - part) + (hasIndex ? 0 : (long)(IndexToPack * meta.Size));
+        }
+
+        internal static bool IsRateLimit(Exception ex) => ex is RateLimitedException || (ex is ApiValidationException v && (int)v.StatusCode == 429);
+
+        /// <summary>
+        /// Asks the next sync for the installed pack again. The row stays, so the bundle still finds its pair and a stop
+        /// before the download is done loses nothing.
+        /// </summary>
+        internal static Dictionary<string, ManifestEntry> MarkForRepair(
+            Dictionary<string, ManifestEntry> manifest, string game, string language, FileRepair repair)
+        {
+            if (manifest.TryGetValue(ManifestKey(game, language), out var row) && row != null)
+            {
+                row.Refetch = true;
+                if (repair == FileRepair.Damaged) row.RepairedSha256 = row.FileSha256;
+            }
+            return manifest;
+        }
+
+        /// <summary>False once the published file that is installed has been downloaded a second time for being broken.</summary>
+        internal static bool MayRepairDamage(string game, string language) =>
+            !LoadManifest().TryGetValue(ManifestKey(game, language), out var row) || row == null || row.Refetch || !row.WasRepaired;
 
         internal static async Task SyncOneCoreAsync(
             FileMetadata meta,
@@ -553,6 +646,7 @@ namespace GI_Subtitles.Services.Translation
                     LocalPath = existing.LocalPath,
                     DownloadedAtUnix = existing.DownloadedAtUnix,
                     FileSizeBytes = meta.Size,
+                    RepairedSha256 = existing.WasRepaired ? meta.Sha256 : null,
                 };
                 PackRecord.Write(existing.LocalPath, record?.PackSha256 ?? (computedHash ? computedPackSha : null) ?? meta.ContentSha256,
                     meta.Sha256, meta.Size);
@@ -571,6 +665,7 @@ namespace GI_Subtitles.Services.Translation
             // folder VoiceContentHelper reads from.
             string finalPath = ops.FinalPath(meta.Game, meta.Language);
             string plaintextTmp = finalPath + ".plain";
+            ops.CheckRoom?.Invoke(meta);
 
             Logger.Log.Info(
                 $"DictionarySync: downloading {meta.Game}/{meta.Language} v{meta.Version} " +
@@ -670,6 +765,7 @@ namespace GI_Subtitles.Services.Translation
                 LocalPath = finalPath,
                 DownloadedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 FileSizeBytes = meta.Size,
+                RepairedSha256 = existing?.RepairedSha256,
             };
             result.Downloaded++;
             NoteVersionChange(result, meta, existing?.Version);
@@ -742,10 +838,7 @@ namespace GI_Subtitles.Services.Translation
                 try
                 {
                     GameDataPaths.EnsureRoot();
-                    string tmp = ManifestPath + ".tmp";
-                    File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, JsonDefaults.Indented));
-                    if (File.Exists(ManifestPath)) File.Delete(ManifestPath);
-                    File.Move(tmp, ManifestPath);
+                    SafeFile.WriteAllText(ManifestPath, JsonSerializer.Serialize(manifest, JsonDefaults.Indented));
                 }
                 catch (Exception ex)
                 {
@@ -754,8 +847,9 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        private static string ManifestKey(FileMetadata meta) =>
-            $"{meta.Game.ToLowerInvariant()}/{meta.Language.ToLowerInvariant()}";
+        private static string ManifestKey(FileMetadata meta) => ManifestKey(meta.Game, meta.Language);
+
+        private static string ManifestKey(string game, string language) => $"{game.ToLowerInvariant()}/{language.ToLowerInvariant()}";
 
         private static void TryDelete(string path)
         {
@@ -783,6 +877,13 @@ namespace GI_Subtitles.Services.Translation
             public string LocalPath { get; set; }
             public long DownloadedAtUnix { get; set; }
             public long FileSizeBytes { get; set; }
+            /// <summary>The installed file cannot be read: the next sync downloads it again whatever its version.</summary>
+            public bool Refetch { get; set; }
+            /// <summary>The <see cref="FileSha256"/> already downloaded again once because the file was broken.</summary>
+            public string RepairedSha256 { get; set; }
+
+            internal bool WasRepaired => !string.IsNullOrEmpty(RepairedSha256)
+                && string.Equals(RepairedSha256, FileSha256, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

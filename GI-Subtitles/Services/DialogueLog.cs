@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 
 namespace GI_Subtitles.Services
@@ -8,22 +9,21 @@ namespace GI_Subtitles.Services
     /// </summary>
     public static class DialogueLog
     {
-        private static readonly string _logDir = Path.Combine(Data.GameDataPaths.Root, "logs");
+        private static string LogDir => Path.Combine(Data.GameDataPaths.Root, "logs");
 
         private static readonly object _lock = new object();
-        private static string _currentFile;
         private static string _lastEntry;
 
-        static DialogueLog()
-        {
-            Directory.CreateDirectory(_logDir);
-            _currentFile = Path.Combine(_logDir, $"dialogue_{DateTime.Now:yyyy-MM-dd}.txt");
-        }
+        /// <summary>The file a line said at <paramref name="at"/> goes into: one a day, also when Kaption runs past midnight.</summary>
+        internal static string FileFor(string dir, DateTime at) =>
+            Path.Combine(dir, string.Create(CultureInfo.InvariantCulture, $"dialogue_{at:yyyy-MM-dd}.txt"));
 
         /// <summary>
         /// Log a matched translation entry to today's file.
         /// </summary>
-        public static void Log(string header, string polishText)
+        public static void Log(string header, string polishText) => Write(LogDir, DateTime.Now, header, polishText);
+
+        internal static void Write(string dir, DateTime at, string header, string polishText)
         {
             if (string.IsNullOrWhiteSpace(polishText)) return;
 
@@ -36,17 +36,18 @@ namespace GI_Subtitles.Services
             {
                 try
                 {
-                    string timestamp = DateTime.Now.ToString("HH:mm:ss");
+                    string timestamp = at.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
                     string line = string.IsNullOrEmpty(header)
                         ? $"[{timestamp}] {polishText}"
                         : $"[{timestamp}] {header}: {polishText}";
 
-                    File.AppendAllText(_currentFile, line + Environment.NewLine);
+                    Directory.CreateDirectory(dir);
+                    File.AppendAllText(FileFor(dir, at), line + Environment.NewLine);
                 }
                 catch { /* Don't crash the app for logging failures */ }
             }
         }
 
-        public static string GetCurrentLogPath() => _currentFile;
+        public static string GetCurrentLogPath() => FileFor(LogDir, DateTime.Now);
     }
 }

@@ -165,19 +165,23 @@ namespace GI_Subtitles.Services.Characters
             return Parse(body);
         }
 
-        internal static QuestGuide[] Parse(string body)
+        internal static QuestGuide[] Parse(string body) => Parse(body, "genshin", "genshin-impact");
+
+        /// <summary>The list of the game with this manifest id; every link must be a page under its <paramref name="hub"/>.</summary>
+        internal static QuestGuide[] Parse(string body, string game, string hub)
         {
             try
             {
                 var index = JsonSerializer.Deserialize<Index>(body, JsonSerializerOptions.Web);
-                if (index is not { Schema: 1, Game: "genshin", Quests.Length: > 0 and <= 2000 }) return [];
+                if (index is not { Schema: 1, Quests.Length: > 0 and <= 2000 } || index.Game != game) return [];
+                hub = Regex.Escape(hub);
                 foreach (var q in index.Quests)
                 {
                     if (q == null || string.IsNullOrWhiteSpace(q.Title) || q.Title.Length > 300 || q.TitlePl?.Length > 300 ||
                         q.Aliases == null || q.Objectives == null || q.Objectives.Any(o => o == null) ||
                         q.Primogems < 0 || q.Rank < 0 ||
-                        !Regex.IsMatch(q.En ?? "", @"\A/quests/genshin-impact/[a-z0-9-]+/\z") ||
-                        (q.Pl != null && !Regex.IsMatch(q.Pl, @"\A/pl/questy/genshin-impact/[a-z0-9-]+/\z")))
+                        !Regex.IsMatch(q.En ?? "", $@"\A/quests/{hub}/[a-z0-9-]+/\z") ||
+                        (q.Pl != null && !Regex.IsMatch(q.Pl, $@"\A/pl/questy/{hub}/[a-z0-9-]+/\z")))
                         return [];
                 }
                 return index.Quests;

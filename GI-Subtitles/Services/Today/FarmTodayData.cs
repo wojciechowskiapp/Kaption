@@ -62,6 +62,9 @@ namespace GI_Subtitles.Services.Today
             }
         }
 
+        // Held to save a showcase and to forget it: an answer that comes after the removal is not saved.
+        private static readonly object PlayerFile = new();
+
         // A UID the API said has no player, and the server day it said so: not asked again until the next reset.
         private static (string Uid, string Day)? _unknownUid;
 
@@ -90,7 +93,10 @@ namespace GI_Subtitles.Services.Today
                         var fresh = ShowcaseRoster.FromApi(text, uid, key, DateTimeOffset.UtcNow);
                         if (fresh != null)
                         {
-                            WriteAtomic(ShowcaseFile, fresh.ToCacheJson());
+                            lock (PlayerFile)
+                            {
+                                if (FarmCardSettings.Uid == uid) WriteAtomic(ShowcaseFile, fresh.ToCacheJson());
+                            }
                             Logger.Log.Info($"Farm card: showcase read ({fresh.Characters.Count} characters).");
                             return new ShowcaseRead(fresh, false);
                         }
@@ -120,14 +126,38 @@ namespace GI_Subtitles.Services.Today
             }
         }
 
-        /// <summary>"Usuń UID i dane": the key and the cached showcase go.</summary>
-        public static void ForgetPlayer()
+        // The last removal left something on the disk (a file held open).
+        private static bool _removalOwed;
+
+        /// <summary>The player asked to remove their data and Windows still held some of it.</summary>
+        public static bool RemovalOwed => _removalOwed;
+
+        /// <summary>There is something to remove without a UID in the settings: a showcase, or what a removal could not reach.</summary>
+        public static bool HasLeftovers => _removalOwed || File.Exists(ShowcaseFile);
+
+        /// <summary>
+        /// "Usuń UID i dane": the Genshin UID, typed or read off the screen, and the cached showcase go. False when some
+        /// of it is still on the disk (a file held open).
+        /// </summary>
+        public static bool ForgetPlayer()
         {
-            FarmCardSettings.ForgetUid();
-            _unknownUid = null;
-            try { if (File.Exists(ShowcaseFile)) File.Delete(ShowcaseFile); }
-            catch (Exception ex) { Logger.Log.Warn($"Farm card: cached showcase not deleted: {ex.Message}"); }
-            Logger.Log.Info("Farm card: UID and cached showcase forgotten.");
+            lock (PlayerFile)
+            {
+                bool gone = FarmCardSettings.ForgetUid();
+                _unknownUid = null;
+                foreach (string file in new[] { ShowcaseFile, ShowcaseFile + ".part" })
+                {
+                    try { if (File.Exists(file)) File.Delete(file); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Logger.Log.Warn($"Farm card: cached showcase not deleted: {ex.Message}");
+                        gone = false;
+                    }
+                }
+                _removalOwed = !gone;
+                if (gone) Logger.Log.Info("Farm card: UID and cached showcase forgotten.");
+                return gone;
+            }
         }
 
         private static TodaySchedule ReadSchedule(out DateTime writtenUtc)

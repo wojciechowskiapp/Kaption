@@ -62,6 +62,18 @@ namespace GI_Subtitles.Models
         Missing,
     }
 
+    /// <summary>How far the selected pack is: only a loaded one is in use.</summary>
+    public enum PackUse
+    {
+        InUse,
+        /// <summary>Its lines are being read in now; the subtitles still run on the one before it.</summary>
+        Loading,
+        /// <summary>Loads with the next start of Kaption.</summary>
+        AfterRestart,
+        /// <summary>Selected, and nothing is loaded or loading: not on this PC yet, or it could not be read.</summary>
+        SelectedOnly,
+    }
+
     /// <summary>
     /// One row in the Translations tab. Represents the union of "what's on
     /// disk for this game/lang" and "what the server offers for this game/lang".
@@ -343,8 +355,22 @@ namespace GI_Subtitles.Models
             }
         }
 
-        /// <summary>"Active" when this row is the selected target, empty otherwise — XAML binds directly.</summary>
-        public string ActiveLabel => _isActiveTarget ? L("shell_Pack_Active", "In use") : string.Empty;
+        private PackUse _use;
+        /// <summary>Whether the selected pack is really the one the subtitles run on; SettingsWindow keeps it.</summary>
+        public PackUse Use
+        {
+            get => _use;
+            set { if (_use != value) { _use = value; Raise(nameof(Use)); Raise(nameof(ActiveLabel)); } }
+        }
+
+        /// <summary>What the selected row says about itself, empty on the others — XAML binds directly.</summary>
+        public string ActiveLabel => !_isActiveTarget ? string.Empty : _use switch
+        {
+            PackUse.Loading => L("shell_Pack_Loading", "Loading…"),
+            PackUse.AfterRestart => L("Dash_Status_RestartRequired", "Selected, restart required"),
+            PackUse.SelectedOnly => L("shell_Pack_Selected", "Selected"),
+            _ => L("shell_Pack_Active", "In use"),
+        };
 
         /// <summary>Resource lookup for hosts without a WPF Application (render tests); the app leaves it null.</summary>
         internal static Func<string, object> Lookup;

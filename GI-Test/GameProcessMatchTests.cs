@@ -88,6 +88,8 @@ namespace GI_Test
                 Assert.AreEqual("Genshin", GameDetection.Match(withGenshin, new[] { Shows(10, "Fixture Game") }), "UI order still decides");
                 Assert.AreEqual("Genshin", GameDetection.Match(new[] { Running("GenshinImpact", 20) }, Array.Empty<GameProcessMatch.TopWindow>()),
                     "a game with its own executable needs no window");
+                Assert.AreEqual("FixtureGame", GameDetection.Match(withGenshin, new[] { Shows(10, "Fixture Game") }, "FixtureGame"),
+                    "the chosen game runs too: no switch is offered away from it");
                 Assert.IsNull(GameDetection.Match(Array.Empty<GameDetection.RunningProcess>()));
             }
         }

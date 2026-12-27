@@ -56,6 +56,15 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void RecordingAShortcut_NoOtherShortcutCanFire()
+        {
+            // Ctrl+Shift+S pressed into the recording chip used to start translating, Ctrl+Q to read the screen.
+            var (register, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(Ids), inScope: true, chatOn: true, recording: true);
+            Assert.AreEqual(0, register.Count);
+            CollectionAssert.AreEquivalent(Ids, unregister);
+        }
+
+        [TestMethod]
         public void AtStart_OutOfScope_QuickTranslateIsRegistered()
         {
             var (register, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(), inScope: false, chatOn: true);

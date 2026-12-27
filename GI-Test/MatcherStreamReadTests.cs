@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -67,6 +68,28 @@ namespace GI_Test
             int ceiling = payload.Length / 16384 + 16;
             Assert.IsTrue(stream.ReadCalls <= ceiling,
                 $"{stream.ReadCalls} Read calls for {payload.Length:N0} bytes (ceiling {ceiling}).");
+        }
+
+        /// <summary>Held in memory, the save came on top of the finished index: 1.3 GB more for Genshin, and an 8 GB PC swaps.</summary>
+        [TestMethod]
+        public void Save_NeverHoldsTheIndexInMemory()
+        {
+            OptimizedMatcher matcher = BuildSample(out byte[] payload);
+            IFileProtectionService protection = TestProtection.Create();
+            string path = Path.Combine(Path.GetTempPath(), "TextMapEN_" + Guid.NewGuid().ToString("N") + ".gsmx.gisub");
+            try
+            {
+                TranslationStackBuilder.SaveIndex(protection, matcher, path);   // the key is derived once
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                TranslationStackBuilder.SaveIndex(protection, matcher, path);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                using var saved = protection.DecryptToStream(path);
+                CollectionAssert.AreEqual(payload, saved.ToArray(), "the saved index");
+                Assert.IsTrue(allocated < payload.Length / 2, $"{allocated:N0} bytes allocated to save {payload.Length:N0}.");
+            }
+            finally { File.Delete(path); }
         }
 
         [TestMethod]

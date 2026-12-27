@@ -95,16 +95,27 @@ namespace GI_Test
             Assert.AreEqual(NoticeGateResult.Disabled, gate.Ask(NoticeKind.GuessRank, false, false, Noon.AddHours(1), Never));
             Assert.AreEqual(NoticeGateResult.KindShownToday, gate.Ask(NoticeKind.GuessRank, true, true, Noon.AddHours(1), Never));
 
+            // Subtitles that stopped need the player: that notice is not dropped, goes before the others, and counts.
+            var signedOut = Noon.AddHours(1);
+            Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.SignedOut, true, false, signedOut, () => GameInFront));
+            ledger.MaxPerDay = 9;
+            Assert.AreEqual(NoticeGateResult.Outranked, gate.Ask(NoticeKind.StoryReady, true, false, signedOut, () => Clear));
+            ledger.MaxPerDay = 2;
+            Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.SignedOut, true, false, signedOut, () => Clear));
+            gate.Shown(NoticeKind.SignedOut, signedOut);
+            Assert.AreEqual(3, gate.ShownToday(signedOut));
+
             // A new local day starts from nothing.
             var tomorrow = Noon.AddDays(1);
             Assert.AreEqual(0, gate.ShownToday(tomorrow));
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.GuessRank, true, false, tomorrow, () => Clear));
 
-            // The setting is the cap: three a day lets a third through, zero lets none.
-            ledger.MaxPerDay = 3;
+            // The setting is the cap: four a day lets a fourth through, zero lets none.
+            ledger.MaxPerDay = 4;
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.GuessRank, true, false, Noon.AddHours(3), () => Clear));
             ledger.MaxPerDay = 0;
             Assert.AreEqual(NoticeGateResult.CapReached, gate.Ask(NoticeKind.GuessRank, true, false, tomorrow, Never));
+            Assert.AreEqual(NoticeGateResult.CapReached, gate.Ask(NoticeKind.SignedOut, true, false, tomorrow, Never), "zero is the player's own no");
         }
 
         [TestMethod]

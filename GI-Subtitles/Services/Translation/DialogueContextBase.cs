@@ -27,10 +27,9 @@ namespace GI_Subtitles.Services.Translation
         // All ids use long to handle game values that exceed Int32.MaxValue.
 
         private Dictionary<long, DialogNode> _dialogGraph;
+        // By the raw text and, for gender branches, colour tags and placeholders, by the pack's key too
+        // (PackKeyText.Clean): the matcher hands back pack keys.
         private Dictionary<string, List<long>> _textToDialogIds;
-        // Graph lines whose pack key (PackKeyText.Clean) normalizes differently from the raw text: gender
-        // branches, colour tags, placeholders. The matcher hands back pack keys, so evidence checks need both.
-        private HashSet<string> _packKeyOnlyLines;
         private Dictionary<string, (ulong Hash, string Name)> _npcNames;
         private Dictionary<long, TalkNode> _talkIndex;
         // Post phase-3: a slim residual map that carries ONLY the hashes still
@@ -90,6 +89,18 @@ namespace GI_Subtitles.Services.Translation
         // (cache is predictions, not ground truth); cost of unbounded growth
         // was 50-200 MB of retained strings + dict overhead per play session.
         private const int MAX_NPC_CACHE = 3000;
+
+        // Room above the speakers' own lines for lines learned while playing. One speaker can fill the cap above
+        // (Genshin's Paimon has 13,206 lines); without this room every line learned after that flushed the cache.
+        private const int MAX_LEARNED_LINES = 500;
+
+        // The graph nodes of the last lines shown, and when: what GetPlayedQuestTitle reads. A fade-out keeps it.
+        private readonly (List<long> Nodes, DateTime AtUtc)[] _trail = new (List<long>, DateTime)[64];
+        private int _trailNext;
+        internal static readonly TimeSpan QuestPlayedFor = TimeSpan.FromMinutes(60);
+
+        // Nodes that conversations of different quests run through: their lines name no quest.
+        private readonly HashSet<long> _nodesOfManyQuests = new HashSet<long>();
 
         private readonly object _lock = new object();
 
@@ -710,6 +721,7 @@ namespace GI_Subtitles.Services.Translation
             if (!metaExists)
                 return DialoguePrepareFailure.None; // v1 bundles have no meta — tolerate.
 
+            SafeFile.WaitUntilReadable(Path.ChangeExtension(metaPath, ".gisub"));
             try
             {
                 // Sub-KB sidecar file — a scoped streaming read by
@@ -738,6 +750,16 @@ namespace GI_Subtitles.Services.Translation
                     $"BundleMeta for \"{ExpectedBundleGame}\" was encrypted on another device ({ex.Message}); " +
                     "refusing to load until the gamedata bundle is re-downloaded.");
                 return DialoguePrepareFailure.StaleMachineBoundFile;
+            }
+            catch (Exception ex) when (CryptoFailure.IsDamaged(ex))
+            {
+                Logger.Log.Warn($"BundleMeta for \"{ExpectedBundleGame}\" is damaged ({ex.Message}); refusing to load until the gamedata bundle is re-downloaded.");
+                return DialoguePrepareFailure.DamagedFile;
+            }
+            catch (Exception ex) when (SafeFile.IsHeld(ex))
+            {
+                Logger.Log.Warn($"BundleMeta for \"{ExpectedBundleGame}\" is held by another program ({ex.Message}); no prediction until the next load.");
+                return DialoguePrepareFailure.Other;
             }
             catch (Exception ex)
             {
@@ -907,32 +929,24 @@ namespace GI_Subtitles.Services.Translation
 
                 // Fuzzy match in chain cache (OCR errors: l↔1, O↔0)
                 int fuzzyThreshold = normalizedInput.Length >= 20 ? 3 : 2;
-                string bestMatch = null;
-                int bestDist = fuzzyThreshold;
-                HotCacheEntry bestEntry = default;
+                var chainNearest = new NearestLine();
 
                 foreach (var kvp in _chainCache)
                 {
                     int shorter = Math.Min(normalizedInput.Length, kvp.Key.Length);
                     int longer = Math.Max(normalizedInput.Length, kvp.Key.Length);
-                    if (longer - shorter > shorter / 5 + 1)
+                    // One letter off a two-letter reply is another word: "No." is not "So?".
+                    if (normalizedInput.Length < 3 || longer - shorter > shorter / 5 + 1)
                         continue;
 
-                    int dist = QuickEditDistance(normalizedInput, kvp.Key, bestDist);
-                    if (dist < bestDist)
-                    {
-                        bestDist = dist;
-                        bestMatch = kvp.Key;
-                        bestEntry = kvp.Value;
-                        if (dist == 0) break;
-                    }
+                    chainNearest.Offer(QuickEditDistance(normalizedInput, kvp.Key, chainNearest.Bound(fuzzyThreshold - 1)), fuzzyThreshold - 1, kvp.Value, false);
                 }
 
-                if (bestMatch != null)
+                if (chainNearest.IsClear)
                 {
-                    matchedKey = bestEntry.OriginalEnText;
+                    matchedKey = chainNearest.Entry.OriginalEnText;
                     HotCacheHits++;
-                    return bestEntry.Translation;
+                    return chainNearest.Entry.Translation;
                 }
 
                 // Prefix match in chain cache (typewriter effect).
@@ -1049,12 +1063,9 @@ namespace GI_Subtitles.Services.Translation
                 // until a full-length match confirms the line.
                 if (normalizedInput.Length >= 8 && _npcCache.Count > 0)
                 {
-                    string npcBestKey = null;
-                    HotCacheEntry npcBestEntry = default;
-                    bool npcBestIsPrefix = false;
+                    var nearest = new NearestLine();
                     int fullThreshold   = Math.Max(3, normalizedInput.Length / 5);
                     int prefixThreshold = Math.Max(2, normalizedInput.Length / 8);
-                    int npcBestDist = Math.Max(fullThreshold, prefixThreshold) + 1;
 
                     foreach (var kvp in _npcCache)
                     {
@@ -1064,43 +1075,69 @@ namespace GI_Subtitles.Services.Translation
                         {
                             // Prefix-aligned: trim cached to OCR length.
                             string cachedPrefix = kvp.Key.Substring(0, normalizedInput.Length);
-                            dist = QuickEditDistance(normalizedInput, cachedPrefix, prefixThreshold + 1);
-                            if (dist > prefixThreshold) continue;
+                            dist = QuickEditDistance(normalizedInput, cachedPrefix, nearest.Bound(prefixThreshold));
                             isPrefixMode = true;
                         }
                         else
                         {
-                            dist = QuickEditDistance(normalizedInput, kvp.Key, fullThreshold + 1);
-                            if (dist > fullThreshold) continue;
+                            dist = QuickEditDistance(normalizedInput, kvp.Key, nearest.Bound(fullThreshold));
                             isPrefixMode = false;
                         }
-
-                        if (dist < npcBestDist)
-                        {
-                            npcBestDist = dist;
-                            npcBestKey = kvp.Key;
-                            npcBestEntry = kvp.Value;
-                            npcBestIsPrefix = isPrefixMode;
-                            if (dist == 0) break;
-                        }
+                        nearest.Offer(dist, isPrefixMode ? prefixThreshold : fullThreshold, kvp.Value, isPrefixMode);
                     }
 
-                    if (npcBestKey != null)
+                    if (nearest.IsClear)
                     {
-                        matchedKey = npcBestEntry.OriginalEnText;
+                        matchedKey = nearest.Entry.OriginalEnText;
                         // Prefix-mode hits are "we think this is what the
                         // typewriter is typing" — don't advance chain state
                         // until a subsequent full-length confirms. Same
                         // semantic as Tier 2's prefix-match path above.
-                        isPartialMatch = npcBestIsPrefix;
+                        isPartialMatch = nearest.IsStart;
                         HotCacheHits++;
-                        return npcBestEntry.Translation;
+                        return nearest.Entry.Translation;
                     }
                 }
             }
 
             HotCacheMisses++;
             return null;
+        }
+
+        // Letters by which the nearest line must beat every line with another translation. On 2,814 half-typed Genshin
+        // reads: 0 left 182 wrong and 137 unanswered, 1 left 140 and 184, 2 leaves 109 and 216, 3 left 92 and 236.
+        private const int NearestLineMargin = 2;
+
+        /// <summary>
+        /// The remembered line closest to a read, and how much closer it is than any line that says something else.
+        /// Lines within reach of each other ("Bye, Thoma!", "Bye, Arama!") are told apart by a few letters, so a read
+        /// that is about as close to both names neither.
+        /// </summary>
+        private struct NearestLine
+        {
+            private int _best, _second;
+            public HotCacheEntry Entry;
+            public bool IsStart;
+
+            public NearestLine() => _best = _second = int.MaxValue;
+
+            /// <summary>From this distance on a line neither is the nearest nor stands in its way.</summary>
+            public readonly int Bound(int reach) => Math.Min(reach + 1, _best) + NearestLineMargin;
+
+            public void Offer(int distance, int reach, in HotCacheEntry entry, bool isStart)
+            {
+                if (distance >= Bound(reach)) return;
+                if (distance <= reach && distance < _best)
+                {
+                    if (Entry.Translation != entry.Translation) _second = Math.Min(_second, _best);
+                    _best = distance;
+                    Entry = entry;
+                    IsStart = isStart;
+                }
+                else if (distance < _second && Entry.Translation != entry.Translation) _second = distance;
+            }
+
+            public readonly bool IsClear => _best != int.MaxValue && _second - _best >= NearestLineMargin;
         }
 
         // --- Node resolution + state updates ---
@@ -1140,8 +1177,29 @@ namespace GI_Subtitles.Services.Translation
             string normalized = OptimizedMatcher.NormalizeInput(enText, true);
             if (normalized.Length == 0) return false;
             lock (_lock)
-                return (_textToDialogIds.TryGetValue(normalized, out var ids) && ids != null && ids.Count > 0) ||
-                       _packKeyOnlyLines?.Contains(normalized) == true;
+                return _textToDialogIds.TryGetValue(normalized, out var ids) && ids != null && ids.Count > 0;
+        }
+
+        public bool IsPredictedLine(string packKey)
+        {
+            if (string.IsNullOrEmpty(packKey) || !EnsureLoadedCore()) return false;
+            lock (_lock) return _chainCache.ContainsKey(OptimizedMatcher.NormalizeInput(packKey, true));
+        }
+
+        public bool SaysLine(string detectedNpcName, string enText)
+        {
+            if (string.IsNullOrEmpty(detectedNpcName) || string.IsNullOrEmpty(enText) || !EnsureLoadedCore() ||
+                _textToDialogIds == null || _npcNameToRoleIds == null) return false;
+            string name = ExtractNpcFirstName(detectedNpcName);
+            if (string.IsNullOrEmpty(name)) return false;
+            lock (_lock)
+            {
+                if (!_npcNameToRoleIds.TryGetValue(name, out var roles) ||
+                    !_textToDialogIds.TryGetValue(OptimizedMatcher.NormalizeInput(enText, true), out var ids)) return false;
+                foreach (long id in ids)
+                    if (_dialogGraph.TryGetValue(id, out var node) && roles.Contains(node.RoleId)) return true;
+                return false;
+            }
         }
 
         // The three reads below serve a lesson from the game. They only look into tables that LoadCore filled once and
@@ -1156,7 +1214,6 @@ namespace GI_Subtitles.Services.Translation
             if (!_isFullyLoaded || _textToDialogIds == null || string.IsNullOrEmpty(key)) return default;
             string normalized = OptimizedMatcher.NormalizeInput(key, true);
             if (normalized.Length == 0) return default;
-            if (_packKeyOnlyLines?.Contains(normalized) == true) return (true, null);
             if (!_textToDialogIds.TryGetValue(normalized, out var ids) || ids.Count == 0) return default;
             if (ids.Count == 1 && _dialogGraph.TryGetValue(ids[0], out var node) && node.EnText == key &&
                 !string.IsNullOrEmpty(node.RoleId) && _npcNames != null &&
@@ -1292,12 +1349,14 @@ namespace GI_Subtitles.Services.Translation
                 // The two-tier system keeps this safe: NPC cache uses exact + prefix
                 // only (no fuzzy), so wrong matches are avoided.
                 int loaded = 0;
+                long started = Stopwatch.GetTimestamp();
                 foreach (string roleId in roleIds)
                 {
                     if (!_npcToDialogIds.TryGetValue(roleId, out var dialogIds))
                         continue;
                     foreach (long dialogId in dialogIds)
                     {
+                        if (_npcCache.Count >= MAX_NPC_CACHE) break; // nothing more goes in
                         if (!_dialogGraph.TryGetValue(dialogId, out var node)) continue;
                         loaded += TryAddToCache(_npcCache, dialogId, node, translationDict);
                     }
@@ -1305,7 +1364,7 @@ namespace GI_Subtitles.Services.Translation
 
                 if (loaded > 0 && Logger.IsDebugEnabled)
                 {
-                    Logger.Log.Debug($"Pre-loaded {loaded} first-lines for NPC \"{normName}\"");
+                    Logger.Log.Debug(Logger.Dialogue($"Pre-loaded {loaded} first-lines for NPC \"{normName}\" in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms"));
                 }
             }
         }
@@ -1329,11 +1388,12 @@ namespace GI_Subtitles.Services.Translation
 
             // Cap guard — see MAX_NPC_CACHE comment. Flush when we hit the
             // ceiling rather than growing without bound.
-            if (_npcCache.Count >= MAX_NPC_CACHE)
+            if (_npcCache.Count >= MAX_NPC_CACHE + MAX_LEARNED_LINES)
             {
-                try { Common.Logger.Log.Info($"[HotCache] _npcCache reached {MAX_NPC_CACHE} entries — flushing to prevent unbounded growth."); }
+                try { Common.Logger.Log.Info($"[HotCache] _npcCache reached {_npcCache.Count} entries — flushing to prevent unbounded growth."); }
                 catch { /* swallow */ }
                 _npcCache.Clear();
+                _loadedNpcs.Clear(); // or the speaker's own lines would stay away until the conversation ends
             }
 
             _npcCache[normalized] = new HotCacheEntry
@@ -1350,15 +1410,11 @@ namespace GI_Subtitles.Services.Translation
             // Post phase-3: read the pre-resolved EnText off the node instead
             // of round-tripping through the full _textMapEN dictionary
             // (~200k hash→string lookups avoided over the app lifetime).
-            string enText = node.EnText;
-            if (string.IsNullOrEmpty(enText)) return 0;
+            if (string.IsNullOrEmpty(node.EnText)) return 0;
 
+            string enText = PackLine(node.EnText, translationDict, out string translation);
             string normalized = OptimizedMatcher.NormalizeInput(enText, true);
             if (string.IsNullOrEmpty(normalized) || cache.ContainsKey(normalized)) return 0;
-
-            string translation = null;
-            if (translationDict != null && translationDict.TryGetValue(enText, out var pl))
-                translation = pl;
 
             if (string.IsNullOrEmpty(translation)) return 0;
 
@@ -1425,6 +1481,8 @@ namespace GI_Subtitles.Services.Translation
                     return;
                 }
 
+                _trail[_trailNext++ % _trail.Length] = (candidateIds, DateTime.UtcNow);
+
                 long bestDialogId = DisambiguateNode(candidateIds, detectedNpcName);
                 if (bestDialogId == 0)
                     return;
@@ -1484,6 +1542,7 @@ namespace GI_Subtitles.Services.Translation
                 // Inline EnText — see TryAddToCache comment on the phase-3 drop.
                 string enText = nextNode.EnText;
                 if (string.IsNullOrEmpty(enText)) return null;
+                enText = PackLine(enText, null, out _); // as PopulateHotCache keyed it
 
                 // Look up in chain cache first, then try translation dict.
                 string normalized = OptimizedMatcher.NormalizeInput(enText, true);
@@ -1592,13 +1651,18 @@ namespace GI_Subtitles.Services.Translation
         }
 
         // The pack keys lines by their cleaned text (male branch, no markup); the screen shows that text too.
-        private static AnswerCandidate ToCandidate(long id, in DialogNode node, Dictionary<string, string> translationDict)
+        private static string PackLine(string raw, Dictionary<string, string> translationDict, out string translation)
         {
-            string raw = node.EnText;
             string text = PackKeyText.MayDiffer(raw) ? PackKeyText.Clean(raw) : raw.Trim();
-            string translation = null;
+            translation = null;
             if (translationDict != null && !translationDict.TryGetValue(text, out translation))
                 translationDict.TryGetValue(raw, out translation);
+            return text;
+        }
+
+        private static AnswerCandidate ToCandidate(long id, in DialogNode node, Dictionary<string, string> translationDict)
+        {
+            string text = PackLine(node.EnText, translationDict, out string translation);
             return new AnswerCandidate(id, text, OptimizedMatcher.NormalizeInput(text, true),
                 string.IsNullOrEmpty(translation) ? null : translation);
         }
@@ -1680,6 +1744,51 @@ namespace GI_Subtitles.Services.Translation
                 // quest-type-code mappings (AQ / WQ / IQ / …) can be swapped.
                 return ResolveQuestBanner(talk.QuestId);
             }
+        }
+
+        /// <inheritdoc/>
+        public string GetPlayedQuestTitle(DateTime nowUtc)
+        {
+            if (!_isFullyLoaded || _questInfo == null || _talkIndex == null) return null;
+            lock (_lock)
+            {
+                long quest = 0;
+                List<long> newest = null;
+                for (int back = 1; back <= Math.Min(_trailNext, _trail.Length); back++)
+                {
+                    var (nodes, at) = _trail[(_trailNext - back) % _trail.Length];
+                    if ((nowUtc - at).Duration() > QuestPlayedFor) return null;
+                    long said = OnlyQuestOf(nodes);
+                    if (said == 0) continue;
+                    if (quest == 0) (quest, newest) = (said, nodes);
+                    else if (said != quest) return null;
+                    // One line can sit under two keys, in two lists: only other nodes are a second proof.
+                    else if (!nodes.Exists(newest.Contains)) return UniqueTitleOf(quest);
+                }
+                return null;
+            }
+        }
+
+        /// <summary>The quest every node with this text belongs to; 0 when one of them is another quest's or nobody's.</summary>
+        private long OnlyQuestOf(List<long> nodes)
+        {
+            long quest = 0;
+            foreach (long id in nodes)
+            {
+                if (_nodesOfManyQuests.Contains(id) || !_dialogToTalkId.TryGetValue(id, out long talkId) ||
+                    !_talkIndex.TryGetValue(talkId, out var talk) || talk.QuestId == 0 ||
+                    (quest != 0 && talk.QuestId != quest)) return 0;
+                quest = talk.QuestId;
+            }
+            return quest;
+        }
+
+        private string UniqueTitleOf(long questId)
+        {
+            if (!_questInfo.TryGetValue(questId, out var quest) || string.IsNullOrWhiteSpace(quest.QuestTitle)) return null;
+            foreach (var other in _questInfo)
+                if (other.Key != questId && other.Value.QuestTitle == quest.QuestTitle) return null;
+            return quest.QuestTitle;
         }
 
         /// <summary>
@@ -2020,6 +2129,8 @@ namespace GI_Subtitles.Services.Translation
 
                 while (current != 0 && visited.Add(current))
                 {
+                    if (_dialogToTalkId.TryGetValue(current, out long other) && _talkIndex[other].QuestId != talkKv.Value.QuestId)
+                        _nodesOfManyQuests.Add(current);
                     _dialogToTalkId[current] = talkId;
                     if (_dialogGraph.TryGetValue(current, out var node) && node.NextDialogIds.Length > 0)
                         current = node.NextDialogIds[0];
@@ -2034,7 +2145,6 @@ namespace GI_Subtitles.Services.Translation
             _textToDialogIds = new Dictionary<string, List<long>>(
                 _dialogGraph?.Count ?? 0, StringComparer.OrdinalIgnoreCase);
             _npcToDialogIds = new Dictionary<string, List<long>>();
-            _packKeyOnlyLines = new HashSet<string>(StringComparer.Ordinal);
 
             if (_dialogGraph == null)
                 return;
@@ -2053,15 +2163,9 @@ namespace GI_Subtitles.Services.Translation
                 if (PackKeyText.MayDiffer(enText))
                 {
                     string packKey = OptimizedMatcher.NormalizeInput(PackKeyText.Clean(enText), true);
-                    if (packKey.Length > 0 && packKey != normalized) _packKeyOnlyLines.Add(packKey);
+                    if (packKey.Length > 0 && packKey != normalized) IndexLine(packKey, kv.Key);
                 }
-
-                if (!_textToDialogIds.TryGetValue(normalized, out var list))
-                {
-                    list = new List<long>(1);
-                    _textToDialogIds[normalized] = list;
-                }
-                list.Add(kv.Key);
+                IndexLine(normalized, kv.Key);
 
                 // NPC-wide index for idle talk prediction.
                 string npcId = kv.Value.RoleId;
@@ -2075,6 +2179,13 @@ namespace GI_Subtitles.Services.Translation
                     npcList.Add(kv.Key);
                 }
             }
+        }
+
+        private void IndexLine(string normalized, long dialogId)
+        {
+            if (!_textToDialogIds.TryGetValue(normalized, out var list))
+                _textToDialogIds[normalized] = list = new List<long>(1);
+            list.Add(dialogId);
         }
 
         // --- Hot cache population ---
@@ -2100,17 +2211,13 @@ namespace GI_Subtitles.Services.Translation
                     continue;
 
                 // Inline EnText — see TryAddToCache comment on the phase-3 drop.
-                string enText = nextNode.EnText;
-                if (string.IsNullOrEmpty(enText))
+                if (string.IsNullOrEmpty(nextNode.EnText))
                     continue;
 
+                string enText = PackLine(nextNode.EnText, translationDict, out string translation);
                 string normalized = OptimizedMatcher.NormalizeInput(enText, true);
                 if (string.IsNullOrEmpty(normalized) || _chainCache.ContainsKey(normalized))
                     continue;
-
-                string translation = null;
-                if (translationDict != null && translationDict.TryGetValue(enText, out var pl))
-                    translation = pl;
 
                 if (!string.IsNullOrEmpty(translation))
                 {

@@ -64,17 +64,54 @@ namespace GI_Subtitles
             // The E2E mode's app writes nothing outside its data folder, Velopack's shared log included.
             if (GI_Subtitles.Services.Update.VelopackStartup.LocatorFor(E2EMode.IsActive) is { } locator)
                 velopack.SetLocator(locator);
-            velopack.Run();
 
-            var app = new App();
-            app.InitializeComponent();
+            App app;
+            try
+            {
+                velopack.Run();
+                Logger.ConfigureFromFile();
+                app = new App();
+                app.InitializeComponent();
+            }
+            // An installer's hook must not wait at a message box: there the exception goes back to the installer.
+            catch (Exception ex) when (!(args.Length > 0 && args[0].StartsWith("--veloapp-", StringComparison.OrdinalIgnoreCase)))
+            {
+                // A damaged library (a power cut leaves empty files) can stop WPF itself: only Windows' own box is left,
+                // and no string dictionary. Later failures of the start: EndBrokenStart.
+                Console.Error.WriteLine(ex);
+                bool polish = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pl";
+                // A file Windows blocks is not damaged: installing again would change nothing.
+                bool blocked = GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _);
+                string body = (blocked, polish) switch
+                {
+                    (true, true) => "Windows zablokował plik, którego Kaption potrzebuje. Co możesz zrobić: kaption.one/pl/security/#smart-app-control",
+                    (true, false) => "Windows blocked a file Kaption needs. What you can do: kaption.one/security/#smart-app-control",
+                    (false, true) => "Jeden z plików Kaption jest uszkodzony. Zainstaluj Kaption ponownie z kaption.one, ustawienia zostaną.",
+                    (false, false) => "One of Kaption's files is damaged. Install Kaption again from kaption.one, your settings stay.",
+                };
+                PlainMessageBox(IntPtr.Zero, body,
+                    polish ? "Nie udało się uruchomić Kaption" : "Kaption couldn't start", 0x10 /* MB_ICONERROR */);
+                Environment.Exit(blocked ? FileBlockedExitCode : StartFailedExitCode);
+                return;
+            }
             app.Run();
         }
 
-        private static Mutex _mutex = null;
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int PlainMessageBox(IntPtr owner, string text, string caption, uint type);
 
-        /// <summary>Exit code when <see cref="E2EMode.Refusal"/> stops a start (Shutdown codes 1-4 are the startup gates).</summary>
+        /// <summary>Held for the whole run; null in the end-to-end mode.</summary>
+        private static GI_Subtitles.Services.Startup.SingleInstance _oneCopy;
+        private bool _handedOver;
+
+        /// <summary>Exit code when <see cref="E2EMode.Refusal"/> stops a start (Shutdown codes 1-4 are the startup gates and the sign-in).</summary>
         internal const int E2ERefusedExitCode = 5;
+
+        /// <summary>Exit code when Windows blocked one of Kaption's files, after the player was told.</summary>
+        internal const int FileBlockedExitCode = 7;
+
+        /// <summary>Exit code of a start that ended on an unexpected error, after the player was told.</summary>
+        internal const int StartFailedExitCode = 6;
 
         /// <summary>
         /// Process-wide licensing service. Constructed in <see cref="OnStartup"/> before
@@ -126,6 +163,9 @@ namespace GI_Subtitles
         /// DownloadingTranslations so any reader seeing that state is guaranteed to
         /// find a non-null task to await.</summary>
         public static Task InitialSyncTask { get; private set; }
+
+        /// <summary>False when that sync could not ask every source: the subtitle watch then tries again soon.</summary>
+        public static bool InitialSyncComplete { get; private set; } = true;
 
         private static int _translationUpdateRequiresRestart;
         private static string _translationUpdateSummary = string.Empty;
@@ -396,16 +436,34 @@ namespace GI_Subtitles
         /// </summary>
         protected override void OnExit(ExitEventArgs e)
         {
-            try { Logger.Log.Info($"=== Application exit: code={e.ApplicationExitCode} ==="); } catch { /* best-effort */ }
+            StopAnsweringOtherStarts();
+            // A start that was handed over never ran, and app.log belongs to the copy that does.
+            if (!_handedOver)
+            {
+                try { Logger.Log.Info($"=== Application exit: code={e.ApplicationExitCode} ==="); } catch { /* best-effort */ }
+            }
             base.OnExit(e);
         }
 
+        /// <summary>
+        /// The start itself is <see cref="RunStart"/>. An error that leaves it would reach the dispatcher's handler, which
+        /// keeps the process alive with no window and no tray icon: here it is said and the process ends.
+        /// </summary>
         protected override void OnStartup(StartupEventArgs e)
         {
             // Suspend WPF's auto-shutdown while the pre-MainWindow dialogs run: each
             // dialog close would take Windows.Count to zero and shut the app down.
-            // Restored at the end of this method, just before MainWindow is created.
+            // Restored at the end of RunStart, just before MainWindow is created.
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _drawing = new GI_Subtitles.Services.Startup.DrawingRecovery(e.Args, StartAgainBecauseDrawingStopped,
+                SayDrawingStopped, tray: () => !AppWindowInUse());
+            try { RunStart(e); }
+            catch (Exception ex) { if (!_drawing.Handle(ex)) EndBrokenStart(ex); }
+        }
+
+        private void RunStart(StartupEventArgs e)
+        {
+            if (!ClaimOneCopy(e.Args)) return;
 
             // The region picker's log lives with every other file of the app (the E2E suite's folder in its test mode).
             global::Screenshot.DebugLogger.Folder = GameDataPaths.Root;
@@ -441,7 +499,9 @@ namespace GI_Subtitles
                 catch (Exception ex) { Logger.Log.Warn($"PC line skipped: {ex.Message}"); }
             });
             StartedInTray = GI_Subtitles.Services.Startup.StartupArguments.IsTrayStart(e.Args);
-            if (StartedInTray) Logger.Log.Info("Started with Windows (--tray): the app window stays closed.");
+            bool afterDrawingStopped = GI_Subtitles.Services.Startup.StartupArguments.IsAfterDrawingStopped(e.Args);
+            if (afterDrawingStopped) Logger.Log.Info("Started again because Windows had stopped drawing the last copy's windows.");
+            else if (StartedInTray) Logger.Log.Info("Started with Windows (--tray): the app window stays closed.");
             GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("process start");
             GI_Subtitles.Core.Runtime.RamDiag.StartBackgroundMonitor();
 
@@ -515,6 +575,19 @@ namespace GI_Subtitles
             };
             DispatcherUnhandledException += (s, args) =>
             {
+                if (_drawing.Handle(args.Exception))
+                {
+                    args.Handled = true;
+                    return;
+                }
+                if (_mainWindowLoading)
+                {
+                    // The overlay window sets up the tray icon and the app window as it loads: without them nothing is left to click.
+                    args.Handled = true;
+                    _mainWindowLoading = false;
+                    EndBrokenStart(args.Exception);
+                    return;
+                }
                 ReportUnhandledException("UI", "Unhandled UI exception", args.Exception, "ui");
                 args.Handled = true; // Prevent crash — log and continue
             };
@@ -524,30 +597,9 @@ namespace GI_Subtitles
                 args.SetObserved(); // Prevent crash
             };
 
-            string appDir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-            Directory.SetCurrentDirectory(appDir);
-            const string appName = "Kaption";
-            bool createdNew;
-
-            // The end-to-end suite runs beside the player's own Kaption: no shared mutex, nothing killed.
+            Directory.SetCurrentDirectory(AppContext.BaseDirectory);
             if (E2EMode.IsActive)
-            {
-                createdNew = true;
                 Logger.Log.Warn($"E2E mode: data in {GameDataPaths.Root}; sign-in, first-run windows and the startup sync are skipped.");
-            }
-            else
-            {
-                _mutex = new Mutex(true, appName, out createdNew);
-            }
-
-            if (!createdNew)
-            {
-                Process current = Process.GetCurrentProcess();
-                foreach (var process in Process.GetProcessesByName(current.ProcessName).Where(p => p.Id != current.Id))
-                {
-                    process.Kill();
-                }
-            }
 
             // Register in-memory log appender for the Logs tab
             Logger.RegisterInMemoryAppender();
@@ -604,15 +656,17 @@ namespace GI_Subtitles
 
             // A newer version is downloaded, applied and started before any window below can stop this start, so a
             // release can always repair a start that fails. Every failure here is a Warn and the start goes on.
-            if (RunStartupUpdateEarly() == GI_Subtitles.Services.Update.StartupUpdateOutcome.Restarting)
+            // Not after a drawing fault: a game is probably on, and its subtitles should not wait for a download.
+            if (!afterDrawingStopped && RunStartupUpdateEarly() == GI_Subtitles.Services.Update.StartupUpdateOutcome.Restarting)
             {
                 // Velopack has already ended the process inside the call; this only runs if it returned.
                 Shutdown(0);
                 return;
             }
 
-            // Smart App Control (Windows 11) blocks unsigned files Kaption needs: say so now, before setup and sign-in.
-            if (GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedReference(typeof(App).Assembly) is Exception blocked)
+            // Smart App Control (Windows 11) or an antivirus blocks a file Kaption needs: say so now, before setup and sign-in.
+            if ((GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedReference(typeof(App).Assembly)
+                 ?? GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedLibrary()) is Exception blocked)
             {
                 QuitBecauseWindowsBlockedAFile(blocked);
                 return;
@@ -654,9 +708,9 @@ namespace GI_Subtitles
             }
 
             // ── Licensing gate (Step 0 in the install experience) ────────────
-            // Must run BEFORE MainWindow shows. If the user has no activation on
-            // file, OR their activation has hard-expired, block the main UI
-            // behind the LoginWindow until they sign in (or quit).
+            // Must run BEFORE MainWindow shows. Without a sign-in on this PC, or
+            // with one the server refuses, block the main UI behind the
+            // LoginWindow until they sign in (or quit).
             if (!E2EMode.IsActive && !EnsureActivated())
             {
                 // User quit instead of signing in. Exit cleanly with non-zero
@@ -670,15 +724,7 @@ namespace GI_Subtitles
             // privacy question from the main window once it is in front (SettingsWindow.PcCheck.cs), never here before
             // it: a start with Windows into the tray or a running game must not get a modal.
 
-            // Attach user context so Sentry (next session) can correlate
-            // crashes per-install without ever shipping PII.
-            try
-            {
-                var activation = LicenseService?.CurrentActivation;
-                if (activation != null)
-                    CrashReportingService.SetUserContext(activation.ActivationId, activation.Email);
-            }
-            catch (Exception ex) { Logger.Log.Warn($"SetUserContext failed: {ex.Message}"); }
+            SetCrashReportId();
 
             // Per-device file-protection secret: foreground blocking fetch.
             // ServerKeyFileProtectionService is the only encryption path in
@@ -734,14 +780,7 @@ namespace GI_Subtitles
 
             // Created here, not via StartupUri: WPF loads StartupUri after OnStartup
             // returns even when a startup dialog has already shut the app down.
-            Views.MainWindow main;
-            try { main = new Views.MainWindow(); }
-            catch (Exception ex) when (GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _))
-            {
-                // A file the start probe does not load (one only another Kaption library references).
-                QuitBecauseWindowsBlockedAFile(ex);
-                return;
-            }
+            var main = new Views.MainWindow();
             MainWindow = main;
             if (E2EMode.IsActive)
             {
@@ -753,8 +792,156 @@ namespace GI_Subtitles
                 ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(new Action(() => Shutdown())),
                     null, Timeout.Infinite, executeOnlyOnce: true);
             }
+            _mainWindowLoading = true;
+            main.Loaded += (_, _) =>   // runs only when the window's own handler got through
+            {
+                _mainWindowLoading = false;
+                _oneCopy?.Started();
+                if (afterDrawingStopped) main.SayWindowsAreBack();
+            };
             main.Show();
         }
+
+        /// <summary>True from showing the main window until its load handler has finished.</summary>
+        private bool _mainWindowLoading;
+
+        /// <summary>Kaption is closing or restarting: another start waits for it to end instead of being sent here.</summary>
+        internal static void StopAnsweringOtherStarts() => _oneCopy?.Dispose();
+
+        /// <summary>False when this start must end here: another copy runs and has shown its window, or cannot be reached.</summary>
+        private bool ClaimOneCopy(string[] args)
+        {
+            if (E2EMode.OneCopyName is not { } name) return true;
+            string onlyThisBuild = E2EMode.IsActive ? Environment.ProcessPath : null;
+            _oneCopy = new GI_Subtitles.Services.Startup.SingleInstance(name,
+                showWindow: answer => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    answer();
+                    ShowForAnotherStart();
+                })),
+                otherCopies: () => GI_Subtitles.Services.Startup.SingleInstance.OtherCopies(
+                    Path.GetFileNameWithoutExtension(Environment.ProcessPath), onlyThisBuild));
+            var claim = _oneCopy.Claim(
+                quiet: GI_Subtitles.Services.Startup.StartupArguments.IsTrayStart(args),
+                restarted: GI_Subtitles.Services.Startup.StartupArguments.IsRestart(args));
+            foreach (string note in _oneCopy.Notes) Logger.Log.Warn($"One copy: {note}");
+            if (claim == GI_Subtitles.Services.Startup.StartClaim.Running) return true;
+
+            if (claim == GI_Subtitles.Services.Startup.StartClaim.Unreachable)
+            {
+                LoadUILanguageResources();
+                GI_Subtitles.Themes.ThemeService.Initialize();
+                GI_Subtitles.Views.ModernDialog.Info(
+                    owner: null,
+                    title: L("Dialog_AlreadyRunning_Title", "Kaption is already running"),
+                    body: L("Dialog_AlreadyRunning_Body",
+                        "It was probably started as administrator, so it can't be opened from here. Look for its icon next " +
+                        "to the clock, or quit it there and start Kaption again."));
+            }
+            _handedOver = true;
+            Shutdown(0);
+            return false;
+        }
+
+        /// <summary>The player started Kaption again: whatever it has open comes to the front, else the Start page.</summary>
+        private void ShowForAnotherStart()
+        {
+            if (_drawing.Stopped && !ShutdownHasStarted())
+            {
+                Logger.Log.Info("Kaption was started again and this one's windows have stopped: making way for a new one.");
+                RestartAfterDrawingStopped();
+                return;
+            }
+            Logger.Log.Info("Kaption was started again: showing the running one.");
+            if (MainWindow is not Views.MainWindow) StartedInTray = false;   // still starting: the app window opens when it is ready
+            // While a dialog runs (setup, sign-in, a question), the app window behind it takes no clicks.
+            if (System.Windows.Interop.ComponentDispatcher.IsThreadModal &&
+                Windows.OfType<Window>().LastOrDefault(TakesInput) is { } dialog)
+            {
+                if (dialog.WindowState == WindowState.Minimized) dialog.WindowState = WindowState.Normal;
+                dialog.Activate();
+            }
+            else if (MainWindow is not Views.MainWindow main || !main.ShowStartPage())
+            {
+                StartedInTray = false;
+            }
+        }
+
+        /// <summary>What happens when Windows stops drawing this copy's windows; set first thing in OnStartup.</summary>
+        private GI_Subtitles.Services.Startup.DrawingRecovery _drawing;
+
+        /// <summary>How long this copy may take to close before it is ended; the new one waits 15 s for it (SingleInstance).</summary>
+        private static readonly TimeSpan CloseAfterDrawingStopped = TimeSpan.FromSeconds(10);
+
+        /// <summary>Starts a new copy and closes this one, whose windows can no longer show anything. Settings are on disk already.</summary>
+        private bool StartAgainBecauseDrawingStopped(string arguments, Exception error)
+        {
+            if (ShutdownHasStarted()) return true;   // closing anyway (Windows is shutting down): nothing to bring back
+            if (!Views.AppRestartPrompt.Relaunch(arguments)) return false;
+            StopAnsweringOtherStarts();   // an answer would send the new copy away
+            EndIfStillOpen();             // before the report: sending it takes time off the new copy's wait
+            ReportDrawingStopped(error, "Kaption starts itself again, once", "drawing-restart", endsApp: true);
+            Shutdown(0);
+            return true;
+        }
+
+        /// <summary>The player asked for a new copy: a click on the tray notice, or Kaption started by hand.</summary>
+        private static void RestartAfterDrawingStopped()
+        {
+            // No new copy (memory is full, say): this one keeps its tray icon for another try. Relaunch logs why.
+            if (!Views.AppRestartPrompt.Relaunch(GI_Subtitles.Services.Startup.StartupArguments.Restarted)) return;
+            StopAnsweringOtherStarts();
+            EndIfStillOpen();
+            Current?.Shutdown(0);
+        }
+
+        /// <summary>A window that fails while it closes must not keep this copy, and the old line on the game, alive.</summary>
+        private static void EndIfStillOpen() => new Thread(() =>
+        {
+            Thread.Sleep(CloseAfterDrawingStopped);
+            Environment.Exit(0);
+        }) { IsBackground = true, Name = "Kaption close after a drawing fault" }.Start();
+
+        /// <summary>It happened again, or the new copy could not be started: this one stays and the tray says what to do.</summary>
+        private void SayDrawingStopped(Exception error)
+        {
+            ReportDrawingStopped(error, "not starting again by itself", "drawing-stopped", endsApp: false);
+            // Not inside the handler of the fault: what is below touches windows.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (ShutdownHasStarted()) return;
+                if (MainWindow is Views.MainWindow main && !_mainWindowLoading)
+                {
+                    if (!main.SayWindowsStopped(RestartAfterDrawingStopped)) Logger.Log.Warn("No tray icon to tell the player from.");
+                    try { main.Hide(); }   // else its last line stays on the game
+                    catch (Exception ex) { Logger.Log.Warn($"The overlay could not be hidden: {ex.Message}"); }   // it can throw the same fault
+                    return;
+                }
+                // Still starting: there is nothing to click, and a dialog of ours would be empty.
+                PlainMessageBox(IntPtr.Zero,
+                    L("Dialog_DrawingStopped_Body", "Windows can't draw Kaption's windows right now. Restart your PC, then start Kaption again."),
+                    L("Dialog_StartFailed_Title", "Kaption couldn't start"), 0x10 /* MB_ICONERROR */);
+                EndFailedStart(StartFailedExitCode);
+            }));
+        }
+
+        private static void ReportDrawingStopped(Exception error, string answer, string tag, bool endsApp)
+        {
+            Logger.Log.Warn($"Windows stopped drawing Kaption's windows: {answer}.");
+            // One event per fault: whether the new copy draws, or meets it again, is what the two tags tell apart.
+            try { CrashReportingService.ReportException(error, contextTag: tag, endsApp: endsApp); } catch { /* best-effort */ }
+        }
+
+        /// <summary>The player has the app window open and no game in front: a new copy opens it again.</summary>
+        private bool AppWindowInUse() =>
+            Windows.OfType<Views.SettingsWindow>().Any(w => w.IsVisible) && !GI_Subtitles.Services.Guess.GuessNoticeGate.AnyGameInFront();
+
+        private static bool TakesInput(Window window) =>
+            window.IsVisible && window is not Views.MainWindow
+            && IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr window);
 
         /// <summary>
         /// Show the legal acceptance window if the user hasn't accepted the
@@ -834,17 +1021,41 @@ namespace GI_Subtitles
             if (LicenseService.IsActivated)
             {
                 Logger.Log.Info("Activation check: existing session valid, skipping login window.");
+                return true;
             }
-            else
+            if (!LicenseService.IsSignedOut)
             {
-                Logger.Log.Info($"Activation check: need sign-in (hard-expired={LicenseService.IsHardExpired}).");
-                if (!ShowSignInAtStart()) return false;
+                // Past its days or a clock that moved: the server decides, it renews a sign-in of any age. Off this thread,
+                // because nothing here pumps the dispatcher yet.
+                bool active = Task.Run(() => LicenseService.ConfirmSessionAsync(SessionAnswerLimit)).GetAwaiter().GetResult();
+                Logger.Log.Info($"Activation check: asked the server about an old session (active={active}, refused={LicenseService.IsSignedOut}).");
+                // No answer: Kaption opens and Start says why subtitles wait; the heartbeat asks again.
+                if (!LicenseService.IsSignedOut) return true;
             }
-            return true;
+            Logger.Log.Info("Activation check: need sign-in.");
+            return ShowSignInAtStart();
+        }
+
+        /// <summary>How long a start or a click waits for the server's word on a stored sign-in.</summary>
+        internal static readonly TimeSpan SessionAnswerLimit = TimeSpan.FromSeconds(5);
+        /// <summary>How long a quiet fetch of the file key may take: its three tries of 10 s and the waits between.</summary>
+        internal static readonly TimeSpan FileKeyLimit = TimeSpan.FromSeconds(35);
+
+        private SessionWatch _sessionWatch;
+
+        /// <summary>Crash reports carry the install's random id, never the email.</summary>
+        private static void SetCrashReportId()
+        {
+            try
+            {
+                if (LicenseService?.CurrentActivation is { } activation)
+                    CrashReportingService.SetUserContext(activation.ActivationId, activation.Email);
+            }
+            catch (Exception ex) { Logger.Log.Warn($"SetUserContext failed: {ex.Message}"); }
         }
 
         /// <summary>
-        /// The background heartbeat and the runtime re-login, once the start-up gates are through: during the file-key
+        /// The background heartbeat and what follows a change of the sign-in, once the start-up gates are through: during the file-key
         /// gate a heartbeat 401 would open a second sign-in next to the gate's own (2026-12-02).
         /// </summary>
         private void StartLicenseWatch()
@@ -852,7 +1063,9 @@ namespace GI_Subtitles
             try
             {
                 LicenseService.StartHeartbeatTimer();
+                _sessionWatch = new SessionWatch(LicenseService);
                 LicenseService.ActivationStateChanged += OnActivationStateChanged;
+                _ = GI_Subtitles.Views.Shell.DeviceKeyBootstrap.EnsureAsync(LicenseService, FileKeyLimit);
             }
             catch (Exception ex)
             {
@@ -938,7 +1151,8 @@ namespace GI_Subtitles
         /// Fast paths (no UI):
         ///   * No activation yet → return false; activation gate ran before
         ///     this and would have exited already, so this is defensive.
-        ///   * Activation already has a non-expired secret → return true.
+        ///   * Activation already has a secret → return true; past its date
+        ///     StartLicenseWatch renews it without a window.
         ///   * No DeviceSessionJwt to authenticate the call → return false
         ///     (re-login on next launch).
         ///
@@ -1204,54 +1418,22 @@ namespace GI_Subtitles
                 // Assign the task BEFORE flipping the status flag so any reader
                 // that observes DownloadingTranslations is guaranteed to find a
                 // non-null InitialSyncTask to await. (Publish-then-announce.)
-                bool hadInput = GI_Subtitles.Services.Data.GameDataPaths.HasAnyTextMap(game, inputLang);
-                bool hadOutput = GI_Subtitles.Services.Data.GameDataPaths.HasAnyTextMap(game, outputLang);
-                var cts = CancellationToken.None;
                 var startSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var task = Task.Run(async () =>
                 {
                     // Do not let a very fast no-op/error path reach Ready before
                     // InitialSyncTask and DownloadingTranslations are published.
                     await startSignal.Task.ConfigureAwait(false);
-                    var updatedExisting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    InitialSyncComplete = false;
                     try
                     {
                         // Startup is the one place where we deliberately bypass the
                         // six-hour throttle. Conditional GET keeps an unchanged launch
                         // cheap while still discovering a language update immediately.
-                        var updater = new GI_Subtitles.Services.Translation.GameDataUpdateService();
-                        var updateResult = await updater.CheckAndUpdateAsync(
-                            game, inputLang, outputLang, cts, forceCheck: true).ConfigureAwait(false);
-
-                        foreach (var language in updateResult.Languages)
-                        {
-                            if (language.Outcome != GI_Subtitles.Services.Translation.GameDataUpdateOutcome.Updated)
-                                continue;
-
-                            bool existedBefore =
-                                string.Equals(language.Language, inputLang, StringComparison.OrdinalIgnoreCase) ? hadInput :
-                                string.Equals(language.Language, outputLang, StringComparison.OrdinalIgnoreCase) && hadOutput;
-                            if (existedBefore)
-                                updatedExisting.Add($"{language.Game}/{language.Language}");
-                        }
-
-                        if (license?.IsActivated == true)
-                        {
-                            // Accepted community fixes and fixes still waiting to be sent, alongside the pack. Not
-                            // awaited: the Start button waits for this task, and the fixes are not needed to start.
-                            _ = GI_Subtitles.Services.Community.CommunitySync.SyncAsync(
-                                license.CurrentActivation?.DeviceSessionJwt, game, outputLang, cts);
-                            var sync = new GI_Subtitles.Services.Translation.DictionarySyncService(
-                                new GI_Subtitles.Services.Network.KaptionApiClient(),
-                                license,
-                                FileProtectionFactory.Create());
-                            var syncResult = await sync.SyncAsync(game, outputLang, cts).ConfigureAwait(false);
-                            Logger.Log.Info(
-                                $"InitialDictionarySync: done — downloaded={syncResult.Downloaded} " +
-                                $"upToDate={syncResult.UpToDate} skipped={syncResult.Skipped} failed={syncResult.Failed}");
-                            if (syncResult.Downloaded > 0 && hadOutput)
-                                updatedExisting.Add($"{game}/{outputLang}");
-                        }
+                        var refresh = await GI_Subtitles.Services.Translation.SubtitleRefresh.RunAsync(
+                            license, game, inputLang, outputLang, force: true, CancellationToken.None).ConfigureAwait(false);
+                        InitialSyncComplete = refresh.Complete;
+                        var updatedExisting = refresh.Updated.Select(u => $"{u.Game}/{u.Language}").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
                         if (updatedExisting.Count > 0 && beforeAnyPackLoad)
                         {
@@ -1268,7 +1450,7 @@ namespace GI_Subtitles
                     {
                         // Don't let a failed sync block startup — users can still
                         // use whatever's already in the local cache, and the
-                        // Translations tab has a manual retry button.
+                        // subtitle watch tries again in a few minutes.
                         Logger.Log.Warn($"InitialDictionarySync failed (non-fatal): {ex.Message}");
                     }
                     finally
@@ -1294,101 +1476,92 @@ namespace GI_Subtitles
             }
         }
 
+        /// <summary>A sign-in made while Kaption runs has not looked for new packs yet. UI thread.</summary>
+        private bool _syncOwed;
+
         /// <summary>
-        /// Runtime state-change hook — currently fires on heartbeat success,
-        /// heartbeat-detected revocation, and explicit sign-out. If the session
-        /// has gone away (revoked by server), block the UI behind LoginWindow
-        /// until the user signs in again.
+        /// The sign-in changed while Kaption runs. Never closes the app and never opens a window: a sign-in that is gone
+        /// stops reading, and Start and one tray notice say so. A new one goes on where the old one stopped.
         /// </summary>
-        private void OnActivationStateChanged(object sender, EventArgs e)
+        private async void OnActivationStateChanged(object sender, EventArgs e)
         {
-            // Marshal to UI thread so we can open a window.
-            var app = Current;
-            if (app == null) return;
-            if (!app.Dispatcher.CheckAccess())
-            {
-                try { app.Dispatcher.BeginInvoke((Action)(() => OnActivationStateChanged(sender, e))); }
-                catch (Exception ex) { Logger.Log.Warn($"ActivationStateChanged marshal failed: {ex.Message}"); }
-                return;
-            }
-
-            var svc = LicenseService;
-            if (svc == null) return;
-
-            // Only act when the session has gone away — brief "still valid, just refreshed"
-            // heartbeats also raise this event but don't require any UI.
-            if (svc.IsActivated) return;
-
-            Logger.Log.Warn("License state became invalid at runtime — prompting re-activation.");
-
-            // Halt OCR BEFORE the modal dialog — ShowDialog runs a nested
-            // dispatcher frame, which keeps DispatcherTimers (OCRTimer, UITimer)
-            // firing in the background. Without this stop, a revoked user
-            // would keep getting translations behind the re-login prompt.
-            try { (app.MainWindow as Views.MainWindow)?.ForceStopOcr(); }
-            catch (Exception ex) { Logger.Log.Warn($"ForceStopOcr on revoke failed: {ex.Message}"); }
-
             try
             {
-                var login = new Views.LoginWindow(svc)
+                if (!Dispatcher.CheckAccess())
                 {
-                    Owner = app.MainWindow,
-                };
-                bool? ok = login.ShowDialog();
-                if (ok != true)
-                {
-                    Logger.Log.Info("Re-activation declined by user, shutting down.");
-                    Shutdown(1);
+                    _ = Dispatcher.BeginInvoke((Action)(() => OnActivationStateChanged(sender, e)));
+                    return;
                 }
-                else
+                var main = MainWindow as Views.MainWindow;
+                var change = _sessionWatch.Next();
+                if (change == SessionChange.SignedOut)
                 {
-                    // Heartbeat timer was stopped by SignOut; restart it for the
-                    // newly-minted session.
-                    svc.StartHeartbeatTimer();
-                    // Entitlements / distribution key can differ from the prior
-                    // session (user upgraded tier on the website mid-session, or
-                    // switched accounts). Re-fire the initial sync so any newly
-                    // unlocked paid packs land on disk without a relaunch.
-                    // Single-flight guard inside the method protects against
-                    // overlap with a still-running original sync.
-                    KickOffInitialDictionarySync();
+                    Logger.Log.Warn("Signed out while running: reading stops until the next sign-in.");
+                    _syncOwed = false;
+                    main?.OnSignedOut();
+                    return;
                 }
+                if (change == SessionChange.SignedIn)
+                {
+                    Logger.Log.Info("Signed in again while running.");
+                    _syncOwed = true;
+                    SetCrashReportId();
+                    LicenseService.StartHeartbeatTimer();
+                }
+                main?.OnSessionRefreshed();
+                // Before the sync: a new sign-in has no key yet, and the packs it downloads are sealed with it. A key that
+                // comes only with a later heartbeat still starts the sync.
+                bool key = await GI_Subtitles.Views.Shell.DeviceKeyBootstrap.EnsureAsync(LicenseService, FileKeyLimit);
+                if (!key || !_syncOwed) return;
+                _syncOwed = false;
+                KickOffInitialDictionarySync();
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"Re-activation dialog failed: {ex}");
+                Logger.Log.Error($"Handling a changed sign-in failed: {ex}");
             }
         }
 
         /// <summary>
-        /// Windows App Control refused a file Kaption needs (Smart App Control, or an organisation's policy): say which
-        /// and where the options are, then quit. Never tells the player to switch protection off; the page weighs it.
+        /// Windows App Control refused a file Kaption needs (Smart App Control, or an organisation's policy), or the
+        /// antivirus did: say which file and what helps, then quit. Never tells the player to switch protection off.
+        /// The words hold for a signed build too: libraries of others come without a signature.
         /// </summary>
         private void QuitBecauseWindowsBlockedAFile(Exception ex)
         {
-            GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out string file);
+            GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out string file, out bool antivirus);
             file ??= "Kaption";
-            Logger.Log.Warn($"Startup: Windows App Control blocked {file} (0x{ex.HResult:X8}); Kaption cannot start. {ex.Message}");
-            // One event per blocked start: how many players Smart App Control stops is the case for signing.
-            try { CrashReportingService.ReportException(ex, contextTag: "app-control", endsApp: true); } catch { /* best-effort */ }
+            string who = antivirus ? "the antivirus" : "Windows App Control";
+            Logger.Log.Warn($"Startup: {who} blocked {file} (0x{ex.HResult:X8}); Kaption cannot start. {ex.Message}");
+            // One event per blocked start: which files are still stopped says what to sign next.
+            try { CrashReportingService.ReportException(ex, contextTag: antivirus ? "antivirus" : "app-control", endsApp: true); } catch { /* best-effort */ }
             try
             {
                 // No window is open yet: closing the dialog must not end the app while OnStartup still runs.
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 bool open = GI_Subtitles.Views.ModernDialog.Confirm(
                     owner: null,
-                    title: L("Dialog_AppControlBlocked_Title", "Windows blocked a Kaption file"),
-                    body: string.Format(L("Dialog_AppControlBlocked_Body",
-                        "Windows did not let {0} load, so Kaption can't start. On Windows 11 this is usually Smart App " +
-                        "Control: Kaption's files aren't signed yet, and it stops files it can't vouch for. It has no " +
-                        "exception for a single app. Our help page explains your options."), file),
+                    title: antivirus
+                        ? L("Dialog_AntivirusBlocked_Title", "Your antivirus blocked a Kaption file")
+                        : L("Dialog_AppControlBlocked_Title", "Windows blocked a Kaption file"),
+                    body: string.Format(antivirus
+                        ? L("Dialog_AntivirusBlocked_Body",
+                            "Your antivirus stopped {0}, and Kaption can't start without it. Keep the antivirus on and leave " +
+                            "the file where it is. Send us the file's name and what the antivirus said: contact@kaption.one. " +
+                            "We'll check the file.")
+                        : L("Dialog_AppControlBlocked_Body",
+                            "Windows stopped {0}, and Kaption can't start without it. On Windows 11 this is usually Smart App " +
+                            "Control, which only lets through files it trusts. Install the newest Kaption from kaption.one, " +
+                            "your settings stay. If Windows stops it again, send us the file's name: contact@kaption.one. On a " +
+                            "work or school PC, ask the person who looks after it."), file),
                     primaryText: L("Dialog_AppControlBlocked_Open", "Open the help page"),
                     secondaryText: L("Common_Close", "Close"),
                     severity: GI_Subtitles.Views.DialogSeverity.Error);
                 if (open)
                 {
-                    Views.Shell.SiteUrl.Open(L("Dialog_AppControlBlocked_Url",
-                        "https://kaption.one/security/#smart-app-control"));
+                    Views.Shell.SiteUrl.Open(antivirus
+                        ? L("Dialog_AntivirusBlocked_Url", "https://kaption.one/security/#heuristic")
+                        : L("Dialog_AppControlBlocked_Url", "https://kaption.one/security/#smart-app-control"));
                 }
             }
             catch (Exception dialogEx) { Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.GetType().Name}"); }
@@ -1429,12 +1602,46 @@ namespace GI_Subtitles
         /// </summary>
         private void EndFailedStart(int code)
         {
+            // "Try once more", says the dialog: that click must wait for this copy to end, not be told that Kaption runs.
+            StopAnsweringOtherStarts();
             if (code != 2 && !ShutdownHasStarted())
             {
                 try { _startupUpdate?.RepairBeforeExit(UpdateRestartArgs); }
                 catch (Exception ex) { Logger.Log.Warn($"Update at a failed start: {ex.Message}"); }
             }
             Shutdown(code);
+        }
+
+        /// <summary>
+        /// The start ran into an error nothing expected: report it, tell the player, look for a release that repairs it,
+        /// quit. Every step is on its own, since a missing or damaged file can break any of them.
+        /// </summary>
+        private void EndBrokenStart(Exception ex)
+        {
+            if (ShutdownHasStarted())
+            {
+                // Windows is closing the app under the start: nothing to say to the player.
+                try { Logger.Log.Info($"Startup: stopped by the shutdown ({ex.GetType().Name})."); } catch { /* best-effort */ }
+                return;
+            }
+            if (GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _))
+            {
+                QuitBecauseWindowsBlockedAFile(ex);
+                return;
+            }
+            try { ReportUnhandledException("START", "Kaption could not start", ex, "start"); }
+            catch { /* the logger may be what is broken */ }
+            string title = L("Dialog_StartFailed_Title", "Kaption couldn't start");
+            string body = L("Dialog_StartFailed_Body",
+                "Something went wrong while it was starting. Try once more. If it happens again, install Kaption again from " +
+                "kaption.one (your settings stay) or write to us at contact@kaption.one.");
+            try { GI_Subtitles.Views.ModernDialog.Error(owner: null, title: title, body: body, technicalDetails: ex.ToString()); }
+            catch (Exception)
+            {
+                try { MessageBox.Show(body, title, MessageBoxButton.OK, MessageBoxImage.Error); } catch { /* best effort */ }
+            }
+            try { EndFailedStart(StartFailedExitCode); }
+            catch (Exception) { Environment.Exit(StartFailedExitCode); }
         }
 
         /// <summary>The ShutdownMode setter throws once Shutdown() has been called; Application.IsShuttingDown is internal.</summary>

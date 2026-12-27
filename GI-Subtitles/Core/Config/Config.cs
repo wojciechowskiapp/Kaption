@@ -290,6 +290,9 @@ namespace GI_Subtitles.Core.Config
             if (removed) Save();
         }
 
+        /// <summary>Removes keys here and in every kept copy of Config.json; false when some of it is still on the disk.</summary>
+        internal static bool Erase(params string[] keys) => Store.Erase(keys);
+
         public static int GetPad(int defaultValue = 0)
         {
             lock (_settingsLock)

@@ -11,6 +11,7 @@ using System.Windows.Forms;
 using System.Windows.Interop;
 using GI_Subtitles.Common;
 using GI_Subtitles.Services.Security;
+using GI_Subtitles.Services.Usage;
 using System.Drawing;
 
 namespace GI_Subtitles.Core.UI
@@ -376,7 +377,9 @@ namespace GI_Subtitles.Core.UI
             data.ShowDialog();
         }
 
-        public void ChooseRegion()
+        /// <summary>The player draws the dialogue frame.</summary>
+        /// <returns>True when a frame was saved; false when the player cancelled or drew nothing usable.</returns>
+        public bool ChooseRegion()
         {
             try
             {
@@ -393,12 +396,12 @@ namespace GI_Subtitles.Core.UI
                 // that projection would overlap the proposed region. Returns
                 // false silently if MainWindow isn't around (pre-startup or
                 // test host) — colour stays the default safe green.
-                var rect = Screenshot.Screenshot.GetRegion(BuildLiveOverlapPredicate());
+                var rect = Screenshot.Screenshot.GetRegion(Views.Shell.RegionPicker.WarnWhen(BuildLiveOverlapPredicate()));
                 // User-cancel path (Esc / closed picker) returns Rect.Empty,
                 // whose Width/Height are double.NegativeInfinity. Convert.ToInt32
                 // on those throws OverflowException BEFORE the > 0 short-circuit
                 // can save us — guard explicitly so cancel is a silent no-op.
-                if (!IsCommittableRect(rect)) return;
+                if (!IsCommittableRect(rect)) return false;
                 if (Convert.ToInt32(rect.Width) > 0 && Convert.ToInt32(rect.Height) > 0)
                 {
                     int rawX = Convert.ToInt32(rect.TopLeft.X);
@@ -422,7 +425,13 @@ namespace GI_Subtitles.Core.UI
                         Logger.Log.Warn(
                             $"ChooseRegion: selection {rawX},{rawY} {rawW}x{rawH} lies outside the desktop " +
                             $"({desktop.Left},{desktop.Top} {desktop.Width}x{desktop.Height}) — not saved.");
-                        return;
+                        return false;
+                    }
+                    if (!Views.Shell.RegionPicker.HoldsDialogue(new System.Windows.Rect(x, y, w, h)))
+                    {
+                        Logger.Log.Info($"ChooseRegion: {w}x{h} is too small for dialogue, not saved.");
+                        Views.Shell.RegionPicker.TellTooSmall(System.Windows.Application.Current?.MainWindow as Views.MainWindow);
+                        return false;
                     }
 
                     if (GI_Subtitles.Services.Validation.CaptureRegionBounds.WasClamped(
@@ -438,12 +447,15 @@ namespace GI_Subtitles.Core.UI
                     // running app checks a hint against the game's text (widened only when it cuts it, MainWindow.DialogueArea.cs).
                     Region = new[] { x.ToString(), y.ToString(), w.ToString(), h.ToString() };
                     GI_Subtitles.Services.Detection.DialogueAreaStore.CommitDrawing(new System.Drawing.Rectangle(x, y, w, h));
+                    UsageCounters.Default.Add(UsageItems.RegionSelect);
+                    return true;
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log.Error($"ChooseRegion failed: {ex}");
             }
+            return false;
         }
 
         /// <summary>

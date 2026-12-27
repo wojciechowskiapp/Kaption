@@ -79,17 +79,17 @@ public partial class SettingsWindow
     }
 
     /// <summary>
-    /// Closed until learn.kaption.one can open these links: no card, no link, and no line is kept. To open it for
-    /// everyone, make the default true; the key in Config.json opens it on one PC.
+    /// The lesson from the last game. The key set to false in Config.json closes it on one PC: no card, no link, and no
+    /// line is kept.
     /// </summary>
     internal const string LastGameLessonKey = "LastGameLesson";
-    // Must not turn true before the privacy text (spec, section 11) and the link page of learn.kaption.one are both live.
-    private const bool LastGameLessonDefault = false;
+    // The privacy text (spec, section 11) and the link page of learn.kaption.one have been live since 23 December 2026.
+    private const bool LastGameLessonDefault = true;
     private readonly bool _lastGameLesson = Config.Get(LastGameLessonKey, LastGameLessonDefault);
 
     /// <summary>The conversations of the last game: memory only, and only the player's click takes them out.</summary>
     internal StudySession Study { get; } = new();
-    private enum LessonBlock { None, Language, Game }
+    private enum LessonBlock { None, OwnFiles, TwoLanguages, Language, Game }
     private LessonBlock _lessonBlock;
     private bool _openingLesson;
     internal Action<string> OpenLesson { get; set; } = OpenUrlInBrowser;
@@ -98,20 +98,31 @@ public partial class SettingsWindow
     internal void RefreshLastGame()
     {
         if (!_lastGameLesson) return;
-        LearnLastGameCard.Visibility = Visibility.Visible;
         var lesson = Study.Lesson;
+        // One button for one lesson: the first-visit card stands in for the ordinary one.
+        _learnIntro &= lesson != null;
+        LearnIntro.ShowLine(_learnIntro ? lesson.Lines.LastOrDefault(IsGoodSample) : null); // this lesson's, not the first one's
+        LearnIntro.Visibility = _learnIntro ? Visibility.Visible : Visibility.Collapsed;
+        LearnLastGameCard.Visibility = _learnIntro ? Visibility.Collapsed : Visibility.Visible;
         LearnLastGameReady.Visibility = lesson != null ? Visibility.Visible : Visibility.Collapsed;
+        // One button stands out: the lesson from the game when there is one, the course otherwise.
+        LearnStart.SetResourceReference(StyleProperty, lesson != null ? "SecondaryButton" : "PrimaryHeroButton");
         LearnLastGameTitle.Visibility = lesson != null ? Visibility.Collapsed : Visibility.Visible;
         LearnLastGameInfo.Text = lesson != null
             ? FormatL("LearnLastGameInfo", "A short English lesson made from the conversations you last saw in {0}.",
                 GameRegistry.Current.FindByWireId(lesson.Game)?.Name)
             : _lessonBlock switch
             {
-                LessonBlock.Language => L("LearnLastGameLanguages", "For now: English in the game and Kaption's Polish subtitles"),
-                LessonBlock.Game => FormatL("LearnLastGameGames", "For now, lessons work with: {0}",
+                LessonBlock.OwnFiles => L("LearnLastGameOwnFiles", "Lessons are made from Kaption's subtitles, and you're using your own files."),
+                LessonBlock.TwoLanguages => L("LearnLastGameTwo", "Lessons work with one subtitle language, and you have two on."),
+                LessonBlock.Language => L("LearnLastGameLanguages", "Lessons need English text in the game and Kaption's Polish subtitles."),
+                LessonBlock.Game => FormatL("LearnLastGameGames", "Lessons work with {0}.",
                     string.Join(", ", GameRegistry.Current.Listed.Where(g => g.Desktop?.Study != null).Select(g => g.Name))),
-                _ => FormatL("LearnLastGameFew", "Play with subtitles on. Lines of dialogue so far: {0} of {1}.",
-                    Study.Collected.Count, StudySession.LessonLines),
+                _ when !Study.TooShort => FormatL("LearnLastGameNone",
+                    "Play with subtitles on. Once you have seen {0} lines of dialogue, a short English lesson made from them will be here.", StudySession.LessonLines),
+                _ => L("LearnLastGameFew", "Not enough dialogue for a lesson yet. Play a bit longer and the lesson will show up by itself.")
+                    + (Study.Collected.Count == 0 ? "" : "\n" + FormatL("LearnLastGameCount", "Lines from conversations: {0} of {1}",
+                        Study.Collected.Count, StudySession.LessonLines)),
             };
     }
 
@@ -124,6 +135,8 @@ public partial class SettingsWindow
             string language = UiLanguage.Current;
             // Packing a long evening takes a moment, and a game may be running beside this window.
             OpenLesson(await Task.Run(() => StudyHandoff.Serve(StudyLink.Url(lesson, language)) ?? StudyLink.Url(lesson, language, brief: true)));
+            IntroMemory.Add(IntroMemory.LessonBadge, "used");
+            EndLearnIntro("used");
         }
         catch (Exception ex)
         {
@@ -157,18 +170,21 @@ public partial class SettingsWindow
         _learnBlockedBy = _canShowLearnWords ? null
             : stack.Source == "EN" && stack.Target == "PL" ? "LearnWordTwoLanguages" : "LearnWordUnsupported";
         // The player's own subtitle files are theirs: a lesson takes Kaption's pack only.
-        bool pack = _canShowLearnWords && stack.LocalPair == null;
-        Study.UsePack(pack && _lastGameLesson ? stack.Game : null);
-        _lessonBlock = !pack ? LessonBlock.Language
+        _lessonBlock = stack.LocalPair != null ? LessonBlock.OwnFiles
+            : _learnBlockedBy == "LearnWordTwoLanguages" ? LessonBlock.TwoLanguages
+            : !_canShowLearnWords ? LessonBlock.Language
             : GameRegistry.Current.Find(stack.Game)?.Desktop?.Study == null ? LessonBlock.Game : LessonBlock.None;
+        Study.UsePack(_lessonBlock == LessonBlock.None && _lastGameLesson ? stack.Game : null);
         RefreshLastGame();
-        ShowLearnHelp();
+        ShowLearnChoice();
     }
 
-    /// <summary>What the player will see with this choice, an example beside it, or why words cannot show.</summary>
-    private void ShowLearnHelp()
+    /// <summary>What the player will see with this choice, or why words cannot show. The saved choice stays either way.</summary>
+    private void ShowLearnChoice()
     {
         LearnMode mode = _learnWords?.Mode ?? LearnMode.Full;
+        LearnBothLines.IsEnabled = LearnWordsOnly.IsEnabled = _learnBlockedBy == null;
+        LearnPickWords.Visibility = _learnBlockedBy == null && mode != LearnMode.Full ? Visibility.Visible : Visibility.Collapsed;
         LearnWordHelp.SetResourceReference(TextBlock.TextProperty, _learnBlockedBy ?? mode switch
         {
             LearnMode.Words => "LearnWordHint",
@@ -185,16 +201,17 @@ public partial class SettingsWindow
         void ChangeMode(LearnMode mode)
         {
             _learnWords.Mode = mode;
-            bool enabled = mode != LearnMode.Full;
-            LearnPickWords.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-            if (!enabled)
+            if (mode == LearnMode.Full)
             {
                 LearnPickWords.IsExpanded = false;
                 LearnWordList.ItemsSource = null;
                 LearnWordFilter.Clear();
             }
+            // Ticks inside a closed list look lost.
+            else if (_learnWords.Selection.Count > 0) LearnPickWords.IsExpanded = true;
             RefreshLearnWordSelection();
-            ShowLearnHelp();
+            ShowLearnChoice();
+            if (IsLoaded) UpdateDashboardStatus(); // Start says "words only"
         }
 
         void Filter()
@@ -216,9 +233,6 @@ public partial class SettingsWindow
             RefreshLearnWordSelection();
         }
 
-        LearnMode saved = LearnWords.SavedMode(settings);
-        (saved switch { LearnMode.Words => LearnWordsOnly, LearnMode.Both => LearnBothLines, _ => LearnFullLines }).IsChecked = true;
-        ChangeMode(saved);
         void ChooseMode(object sender, RoutedEventArgs args)
         {
             LearnMode mode = sender == LearnWordsOnly ? LearnMode.Words : sender == LearnBothLines ? LearnMode.Both : LearnMode.Full;
@@ -228,14 +242,17 @@ public partial class SettingsWindow
         }
         void RevealPicker() => LearnInGameCard.Dispatcher.BeginInvoke(
             System.Windows.Threading.DispatcherPriority.Loaded, () => LearnInGameCard.BringIntoView());
-        LearnFullLines.Checked += ChooseMode;
-        LearnBothLines.Checked += ChooseMode;
-        LearnWordsOnly.Checked += ChooseMode;
         LearnPickWords.Expanded += (_, _) =>
         {
             Filter();
             RevealPicker();
         };
+        LearnMode saved = LearnWords.SavedMode(settings);
+        (saved switch { LearnMode.Words => LearnWordsOnly, LearnMode.Both => LearnBothLines, _ => LearnFullLines }).IsChecked = true;
+        ChangeMode(saved);
+        LearnFullLines.Checked += ChooseMode;
+        LearnBothLines.Checked += ChooseMode;
+        LearnWordsOnly.Checked += ChooseMode;
         LearnWordFilter.TextChanged += (_, _) => Filter();
         LearnWordAll.Click += (_, _) =>
         {

@@ -4,6 +4,13 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.0)
+
+- **Missing subtitles, fixed from Start.** When the subtitles for your game are missing or their file is damaged, Start has one button that downloads them, and they work right away, no restart needed. Started Kaption without internet? It tries again by itself once you're back online.
+- **New subtitles without a restart.** Kaption now looks for new subtitles while it's open and loads them once you stop reading. If your PC is short of free memory, they wait for the next start. And when you need to sign in again, Kaption stays open and tells you on Start.
+- **Click the icon, get the window.** Clicking the Kaption icon while it's already running now opens its window. Before, it closed the running Kaption and your subtitles stopped. And if Kaption can't start, it now says so instead of staying silent.
+- **A lesson from your last game.** Play as usual. Once you've seen 40 lines of dialogue, the Learn page has a button that opens a short English lesson made from those very lines. You need English text in the game and Kaption's Polish subtitles.
+
 ## [2.8.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.8.0)
 
 - **One English word next to your subtitles.** Open Learn and pick “Subtitles and a word”. You keep the whole Polish line and see one pair with it, like help → pomóc. In “Words only”, a small “Words” tag stays up when a line has no word for you, so you know Kaption is still on.

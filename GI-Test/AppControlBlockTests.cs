@@ -41,6 +41,26 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ABlockedReaderLibrary_IsFoundFromItsText()
+        {
+            // The runtime keeps the reason of a native load only in the message, in the language of Windows.
+            var ex = new DllNotFoundException(@"Unable to load DLL 'C:\Kaption\current\OpenCvSharpExtern.dll' or one of its " +
+                "dependencies: Zasady kontroli aplikacji zablokowały ten plik. (0x800711C7)");
+
+            Assert.IsTrue(AppControlBlock.TryMatch(ex, out string file, out bool antivirus));
+            Assert.AreEqual("OpenCvSharpExtern.dll", file);
+            Assert.IsFalse(antivirus);
+        }
+
+        [TestMethod]
+        public void AFileTheAntivirusStopped_IsNotCalledAWindowsBlock()
+        {
+            Assert.IsTrue(AppControlBlock.TryMatch(new RefusedLoad(@"C:\Kaption\current\Kaption.Core.dll", 0x800700E1), out string file, out bool antivirus));
+            Assert.AreEqual("Kaption.Core.dll", file);
+            Assert.IsTrue(antivirus);
+        }
+
+        [TestMethod]
         public void OtherLoadFailures_AreNotABlock()
         {
             Assert.IsFalse(AppControlBlock.TryMatch(new FileLoadException("in use", "a.dll"), out _));
@@ -53,6 +73,7 @@ namespace GI_Test
         public void TheStartProbe_FindsNothingOnAnUnblockedMachine()
         {
             Assert.IsNull(AppControlBlock.FindBlockedReference(typeof(AppControlBlock).Assembly));
+            Assert.IsNull(AppControlBlock.FindBlockedLibrary());
         }
     }
 }

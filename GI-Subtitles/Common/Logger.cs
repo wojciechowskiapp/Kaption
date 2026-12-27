@@ -11,6 +11,15 @@ namespace GI_Subtitles.Common
         public static log4net.ILog Log = log4net.LogManager.GetLogger("LogFileAppender");
 
         /// <summary>
+        /// Reads app.config (Kaption.dll.config beside the program) and watches it. Called by Main, not by log4net's
+        /// assembly attribute: that one looks beside the entry assembly's file, and a release has it inside Kaption.exe.
+        /// </summary>
+        internal static void ConfigureFromFile() =>
+            log4net.Config.XmlConfigurator.ConfigureAndWatch(
+                log4net.LogManager.GetRepository(),
+                new System.IO.FileInfo(System.IO.Path.Combine(System.AppContext.BaseDirectory, "Kaption.dll.config")));
+
+        /// <summary>
         /// True when debug records would actually be recorded somewhere.
         /// <para>Guard every <c>Log.Debug($"...")</c> with this. log4net
         /// checks the level itself, but only AFTER the caller has already
@@ -21,6 +30,13 @@ namespace GI_Subtitles.Common
         /// <para>Cheap to call: one volatile read of the logger level.</para>
         /// </summary>
         public static bool IsDebugEnabled => Log.IsDebugEnabled;
+
+        /// <summary>
+        /// Wraps a message that holds the game's text or a name off the screen: marked and on one line, so the diagnostic
+        /// file leaves it out (DialogueRecords). Never in a Warn or an Error (an Error reaches crash reports): say the length there.
+        /// </summary>
+        public static string Dialogue(string message) => Services.Diagnostics.DialogueRecords.Mark
+            + message?.Replace("\r", "", System.StringComparison.Ordinal).Replace("\n", " / ", System.StringComparison.Ordinal);
 
         public static void RegisterInMemoryAppender()
         {
@@ -76,9 +92,8 @@ namespace GI_Subtitles.Common
         ///
         /// Called once at startup from App.xaml.cs after the in-memory
         /// appender is attached, and again whenever log4net re-reads its
-        /// configuration — <c>XmlConfigurator(Watch = true)</c> in
-        /// MainWindow.xaml.cs means an edit to app.config would otherwise
-        /// silently revert a runtime override.
+        /// configuration: <see cref="ConfigureFromFile"/> watches the file, so
+        /// an edit to it would otherwise silently revert a runtime override.
         /// </summary>
         public static void ApplyConfiguredLevel()
         {

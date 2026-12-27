@@ -265,6 +265,8 @@ namespace GI_Subtitles.Services.Characters
         public string ReleaseDate { get; set; } = "";
         /// <summary>The game version the character arrived in ("release_version", "5.4"), else "".</summary>
         public string ReleaseVersion { get; set; } = "";
+        /// <summary>The bundle says "not out yet" ("release_status"); with a <see cref="ReleaseDate"/> the day decides.</summary>
+        public bool Upcoming { get; set; }
         /// <summary>Distinct kit variants in order of appearance; empty for a plain record.</summary>
         public IReadOnlyList<string> Variants =>
             Skills.Select(s => s.Variant).Where(v => !string.IsNullOrEmpty(v)).Distinct().ToList();
@@ -510,6 +512,7 @@ namespace GI_Subtitles.Services.Characters
                 ReleaseDate = ReleaseDay(Str(e, "release_date")),
                 ReleaseVersion = System.Text.RegularExpressions.Regex.IsMatch(Str(e, "release_version"), @"^\d{1,2}(\.\d{1,2}){0,2}$")
                     ? Str(e, "release_version") : "",
+                Upcoming = Str(e, "release_status") == "upcoming",
             };
         }
 

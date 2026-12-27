@@ -61,6 +61,7 @@ namespace GI_Subtitles.Views
         private const string WhatsNewSeenKey = "Ui.WhatsNewSeen";
 
         private StartCardState _cardState;
+        internal StartCardKind? CardKind => _cardState?.Kind;
         private DateTime? _indexBuildStartedUtc;
         private DispatcherTimer _cardTicker;
         private bool _bulkExpanding;
@@ -73,9 +74,6 @@ namespace GI_Subtitles.Views
 
         /// <summary>True while the auto-start controller is armed and the game is not on screen (set by MainWindow).</summary>
         public Func<bool> IsWaitingForGame;
-
-        /// <summary>Starts the initial pack sync again after a network failure (set by MainWindow).</summary>
-        public Action OnRetryPackSync;
 
         private static readonly string AppVersion =
             (typeof(SettingsWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "")
@@ -93,8 +91,10 @@ namespace GI_Subtitles.Views
             InitializePcCheck();
             InitializeCodesCard();
             InitializeLearnPage();
+            InitializeIntros();
             InitializeStaminaCard();
             InitializeTodayBlock();
+            InitializeQuestGuide();
             InitializeAssistCard();
             InitializeExperimentsCard();
             RestoreAdvancedState();
@@ -102,6 +102,8 @@ namespace GI_Subtitles.Views
             InitializeLookPage();
             InitializeSessionCheck();
             Activated += (_, _) => (TavernHost.Child as PlayerChatView)?.RefreshSession();
+            Activated += (_, _) => LookForAnotherRunningGame();
+            IsVisibleChanged += (_, e) => { if (e.NewValue is false) ForgetAnotherRunningGame(); };
             CharactersPage?.SyncPaletteWithApp();
             ThemeService.ThemeChanged += OnThemeChanged;
             NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
@@ -124,6 +126,7 @@ namespace GI_Subtitles.Views
                 var page = (NavTabs.SelectedItem as TabItem)?.Tag as string;
                 // Switching tabs after turning chat off in the Tavern does not reactivate this window.
                 if (page == SettingsNavigation.Help) RefreshPlayerChatPrivacy();
+                LookForAnotherRunningGame();
                 if (page == SettingsNavigation.Game)
                 {
                     _ = UpdateRegionPreviewAsync();
@@ -395,6 +398,7 @@ namespace GI_Subtitles.Views
             var dl = DictionarySyncService.CurrentDownload;
             bool dictLoaded = IsMatcherReady;
             if (dictLoaded) _indexBuildStartedUtc = null;
+            bool indexBuilding = _indexBuildStartedUtc.HasValue;
             int indexSeconds = _indexBuildStartedUtc.HasValue
                 ? (int)Math.Max(0, (DateTime.UtcNow - _indexBuildStartedUtc.Value).TotalSeconds) : 0;
             bool downloadingTab;
@@ -409,25 +413,42 @@ namespace GI_Subtitles.Views
                 SessionCheck = AdvanceSessionCheck(translating),
                 FirstLineShown = translating && _firstLineShown,
                 LinesThisSession = _linesThisSession,
-                Downloading = App.StartupStatus == App.InitialStartupStatus.DownloadingTranslations || dl != null || downloadingTab,
+                Downloading = App.StartupStatus == App.InitialStartupStatus.DownloadingTranslations || dl != null || downloadingTab
+                    || (_packRetryRunning && !dictLoaded && !indexBuilding),
                 DownloadFraction = dl?.Fraction,
                 DownloadBytesTotal = dl?.TotalBytes,
-                IndexBuilding = _indexBuildStartedUtc.HasValue && !dictLoaded,
+                IndexBuilding = indexBuilding,
                 IndexSeconds = indexSeconds,
                 Reader = state == EngineStatus.Ready ? ReaderState.Ready
                     : state != EngineStatus.Failed ? ReaderState.Loading
                     : LastEngineError is GI_Subtitles.Services.OCR.OcrRuntimeUnavailableException ? ReaderState.Unavailable
                     : ReaderState.Failed,
+                ReaderUsable = state == EngineStatus.Failed && IsEngineReady?.Invoke() == true,
                 ReaderErrorCode = (LastEngineError as GI_Subtitles.Services.OCR.OcrRuntimeUnavailableException)?.ErrorCode,
                 ReaderOnCpu = state == EngineStatus.Ready && engine != null && !engine.IsUsingGpu,
-                Offline = !_online,
+                Offline = !_online && !_packRetryRunning,   // the player's own try shows that it runs
                 PackOnDisk = dictLoaded || (_packOnDisk && !LocalIndexUnavailable),
-                PackMissing = !dictLoaded && (LocalIndexUnavailable || Matcher?.Loaded == true),
+                // What the last load left behind is no news while the next one is at work.
+                PackMissing = !dictLoaded && !indexBuilding && (LocalIndexUnavailable || Matcher?.Loaded == true),
+                PackUnreadable = PackUnreadable && !indexBuilding,
+                PackDamaged = PackDamaged,
+                OwnSubtitles = LocalIndexUnavailable || ActiveLocalPair != null,
+                AutoStart = Config.Get(AutoStartTranslationKey, true),
                 PackComing = !LocalIndexUnavailable && PackAvailability.IsComing(Config.Get("Game", "Genshin"), Config.Get("Output", "PL")),
                 PackSyncStatus = ActiveLocalPair == null && !LocalIndexUnavailable ? _bootstrapPackStatus : null,
+                PackMissingBytes = _missingBytes,
                 DeviceLimit = SessionNotices.DeviceLimitReached,
+                Session = App.LicenseService switch
+                {
+                    null or { IsActivated: true } => SessionProblem.None,   // null: the end-to-end suite runs without an account
+                    { IsSignedOut: true } => SessionProblem.SignedOut,
+                    { ClockLooksWrong: true } => SessionProblem.WrongClock,
+                    _ => SessionProblem.NoAnswer,
+                },
                 WaitingForGame = IsWaitingForGame?.Invoke() ?? false,
                 GameName = GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")),
+                OtherRunningGame = _otherRunningGame != null && !IsChosenGame(_otherRunningGame) ? GameRegionProfile.DisplayNameOf(_otherRunningGame) : null,
+                WordsOnly = ActiveLearnWords?.Mode == LearnMode.Words,
                 AutoStartBlockedBy = AutoStartBlockedGate?.Invoke() ?? Services.Automation.StartGate.None,
                 GameSwitchPending = switchPending,
                 LoadedGameName = switchPending && LoadedGame?.Invoke() is string loaded ? GameRegionProfile.DisplayNameOf(loaded) : null,
@@ -497,10 +518,17 @@ namespace GI_Subtitles.Views
                     break;
                 case StartCardKind.BuildingIndex:
                     titleText = string.Format(culture, L("shell_Card_BuildingIndex_Format", "Building the index {0} s"), i.IndexSeconds);
-                    detail = L("shell_Card_BuildingIndex_Detail", "First time takes about 20 s. Translation starts by itself afterwards.");
+                    detail = i.AutoStart
+                        ? L("shell_Card_BuildingIndex_Detail", "First time takes about 20 s. Translation starts by itself afterwards.")
+                        : L("shell_Card_BuildingIndex_Detail_Manual", "The first time takes about 20 s.");
                     break;
                 case StartCardKind.StartingReader:
                     titleText = L("shell_Card_StartingReader", "Starting the text reader");
+                    break;
+                case StartCardKind.ReaderFailed when s.Action != StartCardAction.RetryReader:
+                    titleText = L("shell_Card_ReaderShaky", "Reading the text kept failing");
+                    detail = L("shell_Card_ReaderShaky_Detail", "You can still start. If no subtitles show up, press Try again.");
+                    if (!string.IsNullOrEmpty(failureDetail)) detail += $"  ({failureDetail})";
                     break;
                 case StartCardKind.ReaderFailed:
                     titleText = L("shell_Card_ReaderFailed", "The text reader did not start");
@@ -522,17 +550,45 @@ namespace GI_Subtitles.Views
                     titleText = L("shell_Card_DeviceLimit", "Device limit reached");
                     detail = L("shell_Card_DeviceLimit_Detail", "Your plan is signed in on too many PCs. Sign one out on your account page.");
                     break;
+                case StartCardKind.SessionLost:
+                    (titleText, detail) = i.Session switch
+                    {
+                        SessionProblem.SignedOut => (L("shell_Card_SignedOut", "You're signed out"),
+                            L("shell_Card_SignedOut_Detail", "Sign in again and subtitles come back. Your settings stay as they were.")),
+                        SessionProblem.WrongClock => (L("shell_Card_Clock", "Check the date on this PC"),
+                            L("Login_Error_Clock", "The date or time on this PC looks wrong, so Kaption can't connect safely. Set them right and try again.")),
+                        _ => (L("shell_Card_SessionCheck", "Kaption couldn't check your account"),
+                            L("shell_Card_SessionCheck_Detail", "The last check was a while ago, so Kaption needs the internet for a moment. It keeps trying by itself.")),
+                    };
+                    break;
                 case StartCardKind.PackMissing:
                     titleText = L("shell_Card_PackMissing", "No subtitles for this game yet");
-                    detail = L("shell_Card_PackMissing_Detail", "Download the pack on Game and subtitles, then start again.");
-                    // Why the start's download left nothing (offline, nothing out yet, sign in again), before what to do.
-                    if (i.PackSyncStatus is { } why && Services.Translation.DictionarySyncNotice.For(why) is { } reason)
-                        detail = L(reason.Key, reason.Fallback) + " " + detail;
+                    // Why the last download left nothing (offline, nothing out yet, sign in again); the button says what to do.
+                    detail = i.OwnSubtitles
+                        ? L("LocalMap_Unavailable", "Open Game and subtitles and import the files again or return to a Kaption pack.")
+                        : i.PackSyncStatus is { } why && Services.Translation.DictionarySyncNotice.For(why, hasPack: false) is { } reason
+                            ? Services.Translation.DictionarySyncNotice.Fill(L(reason.Key, reason.Fallback), i.PackMissingBytes)
+                            : L("shell_Card_PackMissing_Detail", "Download them here and Kaption starts using them right away.");
+                    break;
+                case StartCardKind.PackUnreadable:
+                    titleText = L("shell_Card_PackUnreadable", "Kaption couldn't read the subtitles");
+                    // Why the download that was to replace it failed. The Offline line is not used: it says that the subtitles still work.
+                    detail = i.PackSyncStatus is Services.Translation.DictionarySyncStatus.DiskFull or Services.Translation.DictionarySyncStatus.NotSignedIn
+                                 or Services.Translation.DictionarySyncStatus.KeyMissing or Services.Translation.DictionarySyncStatus.NothingListed
+                             && Services.Translation.DictionarySyncNotice.For(i.PackSyncStatus.Value) is { } blocked
+                        ? Services.Translation.DictionarySyncNotice.Fill(L(blocked.Key, blocked.Fallback), i.PackMissingBytes)
+                        : i.PackDamaged && i.PackSyncStatus == Services.Translation.DictionarySyncStatus.Offline
+                        ? L("shell_Card_PackUnreadable_Offline", "The file on this PC is probably damaged. Kaption downloads it again when you're back online.")
+                        : !i.PackDamaged
+                        ? L("shell_Card_PackUnreadable_Other", "Something went wrong while loading them. Try once more.")
+                        : s.Action == StartCardAction.DownloadAgain
+                        ? L("shell_Card_PackUnreadable_Detail", "The file on this PC is probably damaged. Download it again, that's all it needs.")
+                        : L("shell_Card_PackUnreadable_Offline", "The file on this PC is probably damaged. Kaption downloads it again when you're back online.");
                     break;
                 case StartCardKind.PackComing:
                     titleText = L("shell_Card_PackComing", "Subtitles for this game are on the way");
                     detail = string.Format(culture, L("shell_Card_PackComing_Detail_Format",
-                        "{0} is new in Kaption. When its subtitles are out, Kaption downloads them the next time you open it."),
+                        "{0} is new in Kaption. When its subtitles are out, Kaption downloads them by itself."),
                         i.GameName ?? string.Empty);
                     break;
                 case StartCardKind.AutoStartBlocked:
@@ -551,6 +607,10 @@ namespace GI_Subtitles.Views
                     if (!string.IsNullOrEmpty(i.LoadedGameName))
                         detail = string.Format(culture, L("shell_Card_GameSwitchPending_Detail_Format",
                             "Subtitles for {0} are still loaded, so auto-start waits for the restart."), i.LoadedGameName);
+                    break;
+                case StartCardKind.OtherGameRunning:
+                    titleText = string.Format(culture, L("shell_Card_OtherGame_Format", "{0} is running"), i.OtherRunningGame);
+                    detail = string.Format(culture, L("shell_Card_OtherGame_Detail_Format", "Kaption is set to {0}, so it won't translate this game."), i.GameName);
                     break;
                 default:
                     titleText = L("shell_Card_Stopped", "Stopped · ready to start");
@@ -599,9 +659,13 @@ namespace GI_Subtitles.Views
                 StartCardAction.RestartApp => L("Dash_EngineFailed_Restart", "Restart Kaption"),
                 StartCardAction.OpenAccount => L("shell_Action_OpenAccount", "Open my _account"),
                 StartCardAction.OpenPacks => L("shell_Action_OpenPacks", "Go to the _packs"),
+                StartCardAction.DownloadPack => L("shell_Action_DownloadPack", "_Download subtitles"),
+                StartCardAction.DownloadAgain => L("shell_Action_DownloadAgain", "_Download again"),
                 StartCardAction.OpenBorderlessGuide => L("shell_Action_ShowHow", "How to switch to _Borderless"),
                 StartCardAction.OpenLanguageGuide => L("shell_Action_LanguageGuide", "How to set the game's _language"),
                 StartCardAction.CheckArea => L("shell_Action_CheckArea", "Check the dialogue _frame"),
+                StartCardAction.SwitchGame => string.Format(culture, L("shell_Game_Detected_Switch", "Switch to {0}"), i.OtherRunningGame),
+                StartCardAction.ResolveGate when i.Session is SessionProblem.NoAnswer or SessionProblem.WrongClock => L("shell_Action_Retry", "_Try again"),
                 StartCardAction.ResolveGate => s.RegionAutoFailed
                     ? L("shell_Card_RegionAutoFailed_Action", "_Mark the dialogue frame")
                     : GateAction(s.Gate, L),
@@ -619,7 +683,9 @@ namespace GI_Subtitles.Views
             if (find("DashChangeTranslationButton") is Button secondary)
             {
                 // "Zmień grę" sits under the action, except where a state has a second fix of its own.
-                secondary.Content = s.Kind == StartCardKind.ReaderFailed ? L("shell_Action_RunOnCpu", "Run on the _processor")
+                secondary.Content = s.Kind == StartCardKind.ReaderFailed
+                        ? s.Action == StartCardAction.RetryReader ? L("shell_Action_RunOnCpu", "Run on the _processor") : L("shell_Action_Retry", "_Try again")
+                    : s.OffersStartAnyway ? L("shell_Action_StartAnyway", "Start _anyway")
                     : StartCardModel.OffersAreaAsSecondFix(s.Kind, s.AreaAutomatic) ? L("shell_Action_CheckArea", "Check the dialogue _frame")
                     : L("shell_Action_ChangeGame", "Change _game");
             }
@@ -628,6 +694,7 @@ namespace GI_Subtitles.Views
             if (s.ShowOfflineNote && find("StateCardOfflineText") is TextBlock offlineText)
                 offlineText.Text = L("shell_Card_Offline", "No internet") + " · " + L("shell_Card_Offline_Cached", "Translating from the downloaded pack.");
             if (find("StateCardCpuNote") is UIElement cpu) cpu.Visibility = s.ShowCpuNote ? Visibility.Visible : Visibility.Collapsed;
+            if (find("StateCardWordsNote") is UIElement words) words.Visibility = i.WordsOnly && s.Kind != StartCardKind.SessionLost ? Visibility.Visible : Visibility.Collapsed;
             if (find("StateCardProgress") is ProgressBar bar)
             {
                 bar.Visibility = s.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
@@ -689,10 +756,11 @@ namespace GI_Subtitles.Views
                 StartCardKind.SessionFullScreen or StartCardKind.SessionNoMatch => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
                 StartCardKind.WaitingForGame => (L("shell_Status_WaitingForGame", "Waiting for the game"), "WarnBrush"),
                 StartCardKind.AutoStartBlocked => (L("shell_Status_AutoStartBlocked", "Auto-start on hold"), "WarnBrush"),
-                StartCardKind.GameSwitchPending or StartCardKind.RestartPending => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
+                StartCardKind.GameSwitchPending or StartCardKind.RestartPending or StartCardKind.OtherGameRunning => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
                 StartCardKind.Downloading or StartCardKind.BuildingIndex or StartCardKind.StartingReader
                     => (L("shell_Status_Busy", "Getting ready"), "WarnBrush"),
-                StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit or StartCardKind.PackMissing
+                StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit or StartCardKind.SessionLost
+                    or StartCardKind.PackMissing or StartCardKind.PackUnreadable
                     => (L("shell_Status_Problem", "Needs attention"), "ErrorBrush"),
                 StartCardKind.PackComing => (L("shell_Status_Coming", "Coming soon"), "TextTertiaryBrush"),
                 _ => (L("shell_Status_Stopped", "Stopped"), "TextTertiaryBrush"),
@@ -729,12 +797,12 @@ namespace GI_Subtitles.Views
                 i.Reader is ReaderState.Failed or ReaderState.Unavailable ? "ErrorBrush" : "TextSecondaryBrush");
 
             bool loaded = IsMatcherReady;
-            DashDictStatus.Text = EngineLabels.SubtitlesChip(loaded, i.PackMissing, i.PackComing, L);
+            DashDictStatus.Text = EngineLabels.SubtitlesChip(loaded, i.PackMissing || i.PackUnreadable, i.PackComing && !i.PackUnreadable, L);
             DictChip.ToolTip = loaded
                 ? EngineLabels.SubtitlesTip(GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")), HumanLang(ActiveLocalPair?.Target ?? Config.Get("Output", "PL")),
                     IsAdvancedMode, contentDict.Count, Matcher?.EntryCount ?? 0, culture, L)
                 : null;
-            DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, i.PackMissing && !i.PackComing ? "ErrorBrush" : "TextSecondaryBrush");
+            DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, i.PackUnreadable || (i.PackMissing && !i.PackComing) ? "ErrorBrush" : "TextSecondaryBrush");
         }
 
         /// <summary>The tray icon's state for the Start card's state: the same groups (and colours) as the status chip.</summary>
@@ -744,9 +812,9 @@ namespace GI_Subtitles.Views
             StartCardKind.SessionFullScreen or StartCardKind.SessionNoMatch => Core.UI.TrayState.Waiting,
             StartCardKind.Downloading or StartCardKind.BuildingIndex or StartCardKind.StartingReader => Core.UI.TrayState.Busy,
             StartCardKind.WaitingForGame or StartCardKind.AutoStartBlocked or StartCardKind.GameSwitchPending
-                or StartCardKind.RestartPending => Core.UI.TrayState.Waiting,
-            StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit
-                or StartCardKind.PackMissing => Core.UI.TrayState.Problem,
+                or StartCardKind.RestartPending or StartCardKind.OtherGameRunning => Core.UI.TrayState.Waiting,
+            StartCardKind.ReaderFailed or StartCardKind.ReaderUnavailable or StartCardKind.Offline or StartCardKind.DeviceLimit or StartCardKind.SessionLost
+                or StartCardKind.PackMissing or StartCardKind.PackUnreadable => Core.UI.TrayState.Problem,
             _ => Core.UI.TrayState.Idle,
         };
 
@@ -784,8 +852,9 @@ namespace GI_Subtitles.Views
                     OnToggleOCR?.Invoke();
                     break;
                 case StartCardAction.Retry:
-                    OnRetryPackSync?.Invoke();
-                    _ = RefreshTranslationsAsync();
+                case StartCardAction.DownloadPack:
+                case StartCardAction.DownloadAgain:
+                    _ = RetryPackAsync();
                     break;
                 case StartCardAction.RetryReader:
                     OnRetryEngineLoad?.Invoke(false);
@@ -817,6 +886,9 @@ namespace GI_Subtitles.Views
                     DismissSessionCheck();
                     OpenUrlInBrowser(L("shell_Url_Guide_Setup", "https://kaption.one/setup-guide/"));
                     break;
+                case StartCardAction.SwitchGame:
+                    if (_otherRunningGame != null) SwitchGame(_otherRunningGame);
+                    break;
                 case StartCardAction.CheckArea:
                     OpenDialogueAreaFromCheck();
                     break;
@@ -830,8 +902,15 @@ namespace GI_Subtitles.Views
 
         private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
         {
+            bool cameBack = e.IsAvailable && !_online;
             _online = e.IsAvailable;
-            Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus));
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                UpdateDashboardStatus();
+                if (!cameBack) return;
+                if (!IsMatcherReady) _ = RetryPackWhenBackOnlineAsync();
+                else Subtitles.BackOnline();
+            }));
         }
 
         private void OnPackDownloadProgress(DictionarySyncService.DownloadProgressInfo info) =>
@@ -945,7 +1024,7 @@ namespace GI_Subtitles.Views
             {
                 OcrGpuStatus.Ok => null,
                 OcrGpuStatus.Unavailable => L("Dash_GpuUnavailable", "Running on the processor: the graphics card could not be started for translation. Updating the graphics driver usually fixes this; restart Kaption afterwards."),
-                OcrGpuStatus.RetryNextLaunch => L("Dash_GpuRetryNextLaunch", "Running on the processor this time: the graphics card didn't read text reliably while Kaption started. It gets another try at the next launch."),
+                OcrGpuStatus.RetryNextLaunch => L("Dash_GpuRetryNextLaunch", "Running on the processor this time: the graphics card didn't read text reliably. It gets another try at the next launch."),
                 _ => L("Dash_GpuQuarantined", "Running on the processor: the graphics card couldn't read text reliably. Tick “Use GPU acceleration” under Help › Advanced to try it again."),
             };
         }
@@ -1304,6 +1383,41 @@ namespace GI_Subtitles.Views
 
         // ── Running game hint ───────────────────────────────────────────────
 
+        private string _otherRunningGame;
+        private int _otherGameLook;
+
+        private static bool IsChosenGame(string game) =>
+            string.Equals(GameRegionProfile.Get(game).GameId, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Start came into view: does another supported game run while the chosen one does not? Off the UI thread, only
+        /// then and never while translating. It only fills the card; the switch is the player's click.
+        /// </summary>
+        private async void LookForAnotherRunningGame()
+        {
+            if (Common.E2EMode.IsActive || !StartPageInView() || IsOcrRunning?.Invoke() == true) return;
+            int look = ++_otherGameLook;
+            string chosen = GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, running = null;
+            try { running = (await Task.Run(() => GameDetection.FindRunningGames(chosen))).Dialogue; }
+            catch (Exception ex) { Logger.Log.Info($"Look for another running game skipped: {ex.Message}"); }
+            if (look != _otherGameLook) return;
+            string other = running == null || IsChosenGame(running) || GamePillFor(running) == null ? null : running;
+            if (other == _otherRunningGame) return;
+            _otherRunningGame = other;
+            UpdateDashboardStatus();
+        }
+
+        /// <summary>Hidden, the card would go stale and the tray icon with it: the next visit looks again.</summary>
+        private void ForgetAnotherRunningGame()
+        {
+            _otherGameLook++;
+            if (_otherRunningGame == null) return;
+            _otherRunningGame = null;
+            UpdateDashboardStatus();
+        }
+
+        private void StateCardWords_Click(object sender, RoutedEventArgs e) => SelectTabByTag(SettingsNavigation.Learn);
+
         private string _detectedGame;
         private int _gameHintVersion;
 
@@ -1313,10 +1427,10 @@ namespace GI_Subtitles.Views
             if (GameDetectedHint == null) return;
             int version = ++_gameHintVersion;
             ItemTranslationHint.Visibility = Visibility.Collapsed;
-            string running, itemGame;
+            string running, itemGame, chosen = GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId;
             try
             {
-                (running, itemGame) = await Task.Run(GameDetection.FindRunningGames).ConfigureAwait(true);
+                (running, itemGame) = await Task.Run(() => GameDetection.FindRunningGames(chosen)).ConfigureAwait(true);
             }
             catch (Exception ex)
             {

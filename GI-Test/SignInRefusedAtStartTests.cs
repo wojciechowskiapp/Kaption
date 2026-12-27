@@ -1,8 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -83,6 +80,136 @@ namespace GI_Test
             Assert.IsNotNull(ActivationStore.Load(), "a network failure never signs the player out");
         }
 
+        /// <summary>A PC that was off for weeks starts without internet: the subtitles on its disk still open.</summary>
+        [TestMethod]
+        public async Task FileKeyPastItsDate_ServerDown_AnInstalledFileStillOpens()
+        {
+            string file = Path.Combine(Path.GetTempPath(), $"kaption-key-{Guid.NewGuid():N}.gisub");
+            var installed = Activation(Jwt(DateTimeOffset.UtcNow.AddDays(-20)));
+            ActivationStore.Save(installed);
+            using var server = new StubApi(503, "{}");
+            var api = new KaptionApiClient(server.BaseUrl);
+            using var license = new LicenseService(api);
+            using var app = UseLicense(license);
+            try
+            {
+                new ServerKeyFileProtectionService(() => TestProtection.FakeActivation()).EncryptBytes("subtitles"u8.ToArray(), file);
+
+                Assert.IsTrue(await DeviceKeyBootstrap.EnsureAsync(license, TimeSpan.FromSeconds(1), api), "no answer changes nothing");
+                using var stream = FileProtectionFactory.Create().DecryptToStream(file);
+                Assert.AreEqual("subtitles", new StreamReader(stream).ReadToEnd());
+            }
+            finally { File.Delete(file); }
+        }
+
+        /// <summary>
+        /// Back after more than the sign-in's 30 days: the server renews it without a window, only its refusal asks for a
+        /// sign-in, and without an answer the sign-in stays and Kaption opens.
+        /// </summary>
+        [TestMethod]
+        [DataRow(200, true, false)]
+        [DataRow(401, false, true)]
+        [DataRow(503, false, false)]
+        public async Task PastItsThirtyDays_TheServerDecides(int status, bool active, bool signedOut)
+        {
+            var stored = Activation(Jwt(DateTimeOffset.UtcNow.AddDays(-20)));
+            stored.ExpiresAtUnix = DateTimeOffset.UtcNow.AddDays(-2).ToUnixTimeSeconds();
+            ActivationStore.Save(stored);
+            using var server = new StubApi(status, Heartbeat);
+            using var license = new LicenseService(new KaptionApiClient(server.BaseUrl));
+            Assert.IsFalse(license.IsActivated);
+
+            Assert.AreEqual(active, await license.ConfirmSessionAsync(TimeSpan.FromSeconds(2)));
+            Assert.AreEqual(signedOut, license.IsSignedOut);
+            Assert.AreEqual(!signedOut, ActivationStore.Load() != null);
+        }
+
+        /// <summary>A sign-in made while the PC's clock ran ahead works again once the clock is right and the server answered.</summary>
+        [TestMethod]
+        public async Task ClockPutBack_TheNextAnswerOpensReadingAgain()
+        {
+            var stored = Activation(Jwt(DateTimeOffset.UtcNow.AddDays(3)));
+            stored.StoredAtUtc = DateTime.UtcNow.AddDays(5);
+            ActivationStore.Save(stored);
+            using var server = new StubApi(200, Heartbeat);
+            using var license = new LicenseService(new KaptionApiClient(server.BaseUrl));
+            Assert.IsFalse(license.IsActivated);
+
+            Assert.IsTrue(await license.ConfirmSessionAsync(TimeSpan.FromSeconds(5)));
+            Assert.IsFalse(license.ClockLooksWrong);
+        }
+
+        /// <summary>The clock is put right while Kaption runs, after an answer it dated weeks ahead: "Try again" really asks.</summary>
+        [TestMethod]
+        public async Task ClockPutBackWhileRunning_TryAgainAsksTheServer()
+        {
+            ActivationStore.Save(Activation(Jwt(DateTimeOffset.UtcNow.AddDays(3))));
+            using var server = new StubApi(200, Heartbeat);
+            using var license = new LicenseService(new KaptionApiClient(server.BaseUrl));
+            Assert.IsTrue(await license.ConfirmSessionAsync(TimeSpan.FromSeconds(5)));
+            var ahead = DateTime.UtcNow.AddDays(40);
+            license.CurrentActivation.StoredAtUtc = ahead;
+            typeof(LicenseService).GetField("_lastHeartbeatAtUtc", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(license, ahead);
+            Assert.IsFalse(license.IsActivated);
+
+            Assert.IsTrue(await license.ConfirmSessionAsync(TimeSpan.FromSeconds(5)));
+            Assert.AreEqual(2, server.Paths.Count);
+        }
+
+        /// <summary>A PC months ahead: the server renews the sign-in, and here it is over already. The player hears about the date.</summary>
+        [TestMethod]
+        public async Task ClockMonthsAhead_IsSaid_NotTakenForASignOut()
+        {
+            ActivationStore.Save(Activation(Jwt(DateTimeOffset.UtcNow.AddDays(3))));
+            using var server = new StubApi(200, HeartbeatFor(DateTimeOffset.UtcNow.AddDays(-60)));
+            using var license = new LicenseService(new KaptionApiClient(server.BaseUrl));
+
+            Assert.IsFalse(await license.ConfirmSessionAsync(TimeSpan.FromSeconds(5)));
+            Assert.IsTrue(license.ClockLooksWrong);
+            Assert.IsFalse(license.IsSignedOut);
+        }
+
+        /// <summary>
+        /// The PC is removed on the site while the player plays: the running app learns it once, keeps the files it uses
+        /// open, and a late refusal of the old sign-in does not end the new one.
+        /// </summary>
+        [TestMethod]
+        public async Task RefusedWhilePlaying_IsASignOut_TheAppGoesOn_AndANewSignInStays()
+        {
+            string file = Path.Combine(Path.GetTempPath(), $"kaption-key-{Guid.NewGuid():N}.gisub");
+            var playing = Activation(Jwt(DateTimeOffset.UtcNow.AddDays(3)));
+            ActivationStore.Save(playing);
+            using var server = new StubApi(401, "{\"error\":\"invalid_token\"}");
+            using var license = new LicenseService(new KaptionApiClient(server.BaseUrl));
+            using var app = UseLicense(license);
+            var watch = new SessionWatch(license);
+            var seen = new System.Collections.Generic.List<SessionChange>();
+            license.ActivationStateChanged += (_, _) => seen.Add(watch.Next());
+            try
+            {
+                var files = FileProtectionFactory.Create();
+                files.EncryptBytes("subtitles"u8.ToArray(), file);
+
+                Assert.IsFalse(await license.RefreshHeartbeatAsync(CancellationToken.None));
+                license.ReportRemoteRevocation("a second call that was under way", playing.DeviceSessionJwt);
+                CollectionAssert.AreEqual(new[] { SessionChange.SignedOut }, seen, "told once");
+                using (var stream = files.DecryptToStream(file))
+                    Assert.AreEqual("subtitles", new StreamReader(stream).ReadToEnd(), "what is loaded still reads its files");
+
+                var again = Activation("the-new-sign-in");
+                typeof(LicenseService).GetField("_current", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(license, again);
+                Assert.AreEqual(SessionChange.SignedIn, watch.Next());
+                Assert.IsFalse(license.ReportRemoteRevocation("late", playing.DeviceSessionJwt));
+                Assert.IsFalse(license.IsSignedOut);
+            }
+            finally { File.Delete(file); }
+        }
+
+        private static string Heartbeat => HeartbeatFor(DateTimeOffset.UtcNow.AddDays(30));
+
+        private static string HeartbeatFor(DateTimeOffset end) =>
+            $"{{\"ok\":true,\"soft_expires_at\":{end.AddDays(-7).ToUnixTimeSeconds()},\"hard_expires_at\":{end.ToUnixTimeSeconds()}}}";
+
         private static ActivationData Activation(string jwt)
         {
             var a = TestProtection.FakeActivation();
@@ -99,58 +226,18 @@ namespace GI_Test
                    B64($"{{\"sub\":\"u\",\"purpose\":\"device_session\",\"jti\":\"j\",\"exp\":{exp.ToUnixTimeSeconds()}}}") + ".c2ln";
         }
 
-        /// <summary>Answers every request on a loopback port with one status and body.</summary>
-        private sealed class StubApi : IDisposable
+        /// <summary>Makes <paramref name="license"/> the app's own until disposed: FileProtectionFactory reads it there.</summary>
+        private static IDisposable UseLicense(LicenseService license)
         {
-            private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-            private readonly CancellationTokenSource _stop = new();
+            var property = typeof(GI_Subtitles.App).GetProperty(nameof(GI_Subtitles.App.LicenseService));
+            object before = property.GetValue(null);
+            property.SetValue(null, license);
+            return new Restore(() => property.SetValue(null, before));
+        }
 
-            public StubApi(int status, string body)
-            {
-                _listener.Start();
-                BaseUrl = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
-                _ = Task.Run(() => ServeAsync(status, body));
-            }
-
-            public string BaseUrl { get; }
-
-            private async Task ServeAsync(int status, string body)
-            {
-                byte[] payload = Encoding.UTF8.GetBytes(body);
-                while (!_stop.IsCancellationRequested)
-                {
-                    TcpClient client;
-                    try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
-                    catch (Exception) { return; }
-                    using (client)
-                    {
-                        try
-                        {
-                            var stream = client.GetStream();
-                            var request = new StringBuilder();
-                            var buffer = new byte[4096];
-                            while (!request.ToString().Contains("\r\n\r\n"))
-                            {
-                                int read = await stream.ReadAsync(buffer, _stop.Token);
-                                if (read == 0) break;
-                                request.Append(Encoding.ASCII.GetString(buffer, 0, read));
-                            }
-                            string head = $"HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\n" +
-                                          $"Content-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
-                            await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-                            await stream.WriteAsync(payload, _stop.Token);
-                        }
-                        catch (Exception) when (_stop.IsCancellationRequested) { return; }
-                        catch (IOException) { /* the client hung up; serve the next one */ }
-                    }
-                }
-            }
-
-            public void Dispose()
-            {
-                _stop.Cancel();
-                _listener.Stop();
-            }
+        private sealed class Restore(Action undo) : IDisposable
+        {
+            public void Dispose() => undo();
         }
     }
 }

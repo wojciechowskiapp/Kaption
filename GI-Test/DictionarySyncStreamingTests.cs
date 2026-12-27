@@ -86,13 +86,39 @@ namespace GI_Test
             // Round-trip through the existing (byte[]-based) decrypt path.
             // If the streaming encrypt produced bytes compatible with the
             // legacy format, this will read them back identically.
+            // Its own size once: a further copy borrowed from the shared pool stayed in memory after the start.
+            long before = GC.GetAllocatedBytesForCurrentThread();
             using (var decrypted = service.DecryptToStream(encryptedPath))
             {
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.IsTrue(allocated < PayloadBytes * 3L / 2, $"reading a {PayloadBytes:N0} byte pack took {allocated:N0} bytes");
+
                 byte[] roundTrip = decrypted.ToArray();
                 Assert.AreEqual(plaintext.Length, roundTrip.Length, "decrypted length differs");
                 Assert.IsTrue(ByteArraysEqual(plaintext, roundTrip),
                     "decrypted bytes do not match original plaintext");
             }
+        }
+
+        /// <summary>The repair of an unreadable pack starts from this exception; without it a player gets garbled lines.</summary>
+        [TestMethod]
+        public void DecryptToStream_RefusesAChangedACutAndAForeignPack()
+        {
+            string path = Path.Combine(_tmpDir, "TextMapPL.gisub");
+            TestProtection.Create().EncryptBytes(MakeDeterministicPayload(4096, seed: 0x51), path);
+            byte[] whole = File.ReadAllBytes(path);
+
+            byte[] changed = (byte[])whole.Clone();
+            changed[^1] ^= 1;
+            // Cut on a cipher block, where only the integrity check can tell.
+            foreach (byte[] broken in new[] { changed, whole[..^16], whole[..ProtectedFileFormat.HeaderSize] })
+            {
+                File.WriteAllBytes(path, broken);
+                Assert.ThrowsExactly<CryptographicException>(() => TestProtection.Create().DecryptToStream(path));
+            }
+
+            File.WriteAllBytes(path, whole);
+            Assert.ThrowsExactly<CryptographicException>(() => TestProtection.Create(seed: 7).DecryptToStream(path));
         }
 
         [TestMethod]

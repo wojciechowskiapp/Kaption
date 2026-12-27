@@ -1,3 +1,19 @@
+// Copyright (c) 2021 raoyutian Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Changed by qew21 (12 January 2026, 9 February 2026) and by Kaption (since 17 August 2026).
+// Kaption's changes are under the Apache License, Version 2.0, too.
 namespace PaddleOCRSharp
 {
     /// <summary>
@@ -101,6 +117,12 @@ namespace PaddleOCRSharp
         /// Set to 0 to keep every recognition result.
         /// </summary>
         public float rec_score_thresh { get; set; } = 0.5f;
+
+        /// <summary>
+        /// Asked before the GPU engine builds a session for one more row width, with the number it has: false when the
+        /// PC has no memory to spare. Null builds always. Must be quick: the engine is held meanwhile.
+        /// </summary>
+        public System.Func<int, bool> may_add_rec_session { get; set; }
 
         /// <summary>
         /// Whether to display image visualization result

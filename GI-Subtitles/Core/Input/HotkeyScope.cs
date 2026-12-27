@@ -33,15 +33,16 @@ namespace GI_Subtitles.Core.Input
         /// <summary>
         /// What to register and what to unregister to go from <paramref name="registered"/> to what the scope wants.
         /// A key that was refused before is not in <paramref name="registered"/>, so it is tried again.
+        /// While the player records a shortcut (<paramref name="recording"/>) nothing is held, quick translate included.
         /// </summary>
         public static (List<int> Register, List<int> Unregister) Plan(IEnumerable<int> ids, ISet<int> registered, bool inScope,
-            bool chatOn)
+            bool chatOn, bool recording = false)
         {
             var register = new List<int>();
             var unregister = new List<int>();
             foreach (int id in ids)
             {
-                bool want = IsWanted(id, chatOn) && (inScope || IsAlwaysOn(id));
+                bool want = !recording && IsWanted(id, chatOn) && (inScope || IsAlwaysOn(id));
                 bool held = registered.Contains(id);
                 if (want && !held) register.Add(id);
                 else if (!want && held) unregister.Add(id);

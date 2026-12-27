@@ -89,9 +89,9 @@
   },
   "resets": {
     "servers": [
-      { "id": "europe", "name": "Europe", "utcOffset": 1 },
-      { "id": "america", "name": "America", "utcOffset": -5 },
-      { "id": "asia", "name": "Asia", "utcOffset": 8 }
+      { "id": "europe", "name": "Europe", "utcOffset": 1, "uidPrefixes": ["7"] },
+      { "id": "america", "name": "America", "utcOffset": -5, "uidPrefixes": ["6"] },
+      { "id": "asia", "name": "Asia", "utcOffset": 8, "uidPrefixes": ["8", "9"] }
     ],
     "dailyHour": 4,
     "weeklyDay": 1,

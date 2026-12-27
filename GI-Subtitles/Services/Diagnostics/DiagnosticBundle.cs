@@ -22,6 +22,11 @@
 //  * Screenshots are never included. The OCR frame dumps written when
 //    Config["Debug"] is on are pictures of the user's screen, and the whole
 //    point of the "what's included" list is that it stays honest.
+//
+//  * The game's dialogue stays out unless the player ticks it for this one
+//    file, and the player's name in the game stays out always. The Help page
+//    lists what goes in before the file is made (Logs_ReportProblem_Contents):
+//    a new kind of content goes on that list too.
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System;
@@ -32,6 +37,8 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Common;
@@ -50,13 +57,13 @@ namespace GI_Subtitles.Services.Diagnostics
         public List<string> Notes { get; } = new List<string>();
     }
 
-    public static class DiagnosticBundle
+    public static partial class DiagnosticBundle
     {
         /// <summary>
         /// Bump when the layout of the zip changes, so a future reader can tell
         /// what it is looking at.
         /// </summary>
-        private const int BundleFormatVersion = 1;
+        private const int BundleFormatVersion = 2;
 
         /// <summary>
         /// Cap for any single log file. Enough to cover a long session while
@@ -66,7 +73,7 @@ namespace GI_Subtitles.Services.Diagnostics
         /// </summary>
         private const long MaxSingleFileBytes = 4L * 1024 * 1024;
 
-        /// <summary>Dialogue transcripts are user content, so only the last two days ship.</summary>
+        /// <summary>The dialogue history the player may add: the last two days of it.</summary>
         private const int DialogueLogDays = 2;
 
         private static readonly Dictionary<string, Func<string>> StateProviders =
@@ -105,13 +112,14 @@ namespace GI_Subtitles.Services.Diagnostics
         /// Builds a bundle and returns where it landed. Runs off the UI thread;
         /// the caller is expected to show progress and keep the window alive.
         /// </summary>
+        /// <param name="includeDialogue">The player's choice for this file only; never a saved setting.</param>
         public static Task<DiagnosticBundleResult> CreateAsync(
-            string userNote, CancellationToken ct = default)
+            string userNote, bool includeDialogue = false, CancellationToken ct = default)
         {
-            return Task.Run(() => Create(userNote, ct), ct);
+            return Task.Run(() => Create(userNote, includeDialogue, ct), ct);
         }
 
-        private static DiagnosticBundleResult Create(string userNote, CancellationToken ct)
+        private static DiagnosticBundleResult Create(string userNote, bool includeDialogue, CancellationToken ct)
         {
             var result = new DiagnosticBundleResult { SupportId = NewSupportId() };
 
@@ -121,7 +129,8 @@ namespace GI_Subtitles.Services.Diagnostics
 
             try
             {
-                CollectAll(staging, userNote, result, ct);
+                CollectAll(staging, userNote, includeDialogue, result, ct);
+                MaskPlayerName(staging); // not a collector: a file it could not check is never packed
 
                 Directory.CreateDirectory(OutputDirectory);
                 string zipPath = Path.Combine(
@@ -146,11 +155,11 @@ namespace GI_Subtitles.Services.Diagnostics
         }
 
         private static void CollectAll(
-            string staging, string userNote, DiagnosticBundleResult result, CancellationToken ct)
+            string staging, string userNote, bool includeDialogue, DiagnosticBundleResult result, CancellationToken ct)
         {
             // Ordered roughly by how useful each part is when opening the zip.
             Collect(result, "manifest", () => WriteText(
-                Path.Combine(staging, "manifest.txt"), BuildManifest(result)));
+                Path.Combine(staging, "manifest.txt"), BuildManifest(result, includeDialogue)));
 
             Collect(result, "note", () => WriteText(
                 Path.Combine(staging, "user-note.txt"),
@@ -163,12 +172,12 @@ namespace GI_Subtitles.Services.Diagnostics
                 Path.Combine(staging, "state.txt"), BuildRuntimeState()));
 
             Collect(result, "debug-history", () => WriteText(
-                Path.Combine(staging, "logs", "debug-recent.log"), BuildRingBufferDump()));
+                Path.Combine(staging, "logs", "debug-recent.log"), BuildRingBufferDump(includeDialogue)));
 
             ct.ThrowIfCancellationRequested();
 
             Collect(result, "config", () => CopyConfigFiles(staging, result));
-            Collect(result, "logs", () => CopyLogFiles(staging, result, ct));
+            Collect(result, "logs", () => CopyLogFiles(staging, includeDialogue, result, ct));
         }
 
         private static void Collect(DiagnosticBundleResult result, string label, Action work)
@@ -187,7 +196,7 @@ namespace GI_Subtitles.Services.Diagnostics
 
         // ── artifacts ────────────────────────────────────────────────────────
 
-        private static string BuildManifest(DiagnosticBundleResult result)
+        private static string BuildManifest(DiagnosticBundleResult result, bool includeDialogue)
         {
             var sb = new StringBuilder();
             sb.AppendLine("Kaption diagnostic bundle");
@@ -201,7 +210,11 @@ namespace GI_Subtitles.Services.Diagnostics
             sb.AppendLine($"Verbose OCR dump: {Config.Get("Debug", false)}");
             sb.AppendLine();
             sb.AppendLine("Personal data has been removed: Windows usernames, session tokens,");
-            sb.AppendLine("secret-shaped config values and email local parts are masked.");
+            sb.AppendLine("secret-shaped config values, email local parts and the player's name");
+            sb.AppendLine("in the game are masked.");
+            sb.AppendLine(includeDialogue
+                ? "Game dialogue: included, the player ticked it for this file."
+                : "Game dialogue: left out of every file here.");
             return sb.ToString();
         }
 
@@ -267,11 +280,12 @@ namespace GI_Subtitles.Services.Diagnostics
             return sb.ToString();
         }
 
-        private static string BuildRingBufferDump()
+        private static string BuildRingBufferDump(bool includeDialogue)
         {
-            var entries = LogBuffer.Snapshot();
+            var all = LogBuffer.Snapshot();
+            var entries = includeDialogue ? all : all.Where(e => !DialogueRecords.Holds(e.Message)).ToArray();
             var sb = new StringBuilder();
-            sb.AppendLine($"In-memory log history ({entries.Length} entries)");
+            sb.AppendLine($"In-memory log history ({entries.Length} entries, {all.Length - entries.Length} with dialogue left out)");
             sb.AppendLine("Includes DEBUG records, which are not written to app.log.");
             sb.AppendLine(new string('-', 60));
 
@@ -289,12 +303,7 @@ namespace GI_Subtitles.Services.Diagnostics
             // Two config sources are overlaid at runtime (app directory first,
             // then %APPDATA%). Shipping both makes a stale app-directory copy
             // silently overriding the real one visible instead of baffling.
-            var sources = new[]
-            {
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? ".", "Config.json"),
-                Path.Combine(DataRoot, "Config.json"),
-            };
-
+            string[] sources = ConfigSources();
             bool any = false;
             for (int i = 0; i < sources.Length; i++)
             {
@@ -307,7 +316,8 @@ namespace GI_Subtitles.Services.Diagnostics
             if (!any) result.Notes.Add("config: no Config.json found on disk");
         }
 
-        private static void CopyLogFiles(string staging, DiagnosticBundleResult result, CancellationToken ct)
+        private static void CopyLogFiles(
+            string staging, bool includeDialogue, DiagnosticBundleResult result, CancellationToken ct)
         {
             string root = DataRoot;
             var wanted = new List<string>
@@ -320,7 +330,7 @@ namespace GI_Subtitles.Services.Diagnostics
                 Path.Combine(root, "screenshot_log.txt"),
             };
 
-            wanted.AddRange(RecentDialogueLogs(root));
+            if (includeDialogue) wanted.AddRange(RecentDialogueLogs(root));
 
             int copied = 0;
             foreach (string source in wanted)
@@ -332,6 +342,11 @@ namespace GI_Subtitles.Services.Diagnostics
                 {
                     long size = new FileInfo(source).Length;
                     string text = ReadTextShared(source, MaxSingleFileBytes);
+                    if (!includeDialogue && Path.GetFileName(source).StartsWith("app.log", StringComparison.OrdinalIgnoreCase))
+                    {
+                        text = DialogueRecords.RemoveFrom(text, size > MaxSingleFileBytes, out int left);
+                        if (left > 0) text = $"[left out: {left} records with game dialogue]" + Environment.NewLine + text;
+                    }
                     if (size > MaxSingleFileBytes)
                     {
                         // Say so rather than letting the reader chase a gap we created.
@@ -371,6 +386,49 @@ namespace GI_Subtitles.Services.Diagnostics
 
             foreach (string file in recent) yield return file;
         }
+
+        private static string[] ConfigSources() => new[]
+        {
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? ".", "Config.json"),
+            Path.Combine(DataRoot, "Config.json"),
+        };
+
+        [GeneratedRegex(@"(?<key>""PlayerName""\s*:\s*)(?<value>""(?:\\.|[^""\\])*"")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex PlayerNameSetting();
+
+        /// <summary>
+        /// Takes the name the player typed for themselves out of every collected file: its setting, and the name as a word
+        /// anywhere else (from two characters on: a single letter would eat the text around it).
+        /// </summary>
+        private static void MaskPlayerName(string staging)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Config.Get("PlayerName", "") ?? "" };
+            foreach (string source in ConfigSources())
+            {
+                if (!File.Exists(source)) continue;
+                foreach (Match saved in PlayerNameSetting().Matches(ReadTextShared(source, MaxSingleFileBytes)))
+                    try { names.Add(JsonSerializer.Deserialize<string>(saved.Groups["value"].Value)); }
+                    catch (JsonException) { /* the setting's own rule below still masks it */ }
+            }
+
+            string[] words = names.Select(n => n.Trim()).Where(n => n.Length > 1).OrderByDescending(n => n.Length).ToArray();
+            // Chinese and Japanese put no space between words, so a name in those scripts goes wherever it stands.
+            Regex word = words.Length == 0 ? null : new Regex(
+                string.Join("|", words.Select(n => n.Any(c => c >= '\u2E80')
+                    ? Regex.Escape(n)
+                    : @"(?<![\p{L}\p{N}])" + Regex.Escape(n) + @"(?![\p{L}\p{N}])")),
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            foreach (string file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+            {
+                string text = File.ReadAllText(file, Encoding.UTF8);
+                string masked = PlayerNameSetting().Replace(text, "${key}\"" + PlayerMarker + "\"");
+                if (word != null) masked = word.Replace(masked, PlayerMarker);
+                if (!string.Equals(text, masked, StringComparison.Ordinal)) File.WriteAllText(file, masked, Encoding.UTF8);
+            }
+        }
+
+        private const string PlayerMarker = "<player>";
 
         // ── helpers ──────────────────────────────────────────────────────────
 

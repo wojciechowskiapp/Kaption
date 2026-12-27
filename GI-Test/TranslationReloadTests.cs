@@ -101,6 +101,35 @@ namespace GI_Test
             Assert.AreEqual("Wiatr się wzmaga i statki odpływają", resolved.Content);
         }
 
+        /// <summary>
+        /// An index that was saved is what the next start reads (else every start builds for half a minute); one cut in
+        /// the middle, or left by a start without a pack, is built again (else no line gets its translation).
+        /// </summary>
+        [TestMethod]
+        public void SavedIndex_IsReadByTheNextStart_AndBuiltAgainWhenItIsCutOrEmpty()
+        {
+            InstallPack("Wiatr się wzmaga i statki odpływają", "Wiatr się wzmaga, ale wolę zostać");
+            string index = Path.Combine(GameDataPaths.GameDir(_game), "TextMapEN_TextMapPL.gsmx.gisub");
+
+            byte[] Start()
+            {
+                var stack = TranslationStackBuilder.Build(Request());
+                using var matcher = stack.Matcher;
+                Assert.AreEqual("Wiatr się wzmaga i statki odpływają", matcher.FindClosestMatch(BranchA, out _));
+                return File.ReadAllBytes(index);
+            }
+
+            byte[] saved = Start();
+            CollectionAssert.AreEqual(saved, Start(), "the second start built and saved the index again");
+
+            File.WriteAllBytes(index, saved[..^16]);
+            Assert.HasCount(saved.Length, Start(), "a cut index stayed");
+
+            using (var empty = new OptimizedMatcher(new Dictionary<string, string>(), "EN"))
+                TranslationStackBuilder.SaveIndex(_protection, empty, index);
+            Assert.HasCount(saved.Length, Start(), "the index of a start without a pack stayed");
+        }
+
         [TestMethod, DoNotParallelize]
         public void LocalPair_UsesInstalledEnglish_ChangesThePaintedLineWithoutOverwritingThePack()
         {

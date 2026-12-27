@@ -40,6 +40,15 @@ namespace GI_Subtitles.Services.OCR
         /// </summary>
         public const int MinStableFrames = 2;
 
+        /// <summary>
+        /// A read without text does not become the baseline, so the same picture is read again, this many times and
+        /// this far apart: a line may be fading in. The caller applies the pause.
+        /// </summary>
+        public const int EmptyReadRetries = 2;
+
+        /// <inheritdoc cref="EmptyReadRetries"/>
+        public static readonly TimeSpan EmptyReadPause = TimeSpan.FromMilliseconds(500);
+
         private readonly double _changeThreshold;
 
         private int _consecutiveStableFrames;

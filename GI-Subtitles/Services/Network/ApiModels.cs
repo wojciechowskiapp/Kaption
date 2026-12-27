@@ -224,17 +224,50 @@ namespace GI_Subtitles.Services.Network
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? ActiveSeconds { get; }
 
-        public HeartbeatRequest(int? activeSeconds)
+        /// <summary>Usage counts, only from a player who switched them on (Services/Usage/UsageCounters.cs).</summary>
+        [JsonPropertyName("usage")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public UsagePayload Usage { get; }
+
+        public HeartbeatRequest(int? activeSeconds, UsagePayload usage = null)
         {
             ActiveSeconds = activeSeconds;
+            Usage = usage;
         }
     }
+
+    /// <summary>One batch of usage counts (contracts/api/license-heartbeat-request.schema.json). Fixed words and numbers.</summary>
+    public sealed record UsagePayload(
+        [property: JsonPropertyName("day")] string Day,
+        [property: JsonPropertyName("events")] IReadOnlyList<UsageCount> Events)
+    {
+        [JsonPropertyName("v")]
+        public int Version => 1;
+    }
+
+    /// <summary>One count. A null part is left out: no word, no game, once, not the first today, today.</summary>
+    public sealed record UsageCount(
+        [property: JsonPropertyName("e")] string Event,
+        [property: JsonPropertyName("d")] string Word,
+        [property: JsonPropertyName("g")] string Game,
+        [property: JsonPropertyName("n")] long? Times,
+        [property: JsonPropertyName("f")] int? First,
+        [property: JsonPropertyName("day")] string Day);
 
     /// <summary>
     /// Response from POST /api/license/heartbeat.
     /// </summary>
     public sealed class HeartbeatResponse
     {
+        /// <summary>The server stored the usage counts, or may have: forget them.</summary>
+        [JsonPropertyName("usage_ok")]
+        [JsonInclude]
+        public bool UsageOk { get; private set; }
+
+        /// <summary>This answers the first transport attempt, the only one that carries usage counts.</summary>
+        [JsonIgnore]
+        public bool AnsweredFirstAttempt { get; internal set; }
+
         [JsonPropertyName("ok")]
         [JsonInclude]
         public bool Ok { get; private set; }

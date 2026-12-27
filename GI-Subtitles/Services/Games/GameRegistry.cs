@@ -172,6 +172,13 @@ namespace GI_Subtitles.Services.Games
             return tokens != null && tokens.Length > 0 ? tokens : GameDesktop.DefaultPlayerNameTokens;
         }
 
+        /// <summary>
+        /// What the pack's English lines of <paramref name="game"/> hold where the game prints the player's name: the
+        /// manifest's word ("Rover"), else the builders' {NICKNAME}. Never allocates.
+        /// </summary>
+        public static string PackNameToken(string game) =>
+            Current.Find(game)?.Desktop?.PlayerNameTokens is { Length: > 0 } tokens ? tokens[0] : GameDesktop.DefaultPackNameToken;
+
         /// <summary>The sample line setup shows for <paramref name="game"/> (any GameId or alias); null for an unknown game or an incomplete line.</summary>
         public static GameSampleLine SampleLine(string game) =>
             Current.Find(game)?.Desktop?.Sample is { IsComplete: true } sample ? sample : null;

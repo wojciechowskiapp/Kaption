@@ -72,6 +72,15 @@ namespace GI_Test
                 recent.Record(alias, "pl", "Please follow the map", "private", "private", "NPC", now);
                 Assert.AreEqual("exploration", new LearnPlan("auto", 20, canonical, recent.Snapshot(), now).Topic);
             }
+            // Every scene has a "please" in it: without this a whole evening of trading opens a lesson about small talk.
+            string TopicOf(params string[] said)
+            {
+                var evening = new LastShownLineTracker();
+                foreach (string line in said) evening.Record("Genshin", "pl", line, "private", "private", "NPC", now);
+                return new LearnPlan("auto", 20, "Genshin", evening.Snapshot(), now).Topic;
+            }
+            Assert.AreEqual("trade", TopicOf("What a fair price!", "Thanks for coming.", "Please, sit down.", "Tell me more."));
+            Assert.AreEqual("dialogue", TopicOf("The rain has stopped.", "Please, sit down."));
             Assert.AreEqual("business", new LearnPlan("business", 40, "Genshin", lines, now).Track);
             var invalid = new LearnPlan("auto&uid=123", -1, "other#secret", lines, now);
             StringAssert.Matches(invalid.Url("en-US"), new System.Text.RegularExpressions.Regex(

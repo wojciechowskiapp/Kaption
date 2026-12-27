@@ -14,8 +14,8 @@
         KeyDown="Window_KeyDown">
 
     <!-- The privacy question (PrivacyQuestionWindow.xaml.cs): asked once, from the main window, never over a running game
-         or on a start into the tray. One row per choice with its own switch, all off until the player turns one on; the
-         next stream adds anonymous usage counts as a second row of the same list. -->
+         or on a start into the tray. One row per choice still owed, each with its own switch, all off until the player
+         turns one on. -->
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>

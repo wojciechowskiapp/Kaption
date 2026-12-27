@@ -196,6 +196,13 @@ namespace GI_Subtitles.Services.Detection
         /// </summary>
         public bool RejectsFadedReads { get; set; } = false;
 
+        /// <summary>
+        /// The game types its lines letter by letter at full brightness, so a look at the place right of the text says
+        /// whether a line is still being typed (TypingWatch), and a match for a whole line waits for that look. Genshin:
+        /// it sees 99% of the unfinished lines there, 84% in Star Rail, 6 in 10 in WuWa, whose letters fade in.
+        /// </summary>
+        public bool WatchesTyping { get; set; } = false;
+
         // ── Session check (the Start card says why no line shows) ──
         //
         // How much evidence each sentence needs (Views/Shell/SessionCheck.cs). Property initializers like the vision

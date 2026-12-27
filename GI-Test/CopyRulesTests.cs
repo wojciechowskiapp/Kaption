@@ -175,7 +175,7 @@ namespace GI_Test
             "Dash_EngineFailed_Runtime_Title", "Dash_EngineFailed_Runtime_Body", "Dialog_EngineFailed_Title", "Dialog_EngineFailed_Body",
             "Dialog_EngineLoading_Title", "Dialog_EngineLoading_Body",
             "Dialog_PackComing_Title", "Dialog_PackComing_Body_Format", "Dash_Status_TranslationDataMissing", "Dialog_MatcherMissing_Body",
-            "Dialog_MatcherLoading_Body",
+            "Dialog_MatcherLoading_Body", "Dialog_PackUnreadable_Body", "Dialog_PackUnreadable_Body_Other",
             "Dialog_RegionMissing_Title", "Dialog_RegionMissing_Body", "Dialog_RegionMissing_Details",
             "Dialog_GameNotFound_Title", "Dialog_GameNotFound_Body", "Dialog_GameNotFound_Details",
             "Dialog_GameNotFound_Primary", "Dialog_GameNotFound_Secondary",
@@ -214,7 +214,7 @@ namespace GI_Test
             var expect = new (string Dialog, string[] Controls)[]
             {
                 ("Dialog_EngineFailed_Body", new[] { "shell_Nav_Home", "shell_Action_Retry", "shell_Action_RunOnCpu" }),
-                ("Dialog_MatcherMissing_Body", new[] { "shell_Nav_Game" }),
+                ("Dialog_MatcherMissing_Body", new[] { "shell_Nav_Home", "shell_Action_DownloadPack" }),
                 ("Dialog_RegionMissing_Details", new[] { "shell_Nav_Game", "shell_Region_Detect", "shell_Region_Fix" }),
                 ("Dialog_GameNotFound_Body", new[] { "shell_Action_Start" }),
                 ("Dialog_GameNotFound_Details", new[] { "Dialog_GameNotFound_Primary" }),

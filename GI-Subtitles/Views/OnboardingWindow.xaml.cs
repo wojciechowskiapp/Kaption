@@ -89,6 +89,7 @@ namespace GI_Subtitles.Views
             (UiLanguage.Current == UiLanguage.Polish ? LangPl : LangEn).IsChecked = true;
             _syncingRadios = false;
             CrashCheck.IsChecked = GI_Subtitles.Services.Observability.CrashConsent.Default.SetupBoxTicked(mode == OnboardingMode.Rerun);
+            UsageCheck.IsChecked = GI_Subtitles.Services.Usage.UsageConsent.Default.Enabled;
             if (mode == OnboardingMode.Rerun || EulaAcceptanceWindow.IsAcceptanceCurrent())
             {
                 _flow.EulaAccepted = true;
@@ -243,6 +244,15 @@ namespace GI_Subtitles.Views
                     var consent = GI_Subtitles.Services.Observability.CrashConsent.Default;
                     try { if (Mode == OnboardingMode.FirstRun || crash != consent.Enabled) consent.Answer(crash, "setup"); }
                     catch (Exception ex) { Logger.Log.Warn($"Crash consent refresh failed: {ex.Message}"); }
+                    bool counts = UsageCheck.IsChecked == true;
+                    var usage = GI_Subtitles.Services.Usage.UsageConsent.Default;
+                    try
+                    {
+                        if (Mode == OnboardingMode.FirstRun || counts != usage.Enabled) usage.Answer(counts, "setup");
+                        else usage.QuestionClosed(); // left as it was: they have seen it, so nobody asks again
+                        if (Mode == OnboardingMode.FirstRun) GI_Subtitles.Services.Usage.UsageCounters.Default.BeginFirstRun();
+                    }
+                    catch (Exception ex) { Logger.Log.Warn($"Usage counts: saving the answer failed: {ex.Message}"); }
                     break;
                 case OnboardingStep.Game:
                     // The same setting as the switch on Gra i napisy; MainWindow's auto-start reads it.
@@ -769,7 +779,7 @@ namespace GI_Subtitles.Views
             {
                 PackMark.State = MarkState.Pending;
                 PackText.Text = string.Format(culture, L("onb_Prepare_Pack_Coming_Format",
-                    "Subtitles for {0} are on the way. When they're out, Kaption downloads them the next time you open it."), game);
+                    "Subtitles for {0} are on the way. When they're out, Kaption downloads them by itself."), game);
             }
             else
             {
@@ -849,6 +859,7 @@ namespace GI_Subtitles.Views
                 Config.Set("SetupCompleted", true);
                 Config.Set("SetupDismissed", false);
                 Config.Set(SettingsWindow.Intro25SeenKey, true); // the setup already said what 2.5 does
+                IntroMemory.NewPlayer(); // the first-visit cards; the early close below does the same
                 Config.Set(SettingsWindow.FirstLinePendingKey, true); // the Start card confirms this install's first line, once
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true); // area.json's first-run report, once
                 Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // a new player just picked from a list that has WuWa
@@ -946,6 +957,7 @@ namespace GI_Subtitles.Views
                 Config.Set("SetupCompleted", true);
                 Config.Set("SetupDismissed", false);
                 Config.Set(SettingsWindow.Intro25SeenKey, true);
+                IntroMemory.NewPlayer();
                 Config.Set(SettingsWindow.FirstLinePendingKey, true);
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true);
                 Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // a new player just picked from a list that has WuWa

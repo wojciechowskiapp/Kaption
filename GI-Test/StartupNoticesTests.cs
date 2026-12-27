@@ -47,7 +47,7 @@ namespace GI_Test
             {
                 if (e.Feature != null) Assert.IsTrue(WhatsNewFeatures.Known.Contains(e.Feature), $"{e.Id}: feature {e.Feature}");
                 if (e.Requires != null) Assert.IsTrue(WhatsNewRequirements.Known.Contains(e.Requires), $"{e.Id}: requires {e.Requires}");
-                if (e.Action != null) Assert.IsTrue(WhatsNewActions.Known.Contains(e.Action), $"{e.Id}: action {e.Action}");
+                if (e.Action != null) Assert.IsTrue(WhatsNewActions.IsKnown(e.Action), $"{e.Id}: action {e.Action}");
                 foreach (WhatsNewText t in new[] { e.English, e.Polish })
                 foreach (string text in new[] { t.Title, t.Body, t.Done, t.Action })
                 foreach (string p in WhatsNewCatalog.PlaceholdersOf(text))

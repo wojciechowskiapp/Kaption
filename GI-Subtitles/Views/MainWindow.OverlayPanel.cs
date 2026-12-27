@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Rendering;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -128,6 +129,7 @@ namespace GI_Subtitles.Views
         private void ToggleSubtitles()
         {
             ShowText = !ShowText;
+            Count(UsageItems.HideToggle);
             ApplyPanelVisibility();
             if (!ShowText) ClearReadyPlaceholderIfActive();
         }

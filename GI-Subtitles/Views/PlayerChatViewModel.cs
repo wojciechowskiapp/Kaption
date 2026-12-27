@@ -286,6 +286,8 @@ namespace GI_Subtitles.Views
             {
                 _paused = false;
                 if (SessionChanged) ResetSession();
+                // A closed chat ended the session: ask again, it may be open by now.
+                else if (StateKey is "Chat_Closed" or "Chat_Forbidden") Restart();
                 else
                 {
                     ExpireStatuses();

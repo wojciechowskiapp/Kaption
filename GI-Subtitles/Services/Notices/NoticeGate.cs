@@ -13,6 +13,11 @@ namespace GI_Subtitles.Services.Notices
     /// </summary>
     public enum NoticeKind
     {
+        /// <summary>
+        /// The server ended the sign-in while Kaption ran, so subtitles stopped: once per sign-out. The one kind the day's
+        /// cap does not drop (it still counts): without it a player in the tray sees subtitles stop and nothing says why.
+        /// </summary>
+        SignedOut = -1,
         /// <summary>"The new story is in Polish now": once per game version.</summary>
         StoryReady = 0,
         /// <summary>Someone passed the player on a guess board: once a day.</summary>
@@ -146,6 +151,7 @@ namespace GI_Subtitles.Services.Notices
             {
                 int shown = ShownTodayLocked(now);
                 int max = _ledger.MaxPerDay;
+                if (kind == NoticeKind.SignedOut && max > 0) max = int.MaxValue;   // zero is the player's own "send none"
                 // Without a screen to look at the answer is one of the three that need none.
                 bool needsScreen = kindEnabled && !kindShownToday && shown < max;
                 NoticeScreen s = needsScreen && screen != null ? screen() : new NoticeScreen(false, false, GuessNoticeGate.QunsAcceptsNotifications);

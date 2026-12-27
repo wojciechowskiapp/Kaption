@@ -45,6 +45,15 @@ namespace Screenshot
         {
             base.OnKeyDown(e);
 
+            // Only Esc: any key used to close this, the held keys of the shortcut that opened it included.
+            if (e.Key == Key.Escape) Close();
+        }
+
+        // On the way up, or the release would open a menu in the window underneath.
+        protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+        {
+            base.OnMouseRightButtonUp(e);
+            e.Handled = true;
             Close();
         }
 

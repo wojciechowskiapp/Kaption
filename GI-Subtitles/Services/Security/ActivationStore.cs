@@ -137,18 +137,23 @@ namespace GI_Subtitles.Services.Security
         [JsonPropertyName("device_file_protection_pbkdf2_iterations")]
         public int DeviceFileProtectionPbkdf2Iterations { get; set; }
 
-        /// <summary>True when a non-expired server-issued secret is stored.</summary>
+        /// <summary>
+        /// True when a server-issued secret is stored. Its date is not looked at: past it the files on the disk still
+        /// open, and <see cref="FileKeyNeedsRenewal"/> asks for a new date quietly. <see cref="ExpiresAtUtc"/> is what
+        /// ends use without the server.
+        /// </summary>
         [JsonIgnore]
         public bool HasDeviceFileProtectionSecret =>
             DeviceFileProtectionSecret != null
             && DeviceFileProtectionSecret.Length == 32
             && DeviceFileProtectionSchemeVersion >= GI_Subtitles.Services.Network.KaptionApiClient.FileProtectionSchemeVersion
-            && DeviceFileProtectionPbkdf2Iterations >= GI_Subtitles.Services.Network.KaptionApiClient.MinPbkdf2Iterations
-            && (!DeviceFileProtectionExpiresAtUnixMs.HasValue
-                || DeviceTimeUnixMs() < DeviceFileProtectionExpiresAtUnixMs.Value);
+            && DeviceFileProtectionPbkdf2Iterations >= GI_Subtitles.Services.Network.KaptionApiClient.MinPbkdf2Iterations;
 
-        private static long DeviceTimeUnixMs() =>
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        /// <summary>No secret yet, or one past the date the server gave it.</summary>
+        [JsonIgnore]
+        public bool FileKeyNeedsRenewal =>
+            !HasDeviceFileProtectionSecret
+            || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= DeviceFileProtectionExpiresAtUnixMs;
     }
 
     /// <summary>

@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
 using GI_Subtitles.Common;   // Logger — was resolved via the removed Views.Logger
 
 namespace GI_Subtitles.Core.Runtime
@@ -62,6 +64,86 @@ namespace GI_Subtitles.Core.Runtime
             {
                 try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] AggressiveReclaim({reason}) failed: {ex.Message}"); } catch { /* swallow */ }
             }
+        }
+
+        /// <summary>
+        /// Watches memory while <paramref name="step"/> runs and logs its highest point when disposed: a checkpoint after
+        /// the step comes too late, and that point is what makes a small PC swap.
+        /// </summary>
+        public static PeakScope TrackPeak(string step) => new(step);
+
+        internal sealed class PeakScope : IDisposable
+        {
+            private const int SampleIntervalMs = 25;
+
+            private readonly string _step;
+            private readonly ManualResetEventSlim _over = new();
+            private readonly Thread _sampler;
+            private readonly long _privateAtStart;
+            // Windows' own highest values since the process started. It sees what the samples step over (a collection stops the sampler too).
+            private readonly long _osPeakPrivateAtStart, _osPeakWorkingSetAtStart;
+            private long _private, _workingSet, _heap;
+
+            internal PeakScope(string step)
+            {
+                _step = step;
+                var first = Sample();
+                _privateAtStart = _private;
+                _osPeakPrivateAtStart = (long)first.PeakPagefileUsage;
+                _osPeakWorkingSetAtStart = (long)first.PeakWorkingSetSize;
+                try
+                {
+                    // Its own thread: the index build fills the pool, and a pool timer would wait behind it.
+                    var sampler = new Thread(() => { while (!_over.Wait(SampleIntervalMs)) Sample(); })
+                    {
+                        IsBackground = true,
+                        Name = "Kaption-RamDiag-Peak",
+                    };
+                    sampler.Start();
+                    _sampler = sampler;
+                }
+                catch (Exception) { /* no thread on a PC out of memory: the two ends and Windows' peak still count */ }
+            }
+
+            public void Dispose()
+            {
+                if (_over.IsSet) return;
+                _over.Set();
+                _sampler?.Join();
+                var last = Sample();
+                if ((long)last.PeakPagefileUsage > _osPeakPrivateAtStart) _private = Math.Max(_private, (long)last.PeakPagefileUsage);
+                if ((long)last.PeakWorkingSetSize > _osPeakWorkingSetAtStart) _workingSet = Math.Max(_workingSet, (long)last.PeakWorkingSetSize);
+                const long Mb = 1024 * 1024;
+                Common.Logger.Log.Info(
+                    $"[RAM] peak during {_step}: Private={_private / Mb} MB (from {_privateAtStart / Mb} MB) · " +
+                    $"WS={_workingSet / Mb} MB · GCheap={_heap / Mb} MB");
+            }
+
+            // Not System.Diagnostics.Process: each refresh there lists every process of the PC, forty times a second.
+            private MemoryCounters Sample()
+            {
+                K32GetProcessMemoryInfo(GetCurrentProcess(), out var now, Marshal.SizeOf<MemoryCounters>());
+                _private = Math.Max(_private, (long)now.PagefileUsage);
+                _workingSet = Math.Max(_workingSet, (long)now.WorkingSetSize);
+                _heap = Math.Max(_heap, GC.GetTotalMemory(forceFullCollection: false));
+                return now;
+            }
+
+            /// <summary>PROCESS_MEMORY_COUNTERS.</summary>
+            [StructLayout(LayoutKind.Sequential)]
+            private struct MemoryCounters
+            {
+                public uint Size, PageFaultCount;
+                public nuint PeakWorkingSetSize, WorkingSetSize;
+                public nuint QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage;
+                public nuint PagefileUsage, PeakPagefileUsage;
+            }
+
+            [DllImport("kernel32.dll")]
+            private static extern IntPtr GetCurrentProcess();
+
+            [DllImport("kernel32.dll")]
+            private static extern bool K32GetProcessMemoryInfo(IntPtr process, out MemoryCounters counters, int size);
         }
 
         // ── Background memory watchdog ────────────────────────────────────

@@ -76,9 +76,18 @@ namespace GI_Subtitles.Services.Security
         /// </summary>
         private static ActivationData ResolveActivation()
         {
-            var live = GI_Subtitles.App.LicenseService?.CurrentActivation;
-            if (live != null) return live;
+            var license = GI_Subtitles.App.LicenseService;
+            var live = license?.CurrentActivation;
+            if (live != null)
+            {
+                if (live.HasDeviceFileProtectionSecret) _lastWithKey = live;
+                return live;
+            }
+            // Signed out while running: what is loaded still reads its files. The session gate is what keeps reading closed.
+            if (license != null && _lastWithKey is { } last) return last;
             return ActivationStore.Load();
         }
+
+        private static volatile ActivationData _lastWithKey;
     }
 }

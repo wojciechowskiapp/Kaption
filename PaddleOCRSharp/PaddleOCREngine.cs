@@ -1,4 +1,21 @@
-﻿using System;
+﻿// Copyright (c) 2021 raoyutian Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Changed by qew21 (September 2024; January 2026, rewritten for ONNX Runtime; February 2026) and by Kaption (since
+// 15 April 2026).
+// Kaption's changes are under the Apache License, Version 2.0, too.
+using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Data.SqlClient;
@@ -45,13 +62,20 @@ namespace PaddleOCRSharp
         // one shape fast, and unlike padding to a common width it cannot change
         // a single pixel of the input, so recognised text is unaffected.
         //
-        // Capped because sessions are not free. Only populated on GPU; the CPU
-        // provider has no per-shape compile penalty, so pooling there would
-        // spend memory for nothing.
+        // The primary session takes the first width it runs (warm-up's). Another width is read on the primary, slowly,
+        // until its own session is built after that read (BuildMissedWidth). A session costs 100 to 200 MB, so
+        // only widths the game shows get one. GPU only: the CPU provider has no per-shape compile penalty.
         private readonly Dictionary<int, InferenceSession> _recPool =
             new Dictionary<int, InferenceSession>();
+        // Widths whose own session could not be built. Building fails slowly, so it is not tried again on every read.
+        private readonly HashSet<int> _recPoolFailed = new HashSet<int>();
         private readonly string _recModelPath;
-        private bool _recPoolUsesDirectML;
+        // The last width a read found without a session; 0 for none. Used only by the holder of _gate.
+        private int _recWidthMissed;
+        // When memory was last refused for one more session (Stopwatch ticks); 0 if never. Used only under _gate.
+        private long _recRefusedAt;
+        /// <summary>How long a refusal for lack of memory holds before a read may ask again.</summary>
+        internal static readonly TimeSpan SessionRoomRetry = TimeSpan.FromSeconds(30);
         private readonly List<string> _labels;
         private readonly OCRParameter _parameter;
 
@@ -65,7 +89,35 @@ namespace PaddleOCRSharp
         //   3. Dispose during re-entrant recognition (N crops → N Run() calls
         //      per frame) where any intermediate step could see a freed handle.
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
+        // When the read that holds the gate took it (Stopwatch ticks); 0 while nobody does.
+        private long _heldSince;
         private volatile bool _disposed;
+
+        private void EnterGate(CancellationToken token)
+        {
+            _gate.Wait(token);
+            Volatile.Write(ref _heldSince, Stopwatch.GetTimestamp());
+        }
+
+        private bool TryEnterGate()
+        {
+            if (!_gate.Wait(0)) return false;
+            Volatile.Write(ref _heldSince, Stopwatch.GetTimestamp());
+            return true;
+        }
+
+        private void LeaveGate()
+        {
+            Volatile.Write(ref _heldSince, 0);
+            _gate.Release();
+        }
+
+        /// <summary>How long the read that has the engine now has had it; zero when it is free.</summary>
+        public TimeSpan BusyFor =>
+            Volatile.Read(ref _heldSince) is var since and not 0 ? Stopwatch.GetElapsedTime(since) : TimeSpan.Zero;
+
+        /// <summary>True once <see cref="Dispose"/> was called: every read is refused from then on.</summary>
+        public bool IsDisposed => _disposed;
 
         /// <summary>
         /// Whether the engine is currently using GPU (DirectML) acceleration.
@@ -339,7 +391,6 @@ namespace PaddleOCRSharp
                     _detSession = new InferenceSession(config.det_infer, gpuOptions);
                     _recSession = new InferenceSession(config.rec_infer, gpuOptions);
                     _recModelPath = config.rec_infer;
-                    _recPoolUsesDirectML = true;
                     IsUsingGpu = true;
                     ExecutionProvider = "DmlExecutionProvider";
                     Logger.Log.Info($"OCR engine initialized with DirectML GPU acceleration (device {parameter.gpu_id})");
@@ -374,42 +425,93 @@ namespace PaddleOCRSharp
         }
 
         /// <summary>
-        /// Maximum recognition sessions kept alive, including the primary one.
-        /// Each additional session buys one more permanently-fast input width.
+        /// The widest row (1920) that gets a session of its own, so at most six sessions. Longer rows are rare, in a
+        /// very wide area or a Ctrl+Q read, and their session is the most expensive: they stay on the primary one.
         /// </summary>
-        private const int MaxRecognitionSessions = 3;
+        private const int MaxSessionWidth = 6 * RecognitionWidthStep;
 
         /// <summary>
-        /// Session whose DirectML fast path matches <paramref name="inputWidth"/>,
-        /// creating one on first use until the cap is reached. Falls back to the
+        /// Session whose DirectML fast path matches <paramref name="inputWidth"/>. Falls back to the
         /// primary session, which still produces identical output, just slower.
         /// Callers must hold <see cref="_gate"/>.
         /// </summary>
         private InferenceSession GetRecognitionSession(int inputWidth)
         {
-            if (!IsUsingGpu || _recModelPath == null) return _recSession;
+            if (!IsUsingGpu) return _recSession;
 
-            if (_recPool.TryGetValue(inputWidth, out var pooled) && pooled != null)
-                return pooled;
+            if (_recPool.TryGetValue(inputWidth, out var pooled)) return pooled;
 
-            if (_recPool.Count >= MaxRecognitionSessions) return _recSession;
+            if (_recPool.Count == 0) _recPool[inputWidth] = _recSession;
+            else if (inputWidth <= MaxSessionWidth && !_recPoolFailed.Contains(inputWidth) &&
+                     (_recRefusedAt == 0 || Stopwatch.GetElapsedTime(_recRefusedAt) >= SessionRoomRetry))
+                _recWidthMissed = inputWidth;
+            return _recSession;
+        }
 
+        /// <summary>Ends a read: lets go of the engine, then builds the session the read missed, off this thread.</summary>
+        /// <param name="succeeded">False after a failed or cancelled read: a device in trouble gets no more work.</param>
+        private void LeaveGateAfterRead(bool succeeded)
+        {
+            int missed = _recWidthMissed;
+            _recWidthMissed = 0;
+            LeaveGate();
+            if (succeeded && missed != 0) _ = System.Threading.Tasks.Task.Run(() => BuildMissedWidth(missed));
+        }
+
+        /// <summary>
+        /// Builds the session for one more row width and compiles its fast path with a blank row, under the gate: a
+        /// read never runs beside it on the same device. One width per read, so reads get their turn in between.
+        /// </summary>
+        private void BuildMissedWidth(int inputWidth)
+        {
+            InferenceSession built = null;
+            bool entered = false;
             try
             {
-                using var options = CreateSessionOptions(_parameter, _recPoolUsesDirectML);
-                var created = new InferenceSession(_recModelPath, options);
-                _recPool[inputWidth] = created;
+                EnterGate(CancellationToken.None);
+                entered = true;
+                if (_disposed || _recPool.ContainsKey(inputWidth) || _recPoolFailed.Contains(inputWidth)) return;
+                if (_parameter.may_add_rec_session is { } mayAdd && !mayAdd(_recPool.Count))
+                {
+                    if (_recRefusedAt == 0)
+                        Logger.Log.Info(
+                            $"No memory to spare for a recognition session of width {inputWidth} ({_recPool.Count} in use): " +
+                            "rows of a new width read slower for now.");
+                    _recRefusedAt = Stopwatch.GetTimestamp();
+                    return;
+                }
+
+                var timer = Stopwatch.StartNew();
+                using (SessionOptions options = CreateSessionOptions(_parameter, useDirectML: true))
+                    built = new InferenceSession(_recModelPath, options);
+                using (var runOptions = new RunOptions())
+                using (var blank = new Mat(RecImgHeight, inputWidth, MatType.CV_8UC3, new Scalar(127.5, 127.5, 127.5)))
+                using (RunOnPooledInput(built, blank, FillRecognitionInput, runOptions)) { }
+
+                // Dispose may have timed out waiting for the gate and marked the engine dead meanwhile.
+                if (_disposed) return;
+                _recPool[inputWidth] = built;
+                built = null;
                 Logger.Log.Info(
-                    $"OCR recognition session added for width {inputWidth} " +
-                    $"({_recPool.Count}/{MaxRecognitionSessions} in use).");
-                return created;
+                    $"OCR recognition session added for width {inputWidth} in {timer.ElapsedMilliseconds}ms " +
+                    $"({_recPool.Count}/{MaxSessionWidth / RecognitionWidthStep} in use).");
             }
+            catch (ObjectDisposedException) when (_disposed) { }
             catch (Exception ex)
             {
+                // Warn: rows of this width keep reading, only slower. A lost device surfaces on the next read.
+                if (entered) _recPoolFailed.Add(inputWidth);
                 Logger.Log.Warn(
                     $"Could not create a recognition session for width {inputWidth}, " +
                     $"using the primary session: {ex.Message}");
-                return _recSession;
+            }
+            finally
+            {
+                built?.Dispose();
+                if (entered)
+                {
+                    try { LeaveGate(); } catch (ObjectDisposedException) { }
+                }
             }
         }
 
@@ -529,7 +631,31 @@ namespace PaddleOCRSharp
             if (_disposed)
                 throw new ObjectDisposedException(nameof(PaddleOCREngine));
 
-            _gate.Wait(cancellationToken);
+            EnterGate(cancellationToken);
+            return DetectHoldingGate(src, cancellationToken);
+        }
+
+        /// <summary>
+        /// <see cref="DetectTextFromMat"/> only when the engine is free: the live read must not spend its time limit
+        /// waiting behind another read and then look like a stalled engine.
+        /// </summary>
+        /// <returns>False when another read holds the engine; nothing was read.</returns>
+        public bool TryDetectTextFromMat(Mat src, out OCRResult result, CancellationToken cancellationToken = default)
+        {
+            result = null;
+            if (src == null || src.IsDisposed || src.Empty())
+                throw new ArgumentException("Invalid Mat object", nameof(src));
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(PaddleOCREngine));
+            if (!TryEnterGate()) return false;
+            result = DetectHoldingGate(src, cancellationToken);
+            return true;
+        }
+
+        /// <summary>The caller has taken <see cref="_gate"/>; it is released here.</summary>
+        private OCRResult DetectHoldingGate(Mat src, CancellationToken cancellationToken)
+        {
+            bool succeeded = false;
             try
             {
                 if (_disposed)
@@ -625,6 +751,7 @@ namespace PaddleOCRSharp
                     else if (Logger.Log.IsDebugEnabled)
                         Logger.Log.Debug(Timing());
 
+                    succeeded = true;
                     return new OCRResult
                     {
                         TextBlocks = textBlocks,
@@ -645,7 +772,7 @@ namespace PaddleOCRSharp
             }
             finally
             {
-                _gate.Release();
+                LeaveGateAfterRead(succeeded);
             }
         }
 
@@ -661,7 +788,8 @@ namespace PaddleOCRSharp
             score = 0f;
             if (line == null || line.IsDisposed || line.Empty())
                 throw new ArgumentException("Invalid Mat object", nameof(line));
-            if (_disposed || !_gate.Wait(0)) return false;
+            if (_disposed || !TryEnterGate()) return false;
+            bool succeeded = false;
             try
             {
                 if (_disposed) return false;
@@ -672,6 +800,7 @@ namespace PaddleOCRSharp
                     catch (ObjectDisposedException) { /* inference already completed */ }
                 });
                 var results = RecognizeText(new[] { line }, runOptions, cancellationToken);
+                succeeded = true;
                 if (results.Count == 0) return true;
                 text = results[0].Text ?? string.Empty;
                 score = results[0].Score;
@@ -683,7 +812,7 @@ namespace PaddleOCRSharp
             }
             finally
             {
-                _gate.Release();
+                LeaveGateAfterRead(succeeded);
             }
         }
 
@@ -876,7 +1005,7 @@ namespace PaddleOCRSharp
 
             using var cts = new CancellationTokenSource(timeout);
             CancellationToken token = cts.Token;
-            _gate.Wait(token);
+            EnterGate(token);
             var timer = Stopwatch.StartNew();
             try
             {
@@ -933,12 +1062,6 @@ namespace PaddleOCRSharp
                     {
                         _ = RecognizeText(new[] { recognitionInput }, runOptions, token);
                     }
-
-                    // The primary session's fast path is now bound to this width,
-                    // so claim the slot rather than letting a later lookup spend a
-                    // pool entry on a session that would be no faster.
-                    if (IsUsingGpu && !_recPool.ContainsKey(WarmUpRecognitionWidth))
-                        _recPool[WarmUpRecognitionWidth] = _recSession;
                     slowestShapeMs = Math.Max(slowestShapeMs, timer.ElapsedMilliseconds - shapeStartMs);
                     shapesWarmed++;
                 }
@@ -966,7 +1089,7 @@ namespace PaddleOCRSharp
             }
             finally
             {
-                _gate.Release();
+                LeaveGate();
             }
         }
 
@@ -1051,7 +1174,7 @@ namespace PaddleOCRSharp
             var timer = Stopwatch.StartNew();
             try
             {
-                _gate.Wait(cts.Token);
+                EnterGate(cts.Token);
                 entered = true;
                 if (_disposed) return false;
 
@@ -1096,7 +1219,7 @@ namespace PaddleOCRSharp
                 built?.Dispose();
                 if (entered)
                 {
-                    try { _gate.Release(); } catch (ObjectDisposedException) { }
+                    try { LeaveGate(); } catch (ObjectDisposedException) { }
                 }
             }
         }
@@ -1114,7 +1237,7 @@ namespace PaddleOCRSharp
 
             using var cts = new CancellationTokenSource(timeout);
             CancellationToken token = cts.Token;
-            _gate.Wait(token);
+            EnterGate(token);
             try
             {
                 if (_disposed)
@@ -1152,7 +1275,7 @@ namespace PaddleOCRSharp
             }
             finally
             {
-                _gate.Release();
+                LeaveGate();
             }
         }
 

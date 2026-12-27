@@ -38,6 +38,10 @@ namespace GI_Test
             CheckFullScreen, CheckNoMatch, CheckNoDialogue, FirstLine,
             // The first pack did not arrive: no Polish subtitles for the game.
             PackMissing,
+            // Another supported game runs than the chosen one; and subtitles set to words only.
+            OtherGame, WordsOnly,
+            // The server ended the sign-in, or this PC's date keeps it from answering.
+            SignedOut, WrongClock,
         }
 
         [TestMethod]
@@ -129,6 +133,10 @@ namespace GI_Test
                         case Scene.PackMissing:
                             StringAssert.StartsWith(detail ?? string.Empty, host.TryFindResource("Sync_Status_Failed") as string,
                                 $"{lang}: the card says why the download left nothing, before what to do");
+                            break;
+                        case Scene.SignedOut:   // with another game running and words only: signing in comes first, alone
+                            Assert.AreEqual(host.TryFindResource("shell_Blocked_Action_Session") as string, action, $"{lang}: the way back in");
+                            Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)window.FindName("StateCardWordsNote")).Visibility, $"{lang}: nothing shows words now");
                             break;
                         case Scene.FirstLine:
                             Assert.IsFalse(string.IsNullOrEmpty(detail), $"{lang}: the card says the subtitles are showing");
@@ -658,6 +666,10 @@ namespace GI_Test
             Scene.CheckNoDialogue => "brak-dialogu",
             Scene.FirstLine => "pierwsza-kwestia",
             Scene.PackMissing => "brak-napisow",
+            Scene.OtherGame => "inna-gra",
+            Scene.WordsOnly => "same-slowka",
+            Scene.SignedOut => "wylogowano",
+            Scene.WrongClock => "zla-data",
             _ => "zatrzymano",
         };
 
@@ -717,6 +729,13 @@ namespace GI_Test
                 Scene.FirstLine => new StartCardInputs { Translating = true, LinesThisSession = 1, Reader = ReaderState.Ready, PackOnDisk = true, FirstLineShown = true },
                 Scene.PackMissing => new StartCardInputs { PackMissing = true, Reader = ReaderState.Ready, GameName = "Genshin Impact",
                     PackSyncStatus = GI_Subtitles.Services.Translation.DictionarySyncStatus.Failed },
+                Scene.OtherGame => new StartCardInputs { WaitingForGame = true, Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Genshin Impact",
+                    OtherRunningGame = "Honkai: Star Rail" },
+                Scene.WordsOnly => new StartCardInputs { Translating = true, LinesThisSession = 37, Reader = ReaderState.Ready, PackOnDisk = true, WordsOnly = true },
+                // Signed out goes before the other running game, and the words-only line stays away with it.
+                Scene.SignedOut => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, Session = SessionProblem.SignedOut, GameName = "Genshin Impact",
+                    OtherRunningGame = "Honkai: Star Rail", WordsOnly = true },
+                Scene.WrongClock => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, Session = SessionProblem.WrongClock },
                 _ => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true },
             };
             var state = StartCardModel.Compute(inputs);

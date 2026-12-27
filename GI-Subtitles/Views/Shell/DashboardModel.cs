@@ -20,6 +20,8 @@ namespace GI_Subtitles.Views.Shell
         Offline,
         DeviceLimit,
         PackMissing,
+        /// <summary>The pack is on disk and cannot be read: download it again.</summary>
+        PackUnreadable,
         /// <summary>A beta game whose first pack the server does not list yet: nothing to download, it is on the way.</summary>
         PackComing,
         /// <summary>Auto-start is on, but a Start gate other than the game itself is closed: say which, offer the fix.</summary>
@@ -36,10 +38,26 @@ namespace GI_Subtitles.Views.Shell
         SessionNoDialogue,
         /// <summary>The first line this install has ever shown: said once.</summary>
         FirstLineWorks,
+        /// <summary>Another supported game runs and the chosen one does not: say so and offer the switch, never switch.</summary>
+        OtherGameRunning,
+        /// <summary>No subtitles until the sign-in is back: see <see cref="StartCardInputs.Session"/>.</summary>
+        SessionLost,
+    }
+
+    /// <summary>Why the stored sign-in does not let reading start.</summary>
+    public enum SessionProblem
+    {
+        None,
+        /// <summary>The server refused it: sign in again.</summary>
+        SignedOut,
+        /// <summary>Past its days here, and the server has not answered yet.</summary>
+        NoAnswer,
+        /// <summary>As <see cref="NoAnswer"/>, because this PC's date makes the server's certificate invalid.</summary>
+        WrongClock,
     }
 
     /// <summary>The card's single action (None hides the button).</summary>
-    public enum StartCardAction { None, Start, Stop, StartAnyway, Retry, RetryReader, RestartApp, OpenAccount, OpenPacks, ResolveGate, OpenBorderlessGuide, OpenLanguageGuide, CheckArea }
+    public enum StartCardAction { None, Start, Stop, StartAnyway, Retry, RetryReader, RestartApp, OpenAccount, OpenPacks, DownloadPack, DownloadAgain, ResolveGate, OpenBorderlessGuide, OpenLanguageGuide, CheckArea, SwitchGame }
 
     public enum ReaderState { Loading, Ready, Failed, Unavailable }
 
@@ -56,19 +74,35 @@ namespace GI_Subtitles.Views.Shell
         public ReaderState Reader { get; init; }
         /// <summary>Windows error code behind <see cref="ReaderState.Unavailable"/>, e.g. 0x8007045A; shown in the card.</summary>
         public string ReaderErrorCode { get; init; }
+        /// <summary>With a Failed <see cref="Reader"/>: the old reader still reads (only its replacement failed), so Start works.</summary>
+        public bool ReaderUsable { get; init; }
         public bool ReaderOnCpu { get; init; }
         public bool Offline { get; init; }
         public bool PackOnDisk { get; init; }
         public bool PackMissing { get; init; }
+        public bool PackUnreadable { get; init; }
+        /// <summary>With <see cref="PackUnreadable"/>: a file is damaged. Otherwise the load failed for another reason, and another try is all there is.</summary>
+        public bool PackDamaged { get; init; }
+        /// <summary>With <see cref="PackMissing"/>: what is missing are the player's own files, nothing Kaption could download.</summary>
+        public bool OwnSubtitles { get; init; }
+        /// <summary>Translation starts by itself once everything is loaded.</summary>
+        public bool AutoStart { get; init; }
         /// <summary>With <see cref="PackMissing"/>: the game is beta and the server lists no pack for it yet.</summary>
         public bool PackComing { get; init; }
         /// <summary>With <see cref="PackMissing"/>: why the start's pack download left nothing (null when it is not known).</summary>
         public GI_Subtitles.Services.Translation.DictionarySyncStatus? PackSyncStatus { get; init; }
+        /// <summary>With a DiskFull <see cref="PackSyncStatus"/>: how much more free space the download takes.</summary>
+        public long PackMissingBytes { get; init; }
         public bool DeviceLimit { get; init; }
+        public SessionProblem Session { get; init; }
         /// <summary>Auto-start is armed and the game is not on screen yet.</summary>
         public bool WaitingForGame { get; init; }
         /// <summary>The selected game's name, for "Uruchom Genshin Impact, a Kaption wystartuje sam".</summary>
         public string GameName { get; init; }
+        /// <summary>The name of another supported game that runs while the chosen one does not; null when there is none.</summary>
+        public string OtherRunningGame { get; init; }
+        /// <summary>The player chose "words only": the card says it, or a line that never comes looks like a fault.</summary>
+        public bool WordsOnly { get; init; }
         /// <summary>Auto-start is on and this gate (not the game) would stop it; None when nothing does.</summary>
         public StartGate AutoStartBlockedBy { get; init; }
         /// <summary>Config["Game"] names another game than the one this process loaded.</summary>
@@ -132,6 +166,8 @@ namespace GI_Subtitles.Views.Shell
         public bool AreaAutomatic { get; init; }
         /// <summary>With the Region gate: the automatic try did not work, the card says so and offers the picker.</summary>
         public bool RegionAutoFailed { get; init; }
+        /// <summary>With <see cref="StartCardKind.OtherGameRunning"/>: the second button starts for the chosen game all the same.</summary>
+        public bool OffersStartAnyway { get; init; }
     }
 
     public static class StartCardModel
@@ -156,7 +192,7 @@ namespace GI_Subtitles.Views.Shell
 
         /// <summary>The problems that have a card state of their own below the Translating branch.</summary>
         private static bool HasKnownProblem(StartCardInputs i) =>
-            i.GameSwitchPending || (i.Offline && !i.PackOnDisk) || i.Reader is ReaderState.Failed or ReaderState.Unavailable || i.PackMissing;
+            i.GameSwitchPending || (i.Offline && !i.PackOnDisk) || i.Reader == ReaderState.Unavailable || i.PackMissing || i.PackUnreadable;
 
         /// <summary>The session check a card state shows, None for every other state.</summary>
         public static SessionCheckKind SessionCheckOf(StartCardKind kind) => kind switch
@@ -185,6 +221,9 @@ namespace GI_Subtitles.Views.Shell
             RegionAutoFillNote note = areaNote ? i.RegionAutoFill : RegionAutoFillNote.None;
             if (i.DeviceLimit)
                 return new StartCardState { Kind = StartCardKind.DeviceLimit, Action = StartCardAction.OpenAccount };
+            // Above Translating: with a reader that failed no line is translated, and Try again is the way out.
+            if (i.Translating && i.Reader == ReaderState.Failed)
+                return new StartCardState { Kind = StartCardKind.ReaderFailed, Action = StartCardAction.RetryReader };
             if (i.Translating)
             {
                 // Below every blocking problem, above plain "Translating": the session check, then the one-time confirmation.
@@ -204,6 +243,9 @@ namespace GI_Subtitles.Views.Shell
                 bool check = sessionCheck != SessionCheckKind.None;
                 return new StartCardState { Kind = kind, Action = action, ShowOfflineNote = offlineNote, ShowCpuNote = cpuNote, ShowRegionAutoSetNote = areaNote && !check && i.AreaHold == AreaHold.None, RegionAdjusted = adjusted, RegionNote = note, AreaHold = i.AreaHold, AreaAutomatic = i.AreaAutomatic };
             }
+            // Whatever else is wrong, only this brings subtitles back.
+            if (i.Session != SessionProblem.None)
+                return new StartCardState { Kind = StartCardKind.SessionLost, Action = StartCardAction.ResolveGate, Gate = StartGate.Session };
             // Before downloads and gates: whatever they say is about data this process will not use.
             if (i.GameSwitchPending)
                 return new StartCardState { Kind = StartCardKind.GameSwitchPending, Action = StartCardAction.RestartApp };
@@ -220,12 +262,18 @@ namespace GI_Subtitles.Views.Shell
                 };
             if (i.Reader == ReaderState.Unavailable)
                 return new StartCardState { Kind = StartCardKind.ReaderUnavailable, Action = StartCardAction.RestartApp };
-            if (i.Reader == ReaderState.Failed)
+            if (i.Reader == ReaderState.Failed && !i.ReaderUsable)
                 return new StartCardState { Kind = StartCardKind.ReaderFailed, Action = StartCardAction.RetryReader };
+            if (i.PackUnreadable)
+                return new StartCardState { Kind = StartCardKind.PackUnreadable, Action = i.PackDamaged && !i.Offline ? StartCardAction.DownloadAgain : StartCardAction.Retry };
+            // Before the chosen game's own missing pack and before waiting for it: both would send the player after a game
+            // they are not playing. A sign-in that is gone was answered above: nothing starts without it.
+            if (i.OtherRunningGame != null && !i.IndexBuilding && i.Reader != ReaderState.Loading)
+                return new StartCardState { Kind = StartCardKind.OtherGameRunning, Action = StartCardAction.SwitchGame, OffersStartAnyway = !i.PackMissing, ShowOfflineNote = offlineNote, ShowCpuNote = cpuNote };
             if (i.PackMissing && i.PackComing)
                 return new StartCardState { Kind = StartCardKind.PackComing, Action = StartCardAction.None, ShowOfflineNote = offlineNote };
             if (i.PackMissing)
-                return new StartCardState { Kind = StartCardKind.PackMissing, Action = StartCardAction.OpenPacks, ShowOfflineNote = offlineNote };
+                return new StartCardState { Kind = StartCardKind.PackMissing, Action = i.OwnSubtitles ? StartCardAction.OpenPacks : StartCardAction.DownloadPack, ShowOfflineNote = offlineNote };
             if (i.IndexBuilding)
                 return new StartCardState { Kind = StartCardKind.BuildingIndex, ShowOfflineNote = offlineNote };
             if (i.Reader == ReaderState.Loading)
@@ -238,6 +286,9 @@ namespace GI_Subtitles.Views.Shell
                     ShowOfflineNote = offlineNote, ShowCpuNote = cpuNote, ShowRegionAutoSetNote = areaNote, RegionAdjusted = adjusted, RegionNote = note,
                     RegionAutoFailed = i.AutoStartBlockedBy == StartGate.Region && i.RegionAutoFill == RegionAutoFillNote.Failed,
                 };
+            // Only a read that works clears this state, and only Start brings one. Try again is the second button.
+            if (i.Reader == ReaderState.Failed)
+                return new StartCardState { Kind = StartCardKind.ReaderFailed, Action = i.WaitingForGame ? StartCardAction.StartAnyway : StartCardAction.Start, ShowOfflineNote = offlineNote };
             if (i.WaitingForGame)
                 return new StartCardState { Kind = StartCardKind.WaitingForGame, Action = StartCardAction.StartAnyway, ShowOfflineNote = offlineNote, ShowCpuNote = cpuNote, ShowRegionAutoSetNote = areaNote, RegionAdjusted = adjusted, RegionNote = note };
             return new StartCardState { Kind = StartCardKind.Stopped, Action = StartCardAction.Start, ShowOfflineNote = offlineNote, ShowCpuNote = cpuNote, ShowRegionAutoSetNote = areaNote, RegionAdjusted = adjusted, RegionNote = note };

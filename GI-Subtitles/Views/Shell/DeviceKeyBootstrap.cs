@@ -19,6 +19,33 @@ namespace GI_Subtitles.Views.Shell
         /// <param name="SessionRefused">The server refused the stored sign-in (401): only a new sign-in helps.</param>
         public sealed record Result(string Error, bool SessionRefused = false);
 
+        private static readonly SemaphoreSlim OneAtATime = new(1, 1);
+
+        /// <summary>
+        /// Without a window: fetches the key when there is none, and gives one past its date a new date. Returns whether
+        /// files can be opened. A failure changes nothing: the next heartbeat or subtitle check asks again.
+        /// </summary>
+        public static async Task<bool> EnsureAsync(LicenseService license, TimeSpan limit, KaptionApiClient api = null)
+        {
+            if (license == null) return false;
+            using var cts = new CancellationTokenSource(limit);
+            try
+            {
+                await OneAtATime.WaitAsync(cts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (license.CurrentActivation is { FileKeyNeedsRenewal: true } current && !license.IsSignedOut)
+                        await FetchAsync(license, current.DeviceSessionJwt, (_, fallback) => fallback, cts.Token, api).ConfigureAwait(false);
+                }
+                finally { OneAtATime.Release(); }
+            }
+            catch (OperationCanceledException)
+            {
+                Logger.Log.Info("DeviceKeyBootstrap: no answer in time; the key is asked for again later.");
+            }
+            return license.CurrentActivation?.HasDeviceFileProtectionSecret == true;
+        }
+
         public static async Task<Result> FetchAsync(LicenseService license, string deviceSessionJwt,
                                                    Func<string, string, string> L, CancellationToken ct = default,
                                                    KaptionApiClient api = null)
@@ -73,7 +100,9 @@ namespace GI_Subtitles.Views.Shell
                 }
                 catch (Exception ex)
                 {
-                    lastError = L("shell_Protect_Err_Generic", "Check your internet connection and try again.");
+                    lastError = LicenseService.IsWrongClock(ex)
+                        ? L("Login_Error_Clock", "The date or time on this PC looks wrong, so Kaption can't connect safely. Set them right and try again.")
+                        : L("shell_Protect_Err_Generic", "Check your internet connection and try again.");
                     Logger.Log.Warn($"DeviceKeyBootstrap: attempt {attempt + 1}/{maxAttempts} failed ({ex.GetType().Name}: {ex.Message})");
                 }
                 if (attempt + 1 < maxAttempts) await Task.Delay(backoffMs[attempt], ct).ConfigureAwait(true);
@@ -87,7 +116,7 @@ namespace GI_Subtitles.Views.Shell
         /// </summary>
         private static Result Refused(LicenseService license, string deviceSessionJwt, Func<string, string, string> L)
         {
-            license.ForgetRefusedSession(deviceSessionJwt);
+            license.ReportRemoteRevocation("file key 401", deviceSessionJwt);
             return new Result(L("shell_Protect_Err_Expired", "Your sign-in expired. Restart Kaption to sign in again."), SessionRefused: true);
         }
 

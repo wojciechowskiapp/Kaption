@@ -71,20 +71,13 @@ namespace GI_Subtitles.Services.OCR
             try
             {
                 string appDir = AppContext.BaseDirectory;
-                string ortDir = TryGetManagedRuntimeDir();
-                bool separateOrtDir = ortDir != null && !SameDirectory(appDir, ortDir);
 
                 Line(report, "app dir", () => appDir);
-                if (separateOrtDir)
-                    Line(report, "ONNX Runtime managed dir", () => ortDir);
 
                 foreach (string file in RuntimeFiles)
                 {
                     bool tryLoad = file == "DirectML.dll";
                     Line(report, file, () => DescribeRuntimeFile(Path.Combine(appDir, file), tryLoad));
-                    if (separateOrtDir)
-                        Line(report, file + " (managed dir)",
-                            () => DescribeRuntimeFile(Path.Combine(ortDir, file), tryLoad));
                 }
 
                 foreach (string library in VcRuntimeLibraries)
@@ -135,34 +128,6 @@ namespace GI_Subtitles.Services.OCR
             try { value = describe(); }
             catch (Exception ex) { value = $"probe failed ({ex.GetType().Name}: {ex.Message})"; }
             report.Append("  ").Append(label).Append(": ").Append(SanitizePath(value)).Append(Environment.NewLine);
-        }
-
-        private static string TryGetManagedRuntimeDir()
-        {
-            try
-            {
-                string dir = Path.GetDirectoryName(typeof(Microsoft.ML.OnnxRuntime.SessionOptions).Assembly.Location);
-                return string.IsNullOrEmpty(dir) ? null : dir;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static bool SameDirectory(string a, string b)
-        {
-            try
-            {
-                return string.Equals(
-                    Path.GetFullPath(a).TrimEnd('\\', '/'),
-                    Path.GetFullPath(b).TrimEnd('\\', '/'),
-                    StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return true;
-            }
         }
 
         private static string DescribeRuntimeFile(string path, bool tryLoad)

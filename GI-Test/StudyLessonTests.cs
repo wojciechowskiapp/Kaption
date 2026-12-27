@@ -14,9 +14,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Settings;
+using GI_Subtitles.Services.Notices.WhatsNew;
 using GI_Subtitles.Services.Study;
 using GI_Subtitles.Services.Translation;
 using GI_Subtitles.Views;
+using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
 
@@ -86,11 +89,15 @@ public class StudyLessonTests
             new Node(1, "Did you find the key, {NICKNAME}?"),
             new Node(2, "Give my {M#sister}{F#brother} back!"),
             new Node(3, "It is under the bridge."),
-            new Node(4, "It is under the bridge.", Actor: "npc-b"));
+            new Node(4, "It is under the bridge.", Actor: "npc-b"),
+            new Node(5, "Archivist"),
+            new Node(6, "Give my"));
         var pack = new Dictionary<string, string>
         {
             ["Did you find the key, {NICKNAME}?"] = "Traveler, masz klucz?", // the pack reader has already filled the name in
             ["Give my sister back!"] = "Oddaj mi siostrę!",
+            ["Archivist"] = "Archivist",
+            ["Give my"] = "Daj mi",
             ["It is under the bridge."] = "Jest pod mostem.",
             ["Max HP"] = "Maks. HP",
             ["A Book of Old Tales, Vol. 1"] = "Księga dawnych opowieści, t. 1",
@@ -102,6 +109,9 @@ public class StudyLessonTests
         Say(session, graph, pack, "Did you find the key, {NICKNAME}?");
         Say(session, graph, pack, "A Book of Old Tales, Vol. 1");
         Say(session, graph, pack, "Did you find the key, {NICKNAME}?");
+        // The name alone and the first typed words are whole lines of the game too, but nobody said them.
+        Say(session, graph, pack, "Archivist");
+        Say(session, graph, pack, "Give my");
         Say(session, graph, pack, "Give my sister back!");
         Say(session, graph, pack, "It is under the bridge.");
         CollectionAssert.AreEqual(new[]
@@ -186,6 +196,11 @@ public class StudyLessonTests
         void Read(StudySession s, int from, int count) { foreach (string key in keys.Skip(from).Take(count)) Say(s, graph, pack, key); }
         var session = Session("Genshin");
         session.Watch(gameRunning: true, "player-a");
+        // Ten lines and the game closed: the page must not tell this player to turn the subtitles on.
+        Read(session, 0, 10);
+        session.Watch(false, "player-a");
+        Assert.IsTrue(session.TooShort);
+        session.Watch(true, "player-a");
         Read(session, 0, 39);
         Assert.IsNull(session.Lesson);
         Read(session, 39, 1);
@@ -208,6 +223,7 @@ public class StudyLessonTests
         session.Watch(true, "player-b");
         Assert.IsNull(session.Lesson);
         Assert.AreEqual(0, session.Collected.Count);
+        Assert.IsFalse(session.TooShort);
     }
 
     // The page refuses a link over a limit as a whole, so one long evening would open an error.
@@ -260,6 +276,9 @@ public class StudyLessonTests
         return JsonDocument.Parse(text.ToArray()).RootElement;
     }
 
+    private static string LinkOn(string page) =>
+        JsonSerializer.Deserialize<string>(Regex.Match(page, @"location\.replace\((""[^""]*"")\)").Groups[1].Value);
+
     // A conversation cut short opens as an error; one that can be fetched twice can be read by another program.
     [TestMethod]
     public async Task ALongLinkArrivesWhole_Once_AndOnlyWithItsCode()
@@ -275,8 +294,7 @@ public class StudyLessonTests
         Assert.AreEqual(HttpStatusCode.OK, page.StatusCode);
         Assert.IsTrue(page.Headers.CacheControl.NoStore);
         Assert.AreEqual("no-referrer", page.Headers.GetValues("Referrer-Policy").Single());
-        string script = Regex.Match(await page.Content.ReadAsStringAsync(), @"location\.replace\((""[^""]*"")\)").Groups[1].Value;
-        Assert.AreEqual(link, JsonSerializer.Deserialize<string>(script));
+        Assert.AreEqual(link, LinkOn(await page.Content.ReadAsStringAsync()));
         Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync(address)).StatusCode);
 
         string unused = StudyHandoff.Serve(link, TimeSpan.FromMilliseconds(100));
@@ -314,7 +332,8 @@ public class StudyLessonTests
                     window.RefreshLastGame();
                 }
 
-                // Until the website can open these links the app offers none and keeps nothing.
+                // Closed on this PC: no card, and nothing is kept.
+                Config.Set(SettingsWindow.LastGameLessonKey, false);
                 window = new SettingsWindow("2.5.0", null, 1.0);
                 try
                 {
@@ -326,11 +345,13 @@ public class StudyLessonTests
                 }
                 finally { window.Close(); }
 
-                Config.Set(SettingsWindow.LastGameLessonKey, true);
+                Config.Remove(SettingsWindow.LastGameLessonKey); // a default install
+                Config.Remove(IntroMemory.Key);
                 window = new SettingsWindow("2.5.0", null, 1.0);
                 try
                 {
                     window.LearnTab.IsSelected = true;
+                    Assert.AreEqual(Visibility.Visible, window.LearnLastGameCard.Visibility);
                     bool Offered() => window.LearnLastGameReady.Visibility == Visibility.Visible;
                     Pack("EN", "PL");
                     string few = window.LearnLastGameInfo.Text;
@@ -346,16 +367,49 @@ public class StudyLessonTests
                     Play();
                     Assert.IsTrue(Offered());
 
+                    // The first-visit card stands in for the ordinary one: always one button for the lesson.
+                    void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    void Reopen()
+                    {
+                        window.NavTabs.SelectedIndex = 0;
+                        window.LearnTab.IsSelected = true;
+                    }
+                    (bool Intro, bool Ordinary) Shown() => (window.LearnIntro.Visibility == Visibility.Visible,
+                        window.LearnLastGameCard.Visibility == Visibility.Visible);
+                    Assert.AreEqual((false, true), Shown(), "no card slides in on an open page");
+                    Reopen();
+                    Assert.AreEqual((true, false), Shown());
+                    StringAssert.Contains(window.LearnIntro.LinePolish.Text, marker, "the player's own line is on the card");
+
                     string opened = null;
                     window.OpenLesson = url => opened = url;
-                    window.LearnLastGame.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                    for (int i = 0; opened == null && i < 200; i++) { Thread.Sleep(10); DoEvents(); }
+                    void Open(Button button)
+                    {
+                        opened = null;
+                        Click(button);
+                        for (int i = 0; opened == null && i < 200; i++) { Thread.Sleep(10); DoEvents(); }
+                    }
+                    Open(window.LearnIntro.Action);
                     StringAssert.StartsWith(opened, "http://127.0.0.1:");
+                    Reopen();
+                    Assert.AreEqual((false, true), Shown(), "a used card does not come back");
+
+                    Config.Remove(IntroMemory.Key);
+                    Reopen();
+                    Click(window.LearnIntro.Dismiss);
+                    Assert.AreEqual((false, true), Shown());
+                    Assert.AreEqual("", window.LearnIntro.LinePolish.Text);
+                    Open(window.LearnLastGame);
+                    StringAssert.StartsWith(opened, "http://127.0.0.1:");
+                    using var browser = new HttpClient();
+                    string link = LinkOn(Task.Run(() => browser.GetStringAsync(opened)).GetAwaiter().GetResult());
+                    CollectionAssert.AreEqual(pack.Keys.ToArray(), Unpack(link[(link.IndexOf("&lines=", StringComparison.Ordinal) + 7)..])
+                        .GetProperty("l").EnumerateArray().Select(row => row[1].GetString()).ToArray(), "the lesson holds the lines just seen");
                 }
                 finally
                 {
                     window.Close();
-                    Config.Set(SettingsWindow.LastGameLessonKey, false);
+                    Config.Remove(IntroMemory.Key);
                 }
             });
             string Said(log4net.Core.LoggingEvent e) => e.RenderedMessage + e.GetExceptionString();
@@ -370,6 +424,49 @@ public class StudyLessonTests
             using var reader = new StreamReader(stream);
             Assert.IsFalse(reader.ReadToEnd().Contains(marker), $"a conversation was written to {Path.GetFileName(file)}");
         }
+    }
+
+    // A choice that does nothing looks like a broken app, and a choice lost on the way is asked for again.
+    [TestMethod]
+    public void WordsThatCannotShowAreGreyedOut_AndTheChoiceComesBackWithItsTicks()
+    {
+        RunSta(() =>
+        {
+            using var license = TestProtection.UseFakeLicense();
+            string[] keys = [LearnWords.ModeKey, LearnWords.SelectionKey];
+            Config.SetMany(new Dictionary<string, object> { [keys[0]] = "words", [keys[1]] = "clues" });
+            var window = new SettingsWindow("2.5.0", null, 1.0);
+            try
+            {
+                // The news row's button is the way here.
+                WhatsNewEntry news = WhatsNewCatalog.Default.Entries.First(e => e.Action == "open:Learn");
+                window.WhatsNewLeadCard.Apply(WhatsNewRows.Build([news], false, null, null), false, (_, text) => text);
+                Layout(window.WhatsNewLeadCard, 960);
+                Descendants<Button>(window.WhatsNewLeadCard).Single(b => b.Visibility == Visibility.Visible && Equals(b.Content, news.English.Action))
+                    .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.IsTrue(window.LearnTab.IsSelected);
+
+                void Languages(string input, string second = null) => window.ApplyLearnLanguage(
+                    new TranslationStackRequest { Game = "Genshin", InputLanguage = input, OutputLanguage = "PL", OutputLanguage2 = second });
+                Languages("JP");
+                Assert.IsFalse(window.LearnWordsOnly.IsEnabled || window.LearnBothLines.IsEnabled);
+                Assert.IsTrue(window.LearnFullLines.IsEnabled);
+                Assert.AreNotEqual(Visibility.Visible, window.LearnPickWords.Visibility);
+                Assert.IsNull(window.ActiveLearnWords);
+
+                Languages("EN");
+                Assert.IsTrue(window.LearnWordsOnly.IsEnabled && window.LearnWordsOnly.IsChecked == true);
+                Assert.AreEqual(LearnMode.Words, LearnWords.SavedMode(ConfigSettingsStore.Instance));
+                Assert.IsTrue(window.LearnPickWords.Visibility == Visibility.Visible);
+                Assert.IsTrue(window.LearnPickWords.IsExpanded, "the ticked words are in sight");
+                CollectionAssert.AreEqual(new[] { "clues" }, window.ActiveLearnWords.Selection.ToArray());
+            }
+            finally
+            {
+                window.RealClose();
+                foreach (string key in keys) Config.Remove(key);
+            }
+        });
     }
 
     private sealed class Requests(List<string> seen) : IObserver<System.Diagnostics.DiagnosticListener>, IObserver<KeyValuePair<string, object>>

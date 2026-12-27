@@ -32,6 +32,14 @@ namespace GI_Subtitles.Services.Validation
         public const int MinDimension = 8;
 
         /// <summary>
+        /// Whether a drawn dialogue frame can hold a line of dialogue: 120x24 px on a 1080p screen, in proportion on
+        /// others. Smaller is a slip of the mouse, and saving it would replace a frame that worked.
+        /// </summary>
+        /// <param name="screenShortSide">The shorter side of the screen the frame is on, in physical pixels.</param>
+        public static bool HoldsDialogue(double width, double height, int screenShortSide) =>
+            width * 1080 >= 120.0 * screenShortSide && height * 1080 >= 24.0 * screenShortSide;
+
+        /// <summary>
         /// Clips <paramref name="x"/>/<paramref name="y"/>/<paramref name="width"/>/<paramref name="height"/>
         /// to the desktop rectangle.
         /// </summary>

@@ -85,6 +85,9 @@ namespace GI_Subtitles.Services.Capture
 
         public bool IsAvailable => _initialized;
 
+        /// <summary>The screen this reader copies, in desktop pixels.</summary>
+        public Rectangle OutputBounds => new(_outputLeft, _outputTop, _outputWidth, _outputHeight);
+
         public bool HoldsFrame => true;
 
         public DxgiScreenCapture(int adapterIndex = 0, int outputIndex = 0)

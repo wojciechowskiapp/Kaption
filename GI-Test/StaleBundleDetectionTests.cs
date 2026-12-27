@@ -98,6 +98,18 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void Load_BundleMetaZeroedByAPowerCut_ReportsDamagedFile()
+        {
+            File.WriteAllBytes(Path.ChangeExtension(MetaPath, ".gisub"), new byte[300]);
+            var engine = new NormalizedDialogueContext(expectedGame: "genshin");
+
+            engine.Load(_dir, _textMapEnPath, null, Device(ThisDeviceSeed));
+
+            Assert.IsFalse(engine.IsLoaded);
+            Assert.AreEqual(DialoguePrepareFailure.DamagedFile, engine.LastPrepareFailure, "only this answer downloads the bundle again");
+        }
+
+        [TestMethod]
         public void Load_BundleMetaForAnotherGame_ReportsOther()
         {
             var device = Device(ThisDeviceSeed);

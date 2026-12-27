@@ -17,6 +17,9 @@ namespace GI_Subtitles.Services.Diagnostics
             return new MemoryStatus(status.TotalPhysical, status.AvailablePhysical, status.AvailablePageFile, status.MemoryLoad);
         }
 
+        /// <summary>Over 90 % in use: whatever is slow now may be slow because Windows is swapping.</summary>
+        public static bool NearlyFull => Read() is { LoadPercent: > 90 };
+
         [StructLayout(LayoutKind.Sequential)]
         private struct MemoryStatusEx
         {

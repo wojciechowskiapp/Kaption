@@ -49,11 +49,12 @@ namespace GI_Subtitles.Services.OCR
         // Real dialogue tends to exceed this; UI labels almost never do.
         private const int GameUIWordGateLength = 40;
 
-        public static bool IsLikelyGameUI(string text)
+        /// <param name="speaker">The name split off above the text, if any: "No." under a name is a line, "Lv." alone is not.</param>
+        public static bool IsLikelyGameUI(string text, string speaker = null)
         {
             if (string.IsNullOrEmpty(text)) return true;
             string trimmed = text.Trim();
-            if (trimmed.Length < 4) return true;
+            if (trimmed.Length < 4) return !IsShortReply(trimmed, speaker);
 
             // Count letter vs non-letter characters
             int letters = 0;
@@ -88,6 +89,19 @@ namespace GI_Subtitles.Services.OCR
             }
 
             return false;
+        }
+
+        /// <summary>Two or three characters someone says ("No.", "Oh?"). Under four letters only the pack's exact line matches.</summary>
+        private static bool IsShortReply(string trimmed, string speaker)
+        {
+            if (string.IsNullOrWhiteSpace(speaker) || trimmed.Length < 2 || trimmed[^1] is not ('.' or '!' or '?')) return false;
+            bool letter = false;
+            foreach (char c in trimmed)
+            {
+                if (char.IsDigit(c)) return false;
+                letter |= char.IsLetter(c);
+            }
+            return letter;
         }
 
         /// <summary>

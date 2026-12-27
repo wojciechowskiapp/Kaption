@@ -99,6 +99,8 @@ namespace GI_Subtitles.Services.Translation
         public GameDataUpdateOutcome Outcome { get; internal set; }
         public string LocalPath { get; internal set; }
         public string ErrorMessage { get; internal set; }
+        /// <summary>What stopped a Failed check, so the caller can tell a full disk or no internet.</summary>
+        internal Exception Error { get; set; }
     }
 
     public sealed class GameDataUpdateResult
@@ -448,6 +450,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 r.Outcome = GameDataUpdateOutcome.Failed;
                 r.ErrorMessage = ex.Message;
+                r.Error = ex;
                 Logger.Log.Warn($"GameDataUpdate: {game}/{lang} check failed, the text on disk stays as it was: {ex.Message}");
                 return r;
             }

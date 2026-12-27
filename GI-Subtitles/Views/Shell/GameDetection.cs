@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.QuickTranslate;
 using Logger = GI_Subtitles.Common.Logger;
@@ -9,8 +10,8 @@ namespace GI_Subtitles.Views.Shell
 {
     /// <summary>
     /// Which supported game is running right now: one process-list pass matched against every profile's process
-    /// names, in profile order. A profile with RequiresWindowTitle (a generic executable) also needs one of its titles
-    /// on a window of that process. For UI moments only (setup, opening the Game page); never on a timer or the
+    /// names, in profile order (the chosen game first). A profile with RequiresWindowTitle (a generic executable) also needs one of its titles
+    /// on a window of that process. For UI moments only (setup, opening Start or the Game page); never on a timer or the
     /// capture path.
     /// </summary>
     public static class GameDetection
@@ -21,7 +22,8 @@ namespace GI_Subtitles.Views.Shell
         public static string FindRunningGame() => FindRunningGames().Dialogue;
 
         /// <summary>The item reader can offer a shortcut, never a game switch or an automatic start.</summary>
-        internal static (string Dialogue, string ItemGame) FindRunningGames()
+        /// <param name="chosen">The game the player picked: when it runs, it is the answer, whatever else runs beside it.</param>
+        internal static (string Dialogue, string ItemGame) FindRunningGames(string chosen = null)
         {
             Process[] all;
             try
@@ -47,17 +49,17 @@ namespace GI_Subtitles.Views.Shell
                 catch { /* exited while listing */ }
                 finally { p.Dispose(); }
             }
-            return (Match(running), itemGame);
+            return (Match(running, chosen: chosen), itemGame);
         }
 
         /// <summary>
         /// The first profile (in UI order) with a process in <paramref name="running"/>. <paramref name="windows"/> is
         /// for tests; by default a title-checked profile reads the desktop's windows.
         /// </summary>
-        public static string Match(IReadOnlyCollection<RunningProcess> running, IEnumerable<GameProcessMatch.TopWindow> windows = null)
+        public static string Match(IReadOnlyCollection<RunningProcess> running, IEnumerable<GameProcessMatch.TopWindow> windows = null, string chosen = null)
         {
             if (running == null || running.Count == 0) return null;
-            foreach (var profile in GameRegionProfile.RegisteredProfiles)
+            foreach (var profile in GameRegionProfile.RegisteredProfiles.OrderByDescending(p => string.Equals(p.GameId, chosen, StringComparison.OrdinalIgnoreCase)))
             {
                 var pids = new List<uint>();
                 foreach (var p in running)

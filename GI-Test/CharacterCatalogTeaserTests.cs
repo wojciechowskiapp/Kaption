@@ -44,6 +44,9 @@ namespace GI_Test
             Assert.IsNull(soon.Build);
             Assert.IsNull(soon.Materials);
             Assert.AreEqual("4.8", soon.ReleaseVersion);
+            soon.ReleaseDate = "";
+            Assert.IsFalse(GI_Subtitles.Services.Today.FarmCardBuilder.IsReleased(soon, System.DateTimeOffset.UtcNow),
+                "upcoming with no known day: the farm card must not offer it as out");
             Assert.AreEqual(1, c.Find("1001").Skills.Count, "the released record keeps its kit");
         }
 

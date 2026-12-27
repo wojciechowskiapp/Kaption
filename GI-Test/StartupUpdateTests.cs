@@ -21,8 +21,11 @@ namespace GI_Test
     {
         private const string Current = "2.6.2.0";
         private static readonly StartupUpdateOptions Fast = new(
-            CheckBudget: TimeSpan.FromMilliseconds(200), SkipAfter: TimeSpan.Zero, DownloadBound: TimeSpan.FromSeconds(5),
+            CheckBudget: TimeSpan.FromSeconds(10), SkipAfter: TimeSpan.Zero, DownloadBound: TimeSpan.FromSeconds(5),
             StopGrace: TimeSpan.FromMilliseconds(300));
+
+        /// <summary>For a check that never answers; a healthy one gets the long budget, or a busy PC fails it.</summary>
+        private static readonly StartupUpdateOptions ShortCheck = Fast with { CheckBudget = TimeSpan.FromMilliseconds(200) };
 
         private string _dir;
         private UpdateAttemptStore _store;
@@ -113,7 +116,7 @@ namespace GI_Test
         {
             var updater = new FakeUpdater { HangCheck = true };
             var ui = new FakeUi();
-            var step = Make(updater, ui);
+            var step = Make(updater, ui, options: ShortCheck);
 
             step.BeginCheck();
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -470,7 +473,7 @@ namespace GI_Test
         private static string App() =>
             File.ReadAllText(Path.Combine(RepoRoot(), "GI-Subtitles", "App.xaml.cs")).Replace("\r\n", "\n");
 
-        private static string OnStartupBody() => Method(App(), "OnStartup");
+        private static string OnStartupBody() => Method(App(), "RunStart");   // OnStartup itself only catches
 
         /// <summary>The text of a method of App: from its signature to the next member at the same indent.</summary>
         private static string Method(string source, string name)

@@ -63,8 +63,10 @@ flowchart TB
      select the candidate lines.
    - **Stage 2:** each candidate is scored with a Levenshtein distance weighted for typical misreads, such as `l` and
      `1` or `0` and `o` (`OcrWeightedDistance`).
-   - **Stage 3:** the best candidate is accepted only within `max(5, 0.4 × length)` edits for English. A line that is
-     still typing out is matched only when exactly one line continues it.
+   - **Stage 3:** the best candidate is accepted for English only when one letter in five at most is misread, or three
+     in twenty when the line goes on after the text. Without that limit a line the pack does not hold would show its
+     nearest neighbour. A line with the player's name in it keeps the wider limit of `max(5, 0.4 × length)`. A line that
+     is still typing out is matched only when exactly one line continues it.
 
    Then `SubtitleResolver` decides what to show. For Genshin Impact it also wants evidence that the text is dialogue (a
    known next line in the dialogue graph, or a known speaker saying something that reads as speech); anything else is

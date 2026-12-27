@@ -42,6 +42,11 @@ namespace GI_Subtitles.Services.OCR
                 Cv2.Threshold(gray, binary, 220, 255, ThresholdTypes.Binary);
                 return binary;
             }
+            catch (Exception ex) when (OcrMemoryBackoff.IsAllocationFailure(ex))
+            {
+                binary.Dispose();
+                throw; // the caller waits for memory instead of reading on without a baseline
+            }
             catch (Exception ex)
             {
                 Logger.Log.Error($"PreprocessToBinary failed: {ex}");

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using GI_Subtitles.Core.Cache;
 using Logger = GI_Subtitles.Common.Logger;
 
@@ -18,6 +20,8 @@ namespace GI_Subtitles.Services.Translation
         MatcherHeaderSeparated,
         /// <summary>The matcher found a key, but nothing says the read is dialogue (map, menu, item text).</summary>
         NotDialogue,
+        /// <summary>A whole line was found, but the game is still typing this one: not shown until it stops.</summary>
+        StillTyping,
     }
 
     /// <summary>
@@ -66,6 +70,29 @@ namespace GI_Subtitles.Services.Translation
         private bool _memoContextLoaded;
         private string _lastConfirmedKey;
         private string _lastConfirmedNpc;
+        // The line on the screen, and the whole line that waits with the number of its read.
+        private string _shownKey, _heldKey;
+        private int _heldRead;
+        private string _playerName = "", _packToken = "";
+        private Regex _playerNameWord;
+
+        /// <summary>
+        /// The name the player typed in Settings, which the game prints, and what the pack's English lines hold in its
+        /// place ("{NICKNAME}", "Rover"). Called on every tick; answers remembered for another name are forgotten.
+        /// </summary>
+        public void SetPlayerName(string name, string packToken)
+        {
+            name = name?.Trim() ?? "";
+            packToken ??= "";
+            if (name == _playerName && packToken == _packToken) return;
+            _playerName = name;
+            _packToken = packToken;
+            // A whole word, and a name of two words may be split over two rows.
+            _playerNameWord = name.Length == 0 || packToken.Length == 0 ? null : new Regex(
+                @"(?<![\p{L}\p{N}])" + string.Join(@"\s+", name.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) +
+                @"(?![\p{L}\p{N}])", RegexOptions.CultureInvariant);
+            ClearCache();
+        }
 
         /// <summary>
         /// Paint a matcher hit only when the dialogue data vouches for it: the key is a graph line, or a speaker the
@@ -88,14 +115,20 @@ namespace GI_Subtitles.Services.Translation
             _memoContextLoaded = false;
             _lastConfirmedKey = null;
             _lastConfirmedNpc = null;
+            _shownKey = _heldKey = null; // the panel calls this when it hides
         }
 
+        /// <param name="heldRead">
+        /// Not 0: the game may still be typing this line (<c>TypingWatch.HeldRead</c>), so a match that says the read is a
+        /// whole line is not returned and does not move the conversation on. The start of a longer line is returned as ever.
+        /// </param>
         public SubtitleResolution Resolve(
             string ocrText,
             string detectedNpcName,
             IGameDialogueContext contextEngine,
             OptimizedMatcher matcher,
-            Dictionary<string, string> contentDict)
+            Dictionary<string, string> contentDict,
+            int heldRead = 0)
         {
             // A language/game/pack reload replaces these objects. Memoized text
             // belongs to that translation stack, not to the lifetime of the UI. A context that finishes loading
@@ -124,6 +157,8 @@ namespace GI_Subtitles.Services.Translation
             var memoKey = (ocrText ?? "", detectedNpcName);
             if (_memo.TryGetValue(memoKey, out MemoEntry cached) && !string.IsNullOrEmpty(cached.Content))
             {
+                if (Waits(cached.Key, heldRead)) return new SubtitleResolution { Source = ResolutionSource.StillTyping };
+                _shownKey = cached.Key;
                 return new SubtitleResolution
                 {
                     Result = cached.Result,
@@ -145,7 +180,7 @@ namespace GI_Subtitles.Services.Translation
                 {
                     // Error lines reach crash reports: the game's text goes only into a Debug line.
                     Logger.Log.Error($"PreloadForNpc threw for a {detectedNpcName.Length}-character name: {preEx}");
-                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"PreloadForNpc threw for \"{detectedNpcName}\"");
+                    if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"PreloadForNpc threw for \"{detectedNpcName}\""));
                 }
             }
 
@@ -172,7 +207,21 @@ namespace GI_Subtitles.Services.Translation
                 {
                     string normalized = OptimizedMatcher.NormalizeInput(ocrText, matcher.isEng);
                     string hotResult = contextEngine.TryHotCacheMatch(normalized, out string hotKey, out isPartialMatch);
-                    if (hotResult != null)
+                    // Anything but the same words is a guess: the start of a longer line, or the speaker's nearest one.
+                    // A longer line the read does start keeps its preview when the conversation leads to it; one that is only
+                    // among the speaker's lines gives way when this speaker also says just the read.
+                    if (hotResult != null &&
+                        !string.Equals(OptimizedMatcher.NormalizeInput(hotKey, matcher.isEng), normalized, StringComparison.Ordinal) &&
+                        TryExactLine(ocrText, matcher, out string exactKey, out string exactLine) &&
+                        (!OptimizedMatcher.SameSurfaceText(hotKey, ocrText, orStart: true) ||
+                         (!contextEngine.IsPredictedLine(hotKey) && contextEngine.SaysLine(detectedNpcName, exactKey))))
+                    {
+                        content = exactLine;
+                        key = exactKey;
+                        isPartialMatch = false;
+                        source = ResolutionSource.Matcher;
+                    }
+                    else if (hotResult != null)
                     {
                         header = "";
                         content = hotResult;
@@ -180,16 +229,25 @@ namespace GI_Subtitles.Services.Translation
                         source = ResolutionSource.HotCache;
                         if (Logger.IsDebugEnabled)
                         {
-                            Logger.Log.Debug($"HOT CACHE {(isPartialMatch ? "PREFIX" : "HIT")} for \"{ocrText}\": \"{content}\"");
+                            Logger.Log.Debug(Logger.Dialogue($"HOT CACHE {(isPartialMatch ? "PREFIX" : "HIT")} for \"{ocrText}\": \"{content}\""));
                         }
                     }
                 }
                 catch (Exception hotEx)
                 {
                     Logger.Log.Error($"TryHotCacheMatch threw for a {ocrText?.Length ?? 0}-character read: {hotEx}");
-                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"TryHotCacheMatch threw for \"{ocrText}\"");
+                    if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"TryHotCacheMatch threw for \"{ocrText}\""));
                     source = ResolutionSource.None;
                 }
+            }
+
+            // Where no remembered line answers, the matcher would weigh the player's name against the pack's token.
+            if (source == ResolutionSource.None && cached == null && _playerNameWord != null && !matcher.LocalExactOnly &&
+                TryExactLine(ocrText, matcher, out string namedKey, out string namedLine))
+            {
+                content = namedLine;
+                key = namedKey;
+                source = ResolutionSource.Matcher;
             }
 
             // A previous global miss is still valid for this immutable matcher,
@@ -218,7 +276,7 @@ namespace GI_Subtitles.Services.Translation
                     catch (Exception matchEx)
                     {
                         Logger.Log.Error($"FindClosestMatch threw for a {ocrText?.Length ?? 0}-character read: {matchEx}");
-                        if (Logger.IsDebugEnabled) Logger.Log.Debug($"FindClosestMatch threw for \"{ocrText}\"");
+                        if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"FindClosestMatch threw for \"{ocrText}\""));
                         content = "";
                         key = "";
                         matcherFailed = true;
@@ -226,7 +284,7 @@ namespace GI_Subtitles.Services.Translation
                     source = ResolutionSource.Matcher;
                     if (Logger.IsDebugEnabled)
                     {
-                        Logger.Log.Debug($"Color-detected NPC=\"{detectedNpcName}\" (discarded), body match for \"{ocrText}\": content=\"{content}\"");
+                        Logger.Log.Debug(Logger.Dialogue($"Color-detected NPC=\"{detectedNpcName}\" (discarded), body match for \"{ocrText}\": content=\"{content}\""));
                     }
                 }
                 else
@@ -241,7 +299,7 @@ namespace GI_Subtitles.Services.Translation
                     catch (Exception matchEx)
                     {
                         Logger.Log.Error($"FindMatchWithHeaderSeparated threw for a {ocrText?.Length ?? 0}-character read: {matchEx}");
-                        if (Logger.IsDebugEnabled) Logger.Log.Debug($"FindMatchWithHeaderSeparated threw for \"{ocrText}\"");
+                        if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"FindMatchWithHeaderSeparated threw for \"{ocrText}\""));
                         content = "";
                         key = "";
                         matcherFailed = true;
@@ -258,7 +316,7 @@ namespace GI_Subtitles.Services.Translation
                 IsSpeakerRow(ocrText, key, speaker, matcher.isEng, contextEngine))
             {
                 if (Logger.IsDebugEnabled)
-                    Logger.Log.Debug($"Speaker row, not painted: \"{ocrText}\" -> \"{key}\"");
+                    Logger.Log.Debug(Logger.Dialogue($"Speaker row, not painted: \"{ocrText}\" -> \"{key}\""));
                 content = "";
                 header = "";
                 key = "";
@@ -270,7 +328,7 @@ namespace GI_Subtitles.Services.Translation
                 contextEngine?.IsLoaded == true && !HasDialogueEvidence(key, speaker, contextEngine))
             {
                 if (Logger.IsDebugEnabled)
-                    Logger.Log.Debug($"Not dialogue, not painted: \"{ocrText}\" -> \"{key}\"");
+                    Logger.Log.Debug(Logger.Dialogue($"Not dialogue, not painted: \"{ocrText}\" -> \"{key}\""));
                 content = "";
                 header = "";
                 key = "";
@@ -280,12 +338,13 @@ namespace GI_Subtitles.Services.Translation
 
             string res = string.IsNullOrEmpty(header) ? content : (header + "\n\n" + content);
 
-            bool chainAdvanced = !isPartialMatch &&
+            bool waits = !isPartialMatch && content.Length > 0 && Waits(key, heldRead);
+            bool chainAdvanced = !isPartialMatch && !waits &&
                 ConfirmMatch(key, speaker, contextEngine, contentDict);
 
             if (Logger.IsDebugEnabled)
             {
-                Logger.Log.Debug($"Convert ocrResult for {ocrText}: header={header}, content={content}, key={key}");
+                Logger.Log.Debug(Logger.Dialogue($"Convert ocrResult for {ocrText}: header={header}, content={content}, key={key}"));
             }
 
             // Predictions must be reconsidered against the live context. Cache
@@ -303,6 +362,8 @@ namespace GI_Subtitles.Services.Translation
                 };
             }
 
+            if (waits) return new SubtitleResolution { Source = ResolutionSource.StillTyping };
+            if (content.Length > 0) _shownKey = key;
             return new SubtitleResolution
             {
                 Result = res,
@@ -366,6 +427,24 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
+        /// <summary>
+        /// The pack's own line for exactly this read, closing mark included. Without a closing mark the read may still
+        /// be typing, and the start of a line is often a whole shorter one ("Who's that"). When the pack has no such
+        /// line and the player's name is in the read, the same line is looked up once with the pack's token there.
+        /// </summary>
+        private bool TryExactLine(string ocrText, OptimizedMatcher matcher, out string key, out string line)
+        {
+            key = line = null;
+            ReadOnlySpan<char> read = ocrText.AsSpan().TrimEnd(" \r\n)\"'”’"); // "(... what's going on here...!)"
+            if (read.Length == 0 || read[^1] is not ('.' or '!' or '?' or '…')) return false;
+            if (IsPackLine(ocrText, matcher, out key, out line)) return true;
+            string named = _playerNameWord?.Replace(ocrText, _ => _packToken);
+            return named != null && !ReferenceEquals(named, ocrText) && IsPackLine(named, matcher, out key, out line);
+        }
+
+        private static bool IsPackLine(string text, OptimizedMatcher matcher, out string key, out string line) =>
+            matcher.TryGetNormalizedUnique(text, out key, out line) && OptimizedMatcher.SameSurfaceText(key, text);
+
         private static bool HasDialogueEvidence(string key, string npc, IGameDialogueContext context)
         {
             try
@@ -377,7 +456,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Dialogue evidence check failed for \"{key}\": {ex.Message}");
+                Logger.Log.Warn($"Dialogue evidence check failed for a {key?.Length ?? 0}-character key: {ex.Message}");
                 return true;
             }
         }
@@ -403,7 +482,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Speaker row check failed for \"{key}\": {ex.Message}");
+                Logger.Log.Warn($"Speaker row check failed for a {key.Length}-character key: {ex.Message}");
                 return false;
             }
         }
@@ -430,6 +509,20 @@ namespace GI_Subtitles.Services.Translation
             return words >= 4;
         }
 
+        /// <summary>
+        /// Whether a whole line waits. Not one that is on the screen already: without its text the panel would hide it after a
+        /// second. Nor one that another of the next reads finds again: a line still being typed reads as something else by
+        /// then. Not only the very next, because a read of a moving picture can miss.
+        /// </summary>
+        private bool Waits(string key, int heldRead)
+        {
+            if (heldRead == 0 || key == _shownKey) return false;
+            if (key == _heldKey && heldRead > _heldRead && heldRead <= _heldRead + 3) return false;
+            _heldKey = key;
+            _heldRead = heldRead;
+            return true;
+        }
+
         private bool ConfirmMatch(string key, string npc, IGameDialogueContext context,
             Dictionary<string, string> dictionary)
         {
@@ -447,7 +540,7 @@ namespace GI_Subtitles.Services.Translation
             catch (Exception ex)
             {
                 Logger.Log.Error($"OnTextMatched threw for a {key.Length}-character key (chain prediction may be degraded): {ex}");
-                if (Logger.IsDebugEnabled) Logger.Log.Debug($"OnTextMatched threw for key=\"{key}\" npc=\"{npc}\"");
+                if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"OnTextMatched threw for key=\"{key}\" npc=\"{npc}\""));
                 return false;
             }
         }

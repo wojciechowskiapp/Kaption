@@ -478,6 +478,12 @@ namespace GI_Test
             int reads = client.Reads;
             await vm.PollAsync();
             Assert.AreEqual(reads, client.Reads);
+            // Coming back to the tab asks again: the chat may be open by now.
+            client.Pending = null;
+            vm.Pause();
+            vm.SetVisible(true);
+            await vm.PollAsync();
+            Assert.IsTrue(vm.Ready);
 
             // Editing pauses transcript reads. A revoked session can surface first on the badge request.
             client.Pending = null;

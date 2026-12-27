@@ -11,6 +11,7 @@ using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Today;
 using GI_Subtitles.Views.Shell;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 using WinForms = System.Windows.Forms;
 
@@ -188,7 +189,8 @@ namespace GI_Subtitles.Views
                     card.Closed += (_, __) => { if (ReferenceEquals(_farmCard, card)) _farmCard = null; };
                     _farmCard = card;
                     card.Show();
-                    // One showing's cost, for the owner (no analytics): gathering the data, then up to the window's Show.
+                    if (onDemand) Count(UsageItems.FarmCard);
+                    // One showing's cost, in this PC's log only: gathering the data, then up to the window's Show.
                     Logger.Log.Info($"Today card shown for {model.Game} ({model.Weekday}; stamina {(model.Stamina != null ? "yes" : "no")}, "
                         + $"ending {model.Ending.Count}, seen {model.Seen.Count}, farm {(model.Farm != null ? model.Farm.Player.ToString() : "no")}); "
                         + $"built in {builtMs} ms, shown after {clock.ElapsedMilliseconds} ms.");

@@ -9,11 +9,11 @@ copyright notices are reproduced below.
 
 For the desktop app's own source license, see LICENSE in the repository root.
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-25
 
 Table of contents
 
-    1.  PaddleOCRSharp                    LGPL-2.1
+    1.  PaddleOCRSharp                    Apache-2.0  (changed copy)
     2.  OpenCvSharp4                      Apache-2.0
     3.  OpenCV                            Apache-2.0
     4.  ONNX Runtime                      MIT
@@ -28,33 +28,35 @@ Table of contents
    13.  .NET 11.0.1 runtime                MIT
    14.  Source Sans 3, Inter Tight         OFL-1.1  (subtitle fonts)
    15.  CommunityToolkit.Mvvm             MIT
+   16.  GI.Screenshot                     MIT  (changed copy)
+   17.  Parts inside our OpenCvSharpExtern.dll  (own licenses)
 
 ================================================================================
 1. PaddleOCRSharp
 ================================================================================
 
 Project:   https://github.com/raoyutian/PaddleOCRSharp
-License:   GNU Lesser General Public License, version 2.1 (LGPL-2.1)
-Notice:    PaddleOCRSharp is a .NET wrapper around PaddlePaddle's OCR models.
-           Kaption consumes it as an unmodified library. No modifications were
-           made to the PaddleOCRSharp source. If you need the original source,
-           it is available at the project URL above.
+License:   Apache License, Version 2.0
+Copyright: Copyright (c) 2021 raoyutian Authors. All Rights Reserved.
+Notice:    The PaddleOCRSharp in Kaption is not the original library. We
+           build it from a changed copy of PaddleOCRSharp 3.1.0 by raoyutian.
+           That copy came with qew21/Genshin-Subtitles (section 11), where
+           qew21 rewrote it for ONNX Runtime in January 2026. Kaption has
+           changed it since April 2026. The changed files say so at the top.
 
-           The full canonical GNU LESSER GENERAL PUBLIC LICENSE 2.1 text
-           is in the file `LICENSE-LGPL-2.1` next to this one. We keep the
-           licence text in its own file because reproducing 500 lines of
-           licence inline here would dwarf every other section. The
-           verbatim source is also available at:
-             https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+           Its source code is public, in the PaddleOCRSharp folder of
+             https://github.com/wojciechowskiapp/Kaption
 
-           The library may be used by a program for any purpose, and the
-           program may be proprietary, provided that the LGPL terms are
-           followed: you may link against an unmodified copy of the
-           library, and users must be able to replace the library with a
-           modified version. Kaption satisfies this by shipping
-           PaddleOCRSharp as a separate DLL in the install directory; end
-           users can substitute their own build of PaddleOCRSharp.dll if
-           desired.
+           All of it is under the Apache License 2.0: the original, qew21's
+           changes and Kaption's changes. The full text is reproduced in
+           section 2 below.
+
+           After Kaption 2.8.0 it is part of Kaption.exe, no longer a file of
+           its own. To use your own version, change it in the public source
+           and build Kaption from there.
+
+           Up to Kaption 2.8.0 this section named LGPL-2.1 and called the
+           library unmodified. Both were wrong.
 
 
 ================================================================================
@@ -64,6 +66,12 @@ Notice:    PaddleOCRSharp is a .NET wrapper around PaddlePaddle's OCR models.
 Project:   https://github.com/shimat/opencvsharp
 License:   Apache License, Version 2.0
 Copyright: Copyright (c) 2013, shimat
+Notice:    After Kaption 2.8.0 the native library, OpenCvSharpExtern.dll, is
+           our own build, not the file of the OpenCvSharp4 packages. We build
+           it from the unchanged sources of OpenCvSharp (commit d8daff7a) and
+           OpenCV 4.14.0 (commit 0654a42e) with the modules core, imgproc and
+           imgcodecs only. How it is built is public, in the native/opencv
+           folder of https://github.com/wojciechowskiapp/Kaption
 
 
                                  Apache License
@@ -183,6 +191,7 @@ Copyright: Copyright (c) 2013, shimat
 ================================================================================
 
 Project:   https://opencv.org
+File:      OpenCvSharpExtern.dll, our own build (section 2)
 License:   Apache License, Version 2.0 (OpenCV 4.5+)
 Copyright: Copyright (C) 2000-2024, Intel Corporation, all rights reserved.
            Copyright (C) 2009-2011, Willow Garage Inc., all rights reserved.
@@ -345,24 +354,18 @@ Notice:    DirectML.dll is a Microsoft-supplied system library that Kaption
 
 
 ================================================================================
-11. qew21/Genshin-Subtitles  (upstream fork — not a bundled component)
+11. qew21/Genshin-Subtitles  (upstream fork)
 ================================================================================
 
 Project:   https://github.com/qew21/Genshin-Subtitles
 License:   Apache License, Version 2.0
 Notice:    Kaption began as a fork of qew21/Genshin-Subtitles. The codebase
-           has since been substantially rewritten: the OCR pipeline, the
-           three-stage matcher (SymSpell + n-gram + OCR-weighted
-           Levenshtein), screen capture, layout engine, networking,
-           licensing, security stack, and UI are all new work. The
+           has since been substantially rewritten and extended. The
            original repository is nonetheless the starting point this
            project grew out of, and that lineage is recorded here.
 
-           This entry is listed alongside the bundled components for
-           bookkeeping convenience. Unlike the other entries in this
-           file, qew21/Genshin-Subtitles is not a binary or library that
-           Kaption distributes at runtime; it is the historical ancestor
-           of the current codebase.
+           Parts of its code are still in the app, for example in
+           PaddleOCRSharp (section 1).
 
            Apache-2.0 compliance:
 
@@ -374,15 +377,12 @@ Notice:    Kaption began as a fork of qew21/Genshin-Subtitles. The codebase
            §4(b) — Notice of modifications. This notice records that
                    source files derived from the upstream repository
                    have been modified. The codebase has been
-                   substantially rewritten since the fork; references
-                   to specific file-level provenance are not maintained
-                   because no individual source files in the current
-                   tree carry upstream copyright headers.
+                   substantially rewritten since the fork.
 
-           §4(c) — Preservation of attribution. The upstream repository
-                   did not include per-file copyright headers as of the
-                   time of forking, so there are no per-file
-                   attribution notices to retain.
+           §4(c) — Preservation of attribution. The files of its
+                   PaddleOCRSharp folder carried raoyutian's copyright
+                   headers until January 2026. The ones still in use carry
+                   them again.
 
            §4(d) — NOTICE file. The upstream repository did not include
                    a NOTICE file as of the time of forking, so there
@@ -481,6 +481,452 @@ Copyright: (c) .NET Foundation and Contributors. All rights reserved.
 
 
 ================================================================================
+16. GI.Screenshot
+================================================================================
+
+Project:   https://github.com/gilyes/Screenshot.NET
+License:   MIT License
+Copyright: Copyright (c) 2019 George Ilyes
+
+ MIT License (see Velopack section above for full text).
+
+ The Screenshot library in Kaption is not the original. We build it from a
+ changed copy that came with qew21/Genshin-Subtitles (section 11). The source
+ is public, in the Screenshot folder of
+ https://github.com/wojciechowskiapp/Kaption.
+
+
+================================================================================
+17. Parts inside our OpenCvSharpExtern.dll
+================================================================================
+
+OpenCV (section 3) carries these parts, and our build of it (section 2) holds
+them too. Their licenses follow.
+
+--------------------------------------------------------------------------------
+Intel Integrated Performance Primitives (IPP) 2026.0.0
+Project:   https://github.com/opencv/opencv_3rdparty
+--------------------------------------------------------------------------------
+
+Intel Simplified Software License (Version October 2022)
+
+
+Intel® Integrated Performance Primitives (Intel® IPP) : Copyright (C) 1997
+Intel Corporation
+
+Use and Redistribution.  You may use and redistribute the software, which is
+provided in binary form only, (the “Software”), without modification, provided
+the following conditions are met:
+
+*   Redistributions must reproduce the above copyright notice and these terms
+    of use in the Software and in the documentation and/or other materials
+    provided with the distribution.
+*   Neither the name of Intel nor the names of its suppliers may be used to
+    endorse or promote products derived from this Software without specific
+    prior written permission.
+*   No reverse engineering, decompilation, or disassembly of the Software is
+    permitted, nor any modification or alteration of the Software or its
+    operation at any time, including during execution.
+
+No other licenses.  Except as provided in the preceding section, Intel grants
+no licenses or other rights by implication, estoppel or otherwise to, patent,
+copyright, trademark, trade name, service mark or other intellectual property
+licenses or rights of Intel.
+
+Third party software.  “Third Party Software” means the files (if any) listed
+in the “third-party-software.txt” or other similarly-named text file that may
+be included with the Software. Third Party Software, even if included with the
+distribution of the Software, may be governed by separate license terms,
+including without limitation, third party license terms, open source software
+notices and terms, and/or other Intel software license terms. These separate
+license terms solely govern Your use of the Third Party Software.
+
+DISCLAIMER.  THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT ARE
+DISCLAIMED. THIS SOFTWARE IS NOT INTENDED FOR USE IN SYSTEMS OR APPLICATIONS
+WHERE FAILURE OF THE SOFTWARE MAY CAUSE PERSONAL INJURY OR DEATH AND YOU AGREE
+THAT YOU ARE FULLY RESPONSIBLE FOR ANY CLAIMS, COSTS, DAMAGES, EXPENSES, AND
+ATTORNEYS’ FEES ARISING OUT OF ANY SUCH USE, EVEN IF ANY CLAIM ALLEGES THAT
+INTEL WAS NEGLIGENT REGARDING THE DESIGN OR MANUFACTURE OF THE SOFTWARE.
+
+LIMITATION OF LIABILITY. IN NO EVENT WILL INTEL BE LIABLE FOR ANY DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+No support.  Intel may make changes to the Software, at any time without
+notice, and is not obligated to support, update or provide training for the
+Software.
+
+Termination. Your right to use the Software is terminated in the event of your
+breach of this license.
+
+Feedback.  Should you provide Intel with comments, modifications, corrections,
+enhancements or other input (“Feedback”) related to the Software, Intel will be
+free to use, disclose, reproduce, license or otherwise distribute or exploit
+the Feedback in its sole discretion without any obligations or restrictions of
+any kind, including without limitation, intellectual property rights or
+licensing obligations.
+
+Compliance with laws.  You agree to comply with all relevant laws and
+regulations governing your use, transfer, import or export (or prohibition
+thereof) of the Software.
+
+Governing law.  All disputes will be governed by the laws of the United States
+of America and the State of Delaware without reference to conflict of law
+principles and subject to the exclusive jurisdiction of the state or federal
+courts sitting in the State of Delaware, and each party agrees that it submits
+to the personal jurisdiction and venue of those courts and waives any
+objections. THE UNITED NATIONS CONVENTION ON CONTRACTS FOR THE INTERNATIONAL
+SALE OF GOODS (1980) IS SPECIFICALLY EXCLUDED AND WILL NOT APPLY TO THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+libpng 1.6.57
+Project:   http://www.libpng.org
+--------------------------------------------------------------------------------
+
+COPYRIGHT NOTICE, DISCLAIMER, and LICENSE
+=========================================
+
+PNG Reference Library License version 2
+---------------------------------------
+
+ * Copyright (c) 1995-2026 The PNG Reference Library Authors.
+ * Copyright (c) 2018-2026 Cosmin Truta.
+ * Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson.
+ * Copyright (c) 1996-1997 Andreas Dilger.
+ * Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+
+The software is supplied "as is", without warranty of any kind,
+express or implied, including, without limitation, the warranties
+of merchantability, fitness for a particular purpose, title, and
+non-infringement.  In no event shall the Copyright owners, or
+anyone distributing the software, be liable for any damages or
+other liability, whether in contract, tort or otherwise, arising
+from, out of, or in connection with the software, or the use or
+other dealings in the software, even if advised of the possibility
+of such damage.
+
+Permission is hereby granted to use, copy, modify, and distribute
+this software, or portions hereof, for any purpose, without fee,
+subject to the following restrictions:
+
+ 1. The origin of this software must not be misrepresented; you
+    must not claim that you wrote the original software.  If you
+    use this software in a product, an acknowledgment in the product
+    documentation would be appreciated, but is not required.
+
+ 2. Altered source versions must be plainly marked as such, and must
+    not be misrepresented as being the original software.
+
+ 3. This Copyright notice may not be removed or altered from any
+    source or altered source distribution.
+
+
+PNG Reference Library License version 1 (for libpng 0.5 through 1.6.35)
+-----------------------------------------------------------------------
+
+libpng versions 1.0.7, July 1, 2000, through 1.6.35, July 15, 2018 are
+Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson, are
+derived from libpng-1.0.6, and are distributed according to the same
+disclaimer and license as libpng-1.0.6 with the following individuals
+added to the list of Contributing Authors:
+
+    Simon-Pierre Cadieux
+    Eric S. Raymond
+    Mans Rullgard
+    Cosmin Truta
+    Gilles Vollant
+    James Yu
+    Mandar Sahastrabuddhe
+    Google Inc.
+    Vadim Barkov
+
+and with the following additions to the disclaimer:
+
+    There is no warranty against interference with your enjoyment of
+    the library or against infringement.  There is no warranty that our
+    efforts or the library will fulfill any of your particular purposes
+    or needs.  This library is provided with all faults, and the entire
+    risk of satisfactory quality, performance, accuracy, and effort is
+    with the user.
+
+Some files in the "contrib" directory and some configure-generated
+files that are distributed with libpng have other copyright owners, and
+are released under other open source licenses.
+
+libpng versions 0.97, January 1998, through 1.0.6, March 20, 2000, are
+Copyright (c) 1998-2000 Glenn Randers-Pehrson, are derived from
+libpng-0.96, and are distributed according to the same disclaimer and
+license as libpng-0.96, with the following individuals added to the
+list of Contributing Authors:
+
+    Tom Lane
+    Glenn Randers-Pehrson
+    Willem van Schaik
+
+libpng versions 0.89, June 1996, through 0.96, May 1997, are
+Copyright (c) 1996-1997 Andreas Dilger, are derived from libpng-0.88,
+and are distributed according to the same disclaimer and license as
+libpng-0.88, with the following individuals added to the list of
+Contributing Authors:
+
+    John Bowler
+    Kevin Bracey
+    Sam Bushell
+    Magnus Holmgren
+    Greg Roelofs
+    Tom Tanner
+
+Some files in the "scripts" directory have other copyright owners,
+but are released under this license.
+
+libpng versions 0.5, May 1995, through 0.88, January 1996, are
+Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+
+For the purposes of this copyright and license, "Contributing Authors"
+is defined as the following set of individuals:
+
+    Andreas Dilger
+    Dave Martindale
+    Guy Eric Schalnat
+    Paul Schmidt
+    Tim Wegner
+
+The PNG Reference Library is supplied "AS IS".  The Contributing
+Authors and Group 42, Inc. disclaim all warranties, expressed or
+implied, including, without limitation, the warranties of
+merchantability and of fitness for any purpose.  The Contributing
+Authors and Group 42, Inc. assume no liability for direct, indirect,
+incidental, special, exemplary, or consequential damages, which may
+result from the use of the PNG Reference Library, even if advised of
+the possibility of such damage.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+source code, or portions hereof, for any purpose, without fee, subject
+to the following restrictions:
+
+ 1. The origin of this source code must not be misrepresented.
+
+ 2. Altered versions must be plainly marked as such and must not
+    be misrepresented as being the original source.
+
+ 3. This Copyright notice may not be removed or altered from any
+    source or altered source distribution.
+
+The Contributing Authors and Group 42, Inc. specifically permit,
+without fee, and encourage the use of this source code as a component
+to supporting the PNG file format in commercial products.  If you use
+this source code in a product, acknowledgment is not required but would
+be appreciated.
+
+--------------------------------------------------------------------------------
+libjpeg-turbo 3.1.2
+Project:   https://libjpeg-turbo.org
+--------------------------------------------------------------------------------
+
+This software is based in part on the work of the Independent JPEG Group.
+
+In legalese:
+
+The authors make NO WARRANTY or representation, either express or implied,
+with respect to this software, its quality, accuracy, merchantability, or
+fitness for a particular purpose.  This software is provided "AS IS", and you,
+its user, assume the entire risk as to its quality and accuracy.
+
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code,
+not just to the unmodified library.  If you use our work, you ought to
+acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name
+in advertising or publicity relating to this software or products derived from
+it.  This software may be referred to only as "the Independent JPEG Group's
+software".
+
+We specifically permit and encourage the use of this software as the basis of
+commercial products, provided that all warranty or liability claims are
+assumed by the product vendor.
+
+Copyright (C)2009-2024 D. R. Commander.  All Rights Reserved.
+Copyright (C)2015 Viktor Szathmáry.  All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+- Neither the name of the libjpeg-turbo Project nor the names of its
+  contributors may be used to endorse or promote products derived from this
+  software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS",
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+zlib 1.3.2
+Project:   https://zlib.net
+--------------------------------------------------------------------------------
+
+Copyright notice:
+
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Jean-loup Gailly        Mark Adler
+  jloup@gzip.org          madler@alumni.caltech.edu
+
+--------------------------------------------------------------------------------
+Intel ITT API 3.25.4
+Project:   https://github.com/intel/ittapi
+--------------------------------------------------------------------------------
+
+Copyright (c) 2019 Intel Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+Berkeley SoftFloat 3c
+Project:   http://www.jhauser.us/arithmetic/SoftFloat.html
+--------------------------------------------------------------------------------
+
+License for Berkeley SoftFloat Release 3c
+
+John R. Hauser
+2017 February 10
+
+The following applies to the whole of SoftFloat Release 3c as well as to
+each source file individually.
+
+Copyright 2011, 2012, 2013, 2014, 2015, 2016, 2017 The Regents of the
+University of California.  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions, and the following disclaimer.
+
+ 2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions, and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+ 3. Neither the name of the University nor the names of its contributors
+    may be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS "AS IS", AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE, ARE
+DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+OpenCL headers
+Project:   https://github.com/KhronosGroup/OpenCL-Headers
+--------------------------------------------------------------------------------
+
+Copyright (c) 2008-2015 The Khronos Group Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and/or associated documentation files (the
+"Materials"), to deal in the Materials without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Materials, and to
+permit persons to whom the Materials are furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Materials.
+
+MODIFICATIONS TO THIS FILE MAY MEAN IT NO LONGER ACCURATELY REFLECTS
+KHRONOS STANDARDS. THE UNMODIFIED, NORMATIVE VERSIONS OF KHRONOS
+SPECIFICATIONS AND HEADER INFORMATION ARE LOCATED AT
+   https://www.khronos.org/registry/
+
+THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
+
+
+================================================================================
 NOTICE: Font and icon assets
 ================================================================================
 
@@ -495,10 +941,10 @@ Labs, Inc.) power the landing page styling.
 Source availability
 ================================================================================
 
-For any LGPL-licensed component bundled above, you are entitled to receive the
-corresponding source code on request. Send an email to contact@kaption.one with
-the component name and we will provide a download link within 30 days. The
-current versions of each component can also be obtained directly from their
-respective project URLs listed in each section above.
+The source code of PaddleOCRSharp, as we changed it, is in the
+PaddleOCRSharp folder of https://github.com/wojciechowskiapp/Kaption. You can
+also ask for it: write to contact@kaption.one and we will send a download link
+within 30 days. The other components can be obtained from the project URLs
+listed in their sections above.
 
 --- End of THIRD_PARTY_LICENSES.txt ---

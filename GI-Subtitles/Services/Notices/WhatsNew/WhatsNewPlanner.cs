@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Services.Notices.WhatsNew
 {
@@ -53,10 +54,16 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
         /// the entry that announces the setting; the list has the switch itself.
         /// </summary>
         public const string StartWithWindowsOff = "start-with-windows-off";
-        /// <summary>Opens the chat's switch under Help › Privacy.</summary>
-        public const string ChatSettings = "chat-settings";
+        /// <summary>"open:Learn" shows a page of this window, or a section of one: any id SettingsNavigation knows.</summary>
+        private const string Open = "open:";
 
-        public static readonly IReadOnlyCollection<string> Known = new HashSet<string>(StringComparer.Ordinal) { TodayCard, StartWithWindowsOff, ChatSettings };
+        private static readonly HashSet<string> Named = new(StringComparer.Ordinal) { TodayCard, StartWithWindowsOff };
+
+        /// <summary>The page or section an "open:" action names; null for every other action.</summary>
+        public static string SectionOf(string action) =>
+            action != null && action.StartsWith(Open, StringComparison.Ordinal) ? action[Open.Length..] : null;
+
+        public static bool IsKnown(string action) => Named.Contains(action) || SettingsNavigation.Resolve(SectionOf(action)).Page != null;
     }
 
     /// <summary>Everything the plan reads; plain values and questions, so the rules test without a window or Config.</summary>
@@ -136,7 +143,7 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
         {
             if (e == null) return false;
             if (e.Feature != null && !WhatsNewFeatures.Known.Contains(e.Feature)) return false;
-            if (e.Action != null && !WhatsNewActions.Known.Contains(e.Action)) return false;
+            if (e.Action != null && !WhatsNewActions.IsKnown(e.Action)) return false;
             if (e.Games.Count > 0 && !e.Games.Contains(i.Game ?? "", StringComparer.OrdinalIgnoreCase)) return false;
             if (e.Requires != null && !(WhatsNewRequirements.Known.Contains(e.Requires) && i.Meets(e.Requires))) return false;
             return true;

@@ -65,9 +65,18 @@ namespace GI_Subtitles.Services.OCR
         // jump must not be able to grow it without limit.
         private const int MaxTrackedTimeouts = 32;
 
+        /// <summary>Reads in a row that threw. A single one can be a driver hiccup.</summary>
+        public const int ErrorsBeforeRecovery = 3;
+
+        // The pause before the same picture is read again; the last step repeats.
+        private static readonly double[] ErrorPauseSeconds = { 0.5, 2, 5 };
+        private static readonly double[] TimeoutPauseSeconds = { 3, 10, 30 };
+
         private readonly object _gate = new object();
         private readonly List<DateTime> _timeouts = new List<DateTime>();
         private int _consecutiveTimeouts;
+        private int _consecutiveErrors;
+        private int _failedReads;
 
         /// <summary>Timeouts since the last success. Snapshot — may be stale on return.</summary>
         public int ConsecutiveTimeouts
@@ -99,8 +108,26 @@ namespace GI_Subtitles.Services.OCR
             }
         }
 
+        /// <summary>A read threw something other than a timeout. True when the reader should be rebuilt.</summary>
+        public bool RecordError()
+        {
+            lock (_gate) { return ++_consecutiveErrors >= ErrorsBeforeRecovery; }
+        }
+
+        /// <summary>How long to wait after a failed read; longer with every failure since the last good one.</summary>
+        public TimeSpan NextPause(bool timedOut)
+        {
+            double[] steps = timedOut ? TimeoutPauseSeconds : ErrorPauseSeconds;
+            lock (_gate)
+            {
+                int step = Math.Min(_failedReads, steps.Length - 1);
+                _failedReads = step + 1;
+                return TimeSpan.FromSeconds(steps[step]);
+            }
+        }
+
         /// <summary>
-        /// Records a completed inference. Clears the consecutive counter but
+        /// Records a completed inference. Clears the consecutive counters but
         /// deliberately keeps the rolling window — a single good frame does not
         /// undo the evidence that the provider is stalling.
         /// </summary>
@@ -108,7 +135,7 @@ namespace GI_Subtitles.Services.OCR
         {
             lock (_gate)
             {
-                _consecutiveTimeouts = 0;
+                _consecutiveTimeouts = _consecutiveErrors = _failedReads = 0;
             }
         }
 
@@ -120,7 +147,7 @@ namespace GI_Subtitles.Services.OCR
         {
             lock (_gate)
             {
-                _consecutiveTimeouts = 0;
+                _consecutiveTimeouts = _consecutiveErrors = _failedReads = 0;
                 _timeouts.Clear();
             }
         }

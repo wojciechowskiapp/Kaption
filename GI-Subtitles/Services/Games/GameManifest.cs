@@ -89,6 +89,7 @@ namespace GI_Subtitles.Services.Games
         public bool? SideRowFilter { get; set; }
         public bool? DialogueEvidence { get; set; }
         public bool? FadedReadFilter { get; set; }
+        public bool? TypingWatch { get; set; }
     }
 
     /// <summary>How much evidence the Start card's session check needs; null keeps the GameRegionProfile property initializer.</summary>
@@ -129,6 +130,9 @@ namespace GI_Subtitles.Services.Games
 
         /// <summary>What every game replaced before manifests had the field: Genshin's "Traveler".</summary>
         public static readonly string[] DefaultPlayerNameTokens = { "Traveler", "traveler" };
+
+        /// <summary>Where the game prints the player's name, tools/merge-textmap.cjs keeps this in the English line.</summary>
+        public const string DefaultPackNameToken = "{NICKNAME}";
     }
 
     /// <summary>
@@ -243,6 +247,11 @@ namespace GI_Subtitles.Services.Games
                 if (s != null && string.Equals(s.Id, id?.Trim(), System.StringComparison.OrdinalIgnoreCase)) return s;
             return Servers.Length > 0 ? Servers[0] : null;
         }
+
+        /// <summary>The server an account is on: what stands before a UID's last eight digits. Null when the manifest does not say.</summary>
+        public GameResetServer ServerOfUid(string uid) => uid?.Length > 8
+            ? System.Array.Find(Servers ?? [], s => s?.UidPrefixes != null && System.Array.IndexOf(s.UidPrefixes, uid[..^8]) >= 0)
+            : null;
     }
 
     /// <summary>A game server: a fixed offset from UTC, no daylight saving.</summary>
@@ -251,6 +260,7 @@ namespace GI_Subtitles.Services.Games
         public string Id { get; set; }
         public string Name { get; set; }
         public int UtcOffset { get; set; }
+        public string[] UidPrefixes { get; set; }
     }
 
     /// <summary>A stamina pool: the game's English name, where regeneration stops, seconds per point.</summary>

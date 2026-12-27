@@ -42,6 +42,10 @@ namespace GI_Subtitles.Services.Translation
         /// Re-downloading the bundle fixes it.</summary>
         StaleMachineBoundFile,
 
+        /// <summary>A bundle file is no protected file any more (zeros after a power cut, a cut-off header).
+        /// Re-downloading the bundle fixes it, once per published bundle.</summary>
+        DamagedFile,
+
         /// <summary>Any other refusal: game mismatch, corrupt sidecar, unexpected error.</summary>
         Other,
     }
@@ -117,6 +121,12 @@ namespace GI_Subtitles.Services.Translation
         /// normalises text (the quoted <c>"Job Rusher"</c> is <c>Job Rusher</c>), never by its first word. False before it loads.</summary>
         bool IsSpeakerName(string text) => false;
 
+        /// <summary>The dialogue data has the line, raw or as the pack keys it, in this speaker's mouth. False before it loads.</summary>
+        bool SaysLine(string detectedNpcName, string enText) => false;
+
+        /// <summary>The pack line is one the conversation so far leads to, not only one its speaker can say. False before it loads.</summary>
+        bool IsPredictedLine(string packKey) => false;
+
         /// <summary>Explicitly set the active node and populate predictions from
         /// its successors. Used by tests and integrations with custom node
         /// resolution.</summary>
@@ -159,6 +169,11 @@ namespace GI_Subtitles.Services.Translation
         /// <summary>(title, type) for the quest that owns the active dialog line,
         /// or null when no quest is associated.</summary>
         (string title, string type)? GetCurrentQuestInfo();
+
+        /// <summary>The English title of the quest the player is in, for something a wrong quest would spoil: two different
+        /// lines of the last hour that only this quest has, none of another quest between them, and a title no other quest
+        /// shares. Null when any of that is missing.</summary>
+        string GetPlayedQuestTitle(DateTime nowUtc) => null;
 
         /// <summary>Same as <see cref="GetCurrentQuestInfo"/> but the title is
         /// translated via <paramref name="translationDict"/> when available.</summary>

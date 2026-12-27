@@ -11,12 +11,13 @@ namespace GI_Test
         private static OpenCVException Failure() => new(ErrorCode.StsNoMem, "allocate", "insufficient memory", "test", 0);
 
         [TestMethod]
-        public void OnlyTheOpenCvNoMemoryCodePausesTheReader()
+        public void OnlyARunningOutOfMemoryPausesTheReader()
         {
             Assert.IsTrue(OcrMemoryBackoff.IsAllocationFailure(Failure()));
             Assert.IsTrue(OcrMemoryBackoff.IsAllocationFailure(new InvalidOperationException("wrapper", Failure())));
             Assert.IsFalse(OcrMemoryBackoff.IsAllocationFailure(new OpenCVException(ErrorCode.StsBadArg, "allocate", "Failed to allocate", "test", 1)));
-            Assert.IsFalse(OcrMemoryBackoff.IsAllocationFailure(new OutOfMemoryException()));
+            Assert.IsTrue(OcrMemoryBackoff.IsAllocationFailure(new OutOfMemoryException()));
+            Assert.IsTrue(OcrMemoryBackoff.IsAllocationFailure(new Exception("[ErrorCode:Fail] Exception(1) tid(10) 8007000E Not enough memory")), "DirectML");
             Assert.IsFalse(OcrMemoryBackoff.IsAllocationFailure(new Exception("887A0005")));
         }
 

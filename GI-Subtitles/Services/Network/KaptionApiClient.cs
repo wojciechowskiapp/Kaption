@@ -230,8 +230,15 @@ namespace GI_Subtitles.Services.Network
         /// real usage, not just signup. Pass <c>null</c> (or 0) when OCR hasn't
         /// run since the last tick — the field is only included on the wire when
         /// &gt;0. Server clamps at 3600.
+        ///
+        /// <paramref name="usage"/> goes with the first transport attempt only: a retry follows an attempt the server
+        /// may have stored, and the counts would be counted twice.
         /// </summary>
-        public Task<HeartbeatResponse> HeartbeatAsync(string sessionJwt, CancellationToken ct, int? activeSeconds = null)
+        /// <param name="usageMayHaveLeft">
+        /// True once the request with <paramref name="usage"/> is made, false again when it never had a connection.
+        /// </param>
+        public async Task<HeartbeatResponse> HeartbeatAsync(
+            string sessionJwt, CancellationToken ct, int? activeSeconds = null, UsagePayload usage = null, Action<bool> usageMayHaveLeft = null)
         {
             if (string.IsNullOrEmpty(sessionJwt))
                 throw new ArgumentException("sessionJwt required", nameof(sessionJwt));
@@ -247,8 +254,20 @@ namespace GI_Subtitles.Services.Network
                 body = s;
             }
 
-            var payload = body.HasValue ? new HeartbeatRequest(body) : null;
-            return PostJsonAsync<HeartbeatResponse>("/api/license/heartbeat", payload, authToken: sessionJwt, ct);
+            string retry = Json(body.HasValue ? new HeartbeatRequest(body) : null);
+            string first = usage == null ? retry : Json(new HeartbeatRequest(body, usage));
+            string url = ResolveUrl("/api/license/heartbeat");
+            int attempts = 0;
+            var answer = await SendAndParseAsync<HeartbeatResponse>(
+                () =>
+                {
+                    if (attempts++ > 0) return PostRequest(url, retry, sessionJwt);
+                    usageMayHaveLeft?.Invoke(true);
+                    return PostRequest(url, first, sessionJwt);
+                }, ct,
+                onNetworkError: error => { if (attempts == 1 && NeverConnected(error)) usageMayHaveLeft?.Invoke(false); }).ConfigureAwait(false);
+            if (answer != null) answer.AnsweredFirstAttempt = attempts == 1;
+            return answer;
         }
 
         /// <summary>
@@ -763,6 +782,11 @@ namespace GI_Subtitles.Services.Network
                     throw new ApiException(
                         "Downloaded file failed distribution-layer decryption: " + ex.Message, ex);
                 }
+                catch (IOException)
+                {
+                    TryDelete(partPath);   // a full disk: the encrypted copy must not keep taking its space
+                    throw;
+                }
             }
 
             // Atomic move: only replace the real file if everything above succeeded.
@@ -961,19 +985,26 @@ namespace GI_Subtitles.Services.Network
         private Task<T> PostJsonAsync<T>(string path, object body, string authToken, CancellationToken ct)
         {
             string url = ResolveUrl(path);
-            string json = body != null
-                ? JsonSerializer.Serialize(body, body.GetType(), JsonDefaults.IgnoreNulls)
-                : "{}";
-            return SendAndParseAsync<T>(() =>
-            {
-                var req = new HttpRequestMessage(HttpMethod.Post, url);
-                if (!string.IsNullOrEmpty(authToken))
-                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
-                // StringContent must be freshly allocated per attempt — it holds
-                // a stream whose position is advanced by the first SendAsync.
-                req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                return req;
-            }, ct);
+            string json = Json(body);
+            return SendAndParseAsync<T>(() => PostRequest(url, json, authToken), ct);
+        }
+
+        private static string Json(object body) =>
+            body != null ? JsonSerializer.Serialize(body, body.GetType(), JsonDefaults.IgnoreNulls) : "{}";
+
+        /// <summary>The request failed before there was a connection to send it on, so the server cannot have seen it.</summary>
+        private static bool NeverConnected(HttpRequestException error) => error.HttpRequestError is
+            HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError;
+
+        private static HttpRequestMessage PostRequest(string url, string json, string authToken)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, url);
+            if (!string.IsNullOrEmpty(authToken))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
+            // StringContent must be freshly allocated per attempt — it holds
+            // a stream whose position is advanced by the first SendAsync.
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            return req;
         }
 
         /// <summary>
@@ -999,7 +1030,8 @@ namespace GI_Subtitles.Services.Network
         private async Task<T> SendAndParseAsync<T>(
             Func<HttpRequestMessage> requestFactory,
             CancellationToken ct,
-            bool quiet = false)
+            bool quiet = false,
+            Action<HttpRequestException> onNetworkError = null)
         {
             void Note(string message)
             {
@@ -1030,6 +1062,7 @@ namespace GI_Subtitles.Services.Network
                     }
                     catch (HttpRequestException ex)
                     {
+                        onNetworkError?.Invoke(ex);
                         lastTransient = ex;
                         if (attempt + 1 < MaxAttempts)
                         {

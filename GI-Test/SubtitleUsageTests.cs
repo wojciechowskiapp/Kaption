@@ -61,6 +61,35 @@ public sealed class SubtitleUsageTests
     }
 
     [TestMethod]
+    public void LinesAreKeptPerDay_AndAFileFromBeforeThemKeepsItsTime()
+    {
+        var path = Directory.CreateTempSubdirectory("kaption-usage-");
+        try
+        {
+            var time = new DateTime(2026, 12, 16, 10, 0, 0);
+            var usage = new SubtitleUsage(path.FullName);
+            usage.Tick("account", "game", time, 0);
+            usage.Tick("account", "game", time.AddSeconds(10), 10000);
+            usage.Flush();
+            string file = path.GetFiles("*.json")[0].FullName;
+            File.WriteAllText(file, File.ReadAllText(file).Replace(",\"Lines\":0", ""));
+
+            var newer = new SubtitleUsage(path.FullName);
+            newer.Tick("account", null, time, 0);
+            newer.Line("account", "game", time);
+            newer.Line("account", "game", time.AddDays(1)); // a day with a line and no counted time yet
+            newer.Line("other", "game", time);
+            newer.Flush();
+
+            var reopened = new SubtitleUsage(path.FullName);
+            reopened.Tick("account", null, time, 0);
+            var year = reopened.Year("account", 2026);
+            Assert.AreEqual((10L, 2L, 1), (year.Seconds, year.Lines, year.Days));
+        }
+        finally { path.Delete(true); }
+    }
+
+    [TestMethod]
     public void AnnualTotalsSplitAtMidnightAndSurviveRestartWithoutSharingAccounts()
     {
         var path = Directory.CreateTempSubdirectory("kaption-usage-");

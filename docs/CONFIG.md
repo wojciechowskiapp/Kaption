@@ -25,7 +25,7 @@ The experimental KMX index needs Lucene.Net, J2N and ZstdSharp. Developer builds
 
 ## Crash reporting
 
-Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy). Every place that asks writes the answer through `Services/Observability/CrashConsent.cs`, which stamps it with the consent text it was given to. A yes to the first text (2.7.0 and older) sends only what that text named: the error and the Windows version, no PC facts. A yes to the current text (version 2) also sends memory, cores, processor and graphics card names, the reader and its read times. A profile that answered an older text, or never answered, gets the privacy question once from the main window: never in the tray start, never while subtitles run, all switches off. Closing it keeps the old answer.
+Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy). Every place that asks writes the answer through `Services/Observability/CrashConsent.cs`, which stamps it with the consent text it was given to. A yes to the first text (2.7.0 and older) sends only what that text named: the error and the Windows version, no PC facts. A yes to the current text (version 2) also sends memory, cores, processor and graphics card names, the reader and its read times. A profile that answered an older text, or never answered, gets the privacy question once from the main window: never in the tray start, never while subtitles run, all switches off. Closing it keeps the old answer. The same window asks about usage counts, once, when that was never asked.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -36,6 +36,15 @@ Off by default. The setup window asks once; afterwards the switch is in Pomoc �
 | `CrashReportingPromptShownAtUnix` | `0` | When the answer was given, in Unix seconds. |
 | `PrivacyQuestion.AskedVersion` | absent | The privacy question's version last shown (answered or closed). It comes back only when the app's question has a higher version. |
 | `SentryEnvironment` | `"production"` | Channel tag on crash events, for example `"beta"` in a fork. |
+
+## Usage counts
+
+Off by default, with its own switch beside the crash reports in Pomoc › Prywatność (Help › Privacy). Setup asks once; a profile set up before that gets the row once in the privacy question. On, Kaption counts fixed things (`Services/Usage/UsageItems.cs` is the whole list) and adds them to the hourly licence call. Counts still waiting between runs are in `usage-counts/pending.json` under the data folder. Switching it off deletes that folder at once.
+
+| Key | Default | What it does |
+|---|---|---|
+| `SendUsageCounts` | `false` | "Send usage counts". When `false`, nothing is counted, kept or sent. |
+| `SendUsageCountsAsked` | `false` | The question was answered or closed. It is not asked again. |
 
 ## PC check
 
@@ -65,15 +74,16 @@ Auto-start checks the same things as the Start button before it starts. If you s
 | `Appearance.Theme` | `"Auto"` | `"Auto"` follows the Windows app theme, `"Dark"` and `"Light"` pin one. Set it under Wygląd napisów › Wygląd aplikacji (Subtitle style › Kaption's look). Windows high contrast always wins. |
 | `Ui.AdvancedMode` | `false` | Pomoc › Tryb zaawansowany (Help › Advanced mode): opens every Zaawansowane section and shows technical details on Start and in the status bar. |
 | `Ui.Intro25Seen` | `false` | Set when the "Nowość w 2.5" card on Start is dismissed with "Rozumiem" ("Got it"). New installs never see that card. |
+| `Ui.IntrosSeen` | none | Written by Kaption: the first-visit cards that are done with (`"Learn"`, `"Characters"`) and `"LessonBadge"`, the "1" on Nauka (Learn). A finished first setup writes `[]`. Without the key Kaption was set up before the cards existed and counts as `["Characters"]`. |
 | `Ui.WhatsNewSeen` | none | The subtitle update whose "Co nowego" ("What's new") card was dismissed on Start. |
 
 ## Build card (2.5.1)
 
-"Karta buildu" ("Build card") is the tile in Skróty (Shortcuts) on Start and the button in the Postacie (Characters) header. It opens the build card maker on kaption.one with your UID. The first time, Kaption reads the UID from the corner of the game screen and keeps it here, so the next click opens straight away. Start › Zaawansowane › Zapomnij UID ("Forget UID") clears all three keys.
+"Karta buildu" ("Build card") is the tile in Skróty (Shortcuts) on Start and the button in the Postacie (Characters) header. It opens the build card maker on kaption.one with your UID. The first time, Kaption reads the UID from the corner of the game screen and keeps it here, so the next click opens straight away. The line under the button says which UID the page opened with. Start › Zaawansowane › Zapomnij UID ("Forget UID") clears the UID of every game, also `ShowcaseUid_Genshin` and its showcase (below).
 
 | Key | Default | What it does |
 |---|---|---|
-| `BuildCard.Uid.Genshin` | none | Written by Kaption: the last UID read from the Genshin Impact screen. |
+| `BuildCard.Uid.Genshin` | none | Written by Kaption: the last UID read from the Genshin Impact screen. Once you save `ShowcaseUid_Genshin` that one is used and this key goes. |
 | `BuildCard.Uid.StarRail` | none | The same for Honkai: Star Rail. |
 | `BuildCard.Uid.ZZZ` | none | The same for Zenless Zone Zero. |
 
@@ -86,8 +96,8 @@ Only 9 or 10 digits without a leading zero count; anything else in these keys is
 | Key | Default | What it does |
 |---|---|---|
 | `FarmCardEnabled` | `true` | Shows the card when Genshin starts. "Nie pokazuj" ("Don't show") on the card sets it to `false`; the switch under Postacie › Co dziś farmić › Ustawienia turns it back on. |
-| `ShowcaseUid_Genshin` | none | The UID you saved under Postacie › Co dziś farmić › Ustawienia. Kaption reads that UID's public showcase through `api.kaption.one/api/cards/genshin/<uid>` at most once per server day. "Usuń UID i dane" ("Remove UID and data") clears it and the cached showcase. |
-| `FarmCardRegion` | `"europe"` | Your server, for the reset hour: `"europe"`, `"america"` or `"asia"`. |
+| `ShowcaseUid_Genshin` | none | The UID you saved under Postacie › Co dziś farmić › Ustawienia. Kaption reads that UID's public showcase through `api.kaption.one/api/cards/genshin/<uid>` at most once per server day. "Usuń UID i dane" ("Remove UID and data") clears it, `BuildCard.Uid.Genshin` and the cached showcase, also in the copies of a damaged Config.json kept beside it. |
+| `FarmCardRegion` | none | The server you chose, for the reset hour: `"europe"`, `"america"` or `"asia"`. Without a choice the server your UID is on counts, else Europe. |
 | `FarmCardLastShownDay` | none | Written by Kaption: the server day the card last showed by itself. |
 
 The domain schedule comes from `kaption.one/data/today/genshin.json` and is kept in `%APPDATA%\Kaption\Genshin\today.json`; the showcase is kept, trimmed to names, levels and talent levels, in `showcase.json` next to it. A UID the build card read from the game screen is offered in the field but saved only when you click Save. The log never names the UID, and diagnostic bundles mask it.
@@ -99,18 +109,26 @@ The card "Co dziś farmić" grew into a Today card for every game: once per game
 | Key | Default | What it does |
 |---|---|---|
 | `FarmCardEnabled` | `true` | The one switch for every game's card ("Nie pokazuj" on the card turns it off). |
-| `FarmCardRegion` | `"europe"` | Your server for every game: `"europe"`, `"america"` or `"asia"`. A game without that server uses its first one. |
+| `FarmCardRegion` | none | The server you chose, for every game: `"europe"`, `"america"` or `"asia"`. Without a choice the server your UID is on counts (the Genshin one first). A game without that server uses its first one. |
 | `TodayCard.LastShownDay.<game>` | none | Written by Kaption: the game day that game's card last showed by itself (`<game>` is `genshin`, `starrail`, `zzz`, `wuwa`). |
 
 ## Notices
 
-Kaption sends five kinds of tray notice on its own: the new story is in Polish (once per game version), someone passed you on a guess board (once a day), stamina is nearly full (once per fill), Kaption has been updated (once per release, only on a start with Windows) and the notice of the day (once per game day). Each keeps its own switch. All of them pass one gate: never while subtitles run, never with a game in front, only when Windows accepts a notification, one at a time, and the story notice first when two wait. A notice that is turned away stays where it already is on the Start page.
+Kaption sends these tray notices on its own: the new story is in Polish (once per game version), someone passed you on a guess board (once a day), stamina is nearly full (once per fill), Kaption has been updated (once per release, only on a start with Windows), the notice of the day (once per game day), a restart that waits (once per request) and a sign-in that ended while Kaption ran (once per sign-out). All but the last two have a switch of their own. All of them pass one gate: never while subtitles run, never with a game in front, only when Windows accepts a notification, one at a time, and the story notice first when two wait. A notice that is turned away stays where it already is on the Start page.
 
 | Key | Default | What it does |
 |---|---|---|
-| `Notices.MaxPerDay` | `2` | The most tray notices of these kinds in one day, all kinds together (0 to 20). `0` sends none; they stay on Start. |
+| `Notices.MaxPerDay` | `2` | The most tray notices of these kinds in one day, all kinds together (0 to 20). `0` sends none; they stay on Start. The notice that this PC was signed out counts, but comes even when the day is full. |
 | `Notices.GapSeconds` | `45` | The pause between two notices, so the second does not replace the first (0 to 600). |
 | `Notices.Day`, `Notices.ShownToday` | none | Written by Kaption: the day the count belongs to, and the count. |
+
+## New subtitles while Kaption is open
+
+Kaption looks for new subtitles for the selected game while it runs, and again 2, 5, 15 and 30 minutes after a look that got no answer (a start without internet heals the same way). It never looks, downloads or swaps while subtitles run. What it finds is used without a restart when the PC has the memory for it, otherwise at the next start.
+
+| Key | Default | What it does |
+|---|---|---|
+| `SubtitleCheck.IntervalMinutes` | `180` | Minutes between two looks (30 to 1440). |
 
 ## Game codes card (2.6.0)
 
@@ -167,6 +185,12 @@ Things still being tried live in Pomoc › Eksperymenty (Help › Experiments), 
 |---|---|---|
 | `Experiments.ScreenScan` | `false` (absent) | Read game screen on Characters. Off, the page has no such button, the endgame panel's "Pick your characters" is a plain list, no game window is looked for and the quest guide list is not downloaded. No migration writes it: it starts off for everyone, also on a PC that used the scan in a test build. |
 | `Experiments.Agreed` | none | Written by Kaption: the experiments whose first switch-on you confirmed (`["screen-scan"]`), so they are not asked about again. Removing an item asks again. |
+
+## Characters page
+
+| Key | Default | What it does |
+|---|---|---|
+| `Characters.Last.<GameId>` | none | Written by Kaption: the character you had open last in that game; the page opens on it. |
 
 ## Tavern chat and subtitle time (2.6.6)
 
@@ -270,6 +294,7 @@ The per-game defaults come from `GameRegionProfile`. Override them only for spec
 | `UseGpuOcr` | `true` | Read on the graphics card through DirectML, with an automatic fallback to the processor. The checkbox sits in the same card; ticking it also gives the graphics card a fresh try. |
 | `OcrGpuStrikes` | none | Written by Kaption: slow graphics-card starts counted in a row. Two in a row set the quarantine below. |
 | `OcrGpuStrikesVersion` | none | App version the strikes belong to. |
+| `OcrGpuRuntimeStrikeVersion` | none | Written by Kaption: the app version in which the graphics card last stalled while reading. A second session of the same version that stalls sets the quarantine below. |
 | `OcrGpuQuarantine` | none | Written by Kaption: `true` means the graphics card was too slow or unstable here, so reading runs on the processor. Cleared by ticking the GPU checkbox, and ignored after an app update. |
 | `OcrGpuQuarantineVersion` | none | App version that set the quarantine; it applies only while this matches the running build. |
 | `OcrGpuQuarantineReason` | none | Why, in words, also written to `app.log`. |

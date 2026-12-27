@@ -186,14 +186,12 @@ namespace GI_Subtitles.Services.Security
             //    byte differs.
             _fileStream.Seek(ProtectedFileFormat.HmacOffset, SeekOrigin.Begin);
             _fileStream.Write(tag, 0, tag.Length);
-            _fileStream.Flush();
+            _fileStream.Flush(flushToDisk: true);   // a power cut after the swap must not leave zeros
             _fileStream.Dispose();
             _aes.Dispose();
 
-            // 4. Atomic rename. A crash between delete and move leaves no
-            //    file (better than a partial .gisub with valid HMAC).
-            if (File.Exists(_finalPath)) File.Delete(_finalPath);
-            File.Move(_tmpPath, _finalPath);
+            // 4. One rename over the old file: a crash leaves the old or the new one.
+            GI_Subtitles.Common.SafeFile.Replace(_tmpPath, _finalPath);
 
             _completed = true;
         }

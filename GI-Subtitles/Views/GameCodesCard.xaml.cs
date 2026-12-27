@@ -13,6 +13,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using GI_Subtitles.Services.Codes;
 using GI_Subtitles.Views.Shell;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -209,23 +210,28 @@ namespace GI_Subtitles.Views
             bool folded = FoldToggle.IsChecked != true;
             SetFolded(folded, Text);
             FoldChanged?.Invoke(folded);
+            if (!folded) UsageCounters.Default.Add(UsageItems.CodesOpen);
         }
 
         private void AllCodes_Click(object sender, RoutedEventArgs e)
         {
-            if (!string.IsNullOrEmpty(_allCodesUrl)) OpenUrl?.Invoke(_allCodesUrl);
+            if (string.IsNullOrEmpty(_allCodesUrl)) return;
+            OpenUrl?.Invoke(_allCodesUrl);
+            UsageCounters.Default.Add(UsageItems.CodesOpen);
         }
 
         private void Redeem_Click(object sender, RoutedEventArgs e)
         {
-            if ((sender as Button)?.CommandParameter is string url && url.StartsWith("https://", StringComparison.Ordinal))
-                OpenUrl?.Invoke(url);
+            if ((sender as Button)?.CommandParameter is not string url || !url.StartsWith("https://", StringComparison.Ordinal)) return;
+            OpenUrl?.Invoke(url);
+            UsageCounters.Default.Add(UsageItems.CodeUsed);
         }
 
         private async void Copy_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button button || button.CommandParameter is not string code || code.Length == 0) return;
             if (!await TryCopyAsync(code)) return;
+            UsageCounters.Default.Add(UsageItems.CodeUsed);
             button.Tag = CopiedTag;
             AutomationProperties.SetName(button, Text("codes_Copied", "Copied"));
             var timer = new DispatcherTimer { Interval = CopiedFor };

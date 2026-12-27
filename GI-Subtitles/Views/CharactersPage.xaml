@@ -124,9 +124,12 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <!-- Genshin only: what to farm today, and the farm card's settings. -->
-        <Grid x:Name="FarmHost">
-            <local:FarmTodayBlock x:Name="FarmBlock" Margin="0,0,0,14" Visibility="Collapsed"/>
-        </Grid>
+        <StackPanel>
+            <shell:PageIntro x:Name="Intro" Title="{DynamicResource Char_Intro_Title}"/>
+            <Grid x:Name="FarmHost">
+                <local:FarmTodayBlock x:Name="FarmBlock" Margin="0,0,0,14" Visibility="Collapsed"/>
+            </Grid>
+        </StackPanel>
 
         <Grid x:Name="Browser" Grid.Row="1">
             <Grid.ColumnDefinitions>

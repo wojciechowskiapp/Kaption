@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Linq;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Detection;
+using GI_Subtitles.Services.Today;
 
 namespace GI_Subtitles.Services.Cards
 {
@@ -18,11 +20,12 @@ namespace GI_Subtitles.Services.Cards
         public static string KeyFor(string gameId) =>
             BuildCardLink.CardGame(gameId) == null ? null : KeyPrefix + GameRegionProfile.Get(gameId).GameId;
 
-        /// <summary>The UID remembered for the game, or null.</summary>
+        /// <summary>The UID remembered for the game, or null. For Genshin the one typed for the farm card comes first.</summary>
         public static string Recall(string gameId)
         {
             string key = KeyFor(gameId);
-            if (key == null || !Config.Has(key)) return null;
+            if (key == null) return null;
+            if (FarmCardSettings.IsGame(gameId) && FarmCardSettings.Uid is string typed) return typed;
             string uid = Config.Get<string>(key, null)?.Trim();
             return BuildCardLink.IsUid(uid) ? uid : null;
         }
@@ -45,17 +48,23 @@ namespace GI_Subtitles.Services.Cards
             return all;
         }
 
-        /// <summary>Forgets the UID of every game; returns how many keys there were.</summary>
-        public static int ForgetAll()
+        /// <summary>Forgets the UID of every game, Genshin's with the showcase read for it; returns how many games had one.</summary>
+        public static int ForgetAll() => ForgetAll(out _);
+
+        // The last "Zapomnij UID" left something on the disk, maybe another game's UID.
+        private static bool _removalOwed;
+
+        /// <summary>A removal is not finished, although nothing is remembered any more: the button stays on for the next try.</summary>
+        public static bool RemovalOwed => _removalOwed || FarmTodayData.RemovalOwed;
+
+        /// <param name="gone">False when some of it is still on the disk (a file held open): asking again tries again.</param>
+        public static int ForgetAll(out bool gone)
         {
-            int forgotten = 0;
-            foreach (var profile in GameRegionProfile.RegisteredProfiles)
-            {
-                string key = KeyFor(profile.GameId);
-                if (key == null || !Config.Has(key)) continue;
-                Config.Remove(key);
-                forgotten++;
-            }
+            string farm = KeyFor(FarmCardSettings.GameId);
+            string[] keys = GameRegionProfile.RegisteredProfiles.Select(p => KeyFor(p.GameId)).Where(k => k != null).ToArray();
+            int forgotten = keys.Count(k => Config.Has(k) || k == farm && FarmCardSettings.Uid != null);
+            gone = Config.Erase(keys) & FarmTodayData.ForgetPlayer();
+            _removalOwed = !gone;
             return forgotten;
         }
     }

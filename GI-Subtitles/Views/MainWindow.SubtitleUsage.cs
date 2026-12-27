@@ -20,9 +20,10 @@ public partial class MainWindow
     {
         long retryAt = 0;
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(10) };
-        timer.Tick += (_, _) => Record(false);
+        InitUsageCounts();
+        timer.Tick += (_, _) => { Record(false); CountPlayAndFacts(); };
         timer.Start();
-        Closed += (_, _) => { timer.Stop(); Record(true); _playerChat?.Close(); };
+        Closed += (_, _) => { timer.Stop(); Record(true); UsageCounters.Default.Save(); _playerChat?.Close(); };
 
         void Record(bool closing)
         {
@@ -31,8 +32,7 @@ public partial class MainWindow
             try
             {
                 if (closing) { _usage.Flush(); return; }
-                bool active = OCRTimer.IsEnabled && ShowText && Config.Get(PlayerChatClient.TrackUsageKey, true)
-                    && ClassifyForegroundWindow(GetForegroundWindow()) == ForegroundTarget.Game;
+                bool active = PlayingWithSubtitles() && Config.Get(PlayerChatClient.TrackUsageKey, true);
                 string game = active ? GameRegistry.Current.Find(Game)?.Id : null;
                 _usage.Tick(CurrentAccount, game, DateTime.Now, now);
             }
@@ -43,6 +43,14 @@ public partial class MainWindow
                 Logger.Log.Warn($"Local usage unavailable ({error.GetType().Name}).");
             }
         }
+    }
+
+    /// <summary>One more line today, under the same switch as the time. Nothing is written here.</summary>
+    private void CountUsageLine()
+    {
+        if (ShowText) CountLineShown();
+        if (ShowText && Config.Get(PlayerChatClient.TrackUsageKey, true))
+            _usage.Line(CurrentAccount, GameRegistry.Current.Find(Game)?.Id, DateTime.Now);
     }
 
     private ChatUsage ChatTotals()

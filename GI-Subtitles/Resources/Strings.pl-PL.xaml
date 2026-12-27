@@ -84,16 +84,25 @@
     <sys:String x:Key="start_Tools_Library" xmlns:sys="clr-namespace:System;assembly=mscorlib">Biblioteka</sys:String>
     <sys:String x:Key="start_Tools_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nauka</sys:String>
     <sys:String x:Key="shell_Nav_Learn" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Nauka</sys:String>
-    <sys:String x:Key="LearnTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nauka po grze</sys:String>
+    <sys:String x:Key="LearnTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nauka</sys:String>
     <sys:String x:Key="LearnLead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przeczytaj dialog, wybierz odpowiedź i powtórz trudniejsze zwroty.</sys:String>
     <sys:String x:Key="LearnStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozpocznij lekcję</sys:String>
     <sys:String x:Key="LearnWeb" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwiera Kaption Learn w przeglądarce</sys:String>
     <sys:String x:Key="LearnLastGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcja z ostatniej gry</sys:String>
     <sys:String x:Key="LearnLastGameInfo" xmlns:sys="clr-namespace:System;assembly=mscorlib">Krótka lekcja angielskiego z rozmów z ostatniej gry w {0}.</sys:String>
     <sys:String x:Key="LearnLastGameNote" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otworzy się w przeglądarce, bez zapisywania na koncie</sys:String>
-    <sys:String x:Key="LearnLastGameFew" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zagraj z włączonymi napisami. Po {1} kwestiach z rozmów znajdziesz tu krótką lekcję angielskiego, zrobioną właśnie z nich. Na razie masz: {0}.</sys:String>
-    <sys:String x:Key="LearnLastGameLanguages" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na razie: angielski w grze i polskie napisy Kaption</sys:String>
-    <sys:String x:Key="LearnLastGameGames" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na razie lekcje działają z grami: {0}</sys:String>
+    <sys:String x:Key="LearnLessonReady" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcja gotowa</sys:String>
+    <sys:String x:Key="LearnIntroTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcja z Twojej gry</sys:String>
+    <sys:String x:Key="LearnIntroText" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przeczytasz rozmowę ze swojej gry i ułożysz z niej kilka zdań. Zajmie to parę minut, w przeglądarce i bez logowania.</sys:String>
+    <sys:String x:Key="LearnIntroOpen" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz lekcję</sys:String>
+    <sys:String x:Key="LearnIntroNote" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zniknie, gdy wyłączysz Kaption.</sys:String>
+    <sys:String x:Key="LearnLastGameNone" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zagraj z włączonymi napisami. Po {0} kwestiach z rozmów znajdziesz tu krótką lekcję angielskiego, zrobioną właśnie z nich.</sys:String>
+    <sys:String x:Key="LearnLastGameFew" xmlns:sys="clr-namespace:System;assembly=mscorlib">Za mało rozmów na lekcję. Zagraj dłużej, a lekcja pojawi się sama.</sys:String>
+    <sys:String x:Key="LearnLastGameCount" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kwestie z rozmów: {0} z {1}</sys:String>
+    <sys:String x:Key="LearnLastGameLanguages" xmlns:sys="clr-namespace:System;assembly=mscorlib">Do lekcji potrzebny jest angielski tekst w grze i polskie napisy z Kaption.</sys:String>
+    <sys:String x:Key="LearnLastGameTwo" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcje działają z jednym językiem napisów, a masz włączone dwa.</sys:String>
+    <sys:String x:Key="LearnLastGameOwnFiles" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcje powstają z napisów Kaption, a masz włączone własne pliki.</sys:String>
+    <sys:String x:Key="LearnLastGameGames" xmlns:sys="clr-namespace:System;assembly=mscorlib">Lekcje działają w grach: {0}.</sys:String>
     <sys:String x:Key="LearnInGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nauka w grze</sys:String>
     <sys:String x:Key="LearnFullLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Same napisy</sys:String>
     <sys:String x:Key="LearnBothLines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy i słówko</sys:String>
@@ -176,21 +185,32 @@
     <sys:String x:Key="shell_Card_Translating" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumaczę</sys:String>
     <sys:String x:Key="shell_Card_Translating_Lines" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumaczę · {0}</sys:String>
     <sys:String x:Key="shell_Card_WaitingForGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czekam na grę</sys:String>
+    <sys:String x:Key="shell_Card_OtherGame_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa {0}</sys:String>
+    <sys:String x:Key="shell_Card_OtherGame_Detail_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption ma ustawione {0}, więc tej gry nie przetłumaczy.</sys:String>
+    <sys:String x:Key="shell_Card_WordsOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Same słówka, bez całych linii</sys:String>
+    <sys:String x:Key="shell_Action_ChangeWords" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zmień</sys:String>
     <sys:String x:Key="shell_Card_Downloading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram napisy</sys:String>
     <sys:String x:Key="shell_Card_Downloading_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram napisy {0} % z {1}</sys:String>
     <sys:String x:Key="shell_Card_BuildingIndex" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję napisy</sys:String>
     <sys:String x:Key="shell_Card_BuildingIndex_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję napisy {0} s</sys:String>
     <sys:String x:Key="shell_Card_BuildingIndex_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pierwszy raz trwa ok. 20 s. Potem tłumaczenie wystartuje samo.</sys:String>
+    <sys:String x:Key="shell_Card_BuildingIndex_Detail_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pierwszy raz trwa ok. 20 s.</sys:String>
     <sys:String x:Key="shell_Card_StartingReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchamiam czytnik</sys:String>
     <sys:String x:Key="shell_Card_ReaderFailed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik nie wystartował</sys:String>
     <sys:String x:Key="shell_Card_ReaderFailed_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Spróbuj ponownie albo uruchom go na procesorze, jeśli karta graficzna dalej zawodzi.</sys:String>
+    <sys:String x:Key="shell_Card_ReaderShaky" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik ma kłopot z odczytem tekstu</sys:String>
+    <sys:String x:Key="shell_Card_ReaderShaky_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Możesz mimo to zacząć. Jeśli napisy się nie pojawią, kliknij „Spróbuj ponownie”.</sys:String>
     <sys:String x:Key="shell_Card_Offline" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brak internetu</sys:String>
     <sys:String x:Key="shell_Card_Offline_Cached" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumaczę z pobranej paczki.</sys:String>
     <sys:String x:Key="shell_Card_Offline_NoPack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Potrzebuję internetu, żeby pobrać napisy.</sys:String>
     <sys:String x:Key="shell_Card_DeviceLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Limit urządzeń</sys:String>
     <sys:String x:Key="shell_Card_DeviceLimit_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Twoje konto jest zalogowane na zbyt wielu komputerach. Wyloguj jeden na stronie konta.</sys:String>
     <sys:String x:Key="shell_Card_PackMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brak napisów do tej gry</sys:String>
-    <sys:String x:Key="shell_Card_PackMissing_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobierz paczkę w zakładce Gra i napisy i uruchom ponownie.</sys:String>
+    <sys:String x:Key="shell_Card_PackMissing_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobierz je tutaj, a Kaption od razu zacznie z nich korzystać.</sys:String>
+    <sys:String x:Key="shell_Card_PackUnreadable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się odczytać napisów</sys:String>
+    <sys:String x:Key="shell_Card_PackUnreadable_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Plik na tym komputerze jest pewnie uszkodzony. Wystarczy pobrać go jeszcze raz.</sys:String>
+    <sys:String x:Key="shell_Card_PackUnreadable_Offline" xmlns:sys="clr-namespace:System;assembly=mscorlib">Plik na tym komputerze jest pewnie uszkodzony. Kaption pobierze go ponownie, gdy wróci internet.</sys:String>
+    <sys:String x:Key="shell_Card_PackUnreadable_Other" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak przy wczytywaniu. Spróbuj jeszcze raz.</sys:String>
     <sys:String x:Key="shell_Card_OnCpu" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik na procesorze</sys:String>
     <sys:String x:Key="shell_Action_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Uruchom tłumaczenie</sys:String>
     <sys:String x:Key="shell_Action_Stop" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Zatrzymaj</sys:String>
@@ -199,6 +219,8 @@
     <sys:String x:Key="shell_Action_RunOnCpu" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchom na _procesorze</sys:String>
     <sys:String x:Key="shell_Action_OpenAccount" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz _konto</sys:String>
     <sys:String x:Key="shell_Action_OpenPacks" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przejdź do _paczek</sys:String>
+    <sys:String x:Key="shell_Action_DownloadPack" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Pobierz napisy</sys:String>
+    <sys:String x:Key="shell_Action_DownloadAgain" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobierz po_nownie</sys:String>
     <sys:String x:Key="shell_Action_ChangeGame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zmień _grę</sys:String>
     <sys:String x:Key="shell_Action_Why" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dlaczego?</sys:String>
     <sys:String x:Key="shell_Action_ChangeHotkey" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zmień skrót</sys:String>
@@ -330,6 +352,8 @@
     <sys:String x:Key="shell_Pack_Source_LockedNoTier" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zablokowana w Twoim planie.</sys:String>
     <sys:String x:Key="shell_Pack_Source_Missing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brak na komputerze i jeszcze nie do pobrania.</sys:String>
     <sys:String x:Key="shell_Pack_Active" xmlns:sys="clr-namespace:System;assembly=mscorlib">W użyciu</sys:String>
+    <sys:String x:Key="shell_Pack_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję…</sys:String>
+    <sys:String x:Key="shell_Pack_Selected" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wybrane</sys:String>
     <sys:String x:Key="shell_Pack_JustNow" xmlns:sys="clr-namespace:System;assembly=mscorlib">przed chwilą</sys:String>
     <sys:String x:Key="shell_Pack_MinAgo_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} min temu</sys:String>
     <sys:String x:Key="shell_Pack_HoursAgo_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} godz. temu</sys:String>
@@ -480,6 +504,14 @@
     <sys:String x:Key="Restart_Notice_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption czeka na restart</sys:String>
     <sys:String x:Key="Restart_Notice_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zmiana czeka na zastosowanie. Otwórz Kaption, jak skończysz grać.</sys:String>
     <sys:String x:Key="shell_Chip_Subtitles_AdvancedTip_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0:N0} kwestii · {1:N0} wpisów w indeksie</sys:String>
+    <sys:String x:Key="shell_Card_SignedOut" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption wymaga zalogowania</sys:String>
+    <sys:String x:Key="shell_Card_SignedOut_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się ponownie, a napisy wrócą. Ustawienia zostają bez zmian.</sys:String>
+    <sys:String x:Key="shell_Card_SessionCheck" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się sprawdzić Twojego konta</sys:String>
+    <sys:String x:Key="shell_Card_SessionCheck_Detail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ostatnie sprawdzenie było dawno, więc Kaption potrzebuje na chwilę internetu. Sam próbuje dalej.</sys:String>
+    <sys:String x:Key="shell_Card_Clock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sprawdź datę na tym komputerze</sys:String>
+    <sys:String x:Key="Login_Error_Clock" xmlns:sys="clr-namespace:System;assembly=mscorlib">Data lub godzina na tym komputerze wygląda na błędną, więc Kaption nie może się bezpiecznie połączyć. Popraw ją i spróbuj ponownie.</sys:String>
+    <sys:String x:Key="SignedOut_Notice_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy wyłączone: zaloguj się ponownie</sys:String>
+    <sys:String x:Key="SignedOut_Notice_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Kaption i zaloguj się. To zajmie tylko chwilę.</sys:String>
     <sys:String x:Key="shell_Blocked_Session" xmlns:sys="clr-namespace:System;assembly=mscorlib">Twoje logowanie wygasło.</sys:String>
     <sys:String x:Key="shell_Blocked_Action_Session" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Zaloguj się</sys:String>
     <sys:String x:Key="shell_Blocked_Action_Region" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Zaznacz ramkę dialogu</sys:String>
@@ -520,6 +552,7 @@
 
     <sys:String x:Key="Status_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie danych...</sys:String>
     <sys:String x:Key="Status_DialogueDataFromAnotherDevice" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dane dialogów pochodzą z innego urządzenia. Pobieram je od nowa…</sys:String>
+    <sys:String x:Key="Status_SubtitlesAgain" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie da się odczytać pliku z napisami. Pobieram go jeszcze raz…</sys:String>
 
     <sys:String x:Key="Btn_Sync" xmlns:sys="clr-namespace:System;assembly=mscorlib">Synchronizuj</sys:String>
     <sys:String x:Key="Btn_Download_Input" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobierz źródłowy</sys:String>
@@ -628,7 +661,7 @@
     <sys:String x:Key="Settings_OcrGpu_Quarantined" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption rozpoznaje tekst na procesorze, bo karta graficzna nie radziła sobie z odczytem. Zaznacz pole ponownie, żeby spróbować z GPU.</sys:String>
     <sys:String x:Key="Dash_GpuQuarantined" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa na procesorze, bo karta graficzna nie radziła sobie z odczytem tekstu. Zaznacz „Używaj akceleracji GPU” w Pomoc › Zaawansowane, żeby spróbować ponownie.</sys:String>
     <sys:String x:Key="Dash_GpuUnavailable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Działa na procesorze, bo nie udało się uruchomić karty graficznej do tłumaczenia. Zwykle pomaga aktualizacja sterownika karty, potem uruchom Kaption ponownie.</sys:String>
-    <sys:String x:Key="Dash_GpuRetryNextLaunch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tym razem działa na procesorze, bo karta graficzna nie radziła sobie z odczytem tekstu przy starcie. Przy następnym uruchomieniu Kaption spróbuje znowu.</sys:String>
+    <sys:String x:Key="Dash_GpuRetryNextLaunch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tym razem działa na procesorze, bo karta graficzna nie radziła sobie z odczytem tekstu. Przy następnym uruchomieniu Kaption spróbuje znowu.</sys:String>
 
     <!-- Dashboard Tab -->
     <sys:String x:Key="Tab_Dashboard" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ogólne</sys:String>
@@ -748,8 +781,10 @@
     <sys:String x:Key="CrashReporting_Setting_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wysyłaj raporty o błędach</sys:String>
     <sys:String x:Key="CrashReporting_Setting_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gdy coś się zepsuje, Kaption wyśle nam błąd, wersję aplikacji i Windows oraz dane o komputerze: ilość pamięci, procesor, kartę graficzną i to, jak szybko Kaption czyta tekst z gry. Raport może zawierać linijkę tekstu z gry, którą Kaption akurat czytał. Gdy czytanie na tym komputerze jest za wolne, Kaption też nam o tym powie, najwyżej raz dziennie. Raport ma losowy identyfikator instalacji, który możemy powiązać z Twoim urządzeniem, ale nigdy Twój e-mail ani obraz z ekranu.</sys:String>
     <!-- The privacy question (Views/PrivacyQuestionWindow) and the PC check (Services/Diagnostics/PcCheck). -->
+    <sys:String x:Key="UsageCounts_Setting_Label" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wysyłaj liczniki użycia</sys:String>
+    <sys:String x:Key="UsageCounts_Setting_Description" xmlns:sys="clr-namespace:System;assembly=mscorlib">Same liczby: w co i o jakich porach grasz, jak długo działają napisy i ile linijek pokazują, czego używasz i co masz włączone w Kaption, jaki jest język aplikacji, jak idą aktualizacje i pierwsza konfiguracja, co się nie udaje, czy tekst czyta karta graficzna, czy procesor, i jak szybko, oraz ile mniej więcej komputer ma pamięci i rdzeni. Nic z ekranu. Trafiają do dziennych sum, w których nie widać, kto je wysłał.</sys:String>
     <sys:String x:Key="Privacy_Question_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Co Kaption może wysyłać</sys:String>
-    <sys:String x:Key="Privacy_Question_Lead_Again" xmlns:sys="clr-namespace:System;assembly=mscorlib">Raporty o błędach mówią teraz trochę więcej o Twoim komputerze, więc pytamy jeszcze raz. Włącz to, co chcesz nam wysyłać. Jeśli zamkniesz to okno, zostanie Twoja poprzednia odpowiedź. Zmienisz to w każdej chwili w Pomoc › Prywatność.</sys:String>
+    <sys:String x:Key="Privacy_Question_Lead_Again" xmlns:sys="clr-namespace:System;assembly=mscorlib">Raporty o błędach mówią teraz trochę więcej o Twoim komputerze, więc pytamy jeszcze raz. Włącz to, co chcesz nam wysyłać. Jeśli zamkniesz to okno, nic się nie zmieni. Zmienisz to w każdej chwili w Pomoc › Prywatność.</sys:String>
     <sys:String x:Key="Privacy_Question_Lead_First" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wybierz, co Kaption może nam wysyłać. Nic nie wysyłamy, dopóki tego nie włączysz. Zmienisz to w każdej chwili w Pomoc › Prywatność.</sys:String>
     <sys:String x:Key="Privacy_Question_Save" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zapisz</sys:String>
     <sys:String x:Key="PcCheck_Balloon_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy nie nadążają</sys:String>
@@ -764,6 +799,10 @@
     <!-- Auto-update banner + dialogs -->
     <sys:String x:Key="Update_Available_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dostępna aktualizacja</sys:String>
     <sys:String x:Key="Update_Available_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nowsza wersja Kaption jest gotowa do zainstalowania.</sys:String>
+    <sys:String x:Key="Update_Banner_Title_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Jest już Kaption {0}</sys:String>
+    <sys:String x:Key="Update_Banner_Body_NoNotes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nowsza wersja jest gotowa do instalacji. Kaption na chwilę się przy tym zamknie.</sys:String>
+    <sys:String x:Key="Update_Banner_Body_WithNotes" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nowsza wersja jest gotowa do instalacji. Zobacz najpierw, co się zmieniło.</sys:String>
+    <sys:String x:Key="Translations_Row_Downloading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram…</sys:String>
     <sys:String x:Key="Update_Install" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zainstaluj teraz</sys:String>
     <sys:String x:Key="Update_WhatsNew" xmlns:sys="clr-namespace:System;assembly=mscorlib">Co nowego?</sys:String>
     <sys:String x:Key="Update_RemindLater" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przypomnij później</sys:String>
@@ -796,6 +835,9 @@
     <sys:String x:Key="Login_ManualLink" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć przeglądarki. Skopiuj ten link i wklej go do przeglądarki:</sys:String>
     <sys:String x:Key="Login_CopyLink" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kopiuj</sys:String>
     <sys:String x:Key="Login_LinkCopied" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skopiowano</sys:String>
+    <sys:String x:Key="Login_Page_Done_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zalogowano</sys:String>
+    <sys:String x:Key="Login_Page_Done_Next" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zamknij tę kartę i wróć do Kaption.</sys:String>
+    <sys:String x:Key="Login_Page_Failed_Next" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wróć do Kaption i zaloguj się jeszcze raz.</sys:String>
     <sys:String x:Key="Login_Error_Title_Generic" xmlns:sys="clr-namespace:System;assembly=mscorlib">Logowanie się nie udało</sys:String>
     <sys:String x:Key="Login_Error_Generic" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak po naszej stronie. Spróbuj ponownie za chwilę.</sys:String>
     <sys:String x:Key="Login_Error_Title_Timeout" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czas logowania minął</sys:String>
@@ -854,11 +896,15 @@
     <sys:String x:Key="Dialog_StillStarting_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption jeszcze się uruchamia</sys:String>
     <sys:String x:Key="Dialog_StillStarting_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption jeszcze się przygotowuje. Spróbuj ponownie za chwilę.</sys:String>
     <sys:String x:Key="Dialog_MatcherLoading_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption jeszcze wczytuje napisy. Spróbuj ponownie za chwilę.</sys:String>
-    <sys:String x:Key="Dialog_MatcherMissing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wybrana paczka napisów jest pusta albo jej brakuje. Otwórz Gra i napisy, pobierz paczkę i uruchom Kaption ponownie.</sys:String>
+    <sys:String x:Key="Dialog_MatcherMissing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na tym komputerze nie ma jeszcze napisów do tej gry. Przejdź na stronę Start i naciśnij Pobierz napisy.</sys:String>
+    <sys:String x:Key="Dialog_PackUnreadable_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy na tym komputerze są pewnie uszkodzone. Na stronie Start jest przycisk, który pobierze je ponownie.</sys:String>
+    <sys:String x:Key="Dialog_PackUnreadable_Body_Other" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak przy wczytywaniu napisów. Na stronie Start jest przycisk, żeby spróbować jeszcze raz.</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchom ponownie, aby zastosować tłumaczenie</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption musi uruchomić się ponownie, żeby wczytać napisy dla wybranego języka gry. Do tego czasu działa na poprzednim wyborze.</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć logowania</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie otworzył okna logowania. Zamknij aplikację i uruchom ją ponownie.</sys:String>
+    <sys:String x:Key="Dialog_FrameTooSmall_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ta ramka jest za mała</sys:String>
+    <sys:String x:Key="Dialog_FrameTooSmall_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Narysuj ją jeszcze raz, tak żeby objęła cały tekst dialogu. Na razie nic się nie zmieniło.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma jeszcze ramki dialogu</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zanim włączysz tłumaczenie, zaznacz, gdzie na ekranie pojawiają się dialogi z gry.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Gra i napisy i wybierz „Ustaw automatycznie” albo „Popraw ramkę”, żeby zaznaczyć ją ręcznie. Potem spróbuj ponownie.</sys:String>
@@ -1162,6 +1208,11 @@
     <sys:String x:Key="Logs_ReportProblem_Working" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zbieram…</sys:String>
     <sys:String x:Key="Logs_ReportProblem_DoneTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Plik diagnostyczny gotowy</sys:String>
     <sys:String x:Key="Logs_ReportProblem_DoneBody" xmlns:sys="clr-namespace:System;assembly=mscorlib">Plik diagnostyczny jest gotowy.&#10;&#10;ID zgłoszenia: {0}&#10;&#10;Wyślij nam plik na Discordzie albo na contact@kaption.one i podaj to ID. Dane osobowe, czyli nazwa użytkownika Windows i token logowania, zostały z pliku usunięte.</sys:String>
+    <sys:String x:Key="Logs_ReportProblem_Contents" xmlns:sys="clr-namespace:System;assembly=mscorlib">„Zgłoś problem” tworzy plik z wersją, ustawieniami i dziennikiem Kaption oraz z danymi o Windowsie, karcie graficznej i ekranach. Nie ma w nim dialogów z gry, nazwy Twojej postaci ani zrzutów ekranu. Nic nie wysyła się samo: plik zostaje na komputerze, dopóki sam go nie wyślesz.</sys:String>
+    <sys:String x:Key="Logs_ReportProblem_AddDialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dodaj też ostatnie dialogi z gry (tylko do tego pliku)</sys:String>
+    <sys:String x:Key="Tip_Logs_ReportProblem_AddDialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pomaga nam, gdy napisy pokazują złą linię.</sys:String>
+    <sys:String x:Key="Logs_ReportProblem_NoDialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma w nim dialogów z gry.</sys:String>
+    <sys:String x:Key="Logs_ReportProblem_WithDialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Są w nim też ostatnie dialogi z gry, zgodnie z Twoim wyborem.</sys:String>
     <sys:String x:Key="Logs_ReportProblem_FailedTitle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się utworzyć pliku</sys:String>
     <sys:String x:Key="Logs_ReportProblem_FailedBody" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak przy zbieraniu plików. Nadal możesz wysłać nam sam log. Kliknij „Otwórz log aplikacji” obok.</sys:String>
     <sys:String x:Key="Logs_DetailedLogging" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szczegółowe logi</sys:String>
@@ -1299,6 +1350,9 @@
     <sys:String x:Key="Char_Empty_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przyjdą z najbliższą aktualizacją danych gry. Zaktualizuj Kaption i uruchom go ponownie.</sys:String>
     <sys:String x:Key="Char_Select_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wybierz postać z listy.</sys:String>
     <sys:String x:Key="Char_Page_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Poradnik w grze? Naciśnij {0} i zaznacz imię postaci lub nazwę umiejętności.</sys:String>
+    <sys:String x:Key="Char_Intro_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Poradnik prosto w grze</sys:String>
+    <sys:String x:Key="Char_Intro_Text" xmlns:sys="clr-namespace:System;assembly=mscorlib">W grze naciśnij {0} i zaznacz samo imię postaci. Kaption otworzy jej poradnik na ekranie gry.</sys:String>
+    <sys:String x:Key="Char_Intro_TextCard" xmlns:sys="clr-namespace:System;assembly=mscorlib">W grze naciśnij {0} i zaznacz samo imię postaci. Jej poradnik otworzysz z karty z tłumaczeniem.</sys:String>
     <sys:String x:Key="Char_Section_Tips" xmlns:sys="clr-namespace:System;assembly=mscorlib">Porady</sys:String>
     <sys:String x:Key="Char_Tip_Set" xmlns:sys="clr-namespace:System;assembly=mscorlib">Najlepszy zestaw</sys:String>
     <sys:String x:Key="Char_Tip_MainStats" xmlns:sys="clr-namespace:System;assembly=mscorlib">Główne staty</sys:String>
@@ -1424,10 +1478,11 @@
     <sys:String x:Key="card_Uid_NotRead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się odczytać UID z ekranu gry. Wpisz go na stronie.</sys:String>
     <sys:String x:Key="card_Uid_MenuHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">W Star Rail i ZZZ otwórz menu gry (Esc), tam widać UID.</sys:String>
     <sys:String x:Key="card_Reader_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik tekstu jeszcze się ładuje. Spróbuj za chwilę.</sys:String>
+    <sys:String x:Key="card_Opened_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Karta otwarta z UID {0}. To nie Twój? Zapomnij go na Starcie, w części Zaawansowane.</sys:String>
     <sys:String x:Key="card_Memory_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Karta otwiera się z UID: {0}</sys:String>
     <sys:String x:Key="card_Memory_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma zapamiętanego UID. Następnym razem Kaption odczyta go z ekranu gry.</sys:String>
     <sys:String x:Key="card_Forget" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zapomnij UID</sys:String>
-    <sys:String x:Key="card_Forget_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption zapomni UID wszystkich gier i następnym razem odczyta go z ekranu gry.</sys:String>
+    <sys:String x:Key="card_Forget_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption zapomni UID wszystkich gier razem z gablotą pobraną do karty farmienia i następnym razem odczyta go z ekranu gry.</sys:String>
     <sys:String x:Key="card_Forget_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zapomniane. Następnym razem Kaption odczyta UID z ekranu gry.</sys:String>
     <sys:String x:Key="Game_WuWa" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wuthering Waves</sys:String>
     <sys:String x:Key="Char_Kind_liberation" xmlns:sys="clr-namespace:System;assembly=mscorlib">Liberation</sys:String>
@@ -1474,12 +1529,12 @@
     <sys:String x:Key="fix_Hint_LocalOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Twoja wersja od razu zastąpi tę linię na tym komputerze. Zostanie tylko u ciebie, bo tej linii nie da się wysłać do sprawdzenia.</sys:String>
     <sys:String x:Key="Game_BetaBadge" xmlns:sys="clr-namespace:System;assembly=mscorlib">Beta</sys:String>
     <sys:String x:Key="shell_Card_PackComing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do tej gry są w drodze</sys:String>
-    <sys:String x:Key="shell_Card_PackComing_Detail_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} to nowość w Kaption. Gdy napisy będą gotowe, Kaption pobierze je sam przy następnym uruchomieniu.</sys:String>
+    <sys:String x:Key="shell_Card_PackComing_Detail_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} to nowość w Kaption. Gdy napisy będą gotowe, Kaption pobierze je sam.</sys:String>
     <sys:String x:Key="shell_Status_Coming" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wkrótce</sys:String>
     <sys:String x:Key="shell_Chip_DictComing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy w drodze</sys:String>
     <sys:String x:Key="Dialog_PackComing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy są w drodze</sys:String>
-    <sys:String x:Key="Dialog_PackComing_Body_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do {0} pojawią się wkrótce. Gdy będą gotowe, Kaption pobierze je sam przy następnym uruchomieniu i wtedy włączysz tłumaczenie.</sys:String>
-    <sys:String x:Key="onb_Prepare_Pack_Coming_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do {0} są w drodze. Gdy będą gotowe, Kaption pobierze je sam przy następnym uruchomieniu.</sys:String>
+    <sys:String x:Key="Dialog_PackComing_Body_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do {0} pojawią się wkrótce. Gdy będą gotowe, Kaption pobierze je sam i wtedy włączysz tłumaczenie.</sys:String>
+    <sys:String x:Key="onb_Prepare_Pack_Coming_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do {0} są w drodze. Gdy będą gotowe, Kaption pobierze je sam.</sys:String>
     <sys:String x:Key="onb_Done_PackComing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy: w drodze</sys:String>
     <sys:String x:Key="FarmCard_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Co dziś farmić</sys:String>
     <sys:String x:Key="FarmCard_ResetIn_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Reset za {0}</sys:String>
@@ -1534,6 +1589,7 @@
     <sys:String x:Key="FarmBlock_Saved" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zapisane. Karta pokazuje teraz Twoje postacie.</sys:String>
     <sys:String x:Key="FarmBlock_Invalid" xmlns:sys="clr-namespace:System;assembly=mscorlib">UID ma 9 albo 10 cyfr.</sys:String>
     <sys:String x:Key="FarmBlock_Forgotten" xmlns:sys="clr-namespace:System;assembly=mscorlib">Usunięte. Kaption nie czyta już Twojej gabloty.</sys:String>
+    <sys:String x:Key="FarmBlock_ForgetFailed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows wciąż trzyma plik z Twoimi danymi. Spróbuj za chwilę.</sys:String>
     <sys:String x:Key="FarmBlock_Suggested_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption odczytał z ekranu gry UID {0}. Zapisz go, żeby użyć go tutaj.</sys:String>
     <sys:String x:Key="FarmBlock_Unavailable" xmlns:sys="clr-namespace:System;assembly=mscorlib">Książki na dziś pojawią się, gdy Kaption połączy się z kaption.one.</sys:String>
     <sys:String x:Key="FarmCard_UnknownUid" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma gracza z takim UID. Sprawdź go w Ustawienia › Postacie.</sys:String>
@@ -1554,6 +1610,7 @@
     <sys:String x:Key="Sync_Status_Offline" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie możemy połączyć się z Kaption. Pobrane napisy dalej działają.</sys:String>
     <sys:String x:Key="Sync_Status_NothingListed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisów do tej gry w tym języku jeszcze nie ma. Kaption pobierze je, gdy tylko wyjdą.</sys:String>
     <sys:String x:Key="Sync_Status_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się zaktualizować napisów. Spróbuj ponownie za chwilę.</sys:String>
+    <sys:String x:Key="Sync_Status_DiskFull" xmlns:sys="clr-namespace:System;assembly=mscorlib">Brakuje miejsca na dysku. Zwolnij jeszcze {0} MB i spróbuj ponownie.</sys:String>
     <sys:String x:Key="shell_Card_RegionAutoSet" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sam ustawił ramkę dialogu. Nic nie musisz zaznaczać.</sys:String>
     <sys:String x:Key="shell_Card_RegionTooBig" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ta ramka obejmuje dużo więcej niż dialog. Kaption będzie czytał wolniej i może łapać napisy z menu.</sys:String>
     <sys:String x:Key="shell_Card_RegionOutside" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ta ramka leży poza oknem gry.</sys:String>
@@ -1582,14 +1639,25 @@
     <sys:String x:Key="Dialog_AppCrash_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption musi się zamknąć</sys:String>
     <sys:String x:Key="Dialog_AppCrash_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nieoczekiwany błąd zamknął Kaption. Pełny raport zapisaliśmy tutaj:</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows zablokował plik Kaption</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows nie pozwolił wczytać pliku {0}, więc Kaption nie może się uruchomić. W Windows 11 robi to zwykle Inteligentna kontrola aplikacji (Smart App Control): pliki Kaption nie są jeszcze podpisane, a ona zatrzymuje pliki, za które system nie może ręczyć. Nie da się w niej dodać wyjątku dla jednej aplikacji. Na naszej stronie piszemy, co możesz zrobić.</sys:String>
+    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows zatrzymał plik {0}, a bez niego Kaption nie ruszy. W Windows 11 robi to zwykle Inteligentna kontrola aplikacji (Smart App Control), która przepuszcza tylko pliki, którym ufa. Zainstaluj najnowszy Kaption z kaption.one, ustawienia zostaną. Jeśli Windows znowu go zatrzyma, wyślij nam nazwę pliku: contact@kaption.one. Na komputerze z pracy lub szkoły zapytaj osobę, która się nim opiekuje.</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz stronę pomocy</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/pl/security/#smart-app-control</sys:String>
+    <sys:String x:Key="Dialog_AntivirusBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Antywirus zablokował plik Kaption</sys:String>
+    <sys:String x:Key="Dialog_AntivirusBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Antywirus zatrzymał plik {0}, a bez niego Kaption nie ruszy. Zostaw antywirusa włączonego, a plik tam, gdzie jest. Wyślij nam nazwę pliku i treść komunikatu: contact@kaption.one. Sprawdzimy ten plik.</sys:String>
+    <sys:String x:Key="Dialog_AntivirusBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/pl/security/#heuristic</sys:String>
+    <sys:String x:Key="Dialog_DrawingStopped_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows nie może teraz rysować okien Kaption. Uruchom ponownie komputer, a potem włącz Kaption.</sys:String>
+    <sys:String x:Key="Notice_DrawingBack_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sam włączył się od nowa</sys:String>
+    <sys:String x:Key="Notice_DrawingBack_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows przestał rysować jego okna. Ustawienia zostały bez zmian. Jeśli napisy nie wrócą, otwórz Kaption i kliknij „Uruchom tłumaczenie”.</sys:String>
+    <sys:String x:Key="Notice_DrawingStopped_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy się zatrzymały</sys:String>
+    <sys:String x:Key="Notice_DrawingStopped_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows znowu przestał rysować okna Kaption. Kliknij tutaj, żeby włączyć go jeszcze raz. Jeśli to się powtarza, uruchom ponownie komputer.</sys:String>
     <sys:String x:Key="Dialog_SettingsUnreadable_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tym razem nie udało się otworzyć ustawień</sys:String>
     <sys:String x:Key="Dialog_SettingsUnreadable_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie mógł teraz odczytać pliku ustawień (może używa go inny program), więc zostawił go bez zmian. Zamknij Kaption i uruchom go ponownie za chwilę, żeby spróbować jeszcze raz. Jeśli zostaniesz, Kaption ruszy na domyślnych ustawieniach i tym razem ich nie zapisze.</sys:String>
     <sys:String x:Key="Dialog_SettingsUnreadable_Close" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zamknij Kaption</sys:String>
     <sys:String x:Key="Dialog_SettingsUnreadable_Continue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kontynuuj</sys:String>
     <sys:String x:Key="Dialog_StartFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się uruchomić Kaption</sys:String>
+    <sys:String x:Key="Dialog_StartFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak przy uruchamianiu. Spróbuj jeszcze raz. Jeśli to się powtórzy, zainstaluj Kaption ponownie z kaption.one (ustawienia zostaną) albo napisz do nas: contact@kaption.one.</sys:String>
+    <sys:String x:Key="Dialog_AlreadyRunning_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption już działa</sys:String>
+    <sys:String x:Key="Dialog_AlreadyRunning_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Prawdopodobnie został uruchomiony jako administrator, więc nie da się go stąd otworzyć. Poszukaj jego ikony obok zegara albo zamknij go tam i uruchom Kaption jeszcze raz.</sys:String>
     <sys:String x:Key="Dialog_StartFailed_Welcome_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się pokazać ekranu powitalnego. Zainstaluj Kaption ponownie albo napisz do nas: contact@kaption.one.</sys:String>
     <sys:String x:Key="Dialog_StartFailed_Account_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie przygotował logowania do konta. Zwykle pomaga ponowna instalacja.</sys:String>
 
@@ -1693,6 +1761,7 @@
     <sys:String x:Key="NewStory_Balloon_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nowa fabuła jest już po polsku. Kliknij, żeby zobaczyć, co doszło.</sys:String>
     <sys:String x:Key="NewStory_Balloon_Body_Part" xmlns:sys="clr-namespace:System;assembly=mscorlib">Część nowej fabuły jest jeszcze po angielsku. Damy znać, gdy reszta będzie po polsku.</sys:String>
     <sys:String x:Key="NewStory_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zobacz, co nowego</sys:String>
+    <sys:String x:Key="QuestGuide_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Poradnik do tego zadania</sys:String>
     <sys:String x:Key="NewStory_Toggle" xmlns:sys="clr-namespace:System;assembly=mscorlib">Daj znać, gdy fabuła nowej wersji gry jest już po polsku</sys:String>
     <sys:String x:Key="NewStory_Toggle_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Jedna wiadomość na wersję gry, tutaj i obok zegara, i jeszcze jedna, jeśli część fabuły dojdzie później. Nigdy przy poprawkach napisów.</sys:String>
     <!-- New in Kaption and the notice of the day (Services/Notices; the entries' own words are Resources/WhatsNew/entries.json). -->

@@ -1,10 +1,12 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Diagnostics;
 using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Observability;
+using GI_Subtitles.Services.Usage;
 using GI_Subtitles.Views.Shell;
 using Logger = GI_Subtitles.Common.Logger;
 
@@ -29,6 +31,7 @@ namespace GI_Subtitles.Views
                 UiLanguage.Changed -= OnPcCheckLanguageChanged;
             };
             Activated += OnActivatedOwedPrivacyQuestion;
+            InitializeUsageCounts();
             RefreshPcCheckLine();
         }
 
@@ -54,6 +57,7 @@ namespace GI_Subtitles.Views
             if (PcCheckCard == null) return;
             _pcVerdict = PcCheck.Default.StartVerdict(PcSnapshot.Current);
             ApplyPcCheckLineTo(FindName, _pcVerdict, CurrentReaderState(), L);
+            if (PcCheckCard.Visibility == Visibility.Visible) UsageCounters.Default.AddDaily(UsageItems.SlowPcHint);
         }
 
         /// <summary>Fills and shows the line, or hides it for null (the render tests call this).</summary>
@@ -77,14 +81,17 @@ namespace GI_Subtitles.Views
 
         /// <summary>
         /// The privacy question is owed: ask it once this window is in front, never in the end-to-end mode, never while
-        /// a game or subtitles run. Not inside the activation: the question is modal.
+        /// a game or subtitles run, never when Config.json could not be read (nobody knows what was answered, and a new
+        /// answer would not be kept). Not inside the activation: the question is modal.
         /// </summary>
         private void OnActivatedOwedPrivacyQuestion(object sender, EventArgs e) => AskOwedPrivacyQuestion();
+
+        private static bool PrivacyQuestionOwed => CrashConsent.Default.QuestionOwed || UsageConsent.Default.QuestionOwed;
 
         /// <summary>Also called by the game watcher when its probe finds no game, as no new activation may come.</summary>
         internal void AskOwedPrivacyQuestion()
         {
-            if (Common.E2EMode.IsActive || _privacyQuestionOpen || !CrashConsent.Default.QuestionOwed) return;
+            if (Common.E2EMode.IsActive || Core.Config.Config.SettingsUnreadable || _privacyQuestionOpen || !PrivacyQuestionOwed) return;
             Dispatcher.BeginInvoke(new Action(AskPrivacyQuestion), DispatcherPriority.Background);
         }
 
@@ -93,13 +100,15 @@ namespace GI_Subtitles.Views
             // Unknown counts as running: the first probe lands about 1.5 s after start and asks again.
             bool gameMayRun = IsGameRunning != null && IsGameRunning() != false;
             if (_privacyQuestionOpen || !IsActive || !IsVisible || gameMayRun || IsOcrRunning?.Invoke() == true
-                || !CrashConsent.Default.QuestionOwed) return;
+                || !PrivacyQuestionOwed) return;
             _privacyQuestionOpen = true;
             try
             {
-                Logger.Log.Info("Privacy question: asking (crash reports, consent text v" + CrashConsent.CurrentTextVersion + ").");
-                new PrivacyQuestionWindow(CrashConsent.Default) { Owner = this }.ShowDialog();
+                var question = new PrivacyQuestionWindow(CrashConsent.Default, UsageConsent.Default) { Owner = this };
+                Logger.Log.Info($"Privacy question: asking ({string.Join(", ", question.Rows.Select(r => r.Id))}; crash consent text v{CrashConsent.CurrentTextVersion}).");
+                question.ShowDialog();
                 SyncCrashCheckBox();
+                SyncUsageCountsCheckBox();
             }
             catch (Exception ex)
             {

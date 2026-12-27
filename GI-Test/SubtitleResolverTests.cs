@@ -129,6 +129,25 @@ namespace GI_Test
             Assert.AreEqual(2, context.Confirmed.Count);
         }
 
+        /// <summary>
+        /// The game prints the player's own name where the pack holds a token, so without the swap a line said to the
+        /// player looks like the same line said to somebody else. A name typed later answers the same read anew.
+        /// </summary>
+        [TestMethod]
+        public void PlayersOwnName_FindsTheLineThePackHoldsWithItsToken()
+        {
+            var corpus = new Dictionary<string, string> { ["Bye, Lucy!"] = "Pa, Lucy!", ["Bye, {NICKNAME}!"] = "Pa, Traveler!" };
+            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var context = new TestContext { Translation = "Pa, Lucy!" }; // the speaker's nearest line
+            var resolver = new SubtitleResolver();
+            string Shown(string read) => resolver.Resolve(read, "Paimon", context, matcher, corpus).Content;
+
+            Assert.AreEqual("Pa, Lucy!", Shown("Bye, Lumi!"));
+            resolver.SetPlayerName("Lumi", "{NICKNAME}");
+            Assert.AreEqual("Pa, Traveler!", Shown("Bye, Lumi!"));
+            Assert.AreEqual("Pa, Lucy!", Shown("Bye, Lucy!"));
+        }
+
         private sealed class TestContext : IGameDialogueContext
         {
             public bool Partial;

@@ -30,6 +30,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Services.Usage;
 using Velopack;
 
 namespace GI_Subtitles.Services.Update
@@ -281,6 +282,7 @@ namespace GI_Subtitles.Services.Update
             {
                 Config.Set("UpdateSkippedVersion", result.Info.Version);
                 Config.Set("UpdateSkippedAtUnix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                UsageCounters.Default.Add(UsageItems.UpdateSkipped);
                 Logger.Log.Info($"Update {result.Info.Version} marked as skipped for 24h.");
             }
             catch (Exception ex)
@@ -394,6 +396,8 @@ namespace GI_Subtitles.Services.Update
                 // anything actually happens on disk.
                 // Velopack 1.x exits this process inside the call (Environment.Exit), so the line goes first.
                 Logger.Log.Info($"Update {result.Info?.Version} install+restart requested.");
+                UsageCounters.Default.Add(UsageItems.UpdateInstalled);
+                UsageCounters.Default.Save();
                 mgr.ApplyUpdatesAndRestart(result.VelopackInfo, restartArgs);
                 return true;
             }

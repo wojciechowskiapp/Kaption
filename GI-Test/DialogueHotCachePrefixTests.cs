@@ -19,7 +19,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.Json;
 using GI_Subtitles.Services.Translation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -142,6 +144,69 @@ namespace GI_Test
             Assert.IsTrue(isPartial);
         }
 
+        /// <summary>
+        /// A speaker says goodbye to everybody by name. What is on screen is a whole line of the pack, so its nearest
+        /// neighbour from the speaker's lines ("Bye, Thoma!") must not be painted. A longer line that starts with the
+        /// read may still be typing: it keeps its preview, even when the words so far are somebody's whole line.
+        /// </summary>
+        [TestMethod]
+        public void Resolver_ShowsTheLineItself_NotItsNeighbourWithAnotherName()
+        {
+            var engine = LoadEngine(rootNextIds: new long[] { 4 });
+            var pack = new Dictionary<string, string>
+            {
+                ["Bye, Thoma!"] = "Pa, Thoma!",
+                ["Bye, Arama!"] = "Pa, Arama!",
+                ["Who's that over"] = "Kto to tam",
+                ["Who's that over by the old gate?"] = "Kto to stoi przy starej bramie?",
+                ["Is it done yet?"] = "Gotowe?",
+                ["Is it done yet? It smells good!"] = "Gotowe? Ale pachnie!",
+            };
+            using var matcher = new OptimizedMatcher(pack, "EN");
+            var resolver = new SubtitleResolver();
+            string Shown(string read) => resolver.Resolve(read, "Paimon", engine, matcher, pack).Content;
+
+            Assert.AreEqual("Pa, Thoma!", Shown("Bye, Thoma!"));
+            Assert.AreEqual("Pa, Arama!", Shown("Bye, Arama!"));
+
+            Assert.AreEqual("Kto to stoi przy starej bramie?", Shown("Who's that over by the old gate?"));
+            Assert.AreEqual("Kto to stoi przy starej bramie?", Shown("Who's that over"));
+            Assert.AreEqual("Gotowe? Ale pachnie!", Shown("Is it done yet? It smells good!"));
+            Assert.AreEqual("Gotowe? Ale pachnie!", Shown("Is it done yet?"));
+        }
+
+        /// <summary>
+        /// The conversation says which line comes next. While it types, its first sentence may be a whole line this
+        /// speaker says elsewhere; taking that one shows the wrong line and moves the conversation there.
+        /// </summary>
+        [TestMethod]
+        public void Conversation_KeepsItsPredictedLine_WhenTheFirstSentenceIsALineElsewhere()
+        {
+            var lines = new Dictionary<long, (string En, string Pl, long[] Next)>
+            {
+                [1] = ("Did you find anything over there?", "Znalazłeś coś?", new long[] { 2 }),
+                [2] = ("You're right. Let's go back to the others.", "Masz rację. Wracajmy do reszty.", new long[] { 3 }),
+                [3] = ("They must be waiting for us already.", "Pewnie już na nas czekają.", new long[0]),
+                [5] = ("You're right.", "Racja.", new long[] { 6 }),
+                [6] = ("The soup is getting cold.", "Zupa stygnie.", new long[0]),
+            };
+            var engine = LoadConversation(lines);
+            var pack = lines.Values.ToDictionary(l => l.En, l => l.Pl);
+            using var matcher = new OptimizedMatcher(pack, "EN");
+            var resolver = new SubtitleResolver();
+            SubtitleResolution Read(string text) => resolver.Resolve(text, "Paimon", engine, matcher, pack);
+
+            Assert.AreEqual(lines[1].Pl, Read(lines[1].En).Content);
+
+            var halfTyped = Read("You're right.");
+            Assert.AreEqual(lines[2].Pl, halfTyped.Content);
+            Assert.IsFalse(halfTyped.ChainAdvanced);
+            Assert.AreEqual(lines[2].Pl, engine.GetSingleChainPrediction()?.Translation);
+
+            Assert.AreEqual(lines[2].Pl, Read(lines[2].En).Content);
+            Assert.AreEqual(lines[3].Pl, engine.GetSingleChainPrediction()?.Translation);
+        }
+
         private static string Normalize(string ocr) => OptimizedMatcher.NormalizeInput(ocr, true);
 
         private NormalizedDialogueContext LoadEngine(long[] rootNextIds)
@@ -156,6 +221,21 @@ namespace GI_Test
                 { BranchB, "PL_B" },
                 { Unrelated, "PL_UNRELATED" },
             });
+            return engine;
+        }
+
+        private NormalizedDialogueContext LoadConversation(Dictionary<long, (string En, string Pl, long[] Next)> lines)
+        {
+            string dir = WriteSyntheticBundle(Array.Empty<long>());
+            void Write(string name, object value) => File.WriteAllText(Path.Combine(dir, name), JsonSerializer.Serialize(value));
+            Write("DialogGraph.json", lines.ToDictionary(l => l.Key.ToString(),
+                l => new { h = l.Key, nh = 0, n = l.Value.Next, rt = "NPC", ri = "npc-a" }));
+            Write("NpcNames.json", new Dictionary<string, int> { ["npc-a"] = 9000 });
+            var english = lines.ToDictionary(l => l.Key.ToString(), l => l.Value.En);
+            english["9000"] = "Paimon";
+            Write("TextMapEN.json", english);
+            var engine = new NormalizedDialogueContext();
+            engine.Load(dir, Path.Combine(dir, "TextMapEN.json"));
             return engine;
         }
 

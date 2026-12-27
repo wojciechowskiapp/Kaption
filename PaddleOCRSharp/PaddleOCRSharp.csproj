@@ -47,8 +47,8 @@
     <DebugType>pdbonly</DebugType>
   </PropertyGroup>
 
-  <!-- PaddleOCR inference models. These live next to PaddleOCRSharp.dll at
-       runtime (the engine resolves model paths via typeof(OCRModelConfig).Assembly.Location),
+  <!-- PaddleOCR inference models. These live next to the program at runtime
+       (the engine resolves model paths from AppContext.BaseDirectory),
        so they ride along every time this project is copied to a consumer's
        output directory. The reviewed PP-OCRv6 Small, en_PP-OCRv5 and PP-OCRv4
        Mobile weights are versioned so a clean checkout has both the recommended

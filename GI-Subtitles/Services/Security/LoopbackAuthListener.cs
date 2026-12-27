@@ -30,7 +30,9 @@ namespace GI_Subtitles.Services.Security
     ///   * A 256-bit random state nonce is generated and checked on the callback —
     ///     prevents a malicious local process from impersonating the OAuth return.
     ///   * Non-matching paths, methods, and state values get a 404/400 and do NOT
-    ///     complete the wait — so a drive-by browser probe can't spoof a token.
+    ///     complete the wait — so a drive-by browser probe can't spoof a token, nor
+    ///     end the sign-in with an error: the state is checked before anything else.
+    ///   * Nothing from the address reaches the page or the log (<see cref="SignInPage"/>).
     ///   * Localhost HttpListener prefixes do NOT require administrator on Windows.
     ///
     /// Why not use IAsyncResult/GetContextAsync's full surface? Because we want
@@ -44,7 +46,14 @@ namespace GI_Subtitles.Services.Security
         private readonly int _port;
         private readonly string _state;
         private readonly HttpListener _listener;
+        // Built with the listener, on the caller's (UI) thread: the requests arrive on others.
+        private readonly string _donePage = SignInPage.Done();
+        private readonly string _failedPage = SignInPage.Failed();
         private bool _disposed;
+        private int _wrongCalls;
+
+        /// <summary>How long a caller may take to read its answer. The refused are answered beside the loop, so none holds up the browser's call.</summary>
+        private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(5);
 
         /// <summary>Port the listener is (or will be) bound to. Read-only after construction.</summary>
         public int Port => _port;
@@ -93,8 +102,8 @@ namespace GI_Subtitles.Services.Security
         /// Throws:
         ///   * <see cref="TimeoutException"/> — no request arrived within <paramref name="timeout"/>.
         ///   * <see cref="OperationCanceledException"/> — external cancellation.
-        ///   * <see cref="LoopbackAuthException"/> — the browser posted an error
-        ///     (e.g. <c>?error=access_denied</c>) or an invalid state.
+        ///   * <see cref="LoopbackAuthException"/> — the callback carried this sign-in's state
+        ///     but an error or no token. A wrong state never throws, it keeps waiting.
         /// </summary>
         public async Task<string> WaitForTokenAsync(TimeSpan timeout, CancellationToken ct)
         {
@@ -119,11 +128,11 @@ namespace GI_Subtitles.Services.Security
                 // only return once we see the right path + right state.
                 while (true)
                 {
-                    timeoutCts.Token.ThrowIfCancellationRequested();
-
                     HttpListenerContext ctx;
                     try
                     {
+                        // Inside the try: a limit that runs out while a call is answered is "took too long" as well.
+                        timeoutCts.Token.ThrowIfCancellationRequested();
                         ctx = await GetContextWithCancellationAsync(timeoutCts.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
@@ -137,7 +146,7 @@ namespace GI_Subtitles.Services.Security
 
                     try
                     {
-                        var result = HandleRequest(ctx);
+                        var result = await HandleRequestAsync(ctx).ConfigureAwait(false);
                         if (result.IsComplete)
                         {
                             if (result.IsError)
@@ -183,14 +192,14 @@ namespace GI_Subtitles.Services.Security
             public static HandleResult Error(string message) => new HandleResult(true, true, null, message);
         }
 
-        private HandleResult HandleRequest(HttpListenerContext ctx)
+        private async Task<HandleResult> HandleRequestAsync(HttpListenerContext ctx)
         {
             var req = ctx.Request;
             var resp = ctx.Response;
 
             if (!string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
             {
-                WriteTextResponse(resp, 405, "Method not allowed.");
+                _ = WriteTextResponseAsync(resp, 405, "Method not allowed.");
                 return HandleResult.Continue();
             }
 
@@ -198,7 +207,7 @@ namespace GI_Subtitles.Services.Security
             if (!string.Equals(path, CallbackPath, StringComparison.OrdinalIgnoreCase))
             {
                 // Unrelated request (favicon probe, etc.) — 404 and keep waiting.
-                WriteTextResponse(resp, 404, "Not found.");
+                _ = WriteTextResponseAsync(resp, 404, "Not found.");
                 return HandleResult.Continue();
             }
 
@@ -207,29 +216,30 @@ namespace GI_Subtitles.Services.Security
             string token = query["token"];
             string error = query["error"];
 
-            if (!string.IsNullOrEmpty(error))
-            {
-                string friendly = MapProviderError(error);
-                WriteHtmlResponse(resp, 400, BuildErrorHtml(friendly));
-                return HandleResult.Error(friendly);
-            }
-
             if (!string.Equals(receivedState, _state, StringComparison.Ordinal))
             {
                 // State mismatch — could be CSRF / stale callback. Reject and keep listening
                 // in case the right callback arrives shortly after (unlikely but harmless).
-                WriteHtmlResponse(resp, 400, BuildErrorHtml("The sign-in link's security check failed. Please try again."));
-                Logger.Log.Warn("Loopback listener rejected callback with state mismatch.");
+                _ = WriteHtmlResponseAsync(resp, 400, _failedPage);
+                // The first at once, the rest as a count: a page calling in a loop would roll the whole log over.
+                if (++_wrongCalls == 1) Logger.Log.Warn("Loopback listener rejected callback with state mismatch.");
                 return HandleResult.Continue();
+            }
+
+            // Our server sends its failures to the site's login page, so one general page is enough here.
+            if (!string.IsNullOrEmpty(error))
+            {
+                await WriteHtmlResponseAsync(resp, 400, _failedPage).ConfigureAwait(false);
+                return HandleResult.Error("Activation callback reported an error.");
             }
 
             if (string.IsNullOrEmpty(token))
             {
-                WriteHtmlResponse(resp, 400, BuildErrorHtml("No activation token was received. Please try again."));
+                await WriteHtmlResponseAsync(resp, 400, _failedPage).ConfigureAwait(false);
                 return HandleResult.Error("Activation callback did not include a token.");
             }
 
-            WriteHtmlResponse(resp, 200, BuildSuccessHtml());
+            await WriteHtmlResponseAsync(resp, 200, _donePage).ConfigureAwait(false);
             return HandleResult.Success(token);
         }
 
@@ -237,66 +247,34 @@ namespace GI_Subtitles.Services.Security
         //  HTTP I/O
         // ───────────────────────────────────────────────────────────────────
 
-        private static void WriteTextResponse(HttpListenerResponse resp, int statusCode, string body)
+        private static Task WriteTextResponseAsync(HttpListenerResponse resp, int statusCode, string body) =>
+            WriteResponseAsync(resp, statusCode, "text/plain; charset=utf-8", body);
+
+        private static Task WriteHtmlResponseAsync(HttpListenerResponse resp, int statusCode, string html)
+        {
+            resp.Headers["Content-Security-Policy"] = SignInPage.ContentSecurityPolicy;
+            resp.Headers["Cache-Control"] = "no-store"; // the address carries the token
+            resp.Headers["Referrer-Policy"] = "no-referrer";
+            return WriteResponseAsync(resp, statusCode, "text/html; charset=utf-8", html);
+        }
+
+        private static async Task WriteResponseAsync(HttpListenerResponse resp, int statusCode, string contentType, string body)
         {
             try
             {
                 byte[] bytes = Encoding.UTF8.GetBytes(body);
                 resp.StatusCode = statusCode;
-                resp.ContentType = "text/plain; charset=utf-8";
+                resp.ContentType = contentType;
+                resp.Headers["X-Content-Type-Options"] = "nosniff";
                 resp.ContentLength64 = bytes.Length;
-                using (var output = resp.OutputStream)
-                    output.Write(bytes, 0, bytes.Length);
+                await resp.OutputStream.WriteAsync(bytes).AsTask().WaitAsync(AnswerLimit).ConfigureAwait(false);
+                resp.Close();
             }
             catch (Exception ex)
             {
-                Logger.Log.Warn($"Could not write loopback response: {ex.Message}");
+                if (statusCode == 200) Logger.Log.Warn($"Could not write the sign-in's last page: {ex.Message}");
+                try { resp.Abort(); } catch { /* already gone */ }
             }
-        }
-
-        private static void WriteHtmlResponse(HttpListenerResponse resp, int statusCode, string html)
-        {
-            try
-            {
-                byte[] bytes = Encoding.UTF8.GetBytes(html);
-                resp.StatusCode = statusCode;
-                resp.ContentType = "text/html; charset=utf-8";
-                resp.ContentLength64 = bytes.Length;
-                using (var output = resp.OutputStream)
-                    output.Write(bytes, 0, bytes.Length);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Warn($"Could not write loopback HTML response: {ex.Message}");
-            }
-        }
-
-        private static string BuildSuccessHtml()
-        {
-            return @"<!DOCTYPE html>
-<html lang=""en"">
-<head>
-<meta charset=""utf-8"">
-<title>Kaption — signed in</title>
-<style>
-  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0F172A; color: #F1F5F9; }
-  .wrap { display: flex; align-items: center; justify-content: center; height: 100%; }
-  .card { max-width: 440px; padding: 32px 28px; text-align: center; background: #1E293B; border-radius: 12px; box-shadow: 0 20px 40px rgba(0,0,0,0.35); }
-  h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; }
-  p { margin: 0; color: #94A3B8; font-size: 14px; line-height: 1.55; }
-  .check { width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 50%; background: #059669; display: flex; align-items: center; justify-content: center; font-size: 30px; }
-</style>
-</head>
-<body>
-<div class=""wrap"">
-  <div class=""card"">
-    <div class=""check"">&#10004;</div>
-    <h1>You're signed in</h1>
-    <p>You can close this tab and return to Kaption.</p>
-  </div>
-</div>
-</body>
-</html>";
         }
 
         // Replacement for HttpUtility.ParseQueryString — the System.Web dependency
@@ -325,50 +303,6 @@ namespace GI_Subtitles.Services.Security
                 result.Add(key, value);
             }
             return result;
-        }
-
-        private static string BuildErrorHtml(string message)
-        {
-            string safe = WebUtility.HtmlEncode(message ?? "An error occurred during sign-in.");
-            return $@"<!DOCTYPE html>
-<html lang=""en"">
-<head>
-<meta charset=""utf-8"">
-<title>Kaption — sign-in failed</title>
-<style>
-  html, body {{ margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0F172A; color: #F1F5F9; }}
-  .wrap {{ display: flex; align-items: center; justify-content: center; height: 100%; }}
-  .card {{ max-width: 460px; padding: 32px 28px; text-align: center; background: #1E293B; border-radius: 12px; box-shadow: 0 20px 40px rgba(0,0,0,0.35); }}
-  h1 {{ margin: 0 0 12px; font-size: 22px; font-weight: 600; }}
-  p {{ margin: 0; color: #94A3B8; font-size: 14px; line-height: 1.55; }}
-  .cross {{ width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 50%; background: #DC2626; display: flex; align-items: center; justify-content: center; font-size: 30px; }}
-</style>
-</head>
-<body>
-<div class=""wrap"">
-  <div class=""card"">
-    <div class=""cross"">&#10006;</div>
-    <h1>Sign-in didn't go through</h1>
-    <p>{safe}</p>
-    <p style=""margin-top:14px;font-size:12px;color:#64748B;"">You can close this tab — Kaption will let you retry.</p>
-  </div>
-</div>
-</body>
-</html>";
-        }
-
-        private static string MapProviderError(string raw)
-        {
-            // Common OAuth error codes we want to surface in plain English.
-            switch (raw?.ToLowerInvariant())
-            {
-                case "access_denied": return "You declined the sign-in request.";
-                case "invalid_state": return "The sign-in link was invalid or expired. Please try again.";
-                case "token_exchange_failed": return "The sign-in provider rejected our request. Please try again.";
-                case "profile_fetch_failed": return "We couldn't read your profile from the sign-in provider.";
-                case "profile_missing_email": return "Your account didn't share an email address, which Kaption requires.";
-                default: return $"Sign-in failed: {raw}";
-            }
         }
 
         // ───────────────────────────────────────────────────────────────────
@@ -440,6 +374,7 @@ namespace GI_Subtitles.Services.Security
         {
             if (_disposed) return;
             _disposed = true;
+            if (_wrongCalls > 1) Logger.Log.Warn($"Loopback listener refused {_wrongCalls} calls with a wrong state during this sign-in.");
             try
             {
                 if (_listener.IsListening)

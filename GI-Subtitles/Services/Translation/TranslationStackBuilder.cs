@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Runtime;
 using GI_Subtitles.Services.Data;
+using GI_Subtitles.Services.Games;
 using GI_Subtitles.Services.Security;
 using Logger = GI_Subtitles.Common.Logger;
 
@@ -40,23 +44,19 @@ namespace GI_Subtitles.Services.Translation
         public IProgress<(int percent, string message)> MatcherProgress { get; init; }
     }
 
-    /// <summary>The merged dictionary and the files it came from, so a failed read can clear the right caches.</summary>
+    /// <summary>The merged dictionary.</summary>
     internal sealed class TranslationDictionary
     {
         public Dictionary<string, string> Entries { get; init; } = new();
-        public string OutputPath { get; init; }
-        public string EffectiveOutputPath { get; init; }
-        public string CachePath { get; init; }
-        public string IndexPath { get; init; }
     }
 
-    /// <summary>The pack could not be read; <see cref="Exception.InnerException"/> says why and <see cref="Paths"/> where the caches are.</summary>
+    /// <summary>An installed pack that has to be downloaded again, and why.</summary>
+    internal sealed record UnreadablePack(string Language, FileRepair Why);
+
+    /// <summary>The pack could not be read; <see cref="Exception.InnerException"/> says why.</summary>
     internal sealed class TranslationDictionaryException : Exception
     {
-        public TranslationDictionaryException(Exception inner, TranslationDictionary paths)
-            : base(inner?.Message, inner) => Paths = paths;
-
-        public TranslationDictionary Paths { get; }
+        public TranslationDictionaryException(Exception inner) : base(inner?.Message, inner) { }
     }
 
     /// <summary>A dictionary and the matcher built on it (named apart from the benchmark harness's own TranslationStack): what the reading loop swaps in one step.</summary>
@@ -112,6 +112,65 @@ namespace GI_Subtitles.Services.Translation
             ? pair.Game == r.Game && File.Exists(pair.FilePath())
             : FilesPresent(r.GameDirectory, r.InputLanguage, r.OutputLanguage, r.OutputLanguage2);
 
+        /// <summary>
+        /// The pair's files that are there and cannot be read to their end. It reads all of them, so only after a load
+        /// that failed: the load itself does not say which file stopped it, and takes a cut-off one for a short one.
+        /// </summary>
+        public static IReadOnlyList<string> UnreadableFiles(TranslationStackRequest r) =>
+            new[] { r.InputLanguage, r.OutputLanguage, r.OutputLanguage2 }
+                .Where(language => !string.IsNullOrEmpty(language)).Distinct()
+                .Select(language => Path.Combine(r.GameDirectory, $"TextMap{language}.json"))
+                .Where(path => r.ProtectionHelper.FileExists(path) && !ReadsWhole(r.ProtectionHelper, path)).ToList();
+
+        /// <summary>
+        /// After a load that failed on an unreadable file: the packs to download again. Empty when the packs are fine
+        /// (what was built from them is not), null when another download would not help: a broken pack that has
+        /// already had its one repeat, or a broken one from a public mirror (the Start card's button fetches that one).
+        /// A mirrored pack under another key is in the list, and the window asks the mirror for it.
+        /// </summary>
+        public static IReadOnlyList<UnreadablePack> PacksToRepair(TranslationStackRequest r)
+        {
+            var packs = new List<UnreadablePack>();
+            foreach (string language in new[] { r.OutputLanguage, r.OutputLanguage2 }.Where(l => !string.IsNullOrEmpty(l)).Distinct())
+            {
+                string file = r.ProtectionService.GetProtectedPath(Path.Combine(r.GameDirectory, $"TextMap{language}.json"));
+                if (!File.Exists(file)) continue;
+                try { using var whole = r.ProtectionService.OpenDecryptStream(file); }
+                catch (Exception ex)
+                {
+                    if (CryptoFailure.IsCryptographic(ex)) packs.Add(new UnreadablePack(language, FileRepair.OtherKey));
+                    else if (CryptoFailure.IsDamaged(ex) && !GameDataUpdateService.IsUpstreamMirrored(r.Game, language)
+                             && DictionarySyncService.MayRepairDamage(r.Game, language))
+                        packs.Add(new UnreadablePack(language, FileRepair.Damaged));
+                    else return null;
+                }
+            }
+            return packs;
+        }
+
+        private static bool ReadsWhole(FileProtectionHelper files, string path)
+        {
+            try
+            {
+                using var reader = new Utf8StreamJsonReader(files.OpenForReading(path));
+                if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return false;
+                int depth = 1;
+                bool hasText = false;
+                while (depth > 0 && reader.Read())
+                {
+                    if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray) depth++;
+                    else if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) depth--;
+                    else hasText |= reader.TokenType == JsonTokenType.String;
+                }
+                return hasText && depth == 0;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"{Path.GetFileName(path)} cannot be read: {ex.GetType().Name}: {ex.Message}");
+                return SafeFile.IsHeld(ex);   // held by another program: not known to be broken
+            }
+        }
+
         /// <summary>The dictionary, then the matcher. A dictionary that cannot be read throws (see <see cref="BuildDictionary"/>).</summary>
         public static BuiltStack Build(TranslationStackRequest r)
         {
@@ -138,6 +197,15 @@ namespace GI_Subtitles.Services.Translation
             string inputFilePath = $"{gameDir}\\TextMap{r.InputLanguage}.json";
             string outputFilePath1 = $"{gameDir}\\TextMap{r.OutputLanguage}.json";
 
+            // A virus scanner or a sync tool often holds a file for a moment at the start.
+            foreach (string language in new[] { r.InputLanguage, r.OutputLanguage, r.OutputLanguage2 })
+            {
+                if (string.IsNullOrEmpty(language)) continue;
+                string plain = $"{gameDir}\\TextMap{language}.json";
+                SafeFile.WaitUntilReadable(plain);
+                SafeFile.WaitUntilReadable(r.ProtectionService.GetProtectedPath(plain));
+            }
+
             // Migrate existing plaintext files to the protected format (runs once, parallel).
             r.ProtectionHelper.MigrateExistingFiles(gameDir, r.OutputLanguage);
 
@@ -146,8 +214,12 @@ namespace GI_Subtitles.Services.Translation
             if (!string.IsNullOrEmpty(r.OutputLanguage2))
             {
                 string outputFilePath2 = $"{gameDir}\\TextMap{r.OutputLanguage2}.json";
-                effectiveOutputPath = VoiceContentHelper.BuildMultiOutputJson(
-                    inputFilePath, outputFilePath1, outputFilePath2, r.ProtectionHelper, r.OutputLanguage);
+                try
+                {
+                    effectiveOutputPath = VoiceContentHelper.BuildMultiOutputJson(
+                        inputFilePath, outputFilePath1, outputFilePath2, r.ProtectionHelper, r.OutputLanguage);
+                }
+                catch (Exception ex) { throw new TranslationDictionaryException(ex); }
             }
 
             var jsonFilePath = Path.Combine(Path.GetDirectoryName(inputFilePath),
@@ -163,31 +235,16 @@ namespace GI_Subtitles.Services.Translation
                 try { if (File.Exists(indexPath)) File.Delete(indexPath); } catch { }
             }
 
-            var paths = new TranslationDictionary
-            {
-                OutputPath = outputFilePath1,
-                EffectiveOutputPath = effectiveOutputPath,
-                CachePath = jsonFilePath,
-                IndexPath = indexPath,
-            };
             try
             {
                 var entries = VoiceContentHelper.CreateVoiceContentDictionary(
                     inputFilePath, effectiveOutputPath, r.UserName, r.DictionaryProgress,
                     r.ProtectionHelper, r.OutputLanguage);
-                return new TranslationDictionary
-                {
-                    Entries = entries,
-                    OutputPath = paths.OutputPath,
-                    EffectiveOutputPath = paths.EffectiveOutputPath,
-                    CachePath = paths.CachePath,
-                    IndexPath = paths.IndexPath,
-                };
+                return new TranslationDictionary { Entries = entries };
             }
             catch (Exception ex)
             {
-                // The caller wipes the caches under these paths when the failure is a stale machine key.
-                throw new TranslationDictionaryException(ex, paths);
+                throw new TranslationDictionaryException(ex);
             }
         }
 
@@ -196,6 +253,13 @@ namespace GI_Subtitles.Services.Translation
         /// looks like this dictionary, else built from scratch (and saved for the next start).
         /// </summary>
         public static OptimizedMatcher BuildMatcher(TranslationStackRequest r, Dictionary<string, string> dictionary)
+        {
+            OptimizedMatcher matcher = LoadOrBuildMatcher(r, dictionary);
+            matcher.NameStandIn = GameRegistry.PackNameToken(r.Game);
+            return matcher;
+        }
+
+        private static OptimizedMatcher LoadOrBuildMatcher(TranslationStackRequest r, Dictionary<string, string> dictionary)
         {
             if (r.LocalPair?.ExactOnly == true) return new OptimizedMatcher(r.LocalPair, dictionary);
             // Resolve the serialized index paths (only when the pack is on disk).
@@ -340,6 +404,12 @@ namespace GI_Subtitles.Services.Translation
                     matcherProgress?.Report((50, "Loading pre-built search index..."));
                     var sw = Stopwatch.StartNew();
 
+                    // A cached index built against an earlier, possibly empty dictionary carries the old entry count.
+                    // Dramatically smaller than the dictionary just loaded means stale: throw it away and rebuild (an
+                    // empty cache against a 488k dictionary would make every lookup return "" and show no
+                    // translation). The 50% floor is generous on purpose. The count stands at the head of the file, so
+                    // a stale index is refused before it takes memory next to the build that follows.
+                    int dictCount = dictionary?.Count ?? 0;
                     OptimizedMatcher newMatcher;
                     // Streaming decrypt: CryptoStream over the FileStream, no intermediate byte[]. The service already
                     // verified the HMAC, so any bytes we see here are authentic.
@@ -347,23 +417,14 @@ namespace GI_Subtitles.Services.Translation
                     {
                         // The dictionary lives all session; reusing its strings drops the matcher's copy.
                         newMatcher = OptimizedMatcher.DeserializeFromStream(
-                            decryptedStream, matcherProgress, shareStringsWith: dictionary);
+                            decryptedStream, matcherProgress, shareStringsWith: dictionary, minEntries: dictCount / 2);
                     }
                     sw.Stop();
 
-                    // A cached index built against an earlier, possibly empty dictionary deserialises cleanly but
-                    // carries the old entry count. Dramatically smaller than the dictionary just loaded means stale:
-                    // throw it away and rebuild (an empty cache against a 488k dictionary would make every lookup
-                    // return "" and show no translation). The 50% floor is generous on purpose.
-                    int cachedCount = newMatcher.EntryCount;
-                    int dictCount = dictionary?.Count ?? 0;
-                    bool cacheLooksSane = dictCount == 0 || cachedCount >= dictCount / 2;
-
-                    if (!cacheLooksSane)
+                    if (newMatcher == null)
                     {
                         Logger.Log.Warn(
-                            $"Matcher cache rejected: {cachedCount:N0} entries deserialised " +
-                            $"vs {dictCount:N0} in live dict (threshold: {dictCount / 2:N0}). " +
+                            $"Matcher cache rejected: fewer entries than half of the {dictCount:N0} in live dict. " +
                             $"Cache is stale; deleting and rebuilding from scratch.");
                         try { File.Delete(matcherIndexPath); } catch { /* best-effort */ }
                     }
@@ -371,7 +432,7 @@ namespace GI_Subtitles.Services.Translation
                     {
                         Logger.Log.Info(
                             $"Loaded serialized matcher index in {sw.ElapsedMilliseconds}ms " +
-                            $"({cachedCount:N0} entries — matches live dict {dictCount:N0}).");
+                            $"({newMatcher.EntryCount:N0} entries — matches live dict {dictCount:N0}).");
                         loaded = newMatcher;
                         if (!r.Live) RamDiag.AggressiveReclaim("GSMX matcher loaded");
 
@@ -402,29 +463,14 @@ namespace GI_Subtitles.Services.Translation
             if (loaded != null) return loaded;
 
             var buildWatch = Stopwatch.StartNew();
-            var built = new OptimizedMatcher(dictionary, r.InputLanguage, matcherProgress);
+            OptimizedMatcher built;
+            using (RamDiag.TrackPeak("matcher build"))
+                built = new OptimizedMatcher(dictionary, r.InputLanguage, matcherProgress);
             buildWatch.Stop();
             Logger.Log.Info($"Built matcher from scratch in {buildWatch.ElapsedMilliseconds}ms");
             RamDiag.LogCheckpoint("after matcher build");
 
-            // Serialize and encrypt for next launch
-            if (matcherIndexPath != null)
-            {
-                try
-                {
-                    using (var ms = new MemoryStream())
-                    {
-                        built.SerializeToStream(ms);
-                        protection.EncryptBytes(ms.ToArray(), matcherIndexPath);
-                    }
-                    long sizeKb = new FileInfo(matcherIndexPath).Length / 1024;
-                    Logger.Log.Info($"Saved serialized matcher index ({sizeKb:N0} KB)");
-                }
-                catch (Exception ex)
-                {
-                    Logger.Log.Error($"Failed to save serialized matcher index: {ex.Message}");
-                }
-            }
+            if (matcherIndexPath != null) SaveIndex(protection, built, matcherIndexPath);
 
 #if KAPTION_KMX
             // The FST+ZSTD .kmx blob too when the opt-in flag is set: the v3 AES-CTR container the mmap hot path
@@ -433,7 +479,42 @@ namespace GI_Subtitles.Services.Translation
                 TryWriteMatcherBlobV3(protection, matcherBlobPath, built, r.Game, r.Target);
 #endif
 
+            // The build and the save leave several times the index behind. The second collection hands the emptied memory
+            // back to Windows; a forced one kept up to 1.4 GB of it here (ZZZ).
+            if (!r.Live && matcherIndexPath != null)
+            {
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                RamDiag.LogCheckpoint("matcher built, cleaned up");
+            }
             return built;
+        }
+
+        /// <summary>
+        /// Writes the index for the next launch straight into the encrypted file, never holding it in memory: that came on
+        /// top of the finished index and was the highest point of the whole start. Only <c>Complete</c> puts the new file
+        /// in the old one's place. A method of its own, never inlined: a frame that is still running would keep its
+        /// buffers through the clean-up that follows.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void SaveIndex(IFileProtectionService protection, OptimizedMatcher matcher, string path)
+        {
+            try
+            {
+                using (RamDiag.TrackPeak("matcher index save"))
+                using (var file = protection.OpenEncryptStream(path))
+                {
+                    matcher.SerializeToStream(file);
+                    file.Complete();
+                }
+                long sizeKb = new FileInfo(path).Length / 1024;
+                Logger.Log.Info($"Saved serialized matcher index ({sizeKb:N0} KB)");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Error($"Failed to save serialized matcher index: {ex.Message}");
+            }
         }
 
 #if KAPTION_KMX

@@ -79,24 +79,48 @@ namespace GI_Test
             }
         }
 
-        // ── Claim 2: the weighted acceptance gate was a subset of the shipped one ─
+        // ── Claim 2: the nearest key is not always the line on screen ───────────
 
+        // On a patch day the pack has no such line. The player saw a sentence that has nothing to do with the scene.
         [TestMethod]
-        public void WeightedAcceptanceGate_WasSubsumedByTheShippedThreshold()
+        [DataRow("Not yet.", "Not me.")]
+        [DataRow("That's Yvonne for you.", "That's family for you.")]
+        [DataRow("The Yinglungs did it...", "The Yinglungs analyzed the info and plotted a path that he might have used...")]
+        [DataRow("I really tried my best...\nReporting in, boss. Your results just came in, and they are not good.", "I really tried my best...")]
+        [DataRow("What is it, Perlica?", "Hoo... They just won't give up. What is it, Perlica? Thinking about something?")]
+        [DataRow("Luka\nI think so.", "Luka, I think you should have accepted Miss Topaz's help...")] // the speaker's name on top
+        public void LineThePackDoesNotHold_ShowsNothing(string read, string nearest)
         {
-            // globalBestDistance is Ceiling(globalBestWeightedDist) for the candidate
-            // that sets the weighted minimum, so the removed gate could only fire on
-            // inputs the surviving gate accepts anyway.
-            for (int len = 0; len <= 4096; len++)
-            {
-                double removedGate = Math.Max(4, len * 0.35);
-                double shippedGate = Math.Max(5, len * 0.4);
+            using var matcher = new OptimizedMatcher(new Dictionary<string, string> { [nearest] = "PL" }, "EN");
 
-                Assert.IsTrue(Math.Ceiling(removedGate) <= shippedGate,
-                    $"Length {len}: Ceiling({removedGate}) = {Math.Ceiling(removedGate)} " +
-                    $"exceeds the shipped threshold {shippedGate}. The removed 0.35 gate " +
-                    "would no longer be redundant and dropping it would have changed matching.");
-            }
+            Assert.AreEqual("", matcher.FindMatchWithHeaderSeparated(read, out string key).Content, $"painted \"{key}\"");
+        }
+
+        // The same limits must not cost a line that is in the pack: misread letters, the account number or the answers under it,
+        // the name the player chose in place of the pack's word for it.
+        [TestMethod]
+        [DataRow("0kay, dea!", "Okay, deal!")]
+        [DataRow("ery casual.", "Very casual.")]
+        [DataRow("Yes, sir.\nUID:808478654", "Yes, sir.")]
+        [DataRow("Might I ask what brings y\nUID:801655553\nContinue", "Might I ask what brings you two here?")]
+        [DataRow("What happened to the others?\nWho knows?\nI would rather not say.", "What happened to the others?")]
+        [DataRow("Let me show you, Mika.", "Let me show you, {NICKNAME}.")]
+        // The pack also holds the first row alone. In both orders: the candidates come in the order of the pack.
+        [DataRow("Thank you for everything.\nI wil cme bck soon.", "Thank you for everything. I will come back soon.", "Thank you for everything.", false)]
+        [DataRow("Thank you for everything.\nI wil cme bck soon.", "Thank you for everything. I will come back soon.", "Thank you for everything.", true)]
+        [DataRow("Where's Sunday?\nUID", "Where's Sunday?", "Where's Sunday? Did he not come back with you?", true)]
+        // A short first row is first taken for a speaker's name.
+        [DataRow("Oh... okay.\nWell, I'm gonna go rcport fo the nearest hcapta1n.", "Oh... okay. Well, I'm gonna go report to the nearest captain.")]
+        public void ShortLineOfThePack_ReadBadly_StillShows(string read, string line, string other = null, bool otherFirst = false)
+        {
+            var pack = new Dictionary<string, string>();
+            if (other != null && otherFirst) pack[other] = "other";
+            pack[line] = "PL";
+            if (other != null && !otherFirst) pack[other] = "other";
+            using var matcher = new OptimizedMatcher(pack, "EN");
+
+            Assert.AreEqual("PL", matcher.FindClosestMatch(read, out _));
+            Assert.AreEqual("PL", matcher.FindMatchWithHeaderSeparated(read, out _).Content, "no speaker name on screen");
         }
 
         // ── Claim 3: the !foundRareGram fallback ────────────────────────────────

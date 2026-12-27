@@ -59,6 +59,7 @@ namespace GI_Subtitles.Services.Games
             if (v.SideRowFilter is bool side) p.DropsSideRows = side;
             if (v.DialogueEvidence is bool evidence) p.RequiresDialogueEvidence = evidence;
             if (v.FadedReadFilter is bool faded) p.RejectsFadedReads = faded;
+            if (v.TypingWatch is bool typing) p.WatchesTyping = typing;
             return p;
         }
     }

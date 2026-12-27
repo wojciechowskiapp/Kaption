@@ -74,6 +74,7 @@ namespace GI_Subtitles.Services.Characters
             {
                 Logger.Log.Warn($"Character data for {game} not loaded: {ex.Message}");
                 States[game] = CatalogLoadState.Unreadable;
+                Cache.TryRemove(game, out _); // a file held for a moment: the next look reads it again
                 return CharacterCatalog.Empty;
             }
         }

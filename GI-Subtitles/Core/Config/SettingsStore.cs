@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using GI_Subtitles.Common;
 using GI_Subtitles.Services.Community;
 
@@ -110,6 +112,51 @@ namespace GI_Subtitles.Core.Config
                     Logger.Log.Info("Settings are saved again.");
                 }
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// Removes what the player asked to delete: the keys here and in the file, and their values in the copies of it
+        /// kept aside (a damaged file, a save that did not finish), whose other settings stay. False when some of it is
+        /// still on the disk.
+        /// </summary>
+        public bool Erase(params string[] keys)
+        {
+            var values = new Regex("(\"(?:" + string.Join("|", keys.Select(Regex.Escape)) + ")\"\\s*:\\s*)(?:\"[^\"]*\"?|[^,}\\s]+)");
+            lock (_saveLock)
+            {
+                bool gone = !_writesHeld, removed = false;
+                lock (Gate)
+                {
+                    foreach (string key in keys) removed |= Values.Remove(key);
+                }
+                // Also when an earlier save is still owed: the file may hold what is already gone here.
+                if (removed || _saveFailing) gone &= Save();
+                FileInfo[] copies = [];
+                try { copies = new DirectoryInfo(Path.GetDirectoryName(FilePath)).GetFiles(Path.GetFileName(FilePath) + ".*"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Logger.Log.Warn($"Settings: the kept copies of {Path.GetFileName(FilePath)} could not be listed: {ex.Message}");
+                    gone = false;
+                }
+                foreach (var copy in copies)
+                {
+                    if (string.Equals(copy.FullName, FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+                    try // each on its own: one that is held must not keep the value in the others
+                    {
+                        string text = File.ReadAllText(copy.FullName), erased = values.Replace(text, "$1\"\"");
+                        if (erased == text) continue;
+                        DateTime written = copy.LastWriteTimeUtc; // orders the copies, the newest ones are kept
+                        AtomicFile.WriteAllText(copy.FullName, erased);
+                        File.SetLastWriteTimeUtc(copy.FullName, written);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Logger.Log.Warn($"Settings: a kept copy of {Path.GetFileName(FilePath)} could not be cleaned: {ex.Message}");
+                        gone = false;
+                    }
+                }
+                return gone;
             }
         }
 

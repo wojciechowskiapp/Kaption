@@ -345,11 +345,8 @@ namespace GI_Subtitles.Services.Translation
                     result.RemoteQueryError = "Session expired — sign in again to see the full catalog.";
                     result.RemoteStatus = DictionarySyncStatus.NotSignedIn;
                     Logger.Log.Warn($"Inventory: /files returned 401 — {ex.Message}");
-                    // Trigger the re-login UX flow — same reasoning as in
-                    // DictionarySyncService: server-side revocation between
-                    // heartbeat ticks must not leave the app silently hitting
-                    // 401 on every background scan.
-                    try { _license?.ReportRemoteRevocation($"Inventory /files 401: {ex.Message}"); } catch { /* best-effort */ }
+                    // As in DictionarySyncService: the app must not go on asking with a refused sign-in.
+                    try { _license?.ReportRemoteRevocation($"Inventory /files 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
                 }
                 catch (ForbiddenException ex)
                 {

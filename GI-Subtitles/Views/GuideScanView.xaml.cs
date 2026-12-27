@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Experiments;
+using GI_Subtitles.Services.Usage;
 
 namespace GI_Subtitles.Views
 {
@@ -100,6 +101,7 @@ namespace GI_Subtitles.Views
                 Status.Text = Word("Scan_Loading");
                 return;
             }
+            UsageCounters.Default.Add(UsageItems.GuideScan);
             using var cancel = new CancellationTokenSource();
             _scan = cancel;
             var token = cancel.Token;

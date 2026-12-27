@@ -82,6 +82,59 @@ namespace GI_Test
             Assert.IsTrue(after < before / 2, $"after {after:F1} ms, before {before:F1} ms");
         }
 
+        /// <summary>
+        /// DirectML keeps one fast input shape per session, and only the first four row widths had one: a long subtitle
+        /// row took about 60 ms instead of 10 until a restart. Run alone with KAPTION_TEST_DIRECTML=1.
+        /// </summary>
+        [TestMethod]
+        [TestCategory("DirectML")]
+        public void DirectML_RowsOfEveryWidth_ReadFast_WithTheTextOfTheirFirstSlowRead()
+        {
+            if (!DirectMLTestSupport.TryEnable(out string why)) Assert.Inconclusive(why);
+            bool room = false;
+            int asked = 0;
+            using PaddleOCREngine engine = NewEngine(
+                useGpu: true, OcrAdapterSelector.ChooseForThisProcess().Index, _ => { asked++; return room; });
+            Assert.IsTrue(engine.IsUsingGpu);
+            engine.WarmUp(TimeSpan.FromSeconds(30), null);
+
+            // A full PC is asked about once, not on each of the 31 reads, and the width gets its session later.
+            ReadRows(engine, 640);
+            Assert.AreEqual(1, asked);
+            room = true;
+            System.Threading.Thread.Sleep(PaddleOCREngine.SessionRoomRetry);
+
+            (double slow, _, _) = ReadRows(engine, 2880); // too long for a session of its own
+            foreach (int width in new[] { 320, 640, 960, 1280, 1600, 1920 })
+            {
+                (double fast, string first, string last) = ReadRows(engine, width);
+                Console.WriteLine($"{width}: {fast:F1} ms, a row without its own session {slow:F1} ms, \"{last}\"");
+                Assert.AreEqual(first, last, $"width {width}");
+                Assert.IsTrue(fast < slow / 2, $"width {width}: {fast:F1} ms against {slow:F1} ms");
+            }
+        }
+
+        /// <summary>The first read of a row of this input width, then the median and text of 30 once its session is up.</summary>
+        private static (double MedianMs, string First, string Last) ReadRows(PaddleOCREngine engine, int width)
+        {
+            using var row = new Mat(48, width - 10, MatType.CV_8UC3, Scalar.All(40));
+            string text = string.Concat(System.Linq.Enumerable.Repeat("The wind is blowing hard tonight ", 8))[..(width / 21)];
+            Cv2.PutText(row, text, new Point(6, 33), HersheyFonts.HersheySimplex, 0.95, Scalar.White, 2, LineTypes.AntiAlias);
+            Assert.IsTrue(engine.TryRecognizeLine(row, out string first, out _));
+            System.Threading.Thread.Sleep(1000);
+
+            string last = null;
+            var times = new double[30];
+            for (int i = 0; i < times.Length; i++)
+            {
+                var timer = Stopwatch.StartNew();
+                Assert.IsTrue(engine.TryRecognizeLine(row, out last, out _));
+                times[i] = timer.Elapsed.TotalMilliseconds;
+            }
+            Array.Sort(times);
+            return (times[times.Length / 2], first, last);
+        }
+
         private static double MedianReadMs(PaddleOCREngine engine, Size frame, int reads = 30)
         {
             using var image = new Mat(frame.Height, frame.Width, MatType.CV_8UC3, Scalar.All(0));
@@ -97,7 +150,7 @@ namespace GI_Test
             return times[reads / 2];
         }
 
-        private static PaddleOCREngine NewEngine(bool useGpu, int gpuId)
+        private static PaddleOCREngine NewEngine(bool useGpu, int gpuId, Func<int, bool> mayAddSession = null)
         {
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             OcrModelProfile profile = OcrModelProfiles.Resolve(OcrModelProfiles.RecommendedId, "EN");
@@ -112,6 +165,7 @@ namespace GI_Test
                 det_db_unclip_ratio = profile.DetectionUnclipRatio,
                 rec_img_h = profile.RecognitionImageHeight,
                 rec_score_thresh = 0.5f,
+                may_add_rec_session = mayAddSession,
             });
         }
     }

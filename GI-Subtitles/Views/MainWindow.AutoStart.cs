@@ -100,6 +100,22 @@ namespace GI_Subtitles.Views
         /// <summary>Config["Game"] names another game than the one this process loaded (a switch waiting for the restart).</summary>
         private bool GameSwitchPending() => GameSwitchHold.AwaitsRestart(Game, Config.Get<string>("Game", "Genshin"));
 
+        /// <summary>The player started translation while a switch waits: the answer is the restart, asked over the game like every other gate.</summary>
+        private void OfferGameSwitchRestart()
+        {
+            string selected = Config.Get<string>("Game", "Genshin");
+            Logger.Log.Info($"OCR start blocked: {selected} is selected but {Game} stays loaded until the restart.");
+            bool restart = ModernDialog.Confirm(
+                owner: this,
+                title: LocalizedString("Dialog_RestartGame_Title", "Restart to switch games"),
+                body: string.Format(LocalizedString("Dialog_RestartGame_Body",
+                        "Switching from {0} to {1}. Kaption needs a restart to finish loading the new game's data. Some features won't work correctly until it does. Restart now?"),
+                    Services.Detection.GameRegionProfile.DisplayNameOf(Game), Services.Detection.GameRegionProfile.DisplayNameOf(selected)),
+                primaryText: LocalizedString("Dialog_RestartGame_Restart", "Restart now"),
+                secondaryText: LocalizedString("Dialog_RestartGame_Later", "Later"));
+            if (restart) AppRestartPrompt.Restart();
+        }
+
         // Every tick: a switch made on any page (pill, pack row, setup) holds auto-start until the restart.
         private void ApplyGameSwitchHold()
         {
@@ -137,7 +153,7 @@ namespace GI_Subtitles.Views
             {
                 switch (gate)
                 {
-                    case StartGate.Session: TryGateOcrStart(); break;
+                    case StartGate.Session: TryGateSession(); break;
                     case StartGate.InitialSync: TryGateInitialDictionarySync(); break;
                     case StartGate.Engine: TryGateEngineReady(); break;
                     case StartGate.Matcher: TryGateMatcherReady(); break;
@@ -183,6 +199,7 @@ namespace GI_Subtitles.Views
                 bool running = probe.Running;
                 bool foreground = requireFocus ? probe.Foreground : probe.Running;
                 data?.Study.Watch(running, App.LicenseService?.CurrentActivation?.UserId);
+                data?.OnLessonWatched();
                 bool gameNowAbsent = !running && (!_watchPrimed || _lastGameRunning);
                 if (!_watchPrimed || running != _lastGameRunning)
                 {
@@ -232,7 +249,7 @@ namespace GI_Subtitles.Views
             return AutoStartGates.FirstClosed(new GateSnapshot(
                 SessionActive: App.LicenseService?.IsActivated == true,
                 InitialSyncRunning: App.StartupStatus == App.InitialStartupStatus.DownloadingTranslations,
-                EngineReady: data?.Engine == SettingsWindow.EngineStatus.Ready && _engineReady,
+                EngineReady: ReaderUsable,
                 MatcherReady: data?.IsMatcherReady == true,
                 RegionSet: HasConfiguredRegion(),
                 GameRunning: gameOpen,

@@ -105,6 +105,15 @@
          it later (WPF is not trim-compatible per dotnet/wpf#3811). -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+    <!-- Every managed library travels inside Kaption.exe, so our signature covers log4net, Sentry, Velopack and
+         OpenCvSharp, which their makers do not sign (Windows 11's Smart App Control blocks such loose files).
+         Native libraries stay beside it: nothing is unpacked to a temp folder. No compression: it would cost start
+         time and make every update as big as a full download. Assembly.Location is empty in a release: use
+         AppContext.BaseDirectory or Environment.ProcessPath. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <!-- The SDK drops a native file it did not recognise with only this warning: neither in Kaption.exe nor beside it. -->
+    <MSBuildWarningsAsErrors>$(MSBuildWarningsAsErrors);NETSDK1236</MSBuildWarningsAsErrors>
     <SelfContained>true</SelfContained>
     <!-- Pin self-contained Release artifacts to the latest serviced .NET 11
          runtime even when an older feature-band SDK performs the publish
@@ -191,8 +200,7 @@
     <!-- Hotkey-only glossaries do not offer automatic dialogue or request a game-data pack. -->
     <EmbeddedResource Include="Resources\QuickTranslate\*.json" LogicalName="Kaption.QuickTranslate.%(Filename)%(Extension)" />
     <None Include="..\THIRD_PARTY_LICENSES.txt" Link="THIRD_PARTY_LICENSES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- Licence texts THIRD_PARTY_LICENSES.txt points to "next to this one": LGPL-2.1 (PaddleOCRSharp) and OFL-1.1 (fonts). -->
-    <None Include="..\LICENSE-LGPL-2.1" Link="LICENSE-LGPL-2.1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The licence text THIRD_PARTY_LICENSES.txt points to "next to this one": OFL-1.1 (fonts). -->
     <None Include="..\LICENSE-OFL-1.1" Link="LICENSE-OFL-1.1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -202,8 +210,7 @@
          generally: OSV shows 3.0.0 and 3.2.0 still carry it. Never go below 3.3.0.
          3.5.0 (2026-09-25) adds the audit hardening of 3.4.0 and appender fixes. -->
     <PackageReference Include="log4net" Version="3.6.0" />
-    <!-- Recompiling these managed assemblies strips their publishers' Authenticode
-         signatures. Preserve the NuGet binaries and let the runtime JIT them. -->
+    <!-- Their makers' own binaries, left as they are: precompiling them too gained no start time (measured 2026-12-25). -->
     <PublishReadyToRunExclude Include="CommunityToolkit.Mvvm.dll;Microsoft.ML.OnnxRuntime.dll;System.Management.dll;System.Numerics.Tensors.dll" />
   </ItemGroup>
 
@@ -222,6 +229,31 @@
   <ItemGroup Condition="'$(_BuildKmx)' != 'true'">
     <Compile Remove="Services\Translation\FstKeyIndex.cs;Services\Translation\MatcherBlob*.cs;Services\Translation\Zstd*.cs" />
   </ItemGroup>
+  <!-- The ONNX Runtime and DirectML packages copy these as plain files, without the "native" mark the SDK's bundling
+       reads (NETSDK1236 above). They stay beside Kaption.exe with Microsoft's signature. -->
+  <Target Name="KeepReaderNativesBesideTheApp" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <!-- The debug layer never ships (StripDirectMLDevByproducts below). -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'DirectML.Debug.dll'" />
+      <ResolvedFileToPublish Condition="'%(Filename)%(Extension)' == 'onnxruntime.dll' Or '%(Filename)%(Extension)' == 'onnxruntime_providers_shared.dll' Or '%(Filename)%(Extension)' == 'DirectML.dll'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+      <!-- .NET itself stays beside the app too: Microsoft signed it, an update then carries only our own code, and WPF's
+           DirectWriteForwarder.dll does not load from inside (BadImageFormatException before any window). Only
+           System.Private.CoreLib must be inside: the single-file host starts no other. -->
+      <ResolvedFileToPublish Condition="'%(Filename)' != 'System.Private.CoreLib' And ($([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.NETCore.App.Runtime.')) Or $([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.WindowsDesktop.App.Runtime.')))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <!-- build-release.bat passes our own OpenCV library (native/opencv/README.md). Every other build keeps the package's. -->
+  <Target Name="UseOurOpenCv" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(KaptionOpenCv)' != ''">
+    <Error Condition="!Exists('$(KaptionOpenCv)')" Text="KaptionOpenCv names no file: $(KaptionOpenCv)" />
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'OpenCvSharpExtern.dll'" />
+      <ResolvedFileToPublish Include="$(KaptionOpenCv)" RelativePath="OpenCvSharpExtern.dll" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
   <Target Name="CheckStandardMatcherPublish" AfterTargets="Publish" Condition="'$(KaptionIncludeKmx)' != 'true'">
     <Error Condition="'$(_BuildKmx)' == 'true' Or Exists('$(PublishDir)Lucene.Net.dll') Or Exists('$(PublishDir)J2N.dll') Or Exists('$(PublishDir)ZstdSharp.dll')"
            Text="Standard releases require a clean publish without experimental matcher libraries. Run dotnet publish with -p:KaptionIncludeKmx=false and a fresh output directory." />
@@ -255,7 +287,8 @@
     <PackageReference Include="Velopack" Version="1.2.161" />
     <!-- OpenCV's slim runtime (same version): no dnn, ml, video, videoio, highgui or contrib, 56 MB instead of 69 MB,
          no FFmpeg plugin; the app calls none of them. PaddleOCRSharp, GI-Test and the benchmark take the same runtime:
-         both packages ship OpenCvSharpExtern.dll. -->
+         both packages ship OpenCvSharpExtern.dll. A release carries our own signed build of the same version instead
+         (UseOurOpenCv below, native/opencv/README.md): a new version here needs a new build there. -->
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />

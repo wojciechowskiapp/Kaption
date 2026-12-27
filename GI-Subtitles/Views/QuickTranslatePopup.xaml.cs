@@ -57,6 +57,8 @@ namespace GI_Subtitles.Views
         private bool _automaticGuide;
         private bool _interacted;
         private bool _closing;
+        /// <summary>A character's guide opened over the game, by itself or with a click.</summary>
+        internal event Action GuideOpened;
         private Func<string> _overviewText;
         private QuickTranslateContext _context;
         private CharacterOverviewView _overview;
@@ -160,6 +162,7 @@ namespace GI_Subtitles.Views
             {
                 _automaticGuide = true;
                 context.Expand();
+                GuideOpened?.Invoke();
             }
             if (_interacted && _context?.IsExpanded == true) overview.RestoreSkills(_overview);
             bool redraw = _context?.IsExpanded == true; // a redraw keeps the page open, at the same place
@@ -252,6 +255,7 @@ namespace GI_Subtitles.Views
             PinFromInteraction();
             _automaticGuide = false;
             _context.Expand();
+            GuideOpened?.Invoke();
             ApplyMode();
             // Open where the recognised skill is; the page lays out first.
             if (_overview != null) ShowRecognizedSkill(_overview, _context, true);

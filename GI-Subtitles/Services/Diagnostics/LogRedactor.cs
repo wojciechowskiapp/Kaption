@@ -21,7 +21,8 @@
 //    - Email local parts. The domain is kept because it identifies the OAuth
 //      provider and is genuinely useful for triage; the local part is not.
 //
-//  What is deliberately NOT removed: game dialogue, file paths below the user
+//  What is deliberately NOT removed here: game dialogue (the bundle leaves it
+//  out itself, DialogueRecords, unless the player adds it), file paths below the user
 //  directory (a crash report keeps only the file's name), versions, hardware
 //  details. Those are the diagnostic payload.
 // ─────────────────────────────────────────────────────────────────────────────

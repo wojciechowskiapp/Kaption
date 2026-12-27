@@ -40,17 +40,25 @@ internal sealed class LearnPlan
         // vote per line and use recency to break ties. Never keep any line.
         var votes = new Dictionary<string, int>();
         int best = 0;
+        bool talked = false;
         foreach (var line in lines)
         {
             if (line.IsEmpty || GameRegistry.Current.Find(line.Game)?.Id != Track || line.At > utcNow ||
                 utcNow - line.At > RecentSession) continue;
             string topic = Classify(line.EnKey);
             if (topic == null) continue;
+            // A "please" is in almost every scene, so it says something only when nothing else does.
+            if (topic == "dialogue")
+            {
+                talked = true;
+                continue;
+            }
             int score = votes[topic] = votes.GetValueOrDefault(topic) + 1;
             if (score < best) continue;
             best = score;
             Topic = topic;
         }
+        if (best == 0 && talked) Topic = "dialogue";
     }
 
     private static string Classify(string packKey)

@@ -1,0 +1,8 @@
+{
+  "$comment": "The library Kaption's releases ship: built by the public OpenCV build run below and attested by GitHub. scripts/fetch-opencv.py downloads it, scripts/sign-release.py signs no other file of this name. Every field changes with a new build.",
+  "version": "4.14.0-kaption.1",
+  "package": "4.14.0.20261127",
+  "sha256": "ca7e6e98ee43e0005689b9ac15090dfaaed23d291c0cfe2110c205c370453189",
+  "url": "https://github.com/wojciechowskiapp/Kaption/releases/download/opencv-4.14.0-kaption.1/OpenCvSharpExtern.dll",
+  "run": "https://github.com/wojciechowskiapp/Kaption/actions/runs/51801163997"
+}

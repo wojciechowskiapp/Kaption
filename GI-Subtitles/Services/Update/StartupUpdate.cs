@@ -375,6 +375,7 @@ namespace GI_Subtitles.Services.Update
             if (downloaded == DownloadUiResult.Skipped)
             {
                 Logger.Log.Info($"Update at {moment}: the player skipped {target}; the start goes on.");
+                Usage.UsageCounters.Default.Add(Usage.UsageItems.UpdateSkipped);
                 return StartupUpdateOutcome.PlayerSkipped;
             }
             if (downloaded != DownloadUiResult.Completed)

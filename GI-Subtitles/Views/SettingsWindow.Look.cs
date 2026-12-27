@@ -8,6 +8,7 @@ using GI_Subtitles.Services.Capture;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Views.Shell;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -265,6 +266,9 @@ namespace GI_Subtitles.Views
             if (System.Windows.Application.Current?.MainWindow is MainWindow overlay) overlay.ApplyOverlayStyle();
             if (syncControls) SyncLookControls(OverlayStyle.FromConfig());
             SyncLookPage();
+            // Only on the open page: the start comes here too. Once a day: a dragged slider comes here on every step.
+            if (IsVisible && (NavTabs.SelectedItem as TabItem)?.Tag as string == Shell.SettingsNavigation.Look)
+                UsageCounters.Default.AddDaily(UsageItems.StyleChange);
         }
 
         /// <summary>Sliders and number boxes show the saved values (no handler writes while they move).</summary>

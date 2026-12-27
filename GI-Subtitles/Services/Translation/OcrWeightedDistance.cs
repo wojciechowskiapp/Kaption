@@ -175,6 +175,30 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
+        /// For every length n of the read, <paramref name="best"/>[n] is the distance from its first n letters to the start
+        /// of the key that fits them best. A read may have lost letters, so that start can be a little longer or shorter:
+        /// "ery casual." is one letter away from "Very casual.". Not banded: made only for the key that won a lookup.
+        /// </summary>
+        public static void CalculateToStart(ReadOnlySpan<char> read, ReadOnlySpan<char> key, Span<float> best)
+        {
+            key = key.Slice(0, Math.Min(key.Length, read.Length * 2));
+            Span<float> row = read.Length < 512 ? stackalloc float[read.Length + 1] : new float[read.Length + 1];
+            for (int i = 0; i < row.Length; i++) best[i] = row[i] = i;
+            for (int j = 1; j <= key.Length; j++)
+            {
+                float diagonal = row[0];
+                row[0] = j;
+                for (int i = 1; i < row.Length; i++)
+                {
+                    float dist = Math.Min(Math.Min(row[i], row[i - 1]) + 1f, diagonal + GetSubstitutionCost(read[i - 1], key[j - 1]));
+                    diagonal = row[i];
+                    row[i] = dist;
+                    if (dist < best[i]) best[i] = dist;
+                }
+            }
+        }
+
+        /// <summary>
         /// Integer-returning wrapper for backward compatibility with existing threshold checks.
         /// Returns the ceiling of the weighted distance.
         /// </summary>

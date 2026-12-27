@@ -15,7 +15,9 @@ using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Experiments;
 using GI_Subtitles.Services.Games;
+using GI_Subtitles.Services.QuickTranslate;
 using GI_Subtitles.Services.Translation;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -194,15 +196,49 @@ namespace GI_Subtitles.Views
             string game = CurrentGame();
             FarmBlock.Refresh(game);
             if (!string.Equals(_loadedFor, game, StringComparison.OrdinalIgnoreCase) ||
+                State == PageState.Error || // whatever held the file may have let go
                 NeedsRetranslation(_translatedWith, Pack, IsPackReady))
                 _ = LoadAsync(game);
         }
 
         internal void ShowShortcut(string keys)
         {
-            ShortcutHint.Visibility = string.IsNullOrWhiteSpace(keys) ? Visibility.Collapsed : Visibility.Visible;
+            _shortcut = keys;
             ShortcutHint.Text = string.Format(CultureInfo.CurrentUICulture,
                 L("Char_Page_Hint", "Press {0} in the game and select the character or skill name."), keys);
+            PlaceIntro();
+        }
+
+        private string _shortcut;
+        private bool _intro;
+        internal bool IntroUp => Intro.Visibility == Visibility.Visible;
+        /// <summary>The first-visit card has come or gone.</summary>
+        internal event Action IntroPlaced;
+
+        /// <summary>The first-visit card with the player's shortcut, once the list is there; null takes it away.</summary>
+        internal void ShowIntro(string keys)
+        {
+            _intro = !string.IsNullOrWhiteSpace(keys);
+            if (_intro) ShowShortcut(keys);
+            else PlaceIntro();
+        }
+
+        // The card says what the line under the list says, so only one of them shows.
+        private void PlaceIntro()
+        {
+            bool shortcut = !string.IsNullOrWhiteSpace(_shortcut), was = IntroUp;
+            _intro &= shortcut;
+            bool up = _intro && State == PageState.Ready && Browser.Visibility == Visibility.Visible;
+            if (up)
+            {
+                Intro.ShowKeys(_shortcut);
+                Intro.Text = string.Format(CultureInfo.CurrentUICulture, QuickTranslateSettings.Load().AutoGuide
+                    ? L("Char_Intro_Text", "In the game, press {0} and select just the character's name. Kaption opens their guide right there.")
+                    : L("Char_Intro_TextCard", "In the game, press {0} and select just the character's name. You can open their guide from the translation card."), _shortcut);
+            }
+            Intro.Visibility = up ? Visibility.Visible : Visibility.Collapsed;
+            ShortcutHint.Visibility = shortcut && !up ? Visibility.Visible : Visibility.Collapsed;
+            if (up != was) IntroPlaced?.Invoke();
         }
 
         /// <summary>True when text was built without the now-ready pack (or with an older one).</summary>
@@ -287,7 +323,8 @@ namespace GI_Subtitles.Views
                 ApplyFilter();
                 // Keep the open character after a refresh, else open the first one: the page is never blank.
                 var shown = CharacterList.ItemsSource as IList<CharacterListItem>;
-                var keep = shown?.FirstOrDefault(i => i.Id == selectedId) ?? shown?.FirstOrDefault();
+                var keep = shown?.FirstOrDefault(i => i.Id == selectedId) ??
+                    shown?.FirstOrDefault(i => i.Id == Config.Get<string>(LastCharacterKey(game), null)) ?? shown?.FirstOrDefault();
                 if (keep != null)
                 {
                     CharacterList.SelectedItem = keep;
@@ -343,6 +380,7 @@ namespace GI_Subtitles.Views
             SetSkeleton(DetailSkeleton, state == PageState.Loading || (state == PageState.Ready && OverviewHost.Content == null));
             CharacterList.Visibility = state == PageState.Loading ? Visibility.Hidden : Visibility.Visible;
             if (state == PageState.Loading) CountText.Text = "";
+            PlaceIntro();
         }
 
         private void SetSkeleton(FrameworkElement skeleton, bool on)
@@ -664,6 +702,10 @@ namespace GI_Subtitles.Views
 
         // ── detail ───────────────────────────────────────────────────────
 
+        /// <summary>The character open last in a game, so the page opens on it after a restart or a game switch.</summary>
+        private static string LastCharacterKey(string game) =>
+            "Characters.Last." + GI_Subtitles.Services.Detection.GameRegionProfile.Get(game).GameId;
+
         internal Task PendingSelection { get; private set; } = Task.CompletedTask;
 
         private void CharacterList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -675,7 +717,8 @@ namespace GI_Subtitles.Views
             try
             {
                 var item = CharacterList.SelectedItem as CharacterListItem;
-                OverviewHost.IsEnabled = item != null && item.Id == _shownId;
+                // A search that hides the open character selects nothing, and the guide stays usable.
+                OverviewHost.IsEnabled = item == null ? OverviewHost.Content != null : item.Id == _shownId;
                 if (item == null || item.Id == _shownId) return;
                 var catalog = _catalog;
                 var record = catalog.Find(item.Id);
@@ -699,7 +742,11 @@ namespace GI_Subtitles.Views
 
                 var next = Overview(model);
                 next.Finder.RestoreFrom((OverviewHost.Content as CharacterOverviewView)?.Finder);
+                // The page opens on the last character by itself: only a character the player goes to is counted.
+                if (_shownId != null) UsageCounters.Default.Add(UsageItems.CharacterView);
                 _shownId = item.Id;
+                string lastKey = LastCharacterKey(catalog.Game);
+                if (Host != null && Config.Get<string>(lastKey, null) != item.Id) Config.Set(lastKey, item.Id);
                 OverviewHost.Content = next;
                 VisitTeam(next);
                 OverviewHost.IsEnabled = true;

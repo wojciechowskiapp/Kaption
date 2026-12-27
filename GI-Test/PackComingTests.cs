@@ -110,7 +110,7 @@ namespace GI_Test
                 SettingsWindow.ApplyStartCardTo(window.FindName, state, inputs, L, CultureInfo.GetCultureInfo("pl-PL"));
                 SettingsWindow.ApplyStateChipTo(window.FindName, state, L);
                 Assert.AreEqual("Napisy do tej gry są w drodze", ((TextBlock)window.FindName("StateCardTitle")).Text);
-                Assert.AreEqual("Wuthering Waves to nowość w Kaption. Gdy napisy będą gotowe, Kaption pobierze je sam przy następnym uruchomieniu.",
+                Assert.AreEqual("Wuthering Waves to nowość w Kaption. Gdy napisy będą gotowe, Kaption pobierze je sam.",
                     ((TextBlock)window.FindName("StateCardDetail")).Text);
                 Assert.AreEqual("Wkrótce", ((TextBlock)window.FindName("DashOcrDetailStatus")).Text);
                 Assert.AreEqual(System.Windows.Visibility.Collapsed, ((Button)window.FindName("DashToggleOcrButton")).Visibility,

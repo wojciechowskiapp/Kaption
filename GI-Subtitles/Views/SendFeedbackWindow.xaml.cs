@@ -216,7 +216,8 @@ namespace GI_Subtitles.Views
                 }
                 else if (code >= 400 && code < 500)
                 {
-                    msg = ex.Error?.Describe() ?? L("Feedback_Error_Rejected", "The server rejected the request.");
+                    msg = L("Feedback_Error_Rejected", "The server rejected the request.");
+                    Logger.Log.Info($"SendFeedback: refused with {code}: {ex.Error?.Describe()}"); // in English, for us
                 }
                 else
                 {
@@ -234,7 +235,8 @@ namespace GI_Subtitles.Views
             }
             catch (ForbiddenException ex)
             {
-                ShowError(ex.Message);
+                Logger.Log.Info($"SendFeedback: refused: {ex.Message}");
+                ShowError(L("Feedback_Error_Rejected", "The server rejected the request."));
                 SetSendingState(false);
             }
             catch (ApiUnavailableException)

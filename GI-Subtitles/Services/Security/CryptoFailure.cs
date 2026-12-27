@@ -1,5 +1,6 @@
 using System;
 using System.Security.Cryptography;
+using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Security
 {
@@ -20,5 +21,12 @@ namespace GI_Subtitles.Services.Security
             }
             return false;
         }
+
+        /// <summary>
+        /// True when the file could be opened and what is in it is no protected file at all: zeros after a power cut, a
+        /// cut-off header. Never for a file another program holds.
+        /// </summary>
+        public static bool IsDamaged(Exception ex) =>
+            !SafeFile.IsHeld(ex) && SafeFile.Any(ex, e => e is System.IO.InvalidDataException);
     }
 }

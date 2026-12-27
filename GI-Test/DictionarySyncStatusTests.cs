@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -31,6 +28,7 @@ namespace GI_Test
             [DictionarySyncStatus.Offline] = "Sync_Status_Offline",
             [DictionarySyncStatus.NothingListed] = "Sync_Status_NothingListed",
             [DictionarySyncStatus.Failed] = "Sync_Status_Failed",
+            [DictionarySyncStatus.DiskFull] = "Sync_Status_DiskFull",
         };
 
         [TestMethod]
@@ -147,6 +145,27 @@ namespace GI_Test
             finally { PackAvailability.Reset(); }
         }
 
+        /// <summary>A disk with no room: the player reads how many megabytes to free, and nothing is downloaded in vain.</summary>
+        [TestMethod]
+        public async Task NoRoomForThePack_SaysHowMuchToFree_BeforeAnyDownload()
+        {
+            const long size = 4L << 50;   // larger than any disk
+            using var server = new StubApi(200, "{\"items\":[{\"id\":\"fv1\",\"game\":\"noroom\",\"language\":\"pl\",\"version\":\"1\"," +
+                $"\"file_size\":{size},\"file_sha256\":\"{new string('a', 64)}\"}}]}}");
+            using var license = SignedIn(server.BaseUrl);
+            try
+            {
+                var result = await new DictionarySyncService(new KaptionApiClient(server.BaseUrl), license, TestProtection.Create())
+                    .SyncAsync("noroom", "pl", CancellationToken.None);
+
+                Assert.AreEqual(DictionarySyncStatus.DiskFull, result.Status);
+                Assert.IsTrue(result.MissingBytes > size, $"{result.MissingBytes}");
+                Assert.IsFalse(server.Paths.Any(p => p.Contains("/download/")), string.Join(", ", server.Paths));
+                StringAssert.Contains(DictionarySyncNotice.Fill(DictionarySyncNotice.For(result.Status).Value.Fallback, 300L << 20), "300 MB");
+            }
+            finally { PackAvailability.Reset(); }
+        }
+
         [TestMethod]
         [DataRow(401, "{}", DictionarySyncStatus.NotSignedIn)]
         [DataRow(403, "{}", DictionarySyncStatus.NothingListed)]
@@ -201,6 +220,7 @@ namespace GI_Test
             // FormatL passes {0}=language and {1}=game; a translation missing one would drop it.
             string body = strings["Dialog_DownloadFailed_Body"];
             Assert.IsTrue(body.Contains("{0}") && body.Contains("{1}"), $"{file} Dialog_DownloadFailed_Body: {body}");
+            StringAssert.Contains(strings["Sync_Status_DiskFull"], "{0} MB", $"{file}: the missing megabytes");
         }
 
         /// <summary>
@@ -220,65 +240,6 @@ namespace GI_Test
             static FieldInfo Field(string name) =>
                 typeof(LicenseService).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new MissingFieldException(nameof(LicenseService), name);
-        }
-
-        /// <summary>Answers every request on a loopback port with one status and body, and records the paths.</summary>
-        private sealed class StubApi : IDisposable
-        {
-            private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-            private readonly CancellationTokenSource _stop = new();
-            private readonly List<string> _paths = new();
-
-            public StubApi(int status, string body)
-            {
-                _listener.Start();
-                BaseUrl = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
-                _ = Task.Run(() => ServeAsync(status, body));
-            }
-
-            public string BaseUrl { get; }
-
-            public IReadOnlyList<string> Paths { get { lock (_paths) return _paths.ToList(); } }
-
-            private async Task ServeAsync(int status, string body)
-            {
-                byte[] payload = Encoding.UTF8.GetBytes(body);
-                while (!_stop.IsCancellationRequested)
-                {
-                    TcpClient client;
-                    try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
-                    catch (Exception) { return; }
-                    using (client)
-                    {
-                        try
-                        {
-                            var stream = client.GetStream();
-                            var request = new StringBuilder();
-                            var buffer = new byte[4096];
-                            while (!request.ToString().Contains("\r\n\r\n"))
-                            {
-                                int read = await stream.ReadAsync(buffer, _stop.Token);
-                                if (read == 0) break;
-                                request.Append(Encoding.ASCII.GetString(buffer, 0, read));
-                            }
-                            string[] line = request.ToString().Split("\r\n")[0].Split(' ');
-                            if (line.Length > 1) lock (_paths) _paths.Add(line[1]);
-                            string head = $"HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\n" +
-                                          $"Content-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
-                            await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-                            await stream.WriteAsync(payload, _stop.Token);
-                        }
-                        catch (Exception) when (_stop.IsCancellationRequested) { return; }
-                        catch (IOException) { /* the client hung up; serve the next one */ }
-                    }
-                }
-            }
-
-            public void Dispose()
-            {
-                _stop.Cancel();
-                _listener.Stop();
-            }
         }
     }
 }

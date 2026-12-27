@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Settings;
+using GI_Subtitles.Services.Usage;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
@@ -64,6 +65,7 @@ namespace GI_Subtitles.Services.Diagnostics
         private long _sustainedSlowAt = -1;
         private bool _exhaustedThisSession, _cannotKeepUpThisSession, _balloonThisRun, _exhaustedThisRun;
         private ReaderFacts _reader;
+        private string _game;
 
         public PcCheck(ISettingsStore store, Func<DateTimeOffset> clock, Func<ulong?> freeMemory, IPcReports reports)
         {
@@ -102,6 +104,7 @@ namespace GI_Subtitles.Services.Diagnostics
         {
             lock (_gate)
             {
+                _game = _store.Get<string>("Game", null);
                 Timings.StartPeriod();
                 Timings.StartWindow();
                 _periodStartedAt = _clock();
@@ -125,6 +128,7 @@ namespace GI_Subtitles.Services.Diagnostics
         public bool RecordTimeout(double limitMs)
         {
             Timings.RecordTimeout(limitMs);
+            UsageCounters.Default.Add(UsageItems.ReaderTimeout);
             return AfterRecord();
         }
 
@@ -220,13 +224,15 @@ namespace GI_Subtitles.Services.Diagnostics
                 _periodStartedAt = _clock();
             }
             if (s.Reads == 0) return;
+            if (s.Reads >= PcVerdicts.MinReads) UsageCounters.Default.Add(UsageItems.ReadSpeed(s.MedianMs));
             ReaderFacts r = _reader;
             ulong? free = _freeMemory();
             Logger.Log.Info(string.Format(CultureInfo.InvariantCulture,
-                "Reading summary ({0}): {1} reads, median {2:0} ms, p90 {3:0} ms, longest {4:0} ms, {5} timeouts, " +
-                "{6:0}% gave a line; provider {7}, model {8}, free memory {9} GB.",
+                "Reading summary ({0}): game {10}, {1} reads, median {2:0} ms, p90 {3:0} ms, longest {4:0} ms, {5} timeouts, " +
+                "{6:0}% gave a line; provider {7}, model {8}, free memory {9} GB, Kaption's own heap {11} MB.",
                 why, s.Reads, s.MedianMs, s.P90Ms, s.LongestMs, s.Timeouts, s.LineShare * 100,
-                r?.Provider ?? "unknown", r?.Model ?? "unknown", free is { } f ? PcSnapshot.Gb(f) : "unknown"));
+                r?.Provider ?? "unknown", r?.Model ?? "unknown", free is { } f ? PcSnapshot.Gb(f) : "unknown",
+                _game ?? "unknown", GC.GetTotalMemory(forceFullCollection: false) >> 20));
         }
 
         /// <summary>The newest median read, for a report's context (0 before any read).</summary>
@@ -273,14 +279,15 @@ namespace GI_Subtitles.Services.Diagnostics
             {
                 if (_balloonThisRun || !DueSince(LastBalloonKey, BalloonGap)) return false;
                 _balloonThisRun = true;
+                return true;
             }
-            return true;
         }
 
         /// <summary>The tray really showed the notice: the week starts now.</summary>
         public void BalloonShown(PcReason reason)
         {
             _store.Set(LastBalloonKey, _clock().ToString("o", CultureInfo.InvariantCulture));
+            UsageCounters.Default.Add(UsageItems.SlowPcCannotKeepUp);
             Logger.Log.Info($"PC check: tray notice shown ({reason}).");
         }
 

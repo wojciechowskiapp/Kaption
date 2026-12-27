@@ -67,6 +67,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -91,6 +92,9 @@ namespace GI_Subtitles.Services.Translation
         public bool UpToDate { get; internal set; }
         public bool Skipped { get; internal set; }
         public bool Failed { get; internal set; }
+        /// <summary>For the player's line when this bundle was the only source of the game's own text.</summary>
+        public DictionarySyncStatus Status { get; internal set; }
+        public long MissingBytes { get; internal set; }
         public string Message { get; internal set; }
     }
 
@@ -123,9 +127,71 @@ namespace GI_Subtitles.Services.Translation
         /// is <c>result.Downloaded || result.UpToDate</c>.
         /// <paramref name="pairFileVersionId"/>: id of the installed translation
         /// pack, so the server can return the bundle released with it.
+        /// <paramref name="showProgress"/>: the player waits for this download, so the Start page shows it.
+        /// <paramref name="repair"/>: as in <see cref="DictionarySyncService.SyncAsync"/>.
+        /// One pass per game at a time: the start's subtitle check and the load ask for the same bundle together, and the
+        /// second one waits and takes the first one's answer. It asks for itself when that answer is not for it: another
+        /// pack's bundle, a pass its own caller stopped, or a repair the pass did not make.
         /// </summary>
         public async Task<GamedataSyncResult> SyncAsync(
-            string game, CancellationToken ct, string pairFileVersionId = null)
+            string game, CancellationToken ct, string pairFileVersionId = null,
+            bool showProgress = false, FileRepair repair = FileRepair.None)
+        {
+            var mine = new Pass(pairFileVersionId) { ShowProgress = showProgress };
+            while (true)
+            {
+                var running = Running.GetOrAdd(game ?? "", mine);
+                if (running == mine) break;
+                if (showProgress) running.ShowProgress = true;   // this caller's player waits for the same download
+                GamedataSyncResult other;
+                try { other = await running.Answer.Task.WaitAsync(ct).ConfigureAwait(false); }
+                catch (OperationCanceledException)
+                {
+                    return new GamedataSyncResult { Failed = true, Status = DictionarySyncStatus.Failed, Message = "Cancelled." };
+                }
+                if (other == null || running.Pair != pairFileVersionId) continue;
+                if (repair != FileRepair.None)
+                {
+                    if (other.Downloaded) return other;
+                    continue;
+                }
+                // The files are new for whoever fetched them: said twice, the start would ask for a restart it does not need.
+                return other.Downloaded ? new GamedataSyncResult { UpToDate = true } : other;
+            }
+
+            GamedataSyncResult answer = null;
+            try
+            {
+                var done = await SyncOnceAsync(game, ct, pairFileVersionId, mine, repair).ConfigureAwait(false);
+                if (done.Downloaded || done.UpToDate || !ct.IsCancellationRequested) answer = done;
+                return done;
+            }
+            finally
+            {
+                Running.TryRemove(game ?? "", out _);
+                mine.Answer.TrySetResult(answer);
+            }
+        }
+
+        private static readonly ConcurrentDictionary<string, Pass> Running = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>A sync under way. Its answer is null when it has none for others.</summary>
+        private sealed class Pass(string pair)
+        {
+            private volatile bool _showProgress;
+            public string Pair { get; } = pair;
+            /// <summary>A player waits for it. A caller that joins later can switch it on.</summary>
+            public bool ShowProgress { get => _showProgress; set => _showProgress = value; }
+            public TaskCompletionSource<GamedataSyncResult> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private sealed class PassProgress(Pass pass, IProgress<double> shown) : IProgress<double>
+        {
+            public void Report(double value) { if (pass.ShowProgress) shown.Report(value); }
+        }
+
+        private async Task<GamedataSyncResult> SyncOnceAsync(
+            string game, CancellationToken ct, string pairFileVersionId, Pass pass, FileRepair repair)
         {
             var result = new GamedataSyncResult();
             var watch = Stopwatch.StartNew();
@@ -138,10 +204,13 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
+            if (repair != FileRepair.None) MarkForRepair(game, repair, ManifestPath);
+
             var session = _license.CurrentActivation;
             if (session == null || string.IsNullOrEmpty(session.DeviceSessionJwt))
             {
                 result.Skipped = true;
+                result.Status = DictionarySyncStatus.NotSignedIn;
                 result.Message = "GamedataSync: skipped — no active license session.";
                 Logger.Log.Info(result.Message);
                 return result;
@@ -151,6 +220,7 @@ namespace GI_Subtitles.Services.Translation
             if (distKey == null || distKey.Length != 32)
             {
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.KeyMissing;
                 result.Message = "GamedataSync: distribution key missing — re-activate to refresh.";
                 Logger.Log.Warn(result.Message);
                 return result;
@@ -168,8 +238,9 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedException ex)
             {
                 Logger.Log.Warn($"GamedataSync: listing returned 401 — {ex.Message}");
-                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}"); } catch { /* best-effort */ }
+                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.NotSignedIn;
                 result.Message = "Please sign in again.";
                 return result;
             }
@@ -180,6 +251,7 @@ namespace GI_Subtitles.Services.Translation
                 // published" branch below.
                 Logger.Log.Info($"GamedataSync: /gamedata returned 403 — tier-gated. {ex.Message}");
                 result.Skipped = true;
+                result.Status = DictionarySyncStatus.NothingListed;
                 result.Message = "No gamedata bundle on your current plan — using runtime build.";
                 return result;
             }
@@ -190,6 +262,7 @@ namespace GI_Subtitles.Services.Translation
                 // bundle. A network wobble shouldn't scare the user.
                 Logger.Log.Info($"GamedataSync: offline ({ex.Message}) — using cached bundle.");
                 result.Skipped = true;
+                result.Status = DictionarySyncStatus.Offline;
                 result.Message = "Offline.";
                 return result;
             }
@@ -197,6 +270,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 Logger.Log.Warn($"GamedataSync: unexpected listing failure: {ex.Message}");
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.Failed;
                 result.Message = ex.Message;
                 return result;
             }
@@ -210,6 +284,7 @@ namespace GI_Subtitles.Services.Translation
                 // No bundle published yet — desktop falls back to the legacy
                 // runtime build path. Not a failure.
                 result.Skipped = true;
+                result.Status = DictionarySyncStatus.NothingListed;
                 result.Message = $"No gamedata bundle available for {game} yet — using runtime build.";
                 Logger.Log.Info($"GamedataSync: no bundle on R2 for {game}; falling back to DialogGraphDownloader.");
                 return result;
@@ -225,6 +300,8 @@ namespace GI_Subtitles.Services.Translation
             // (random AES-CBC IV), so it catches every real publish.
             // Legacy manifests without FileSha256 force a one-shot
             // re-download.
+            if (repair != FileRepair.None && manifest.TryGetValue(key, out var broken) && broken != null)
+                Mark(broken, repair);   // a full disk may have kept the first save out
             bool shaMatches = manifest.TryGetValue(key, out var existing)
                 && !string.IsNullOrEmpty(existing.FileSha256)
                 && string.Equals(existing.FileSha256, latest.Sha256, StringComparison.OrdinalIgnoreCase);
@@ -232,6 +309,7 @@ namespace GI_Subtitles.Services.Translation
             if (existing != null
                 && string.Equals(existing.Version, latest.Version, StringComparison.Ordinal)
                 && shaMatches
+                && !existing.Refetch
                 && LocalBundleIsComplete(game, existing.TextMapEnFromBundle))
             {
                 Logger.Log.Info(
@@ -251,13 +329,15 @@ namespace GI_Subtitles.Services.Translation
                 $"GamedataSync: downloading {game} v{latest.Version} " +
                 $"({latest.Size:N0} bytes, id={latest.GamedataVersionId})");
             var dlWatch = Stopwatch.StartNew();
+            if (pass.ShowProgress) DictionarySyncService.PublishProgress(new DictionarySyncService.DownloadProgressInfo(game, "EN", 0, latest.Size));
             try
             {
+                SafeFile.RequireRoom(GameDataPaths.GameDir(game), 2 * latest.Size);
                 await _api.DownloadGamedataAsync(
                     session.DeviceSessionJwt,
                     latest,
                     tmpBundle,
-                    progress: null,
+                    progress: new PassProgress(pass, new DictionarySyncService.PackProgress(game, "EN", latest.Size)),
                     ct: ct,
                     distributionKey: distKey).ConfigureAwait(false);
             }
@@ -267,6 +347,7 @@ namespace GI_Subtitles.Services.Translation
                 Logger.Log.Info("GamedataSync: download cancelled.");
                 TryDelete(tmpBundle);
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.Failed;
                 result.Message = "Cancelled.";
                 return result;
             }
@@ -276,16 +357,40 @@ namespace GI_Subtitles.Services.Translation
                 Logger.Log.Warn($"GamedataSync: download failed on the network: {ex.Message}");
                 TryDelete(tmpBundle);
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.Failed;
                 result.Message = ex.Message;
+                return result;
+            }
+            catch (UnauthorizedException ex)
+            {
+                Logger.Log.Warn($"GamedataSync: download returned 401 — {ex.Message}");
+                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                TryDelete(tmpBundle);
+                result.Failed = true;
+                result.Status = DictionarySyncStatus.NotSignedIn;
+                result.Message = "Please sign in again.";
                 return result;
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"GamedataSync: download failed: {ex.Message}", ex);
                 TryDelete(tmpBundle);
                 result.Failed = true;
+                result.Status = DictionarySyncStatus.Failed;
                 result.Message = ex.Message;
+                if (SafeFile.IsDiskFull(ex))
+                {
+                    result.Status = DictionarySyncStatus.DiskFull;
+                    result.MissingBytes = SafeFile.MissingOr(ex, GameDataPaths.GameDir(game), 2 * latest.Size, latest.Size);
+                    Logger.Log.Warn($"GamedataSync: no room for the {game} bundle: {result.MissingBytes:N0} bytes more needed.");
+                }
+                else if (DictionarySyncService.IsRateLimit(ex) || SafeFile.IsHeld(ex))
+                    Logger.Log.Warn($"GamedataSync: download failed, the next sync tries again: {ex.Message}");
+                else Logger.Log.Error($"GamedataSync: download failed: {ex.Message}", ex);
                 return result;
+            }
+            finally
+            {
+                if (pass.ShowProgress) DictionarySyncService.PublishProgress(null);
             }
             dlWatch.Stop();
 
@@ -320,6 +425,9 @@ namespace GI_Subtitles.Services.Translation
             {
                 result.Failed = true;
                 result.Message = install.Message;
+                result.Status = install.DiskFull ? DictionarySyncStatus.DiskFull : DictionarySyncStatus.Failed;
+                if (install.DiskFull)
+                    result.MissingBytes = SafeFile.MissingOr(null, GameDataPaths.GameDir(game), 2 * latest.Size, latest.Size);
                 return result;
             }
 
@@ -335,6 +443,7 @@ namespace GI_Subtitles.Services.Translation
                 DownloadedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 FileSizeBytes = latest.Size,
                 TextMapEnFromBundle = textMapEnInstalled,
+                RepairedSha256 = existing?.RepairedSha256,
             };
             SaveManifest(manifest);
 
@@ -364,6 +473,7 @@ namespace GI_Subtitles.Services.Translation
         {
             public bool Success { get; internal set; }
             public string Message { get; internal set; }
+            public bool DiskFull { get; internal set; }
             public long SplitMs { get; internal set; }
             /// <summary>True when the bundle carried <see cref="TextMapEnSection"/>
             /// and <c>TextMapEN.json</c> was written from it.</summary>
@@ -411,7 +521,9 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error($"GamedataSync: bundle parse failed: {ex.Message}");
+                    outcome.DiskFull = SafeFile.IsDiskFull(ex);
+                    if (outcome.DiskFull) Logger.Log.Warn($"GamedataSync: the disk filled up while unpacking: {ex.Message}");
+                    else Logger.Log.Error($"GamedataSync: bundle parse failed: {ex.Message}");
                     outcome.Message = "Bundle parse failed — the download may be corrupt. Please retry.";
                     return outcome;
                 }
@@ -539,7 +651,9 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error($"GamedataSync: section write failed: {ex.Message}");
+                    outcome.DiskFull = SafeFile.IsDiskFull(ex);
+                    if (outcome.DiskFull || SafeFile.IsHeld(ex)) Logger.Log.Warn($"GamedataSync: section not written, the next sync tries again: {ex.Message}");
+                    else Logger.Log.Error($"GamedataSync: section write failed: {ex.Message}");
                     outcome.Message = ex.Message;
                     return outcome;
                 }
@@ -628,6 +742,7 @@ namespace GI_Subtitles.Services.Translation
                                     var section = utf8.Slice(
                                         origin + (int)valueStart, (int)(valueEnd - valueStart));
                                     fs.Write(section);
+                                    fs.Flush(flushToDisk: true);
                                 }
                                 hasTextMapEn = true;
                             }
@@ -672,8 +787,7 @@ namespace GI_Subtitles.Services.Translation
             string finalPath = GameDataPaths.TextMapJson(game, "EN");
             try
             {
-                if (File.Exists(finalPath)) File.Delete(finalPath);
-                File.Move(stagePath, finalPath);
+                SafeFile.Replace(stagePath, finalPath);
 
                 // The sidecar belongs to the upstream-mirror path. Leaving a
                 // stale one behind would let a future mirrored fetch think it
@@ -695,8 +809,9 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                Logger.Log.Error(
-                    $"GamedataSync: could not commit {TextMapEnSection} to {finalPath}: {ex.Message}");
+                string message = $"GamedataSync: could not commit {TextMapEnSection} to {finalPath}: {ex.Message}";
+                if (SafeFile.IsHeld(ex) || SafeFile.IsDiskFull(ex)) Logger.Log.Warn(message);
+                else Logger.Log.Error(message);
                 TryDelete(stagePath);
                 return false;
             }
@@ -727,12 +842,10 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// Forget the installed bundle for <paramref name="game"/>, so the next <see cref="SyncAsync"/>
-        /// downloads it even when the published sha is unchanged. True when a row was dropped.
+        /// Asks the next <see cref="SyncAsync"/> for the installed bundle again, its files staying in place until then.
+        /// True when there is a row to mark.
         /// </summary>
-        public static bool ForgetInstalled(string game) => ForgetInstalled(game, ManifestPath);
-
-        internal static bool ForgetInstalled(string game, string manifestPath)
+        internal static bool MarkForRepair(string game, FileRepair repair, string manifestPath)
         {
             if (string.IsNullOrWhiteSpace(game))
                 return false;
@@ -740,13 +853,24 @@ namespace GI_Subtitles.Services.Translation
             lock (_manifestLock)
             {
                 var manifest = LoadManifest(manifestPath);
-                if (!manifest.Remove(ManifestKey(game)))
+                if (!manifest.TryGetValue(ManifestKey(game), out var row) || row == null)
                     return false;
+                Mark(row, repair);
                 SaveManifest(manifest, manifestPath);
             }
-            Logger.Log.Info($"GamedataSync: forgot the installed {game} bundle; the next sync downloads it again.");
             return true;
         }
+
+        private static void Mark(GamedataManifestEntry row, FileRepair repair)
+        {
+            row.Refetch = true;
+            if (repair == FileRepair.Damaged) row.RepairedSha256 = row.FileSha256;
+        }
+
+        /// <summary>False once the installed bundle has been downloaded a second time for having broken files.</summary>
+        internal static bool MayRepairDamage(string game) =>
+            !LoadManifest().TryGetValue(ManifestKey(game), out var row) || row == null || row.Refetch
+            || string.IsNullOrEmpty(row.RepairedSha256) || !string.Equals(row.RepairedSha256, row.FileSha256, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// The machine-bound files a bundle install writes for <paramref name="game"/>: the five
@@ -796,10 +920,7 @@ namespace GI_Subtitles.Services.Translation
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(manifestPath));
-                    string tmp = manifestPath + ".tmp";
-                    File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, JsonDefaults.Indented));
-                    if (File.Exists(manifestPath)) File.Delete(manifestPath);
-                    File.Move(tmp, manifestPath);
+                    SafeFile.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, JsonDefaults.Indented));
                 }
                 catch (Exception ex)
                 {
@@ -855,6 +976,10 @@ namespace GI_Subtitles.Services.Translation
             /// TextMapEN comes from the public mirror instead.
             /// </summary>
             public bool TextMapEnFromBundle { get; set; }
+            /// <summary>The installed files cannot be read: the next sync downloads the bundle again whatever its version.</summary>
+            public bool Refetch { get; set; }
+            /// <summary>The <see cref="FileSha256"/> already downloaded again once because its files were broken.</summary>
+            public string RepairedSha256 { get; set; }
         }
     }
 }

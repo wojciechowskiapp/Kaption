@@ -32,12 +32,12 @@ internal sealed class StudySession(Func<DateTime> utcNow = null)
 
     private readonly Func<DateTime> _utcNow = utcNow ?? (() => DateTime.UtcNow);
     private readonly List<Seen> _seen = new(64);
-    private readonly Queue<StudyLine> _lines = new();
+    private readonly List<StudyLine> _lines = [];
     private StudyLesson _finished;
     private string _game, _playerRole, _lastKey, _lastLine, _lastReply, _account;
     private int _count;
     private DateTime _lastAt;
-    private bool _replyBefore, _gameRan;
+    private bool _replyBefore, _gameRan, _endedShort;
 
     /// <summary>
     /// The subtitle path's one call, on every tick a subtitle shows. The same line again is one comparison; a new one
@@ -61,6 +61,7 @@ internal sealed class StudySession(Func<DateTime> utcNow = null)
             _seen.Clear();
             End();
             _finished = null;
+            _endedShort = false;
             _account = account;
         }
         Settle();
@@ -94,13 +95,20 @@ internal sealed class StudySession(Func<DateTime> utcNow = null)
     /// </summary>
     internal StudyLesson Lesson => Collected.Count >= LessonLines ? new StudyLesson(_game, [.. _lines]) : _finished;
 
+    /// <summary>Whether <see cref="Lesson"/> is there, without copying it.</summary>
+    internal bool HasLesson => Collected.Count >= LessonLines || _finished != null;
+
+    /// <summary>The player did talk to someone in this game or the last one, only not enough for a lesson.</summary>
+    internal bool TooShort => Collected.Count == 0 ? _endedShort : _lines.Count < LessonLines;
+
     private void Settle()
     {
         foreach (var seen in _seen)
         {
             var (isDialogue, speaker) = seen.Graph.StudyDialogue(seen.Key);
             // A menu between two reads of a line does not make it two lines, nor does an answer already added.
-            if (!isDialogue || seen.Key == _lastLine || seen.Key == _lastReply) continue;
+            if (!isDialogue || SameInBoth(seen.Key, seen.Pl) || seen.Key == _lastLine || seen.Key == _lastReply) continue;
+            DropLeadIn(seen.Key, speaker);
             if (_count > 0 && seen.At - _lastAt >= Silence) End();
             _lastAt = seen.At;
             _lastLine = seen.Key;
@@ -121,15 +129,33 @@ internal sealed class StudySession(Func<DateTime> utcNow = null)
         if (_count >= SessionLines) End();
     }
 
+    /// <summary>A speaker's name read as if it were said, or "...": there is nothing to learn from it.</summary>
+    private static bool SameInBoth(string en, string pl) => string.Equals(en, pl, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The line before was only the start of this one being typed ("Perhaps", then "Perhaps if you'd..."), or its
+    /// speaker's name, which can be an item of the pack too.
+    /// </summary>
+    private void DropLeadIn(string line, string speaker)
+    {
+        while (_lines.Count > 0 && _lines[^1] is var last
+            && (last.En == speaker || last.En == _lastLine && line.StartsWith(last.En, StringComparison.Ordinal)))
+        {
+            _replyBefore = last.Marks.HasFlag(StudyMark.ReplyBefore);
+            _lines.RemoveAt(_lines.Count - 1);
+            _count--;
+        }
+    }
+
     private void Add(string en, string pl, string speaker, long at, StudyMark marks)
     {
-        if (string.IsNullOrWhiteSpace(en) || string.IsNullOrWhiteSpace(pl)) return;
+        if (string.IsNullOrWhiteSpace(en) || string.IsNullOrWhiteSpace(pl) || SameInBoth(en, pl)) return;
         // The pack reader fills a stand-in name in on the Polish side only.
         if (en.Contains(PlayerName, StringComparison.Ordinal)) pl = pl.Replace(PackPlayerName, PlayerName, StringComparison.Ordinal);
         if (_replyBefore) marks |= StudyMark.ReplyBefore;
         _replyBefore = false;
-        _lines.Enqueue(new StudyLine(en, pl, speaker, at, marks));
-        if (_lines.Count > KeptLines) _lines.Dequeue();
+        _lines.Add(new StudyLine(en, pl, speaker, at, marks));
+        if (_lines.Count > KeptLines) _lines.RemoveAt(0);
         _count++;
     }
 
@@ -140,6 +166,7 @@ internal sealed class StudySession(Func<DateTime> utcNow = null)
     private void End()
     {
         if (_lines.Count >= LessonLines) _finished = new StudyLesson(_game, [.. _lines]);
+        if (_lines.Count > 0) _endedShort = _lines.Count < LessonLines;
         _lines.Clear();
         _count = 0;
         _lastLine = _lastReply = null;

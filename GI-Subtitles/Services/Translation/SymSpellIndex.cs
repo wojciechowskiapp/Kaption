@@ -450,10 +450,7 @@ namespace GI_Subtitles.Services.Translation
                 writer.Write(kvp.Key);
                 int[] arr = kvp.Value;
                 writer.Write(arr.Length);
-                for (int i = 0; i < arr.Length; i++)
-                {
-                    writer.Write(arr[i]);
-                }
+                OptimizedMatcher.WriteInt32s(writer, arr);
             }
         }
 

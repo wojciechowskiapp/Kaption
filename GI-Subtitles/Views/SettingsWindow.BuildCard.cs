@@ -11,6 +11,7 @@ using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Cards;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Views.Shell;
+using GI_Subtitles.Services.Usage;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
@@ -18,8 +19,8 @@ namespace GI_Subtitles.Views
     /// <summary>
     /// "Karta buildu": Start's Skróty tile and the Characters header open the build card maker on kaption.one with the
     /// player's UID, read off the game screen (Services/Cards/UidReader) or remembered from the last read. No message
-    /// box: one quiet line under the entry while it reads, and when no UID could be read (the page then asks for it) or
-    /// the text reader is still loading. Start › Zaawansowane shows what is remembered and forgets it.
+    /// box: one quiet line under the entry while it reads, then with which UID the page opened, or that none could be read
+    /// (the page then asks for it) or that the text reader is still loading. Start › Zaawansowane shows what is remembered and forgets it.
     /// </summary>
     public partial class SettingsWindow
     {
@@ -64,6 +65,7 @@ namespace GI_Subtitles.Views
                 var reader = ReadUidFromScreen ?? ReadUidOffTheScreenAsync;
                 BuildCardTarget target = await BuildCardEntry.ResolveAsync(game, SiteLanguage(), () => reader(game));
                 OpenUrl?.Invoke(target.Url);
+                Count(UsageItems.BuildCard);
                 showNote?.Invoke(BuildCardLine(target, game, Engine == EngineStatus.Failed, L));
                 string how = target.Source switch
                 {
@@ -72,7 +74,8 @@ namespace GI_Subtitles.Views
                     _ => "no UID",
                 };
                 Logger.Log.Info($"Build card opened for {game} with {how}.");
-                RefreshBuildCardMemory();
+                OnPlayerChanged();
+                if (target.Source == UidSource.Screen && IsVisible) RefreshFarmBlock(); // offered there, and it may set the server
             }
             catch (Exception ex)
             {
@@ -86,14 +89,16 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
-        /// The line under the entry once the page is open: none when it opened with a UID. When the text reader was not
+        /// The line under the entry once the page is open: with a UID, which one and where to forget a misread one, since it
+        /// is kept for the next time. When the text reader was not
         /// ready because it is still loading, that is what the line says (after a failed start the plain line is the true
         /// one). Otherwise the plain line, which for Star Rail and ZZZ adds that those games show the UID in their menu.
         /// Static so the tests run the app's own choice.
         /// </summary>
         internal static string BuildCardLine(BuildCardTarget target, string gameId, bool readerFailed, Func<string, string, string> L)
         {
-            if (target.Uid != null) return null;
+            if (target.Uid != null)
+                return string.Format(CultureInfo.CurrentCulture, L("card_Opened_Format", "Opened with UID {0}. Not yours? Forget it on Start, under Advanced."), target.Uid);
             if (target.ReadOutcome == UidReadOutcome.NoReader && !readerFailed)
                 return L("card_Reader_Loading", "The text reader is still loading. Try again in a moment.");
             string line = L("card_Uid_NotRead", "Couldn't read the UID from the game screen. Type it on the page.");
@@ -181,30 +186,34 @@ namespace GI_Subtitles.Views
         // ── Start › Zaawansowane: what is remembered, and "Zapomnij UID" ──
 
         private void RefreshBuildCardMemory() =>
-            ApplyBuildCardMemoryTo(FindName, BuildCardMemory.All(), L, CultureInfo.CurrentUICulture);
+            ApplyBuildCardMemoryTo(FindName, BuildCardMemory.All(), L, CultureInfo.CurrentUICulture, BuildCardMemory.RemovalOwed);
 
         /// <summary>
         /// Fills the build card row under Start › Zaawansowane: the remembered UIDs by game, and "Zapomnij UID" enabled
-        /// only when there is one. Static so the render tests run the app's code.
+        /// only when there is one, or when an earlier removal is still owed (then the line says so). Static so the render tests run the app's code.
         /// </summary>
         internal static void ApplyBuildCardMemoryTo(Func<string, object> find, IReadOnlyList<(string GameId, string Uid)> remembered,
-            Func<string, string, string> L, CultureInfo culture)
+            Func<string, string, string> L, CultureInfo culture, bool removalOwed = false)
         {
             remembered ??= Array.Empty<(string, string)>();
             if (find("BuildCardMemoryText") is TextBlock text)
-                text.Text = remembered.Count == 0
+                text.Text = removalOwed && remembered.Count == 0
+                    ? L("FarmBlock_ForgetFailed", "Windows is still holding a file with your data. Try again in a moment.")
+                    : remembered.Count == 0
                     ? L("card_Memory_None", "No UID saved. Next time Kaption reads it from the game screen.")
                     : string.Format(culture, L("card_Memory_Format", "Saved: {0}"),
                         string.Join(" · ", remembered.Select(r => $"{GameRegionProfile.DisplayNameOf(r.GameId)} {r.Uid}")));
-            if (find("BuildCardForgetButton") is UIElement forget) forget.IsEnabled = remembered.Count > 0;
+            if (find("BuildCardForgetButton") is UIElement forget) forget.IsEnabled = remembered.Count > 0 || removalOwed;
         }
 
         private void BuildCardForget_Click(object sender, RoutedEventArgs e)
         {
-            int forgotten = BuildCardMemory.ForgetAll();
+            bool owed = BuildCardMemory.RemovalOwed;
+            int forgotten = BuildCardMemory.ForgetAll(out bool gone);
             Logger.Log.Info($"Build card: forgot {forgotten} remembered UID(s).");
-            RefreshBuildCardMemory();
-            if (forgotten > 0 && BuildCardMemoryText != null)
+            OnPlayerChanged();
+            if (IsVisible) RefreshFarmBlock(); // the Characters page shows the same UID
+            if (gone && (forgotten > 0 || owed) && BuildCardMemoryText != null)
                 BuildCardMemoryText.Text = L("card_Forget_Done", "Forgotten. Next time Kaption reads the UID from the game screen.");
             ShowStartBuildCardNote(null);
         }

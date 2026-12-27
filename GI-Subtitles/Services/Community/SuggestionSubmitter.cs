@@ -230,6 +230,7 @@ namespace GI_Subtitles.Services.Community
                 }
             }
             if (sent > 0) Logger.Log.Info($"Fix suggestions: {sent} sent for review.");
+            Usage.UsageCounters.Default.Add(Usage.UsageItems.FixSent, sent);
             if (changed) OnQueueChanged();
             return sent;
         }

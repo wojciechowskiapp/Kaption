@@ -33,6 +33,7 @@ using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.QuickTranslate;
 using GI_Subtitles.Services.Translation;
+using GI_Subtitles.Services.Usage;
 using System.Globalization;
 using GI_Subtitles.Common;
 using GI_Subtitles.Services.Rendering;
@@ -41,7 +42,6 @@ using System.Windows.Threading;
 // Explicit alias: PaddleOCRSharp also exports a `Logger`, so a bare `Logger` is ambiguous here.
 using Logger = GI_Subtitles.Common.Logger;
 
-[assembly: log4net.Config.XmlConfigurator(Watch = true)]
 namespace GI_Subtitles.Views
 {
     // GI_Subtitles.Views.Logger used to be declared here: a second static
@@ -82,14 +82,18 @@ namespace GI_Subtitles.Views
         private int _runtimeOcrRecoveryLevel;
         private int _runtimeOcrRecoveryInFlight;
         private readonly GI_Subtitles.Services.OCR.OcrDeviceLossPolicy _ocrDeviceLossPolicy = new();
-        // A stalled provider must not be handed the next frame immediately.
-        // Back-to-back 15s stalls kept a struggling DirectML device pinned at
-        // ~50% load with nothing to show for it, and they starve the recovery
-        // counters of wall-clock time to work with.
-        private static readonly TimeSpan OcrTimeoutBackoff = TimeSpan.FromSeconds(3);
+        // Every other read has its own shorter limit, so a reader held longer than this hangs.
+        private static readonly TimeSpan ReaderBusyLimit = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan QuickTranslateLimit = TimeSpan.FromSeconds(20);
+        // A rebuild that failed while the old reader still works is not repeated at once.
+        private const int RebuildHoldMs = 5 * 60_000;
+        private long _rebuildHeldUntil;
+        private int _rebuildFailureReported;
+        // Set by a rebuild that failing reads asked for, until a read succeeds.
+        private volatile bool _readsFailing;
+        private static readonly TimeSpan[] LostDeviceRetries = { TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2) };
+        private int _processorFailureTold;
         private const double ChangeThreshold = 0.01;
-        private const int EmptyFrameRetryLimit = 2;
-        private static readonly TimeSpan EmptyFrameRetryBackoff = TimeSpan.FromMilliseconds(500);
 
         // ── Feature flags ────────────────────────────────────────────────────
         //
@@ -136,6 +140,8 @@ namespace GI_Subtitles.Views
         // instead of needing a copy kept in sync.
         private readonly GI_Subtitles.Services.OCR.OcrTriggerGate _ocrGate =
             new GI_Subtitles.Services.OCR.OcrTriggerGate(ChangeThreshold);
+        // Keeps the match for a short line back while the game may still be typing a longer one.
+        private readonly TypingWatch _typingWatch = new();
         // Track whether the currently displayed content came from a fully stable OCR
         private volatile bool _lastOcrWasFullyStable = false;
         // Per-game via GameOcrTuning; see GameRegionProfile.ForceOcrAfterSeconds.
@@ -338,9 +344,13 @@ namespace GI_Subtitles.Views
         // MinValue means "never fell back", which keeps machines that started
         // on GDI (no DXGI support at all) from probing forever.
         private DateTime _dxgiRetryAfterUtc = DateTime.MinValue;
+        // The fast capture's screen while the dialogue area lies outside it; null when that is not why it is off.
+        private Rectangle? _dxgiScreenLeft;
         private static readonly TimeSpan DxgiReinitRetryInterval = TimeSpan.FromSeconds(30);
         private readonly ThrottledLogger _captureFailureLog =
             new ThrottledLogger(TimeSpan.FromSeconds(60));
+        private readonly ThrottledLogger _readFailureLog =
+            new ThrottledLogger(TimeSpan.FromMinutes(10));
         private readonly ThrottledLogger _ocrTickFailureLog =
             new ThrottledLogger(TimeSpan.FromSeconds(60));
         /// <summary>"Show subtitles in recordings and streams", as last applied by <see cref="ApplyCaptureVisibility"/>.</summary>
@@ -584,14 +594,7 @@ namespace GI_Subtitles.Views
                     // localized dialog so the user knows which one tripped —
                     // silent failures here lead to a "it says OCR but nothing
                     // happens" support ticket.
-                    if (!TryGateOcrStart()) return;
-                    if (!TryGateInitialDictionarySync()) return;
-                    if (!TryGateEngineReady()) return;
-                    if (!TryGateMatcherReady()) return;
-                    if (!TryGateRegionConfigured()) return;
-                    if (!TryGateGameRunning()) return;
-                    if (!TryGateFullscreenTip()) return;
-                    if (!TryGateOverlayNotInRegion()) return;
+                    if (!PassStartGates(() => { if (!OCRTimer.IsEnabled) data.OnToggleOCR(); })) return;
                     ResetOcrPipelineState(clearImageCaches: true);
                     UpdateWindowPosition();
                     ResetActiveOcrWindow();
@@ -609,8 +612,10 @@ namespace GI_Subtitles.Views
                 if (!ChooseRegion)
                 {
                     ChooseRegion = true;
-                    notify.ChooseRegion();
+                    bool saved = notify.ChooseRegion();
                     ChooseRegion = false;
+                    // Cancelled: the frame is the same, and so is the line on screen.
+                    if (!saved) return;
                     data.UpdateDashboardRegionInfo();
                     OnCaptureRegionUserChange(dialogOwner: data);
                 }
@@ -674,7 +679,7 @@ namespace GI_Subtitles.Views
             // Fire-and-forget — failures (offline, no paid tier, etc.) only
             // log; OCR keeps working with whatever's already cached locally.
             StartBackgroundDictionarySync();
-
+            data.StartSubtitleWatch();
 
             // Wire the Dashboard's "Retry" / "Fallback to CPU" buttons on the
             // engine-failure banner. Flipping UseGpuOcr here means the retry
@@ -815,12 +820,14 @@ namespace GI_Subtitles.Views
             bool forceCpuForSession = false,
             string profileOverride = null,
             int runtimeRecoveryLevel = 0,
-            string deviceLossNote = null)
+            string deviceLossNote = null,
+            int lostDeviceRetry = 0)
         {
             // Volatile flag flips back off here (not inside the catch) so
             // any OCR tick that fires during the retry window sees the
             // correct state — _engineReady=false while init is in flight.
             _engineReady = false;
+            if (runtimeRecoveryLevel > 0 || data.Engine == SettingsWindow.EngineStatus.Failed) _readsFailing = true;
             data.SetEngineStatus(SettingsWindow.EngineStatus.Loading);
             int generation = Interlocked.Increment(ref _engineInitGeneration);
 
@@ -837,8 +844,12 @@ namespace GI_Subtitles.Views
                         Logger.Log.Debug("Ignoring completion from a superseded OCR-engine initialization.");
                         return;
                     }
-                    _engineReady = true;
                     _ocrRecoveryPolicy.Reset();
+                    Interlocked.Exchange(ref _rebuildHeldUntil, 0);
+                    // A line that waits out a pause after failed reads is read now.
+                    lock (_ocrPipelineStateLock) _nextOcrAttemptUtc = DateTime.MinValue;
+                    _readsFailing = false;
+                    _engineReady = true;
                     if (data.engine is { } ready)
                         Services.Diagnostics.PcCheck.Default.ReaderReady(new Services.Diagnostics.ReaderFacts(
                             ready.ExecutionProvider, ready.ModelName, ready.IsUsingGpu, (long)ready.LastWarmUp.TotalMilliseconds));
@@ -875,13 +886,41 @@ namespace GI_Subtitles.Views
                     // Its [CRASH-REPORT] line keeps the full trace in app.log.
                     Logger.Log.Warn("Failed to load OCR engine: " +
                         ((ex as OcrRuntimeUnavailableException)?.Summary ?? ex.Message));
+                    if (data.engine is { IsDisposed: false } old)
+                    {
+                        Logger.Log.Warn($"The reader in use goes on ({old.ExecutionProvider}, {old.ModelName}); " +
+                                        $"no new rebuild for {RebuildHoldMs / 60_000} min.");
+                        // Once a run: failing reads ask for the rebuild again after every hold.
+                        if (Interlocked.Exchange(ref _rebuildFailureReported, 1) == 0) ReportEngineInitFailure(ex);
+                        Interlocked.Exchange(ref _rebuildHeldUntil, Environment.TickCount64 + RebuildHoldMs);
+                        // Alive is not working: when its reads fail, Start says so until one succeeds.
+                        if (_readsFailing) data.SetEngineStatus(SettingsWindow.EngineStatus.Failed, ex);
+                        else data.SetEngineStatus(SettingsWindow.EngineStatus.Ready);
+                        _engineReady = true;
+                        Interlocked.Exchange(ref _runtimeOcrRecoveryInFlight, 0);
+                        Dispatcher.BeginInvoke(new Action(() => data.UpdateDashboardStatus()));
+                        return;
+                    }
                     Interlocked.Exchange(ref _runtimeOcrRecoveryInFlight, 0);
-                    // Surface to telemetry — we only see GPU-init failures
-                    // on the user's machine, so server-side visibility
-                    // matters. CrashReportingService honors the user's opt-in
-                    // so this is a no-op if crash reporting is disabled.
-                    try { GI_Subtitles.Services.Observability.CrashReportingService.ReportException(ex, "engine-init"); }
-                    catch (Exception reportEx) { Logger.Log.Warn($"Could not report engine-init failure: {reportEx.Message}"); }
+                    // A lost device can take a while to come back (a driver update). Not when the runtime itself is
+                    // gone: only a restart loads it again.
+                    if (deviceLossNote != null && lostDeviceRetry < LostDeviceRetries.Length &&
+                        ex is not OcrRuntimeUnavailableException)
+                    {
+                        TimeSpan wait = LostDeviceRetries[lostDeviceRetry];
+                        Logger.Log.Warn($"Building the reader again in {wait.TotalSeconds:0} s.");
+                        _ = Task.Delay(wait).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            // Someone pressed Try again meanwhile: theirs counts.
+                            if (generation == Volatile.Read(ref _engineInitGeneration))
+                                KickOffEngineInit(forceCpuForSession, profileOverride, runtimeRecoveryLevel,
+                                    deviceLossNote, lostDeviceRetry + 1);
+                        })), TaskScheduler.Default);
+                        data.SetEngineStatus(SettingsWindow.EngineStatus.Failed, ex);
+                        Dispatcher.BeginInvoke(new Action(() => data.UpdateDashboardStatus()));
+                        return;
+                    }
+                    ReportEngineInitFailure(ex);
                     data.SetEngineStatus(SettingsWindow.EngineStatus.Failed, ex);
                     Dispatcher.BeginInvoke(new Action(() => data.UpdateDashboardStatus()));
                 }
@@ -947,25 +986,67 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
-        /// Single accounting point for a live-frame OCR timeout: feed the
-        /// recovery policy, log both counters, and escalate when either
-        /// trigger fires. Both call sites in <see cref="TriggerOcrAsync"/> go
-        /// through here so the log and the decision can never disagree.
+        /// Surface to telemetry: we only see GPU-init failures on the user's machine, so server-side visibility matters.
+        /// CrashReportingService honors the user's opt-in, so this is a no-op if crash reporting is disabled.
         /// </summary>
-        private void RecordOcrTimeout(string executionProvider, string modelName)
+        private static void ReportEngineInitFailure(Exception error)
         {
-            var decision = _ocrRecoveryPolicy.RecordTimeout(DateTime.UtcNow);
-            Logger.Log.Warn(
-                $"OCR exceeded the {OcrInferenceTimeoutSeconds}s live-frame limit " +
-                $"(consecutive {decision.ConsecutiveTimeouts}/" +
-                $"{GI_Subtitles.Services.OCR.OcrRecoveryPolicy.ConsecutiveTimeoutsBeforeRecovery}, " +
-                $"{decision.TimeoutsInWindow}/" +
-                $"{GI_Subtitles.Services.OCR.OcrRecoveryPolicy.WindowedTimeoutsBeforeRecovery} in the last " +
-                $"{GI_Subtitles.Services.OCR.OcrRecoveryPolicy.RecoveryWindow.TotalSeconds:F0}s); " +
-                $"provider={executionProvider ?? "unknown"}, " +
-                $"model={modelName ?? "unknown"}.");
-            if (decision.ShouldRecover)
-                ScheduleOcrRuntimeRecovery();
+            try { GI_Subtitles.Services.Observability.CrashReportingService.ReportException(error, "engine-init"); }
+            catch (Exception reportEx) { Logger.Log.Warn($"Could not report engine-init failure: {reportEx.Message}"); }
+        }
+
+        /// <summary>
+        /// A read that threw is not an empty one: no picture becomes the baseline, so the line on screen is read again
+        /// after a pause that grows. Call under <see cref="_ocrPipelineStateLock"/>.
+        /// </summary>
+        /// <param name="engine">The reader when the failure is its own; null when it never had the picture or was done.</param>
+        /// <returns>True when memory ran out: the pipeline was reset and the last line stays up.</returns>
+        private bool AfterFailedRead(Exception error, bool cancelled, PaddleOCREngine engine)
+        {
+            // A lost device first: a hung GPU may throw only after the watchdog fired, and the timeout ladder would
+            // blame a GPU that is not at fault.
+            bool deviceLost = TryRecoverFromOcrDeviceLoss(error, engine, "read");
+            bool replaced = engine != null && !ReferenceEquals(engine, data?.engine);
+            bool counts = engine != null && !replaced && _engineReady &&
+                          Volatile.Read(ref _runtimeOcrRecoveryInFlight) == 0;
+
+            if (!deviceLost && OcrMemoryBackoff.IsAllocationFailure(error))
+            {
+                PauseAfterOcrAllocationFailure("inference", error);
+                // With memory to spare on the PC it is the card's own that is full, and waiting may never free it.
+                if (counts && engine.IsUsingGpu && !Services.Diagnostics.SystemMemory.NearlyFull &&
+                    _ocrRecoveryPolicy.RecordError())
+                    ScheduleOcrRuntimeRecovery(error);
+                return true;
+            }
+
+            _lastOcrBinaryFrame?.Dispose();
+            _lastOcrBinaryFrame = null;
+            // The reader that replaced this one starts clean and at once.
+            if (deviceLost || replaced) return false;
+
+            bool timedOut = cancelled || IsOcrTimeout(error);
+            _nextOcrAttemptUtc = DateTime.UtcNow + _ocrRecoveryPolicy.NextPause(timedOut);
+            if (_readFailureLog.ShouldLog(timedOut ? "timeout" : error.GetType().FullName + "|" + error.Message, out _))
+            {
+                string reader = $"provider={data?.engine?.ExecutionProvider ?? "unknown"}, model={data?.engine?.ModelName ?? "unknown"}";
+                if (timedOut)
+                    Logger.Log.Warn($"OCR exceeded the {OcrInferenceTimeoutSeconds}s live-frame limit; {reader}. {error.Message}");
+                else if (engine != null || !_engineReady) // A rebuild took the reader away just before the read.
+                    Logger.Log.Warn($"OCR read failed; {reader}. {error}");
+                else // Not the reader but our own code around it, which no rebuild mends.
+                    Logger.Log.Error($"Handling a read failed; {reader}.", error);
+            }
+
+            bool recover = false;
+            if (timedOut)
+            {
+                NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordTimeout(OcrInferenceTimeoutSeconds * 1000.0));
+                if (counts) recover = _ocrRecoveryPolicy.RecordTimeout(DateTime.UtcNow).ShouldRecover;
+            }
+            else if (counts) recover = _ocrRecoveryPolicy.RecordError();
+            if (recover) ScheduleOcrRuntimeRecovery(timedOut ? null : error);
+            return false;
         }
 
         private static bool IsOcrTimeout(Exception error)
@@ -980,18 +1061,19 @@ namespace GI_Subtitles.Views
 
         /// <summary>
         /// Runtime safety net for a provider which initializes successfully but
-        /// repeatedly stalls on real frames.
+        /// repeatedly stalls or fails on real frames.
         ///
-        /// Level 1 (GPU → CPU) now also writes a version-scoped quarantine to
-        /// Config so the next launch starts on the CPU instead of re-rolling
-        /// the DirectML dice. It was session-local until 2026-08-17, which is
-        /// precisely why a field user saw working subtitles in exactly one
-        /// session and a pegged GPU in every other. Level 2 (v6 → v4 on CPU)
-        /// stays session-local: the model preference is the user's own choice
-        /// and a CPU stall is far more likely to be transient machine load.
+        /// Level 1 (GPU → CPU) lasts for the session. A stall is also kept as a
+        /// strike, and a second session with one quarantines the GPU for this
+        /// version (<see cref="OcrGpuQuarantine.RuntimeStall"/>), so a card that
+        /// always stalls is not tried at every launch. Reads that threw give no
+        /// strike. Level 2 (v6 → v4 on CPU) stays session-local: the model
+        /// preference is the user's own choice and a CPU stall is far more
+        /// likely to be transient machine load.
         /// The user's <c>UseGpuOcr</c> value is never overwritten.
         /// </summary>
-        private void ScheduleOcrRuntimeRecovery()
+        /// <param name="readError">What the reads threw; null when they timed out.</param>
+        private void ScheduleOcrRuntimeRecovery(Exception readError)
         {
             PaddleOCREngine current = data?.engine;
             if (current == null)
@@ -1004,7 +1086,16 @@ namespace GI_Subtitles.Views
             {
                 nextLevel = 1;
                 profileOverride = null;
-                reason = "DirectML timed out repeatedly; rebuilding the selected OCR model on CPU";
+                reason = readError == null
+                    ? "DirectML timed out repeatedly; rebuilding the selected OCR model on CPU"
+                    : "Reads keep failing on DirectML; rebuilding the selected OCR model on CPU for this session";
+            }
+            else if (readError != null)
+            {
+                // Nothing left to switch to: the pauses keep trying. Once a run at Error, a person should look.
+                if (Interlocked.Exchange(ref _processorFailureTold, 1) == 0)
+                    Logger.Log.Error("OCR reads keep failing on the processor", readError);
+                return;
             }
             else if (current.ModelName?.IndexOf("v6", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -1021,15 +1112,17 @@ namespace GI_Subtitles.Views
             }
 
             if (nextLevel <= Volatile.Read(ref _runtimeOcrRecoveryLevel) ||
+                Environment.TickCount64 < Volatile.Read(ref _rebuildHeldUntil) ||
                 Interlocked.CompareExchange(ref _runtimeOcrRecoveryInFlight, 1, 0) != 0)
                 return;
 
             Logger.Log.Warn(reason + ".");
             if (nextLevel == 1)
             {
-                GI_Subtitles.Services.OCR.OcrGpuQuarantine.Engage(
+                OcrGpuQuarantine.RuntimeStall(
                     $"DirectML stalled on live frames (model {current.ModelName ?? "unknown"}, " +
-                    $"{OcrInferenceTimeoutSeconds}s watchdog)");
+                    $"{OcrInferenceTimeoutSeconds}s watchdog)",
+                    counts: readError == null && !Services.Diagnostics.SystemMemory.NearlyFull);
             }
             KickOffEngineInit(
                 forceCpuForSession: true,
@@ -1060,6 +1153,7 @@ namespace GI_Subtitles.Views
                 return true;
             }
 
+            Count(UsageItems.ReaderDeviceLost);
             bool onGpu = _ocrDeviceLossPolicy.Decide(DateTime.UtcNow) ==
                          GI_Subtitles.Services.OCR.OcrDeviceLossAction.RebuildOnGpu;
             Logger.Log.Warn(
@@ -1537,6 +1631,9 @@ namespace GI_Subtitles.Views
                             bool isStableOverWindow = gateDecision.StableOverWindow;
                             bool forceOcr = gateDecision.Forced;
 
+                            // The line that was held back is whole: show it now, not on the next UI tick.
+                            if (_typingWatch.Look(_lastOcrBinaryFrame, currentBinary, changedVsOcr)) UpdateText(null, null);
+
                             if (gateDecision.ChangedVsOcrJustStarted
                                 && Config.Get("PredictivePreDisplay", false)
                                 && data.ContextEngine?.IsLoaded == true
@@ -1549,7 +1646,7 @@ namespace GI_Subtitles.Views
                                         LayersFor(data.Matcher), pred.Value.EnText, pred.Value.Translation);
                                     if (Logger.IsDebugEnabled)
                                     {
-                                        Logger.Log.Debug($"Predictive pre-display: \"{pred.Value.Translation}\"");
+                                        Logger.Log.Debug(Logger.Dialogue($"Predictive pre-display: \"{pred.Value.Translation}\""));
                                     }
                                 }
                             }
@@ -1563,6 +1660,8 @@ namespace GI_Subtitles.Views
                                 if (!_isOcrRunning && IsOcrIntervalReady())
                                 {
                                     _ocrGate.NotifyOcrStarted();
+                                    _typingWatch.ReadStarted(forceOcr &&
+                                        Services.Detection.GameRegionProfile.ForCurrentGame().WatchesTyping);
                                     _lastOcrWasFullyStable = isStableOverWindow;
 
                                     if (Logger.IsDebugEnabled)
@@ -1664,7 +1763,7 @@ namespace GI_Subtitles.Views
                 }
                 catch (Exception ex) when (OcrMemoryBackoff.IsAllocationFailure(ex))
                 {
-                    PauseAfterOcrAllocationFailure("capture");
+                    PauseAfterOcrAllocationFailure("capture", ex);
                 }
                 catch (Exception ex)
                 {
@@ -1995,16 +2094,17 @@ namespace GI_Subtitles.Views
                     _subtitleResolver.RequireDialogueEvidence =
                         Services.Detection.GameRegionProfile.ForCurrentGame().RequiresDialogueEvidence;
                     bool hasOcrText = ocrText.Length > 1;
-                    bool gameUi = hasOcrText && GameUiTextFilter.IsLikelyGameUI(ocrText);
+                    bool gameUi = hasOcrText && GameUiTextFilter.IsLikelyGameUI(ocrText, _detectedNpcName);
                     SubtitleResolution resolution = default;
                     if (hasOcrText && !gameUi)
                     {
+                        _subtitleResolver.SetPlayerName(Config.Get<string>("PlayerName", ""), Services.Games.GameRegistry.PackNameToken(Config.Get("Game", Game)));
                         resolution = _subtitleResolver.Resolve(
-                            ocrText, _detectedNpcName, data.ContextEngine, data.Matcher, data.contentDict);
+                            ocrText, _detectedNpcName, data.ContextEngine, data.Matcher, data.contentDict, _typingWatch.HeldRead);
                     }
 
                     // Session check: a read is counted once, by what it came to. Counters only, nothing allocated.
-                    if (_readAwaitingOutcome)
+                    if (_readAwaitingOutcome && resolution.Source != ResolutionSource.StillTyping)
                     {
                         _readAwaitingOutcome = false;
                         var outcome = Services.Detection.SessionEvidence.Classify(ocrText, _detectedNpcName, resolution, gameUi);
@@ -2035,6 +2135,7 @@ namespace GI_Subtitles.Views
                     if (_lineCounter.IsNew(shown, resolution.IsPartial, ocrText, data?.Matcher?.isEng != false, DateTime.UtcNow))
                     {
                         data?.CountTranslatedLine();
+                        CountUsageLine();
                         NoteHintLineShown();
                     }
 
@@ -2513,7 +2614,8 @@ namespace GI_Subtitles.Views
                     // A region on another monitor is permanent for as long as
                     // that region is configured, so it must NOT arm the 30s
                     // DXGI re-probe — that would flap between backends forever
-                    // for every multi-monitor user.
+                    // for every multi-monitor user. OnDialogueAreaChanged asks again.
+                    _dxgiScreenLeft = ex is DxgiRegionOutsideOutputException ? dxgi.OutputBounds : null;
                     return SwitchCaptureToGdiAndRetry(
                         x, y, width, height, ex.Message,
                         allowDxgiRetry: !(ex is DxgiRegionOutsideOutputException));
@@ -2579,6 +2681,17 @@ namespace GI_Subtitles.Views
                     Logger.Log.Debug($"DXGI re-init attempt failed: {ex.Message}");
                 }
             }
+        }
+
+        /// <summary>The dialogue area came back to the screen the fast capture reads: the next tick goes back to it.</summary>
+        private void RestoreFastCaptureFor(string[] area)
+        {
+            if (_dxgiScreenLeft is not { } screen ||
+                !GI_Subtitles.Services.Detection.CaptureRegionValidator.TryParse(area, out int x, out int y, out int width, out int height) ||
+                !screen.Contains(new Rectangle(x, y, width, height)))
+                return;
+            _dxgiScreenLeft = null;
+            _dxgiRetryAfterUtc = DateTime.UtcNow;
         }
 
         /// <param name="allowDxgiRetry">
@@ -2689,7 +2802,7 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        private void PauseAfterOcrAllocationFailure(string stage)
+        private void PauseAfterOcrAllocationFailure(string stage, Exception error)
         {
             var decision = _ocrMemoryBackoff.Record(Environment.TickCount64);
             // Retry the same region without discarding the last published dialogue.
@@ -2697,7 +2810,7 @@ namespace GI_Subtitles.Views
             {
                 DropOcrFrames(ref _ocrPipelineGeneration, ref _lastBinaryFrame, ref _lastOcrBinaryFrame, _stabilityBuffer, _ocrGate);
             }
-            Logger.Log.Warn($"OpenCV ran out of memory during {stage}. Retrying OCR in {decision.DelaySeconds}s.");
+            Logger.Log.Warn($"Not enough memory during {stage} ({error.GetType().Name}: {error.Message}). Retrying OCR in {decision.DelaySeconds}s.");
             if (!decision.Notify) return;
             try
             {
@@ -2740,6 +2853,7 @@ namespace GI_Subtitles.Views
                 _lastOcrWasFullyStable = false;
                 _detectedNpcName = string.Empty;
                 _lastDetectedText = null;
+                _typingWatch.Reset();
                 ocrText = string.Empty;
                 _rejectedLocalDialogue = false;
                 _translatedAnswers = null;
@@ -2833,13 +2947,9 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
-        /// Stop OCR immediately, idempotently. Called from
-        /// <see cref="App.OnActivationStateChanged"/> right before the
-        /// re-login dialog appears, because the modal dialog runs a nested
-        /// dispatcher frame — dispatcher-based timers (OCRTimer / UITimer)
-        /// keep firing behind it and would otherwise continue OCRing a
-        /// revoked user's screen until they re-authenticated. Marshals to
-        /// the UI thread so it's safe to call from any context.
+        /// Stop OCR immediately, idempotently: the server ended the sign-in
+        /// (<see cref="OnSignedOut"/>). Marshals to the UI thread so it's safe
+        /// to call from any context.
         /// </summary>
         public void ForceStopOcr()
         {
@@ -2858,6 +2968,7 @@ namespace GI_Subtitles.Views
                 ResetActiveOcrWindow();
                 ResetOcrPipelineState(clearImageCaches: true);
                 HideSubtitleNow();
+                _overlapOverrideAccepted = false;
                 try { SwitchIcon("kaption.ico"); } catch { /* non-fatal */ }
                 try { data?.UpdateDashboardStatus(); } catch { /* non-fatal */ }
                 if (wasRunning)
@@ -2873,17 +2984,30 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>
+        /// First gate of every start: no game switch waiting for the restart (the subtitles in memory are the other
+        /// game's), then the session. Ctrl+Q asks only for the session: it may still be used in the loaded game.
+        /// </summary>
+        private bool TryGateOcrStart(Action onceRenewed = null)
+        {
+            if (!GameSwitchPending()) return TryGateSession(onceRenewed);
+            OfferGameSwitchRestart();
+            return false;
+        }
+
+        /// <summary>
         /// License-aware gate for every "start OCR" entry point (Dashboard
         /// button, global hotkey, Setup Wizard). Returns true when OCR may
         /// start; returns false (and handles the UX) when the local session
-        /// is missing, hard-expired, or clock-rolled. On the happy path also
+        /// is missing (sign-in window), or past its days or clock-rolled (the
+        /// server is asked again). On the happy path also
         /// fires an opportunistic heartbeat so a server-side revocation is
         /// surfaced within ~30 minutes of activity instead of up to an hour.
         ///
         /// STOP paths deliberately do NOT call this — a revoked user should
         /// still be able to turn off whatever is running.
         /// </summary>
-        private bool TryGateOcrStart()
+        /// <param name="onceRenewed">The start itself, for when the server renews the session it stopped at.</param>
+        private bool TryGateSession(Action onceRenewed = null)
         {
             var svc = App.LicenseService;
             if (svc == null)
@@ -2898,27 +3022,27 @@ namespace GI_Subtitles.Views
 
             if (svc.IsActivated)
             {
-                // Fire-and-forget opportunistic re-check. The heartbeat path
-                // itself clears the session on 401 and fires
-                // ActivationStateChanged, which App.OnActivationStateChanged
-                // already wires to a re-login dialog — so we don't need to
-                // handle that case here.
+                // Fire-and-forget opportunistic re-check; a 401 reaches
+                // App.OnActivationStateChanged, so it is not handled here.
                 _ = svc.EnsureFreshAsync(TimeSpan.FromMinutes(30), CancellationToken.None);
                 return true;
             }
 
-            Logger.Log.Info("OCR start blocked: session not active — prompting re-activation.");
+            if (!svc.IsSignedOut)
+            {
+                Logger.Log.Info("OCR start blocked: the stored session is past its days here — asking the server.");
+                AskServerAboutSession(onceRenewed);
+                return false;
+            }
+            if (_sessionQuestionOpen) return false;   // a hotkey reaches here behind the sign-in window
+
+            Logger.Log.Info("OCR start blocked: signed out — opening the sign-in.");
+            _sessionQuestionOpen = true;
             try
             {
-                var login = new Views.LoginWindow(svc) { Owner = this };
-                bool? ok = login.ShowDialog();
-                if (ok != true || !svc.IsActivated)
-                    return false;
-
-                // Fresh session — restart the heartbeat timer so the new JWT
-                // is kept alive. (SignOut disposed the old timer.)
-                svc.StartHeartbeatTimer();
-                return true;
+                var login = new Views.LoginWindow(svc, appRunning: true) { Owner = this };
+                // App.OnActivationStateChanged starts the heartbeat again for the new session.
+                return login.ShowDialog() == true && svc.IsActivated;
             }
             catch (Exception ex)
             {
@@ -2929,6 +3053,10 @@ namespace GI_Subtitles.Views
                     body: LocalizedString("Dialog_SignInOpenFailed_Body", "Kaption couldn't open the sign-in window. Please close the app and launch it again."),
                     technicalDetails: ex.ToString());
                 return false;
+            }
+            finally
+            {
+                _sessionQuestionOpen = false;
             }
         }
 
@@ -2953,6 +3081,10 @@ namespace GI_Subtitles.Views
             return false;
         }
 
+        /// <summary>Also a reader shown as Failed that goes on after a failed rebuild: only a read can clear that.</summary>
+        private bool ReaderUsable =>
+            _engineReady && data?.Engine is SettingsWindow.EngineStatus.Ready or SettingsWindow.EngineStatus.Failed;
+
         /// <summary>
         /// Block OCR start when the OCR engine hasn't finished initializing,
         /// or the last init attempt threw. Without this gate, a click on
@@ -2971,9 +3103,9 @@ namespace GI_Subtitles.Views
         /// </summary>
         private bool TryGateEngineReady()
         {
-            var state = data?.Engine ?? SettingsWindow.EngineStatus.Loading;
-            if (state == SettingsWindow.EngineStatus.Ready && _engineReady)
+            if (ReaderUsable)
                 return true;
+            var state = data?.Engine ?? SettingsWindow.EngineStatus.Loading;
 
             if (state == SettingsWindow.EngineStatus.Failed)
             {
@@ -3029,6 +3161,16 @@ namespace GI_Subtitles.Views
                 return false;
             }
 
+            if (data?.PackUnreadable == true)
+            {
+                data.ShowStartPage();
+                ModernDialog.Warn(owner: this, title: LocalizedString("shell_Card_PackUnreadable", "Kaption couldn't read the subtitles"),
+                    body: data.PackDamaged
+                        ? LocalizedString("Dialog_PackUnreadable_Body", "The subtitles on this PC are probably damaged. Home has a button that downloads them again.")
+                        : LocalizedString("Dialog_PackUnreadable_Body_Other", "Something went wrong while loading the subtitles. Home has a button to try again."));
+                return false;
+            }
+
             if (data?.Matcher?.Loaded == true)
             {
                 Logger.Log.Info("OCR start blocked: translation matcher has zero entries.");
@@ -3043,14 +3185,14 @@ namespace GI_Subtitles.Views
                         title: LocalizedString("Dialog_PackComing_Title", "Subtitles are on the way"),
                         body: string.Format(System.Globalization.CultureInfo.CurrentUICulture,
                             LocalizedString("Dialog_PackComing_Body_Format",
-                                "Subtitles for {0} are coming soon. When they're out, Kaption downloads them the next time you open it, and you can start translating."),
+                                "Subtitles for {0} are coming soon. When they're out, Kaption downloads them by itself, and you can start translating."),
                             Services.Detection.GameRegionProfile.DisplayNameOf(game)));
                     return false;
                 }
                 GI_Subtitles.Views.ModernDialog.Warn(
                     owner: this,
                     title: LocalizedString("Dash_Status_TranslationDataMissing", "No subtitles loaded"),
-                    body: LocalizedString("Dialog_MatcherMissing_Body", "The selected subtitle pack is missing or empty. Open Game and subtitles, download the pack, then restart Kaption."));
+                    body: LocalizedString("Dialog_MatcherMissing_Body", "There are no subtitles for this game on your PC yet. Go to Home and press Download subtitles."));
                 return false;
             }
 
@@ -3334,6 +3476,7 @@ namespace GI_Subtitles.Views
             Services.Diagnostics.PcCheck.Default.SessionStarted();
             OCRTimer.Start();
             UITimer.Start();
+            Count(UsageItems.StartOk);
             OnHintRunStarted();
         }
 
@@ -3413,10 +3556,13 @@ namespace GI_Subtitles.Views
                     if (!ChooseRegion)
                     {
                         ChooseRegion = true;
-                        notify.ChooseRegion();
+                        bool saved = notify.ChooseRegion();
                         ChooseRegion = false;
-                        NotifyRegionChanged();
-                        data?.UpdateDashboardRegionInfo();
+                        if (saved)
+                        {
+                            NotifyRegionChanged();
+                            data?.UpdateDashboardRegionInfo();
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -4035,12 +4181,7 @@ namespace GI_Subtitles.Views
             }
             var w = new Views.OnboardingWindow(App.LicenseService, Views.Shell.OnboardingMode.Rerun)
             {
-                ChooseRegion = () =>
-                {
-                    string before = Config.Get<string>("Region", "");
-                    notify.ChooseRegion();
-                    return !string.Equals(before, Config.Get<string>("Region", ""), StringComparison.Ordinal);
-                },
+                ChooseRegion = () => notify.ChooseRegion(),
                 SwitchGame = id => data?.SwitchGame(id),
                 ReadyState = () => (data?.IsMatcherReady == true, data?.Engine == SettingsWindow.EngineStatus.Ready, data?.engine?.IsUsingGpu == true),
                 AutoStartChanged = on =>
@@ -4112,6 +4253,7 @@ namespace GI_Subtitles.Views
                 _lastOcrTime = DateTime.UtcNow;
                 SetWindowPos(new WindowInteropHelper(this).Handle, -1, 0, 0, 0, 0, TopmostNoActivate);
                 TriggerOcrAsync(frameMat, target, null, null);
+                Count(UsageItems.ForceRead);
                 frameMat = null;
                 target = null;
             }
@@ -4198,6 +4340,7 @@ namespace GI_Subtitles.Views
                 var (segments, lines) = await Task.Run(() => RecognizeQuickTranslate(engine, matcher, layers, mat, bitmap, glossary));
 
                 ShowQuickTranslatePopup(segments, selection, glossary?.Name);
+                if (glossary == null) Count(repeat ? UsageItems.QuickTranslateAgain : UsageItems.QuickTranslateNew);
                 if (glossary == null && lines.Count > 0) _ = AttachCharacterOverviewAsync(_quickTranslatePopup, lines);
             }
             catch (Exception ex)
@@ -4220,7 +4363,8 @@ namespace GI_Subtitles.Views
             try
             {
                 if (engine == null) return none;
-                OCRResult ocr = engine.DetectTextFromMat(frame);
+                using var limit = new CancellationTokenSource(QuickTranslateLimit);
+                OCRResult ocr = engine.DetectTextFromMat(frame, limit.Token);
                 // Removing just one uncertain block could turn a negation into a positive match.
                 if (glossary == null && matcher?.LocalExactOnly == true &&
                     ocr?.TextBlocks?.Any(block => !LocalSourceText.IsConfident(block.Score)) == true) return none;
@@ -4245,8 +4389,9 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                if (!TryRecoverFromOcrDeviceLoss(ex, engine, "quick translate"))
-                    Logger.Log.Error($"QuickTranslate OCR error: {ex}");
+                if (TryRecoverFromOcrDeviceLoss(ex, engine, "quick translate")) return none;
+                if (IsOcrTimeout(ex)) Logger.Log.Warn($"QuickTranslate gave up after {QuickTranslateLimit.TotalSeconds:0} s: {ex.Message}");
+                else Logger.Log.Error($"QuickTranslate OCR error: {ex}");
                 return none;
             }
             finally
@@ -4330,6 +4475,7 @@ namespace GI_Subtitles.Views
                 var popup = new QuickTranslatePopup(segments, QuickTranslateSettings.Load(), selection, itemGame);
                 // Its own timer, a click or a new Ctrl+Q: every close leaves its place masked for a moment.
                 popup.Closing += (s, e) => RememberClosingPopup(popup);
+                popup.GuideOpened += () => data?.EndCharactersIntro("used");
                 popup.Closed += (s, e) =>
                 {
                     if (ReferenceEquals(_quickTranslatePopup, s)) _quickTranslatePopup = null;
@@ -4386,7 +4532,7 @@ namespace GI_Subtitles.Views
         /// Async trigger OCR: execute the time-consuming OCR and hash matching logic in the background thread, only call when the subtitle pixel changes significantly.
         /// </summary>
         /// <param name="frameToProcess">Image Mat for OCR (caller has already Clone)</param>
-        /// <param name="target">Original screenshot Bitmap, used for debugging and setting preview image</param>
+        /// <param name="target">Original screenshot Bitmap, saved to a file in debug mode</param>
         /// <param name="answerTarget">Optional answer region bitmap (null if no answer region configured)</param>
         private async void TriggerOcrAsync(
             Mat frameToProcess, Bitmap target, Bitmap answerTarget, Mat binaryBaseline)
@@ -4406,7 +4552,7 @@ namespace GI_Subtitles.Views
             bool fadedRead = false;
             bool inferenceAttempted = false;
             long readTicks = 0;
-            bool inferenceTimedOut = false;
+            bool readerBusy = false;
             Exception inferenceError = null;
             PaddleOCREngine readEngine = null;
             var cts = new CancellationTokenSource(
@@ -4439,7 +4585,22 @@ namespace GI_Subtitles.Views
                             inferenceAttempted = true;
                             readEngine = data.engine;
                             long readStart = Stopwatch.GetTimestamp();
-                            OCRResult ocrResult = readEngine.DetectTextFromMat(frameToProcess, cts.Token);
+                            long waitStart = readStart;
+                            OCRResult ocrResult;
+                            while (!readEngine.TryDetectTextFromMat(frameToProcess, out ocrResult, cts.Token))
+                            {
+                                // Another read (Ctrl+Q, a number on screen) holds the reader. The next capture tick
+                                // brings a newer picture; Ctrl+1 has only this one, so it waits for its turn.
+                                if (binaryBaseline != null ||
+                                    Stopwatch.GetElapsedTime(waitStart).TotalSeconds > OcrInferenceTimeoutSeconds)
+                                {
+                                    readerBusy = true;
+                                    return;
+                                }
+                                Thread.Sleep(20);
+                                cts.CancelAfter(TimeSpan.FromSeconds(OcrInferenceTimeoutSeconds));
+                                readStart = Stopwatch.GetTimestamp();
+                            }
                             readTicks = Stopwatch.GetTimestamp() - readStart;
 
                             // Speaker-name vs dialogue split. Which signal separates
@@ -4474,7 +4635,7 @@ namespace GI_Subtitles.Views
                                     OcrReadEvidence.IsFaded(Cv2.CountNonZero(binaryBaseline),
                                         OcrReadEvidence.BodyArea(detectedResult.DialogueBlocks)))
                                 {
-                                    if (Logger.IsDebugEnabled) Logger.Log.Debug($"Faded read ignored: \"{detectedText}\"");
+                                    if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"Faded read ignored: \"{detectedText}\""));
                                     fadedRead = true;
                                     detectedText = string.Empty;
                                     detectedNpcName = string.Empty;
@@ -4483,9 +4644,9 @@ namespace GI_Subtitles.Views
 
                                 if (Logger.IsDebugEnabled)
                                 {
-                                    Logger.Log.Debug($"Text classification ({classifier.GetType().Name}): " +
+                                    Logger.Log.Debug(Logger.Dialogue($"Text classification ({classifier.GetType().Name}): " +
                                         $"NPC=\"{detectedNpcName}\", " +
-                                        $"Dialogue=\"{detectedText}\", DialogueBlocks={detectedResult.DialogueBlocks.Count}");
+                                        $"Dialogue=\"{detectedText}\", DialogueBlocks={detectedResult.DialogueBlocks.Count}"));
                                 }
                             }
                             else
@@ -4502,7 +4663,7 @@ namespace GI_Subtitles.Views
                                     target.Save(Path.Combine(dataDir, fileName));
                                     if (Logger.IsDebugEnabled)
                                     {
-                                        Logger.Log.Debug($"OCR Text: {detectedText}");
+                                        Logger.Log.Debug(Logger.Dialogue($"OCR Text: {detectedText}"));
                                     }
                                 }
                                 catch (Exception ex)
@@ -4515,7 +4676,7 @@ namespace GI_Subtitles.Views
 
                         if (Logger.IsDebugEnabled)
                         {
-                            Logger.Log.Debug($"OCR Content: {detectedText}");
+                            Logger.Log.Debug(Logger.Dialogue($"OCR Content: {detectedText}"));
                         }
 
                         // --- Answer Region OCR (validates/supplements graph predictions) ---
@@ -4571,12 +4732,11 @@ namespace GI_Subtitles.Views
                 }, cts.Token);
 
                 // After OCR, update the window position, preview, and force immediate translation
-                if (System.Windows.Application.Current?.Dispatcher == null ||
-                    System.Windows.Application.Current.Dispatcher.HasShutdownStarted)
+                if (Dispatcher.HasShutdownStarted)
                 {
                     return;
                 }
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                Dispatcher.Invoke(() =>
                 {
                     try
                     {
@@ -4588,37 +4748,19 @@ namespace GI_Subtitles.Views
                                 return;
                             }
 
-                            if (inferenceError != null)
+                            if (readerBusy)
                             {
-                                // A lost device first: a hung GPU may throw only after the watchdog fired, and the
-                                // timeout ladder would quarantine a GPU that is not at fault.
-                                if (TryRecoverFromOcrDeviceLoss(inferenceError, readEngine, "read"))
-                                {
-                                    _ocrRecoveryPolicy.RecordSuccess();
-                                }
-                                else if (OcrMemoryBackoff.IsAllocationFailure(inferenceError))
-                                {
-                                    _ocrRecoveryPolicy.RecordSuccess();
-                                    PauseAfterOcrAllocationFailure("inference");
+                                // Nothing was read and nothing changes: the next tick asks again.
+                                if (readEngine.BusyFor < ReaderBusyLimit) return;
+                                inferenceError = new TimeoutException("Another read has not let go of the reader.");
+                            }
+
+                            bool readFailed = inferenceError != null;
+                            if (readFailed)
+                            {
+                                // Past its own work (readTicks) the reader is not what failed.
+                                if (AfterFailedRead(inferenceError, cts.IsCancellationRequested, readTicks == 0 ? readEngine : null))
                                     return;
-                                }
-                                else
-                                {
-                                    inferenceTimedOut = cts.IsCancellationRequested || IsOcrTimeout(inferenceError);
-                                    if (inferenceTimedOut)
-                                    {
-                                        NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordTimeout(OcrInferenceTimeoutSeconds * 1000.0));
-                                        RecordOcrTimeout(
-                                            data.engine?.ExecutionProvider,
-                                            data.engine?.ModelName);
-                                        Logger.Log.Debug(inferenceError);
-                                    }
-                                    else
-                                    {
-                                        _ocrRecoveryPolicy.RecordSuccess();
-                                        Logger.Log.Error(inferenceError);
-                                    }
-                                }
                                 detectedText = string.Empty;
                                 detectedNpcName = string.Empty;
                                 detectedTextLayout = null;
@@ -4626,6 +4768,13 @@ namespace GI_Subtitles.Views
                             else if (inferenceAttempted)
                             {
                                 _ocrRecoveryPolicy.RecordSuccess();
+                                _readsFailing = false;
+                                // Later, not under the lock: a listener may open a dialog.
+                                if (_engineReady && data.Engine == SettingsWindow.EngineStatus.Failed)
+                                    Dispatcher.BeginInvoke(new Action(() =>
+                                    {
+                                        if (_engineReady) data.SetEngineStatus(SettingsWindow.EngineStatus.Ready);
+                                    }));
                                 // The text read alone (not the cache, not the answer area): one number into a fixed array.
                                 NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordRead(
                                     Stopwatch.GetElapsedTime(0, readTicks).TotalMilliseconds, detectedText.Length > 1));
@@ -4633,9 +4782,12 @@ namespace GI_Subtitles.Views
 
                             _rejectedLocalDialogue = rejectedLocalDialogue;
                             ocrText = detectedText;
-                            _readAwaitingOutcome = true;
+                            if (!readFailed) _readAwaitingOutcome = true;
                             _detectedNpcName = detectedNpcName;
                             _lastDetectedText = detectedTextLayout;
+                            // Ctrl+1 brings no picture to compare with and shows what it read.
+                            if (binaryBaseline == null || detectedText.Length < 2) _typingWatch.Reset();
+                            else _typingWatch.ReadFinished(binaryBaseline, _lastBinaryFrame, detectedTextLayout?.DialogueBlocks);
 
                             // Publish caches only after the generation guard. A
                             // superseded region/model task must never restore its
@@ -4648,12 +4800,16 @@ namespace GI_Subtitles.Views
                                     NpcNameCache[processedFrameHash] = detectedNpcName;
                             }
 
-                            if (detectedText.Length < 2)
+                            if (readFailed)
+                            {
+                                // Not an empty read: AfterFailedRead set when this picture is read again.
+                            }
+                            else if (detectedText.Length < 2)
                             {
                                 Interlocked.Increment(ref failedCount);
                                 int empties = Interlocked.Increment(ref _consecutiveEmptyOcrFrames);
                                 _emptyOcrRetryAttempts++;
-                                retryFrame = _emptyOcrRetryAttempts <= EmptyFrameRetryLimit;
+                                retryFrame = _emptyOcrRetryAttempts <= OcrTriggerGate.EmptyReadRetries;
                                 commitBaseline = !retryFrame;
                                 if (commitBaseline)
                                     _emptyOcrRetryAttempts = 0;
@@ -4694,29 +4850,12 @@ namespace GI_Subtitles.Views
                             else if (retryFrame)
                             {
                                 // A fading line is read again at the next interval: the next line may be fading in.
-                                _nextOcrAttemptUtc = fadedRead ? DateTime.MinValue : DateTime.UtcNow + EmptyFrameRetryBackoff;
+                                _nextOcrAttemptUtc = fadedRead ? DateTime.MinValue : DateTime.UtcNow + OcrTriggerGate.EmptyReadPause;
                                 Logger.Log.Debug("OCR returned no usable text; scheduling a same-frame retry.");
                             }
-
-                            // Applied last, deliberately: a timeout leaves
-                            // detectedText empty, so the empty-frame branches
-                            // above would otherwise re-arm the 500ms retry (or
-                            // clear the backoff entirely) and hand the stalled
-                            // provider another frame half a second later.
-                            if (inferenceTimedOut)
-                                _nextOcrAttemptUtc = DateTime.UtcNow + OcrTimeoutBackoff;
                         }
 
                         UpdateWindowPosition();
-
-                        // SetImage keeps a long-lived reference (for the Settings → test-OCR
-                        // fallback path); when it's visible we hand ownership to SetImage and
-                        // do NOT return to pool. Otherwise we recycle the Bitmap immediately.
-                        if (data.IsVisible)
-                        {
-                            data.SetImage(target);
-                            target = null;
-                        }
 
                         // Force immediate translation instead of waiting for next UI timer tick (saves 0-200ms)
                         UpdateText(null, null);
@@ -4728,19 +4867,14 @@ namespace GI_Subtitles.Views
                     }
                 });
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Reached when the whole Task.Run is cancelled rather than the
-                // inference itself (the inner catch funnels that case through
-                // inferenceError). Runs on whichever context TriggerOcrAsync was
-                // invoked from — the UI thread for the timer and hotkey paths —
-                // so the pipeline-state lock is what makes the backoff write
-                // safe either way.
-                NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordTimeout(OcrInferenceTimeoutSeconds * 1000.0));
-                RecordOcrTimeout(data?.engine?.ExecutionProvider, data?.engine?.ModelName);
+                // The work never started within the limit (no free pool thread): the PC is too busy, the reader is
+                // not to blame.
                 lock (_ocrPipelineStateLock)
                 {
-                    _nextOcrAttemptUtc = DateTime.UtcNow + OcrTimeoutBackoff;
+                    if (pipelineGeneration == Volatile.Read(ref _ocrPipelineGeneration))
+                        AfterFailedRead(ex, cancelled: true, engine: null);
                 }
             }
             catch (Exception ex)
@@ -4752,8 +4886,7 @@ namespace GI_Subtitles.Views
                 _isOcrRunning = false;
                 frameToProcess?.Dispose();
                 binaryBaseline?.Dispose();
-                // SetImage takes ownership only when Settings is visible.
-                // Every other path returns the capture exactly once here.
+                // The only place that returns the capture.
                 ReleaseCapturedBitmap(target);
                 // answerTarget is pool-rented (see CaptureRegionFromBackend) — Return instead
                 // of Dispose so the answer bucket is reused next tick.
@@ -4977,10 +5110,11 @@ namespace GI_Subtitles.Views
                 ? Core.UI.TrayState.Translating : Core.UI.TrayState.Idle);
         }
 
+        private const int WM_HOTKEY = 0x0312;
+
         // Handle window messages
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            const int WM_HOTKEY = 0x0312;
             if (msg == WM_MOUSEACTIVATE)
             {
                 handled = true;
@@ -5008,14 +5142,7 @@ namespace GI_Subtitles.Views
                         _overlapOverrideAccepted = false;
                         SwitchIcon("kaption.ico");
                     }
-                    else if (TryGateOcrStart()
-                          && TryGateInitialDictionarySync()
-                          && TryGateEngineReady()
-                          && TryGateMatcherReady()
-                          && TryGateRegionConfigured()
-                          && TryGateGameRunning()
-                          && TryGateFullscreenTip()
-                          && TryGateOverlayNotInRegion())
+                    else if (PassStartGates(PressAgain(HOTKEY_ID_1)))
                     {
                         ResetOcrPipelineState(clearImageCaches: true);
                         UpdateWindowPosition();
@@ -5035,10 +5162,13 @@ namespace GI_Subtitles.Views
                     if (!ChooseRegion)
                     {
                         ChooseRegion = true;
-                        notify.ChooseRegion();
+                        bool saved = notify.ChooseRegion();
                         ChooseRegion = false;
-                        data.UpdateDashboardRegionInfo();
-                        OnCaptureRegionUserChange(dialogOwner: data?.IsVisible == true ? (System.Windows.Window)data : this);
+                        if (saved)
+                        {
+                            data.UpdateDashboardRegionInfo();
+                            OnCaptureRegionUserChange(dialogOwner: data?.IsVisible == true ? (System.Windows.Window)data : this);
+                        }
                     }
                 }
                 else if (wParam.ToInt32() == HOTKEY_ID_3)
@@ -5065,7 +5195,7 @@ namespace GI_Subtitles.Views
                 {
                     // Force-OCR-now (backtick). Same license gate as the
                     // OCR-start paths — no OCR without a live session.
-                    if (TryGateOcrStart())
+                    if (TryGateOcrStart(PressAgain(HOTKEY_ID_5)))
                         ForceOcrTranslate();
                     handled = true;
                 }
@@ -5074,14 +5204,14 @@ namespace GI_Subtitles.Views
                     // Quick-translate popup (Ctrl+Q). One-shot OCR → same gate.
                     // Discard the Task: the handler owns its own single-flight
                     // guard and exceptions are logged inside.
-                    if (TryGateOcrStart())
+                    if (TryGateSession(PressAgain(HOTKEY_ID_6)))
                         _ = QuickTranslateRegion();
                     handled = true;
                 }
                 else if (wParam.ToInt32() == HOTKEY_ID_7)
                 {
                     // Repeat the last quick-translate area (Ctrl+Shift+Q).
-                    if (TryGateOcrStart())
+                    if (TryGateSession(PressAgain(HOTKEY_ID_7)))
                         _ = QuickTranslateRegion(repeat: true);
                     handled = true;
                 }

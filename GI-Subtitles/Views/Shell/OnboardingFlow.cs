@@ -138,13 +138,37 @@ namespace GI_Subtitles.Views.Shell
         /// <summary>"x,y,w,h" in physical pixels clamped to the desktop, or null when cancelled.</summary>
         public static string Pick(Func<System.Windows.Rect, bool> overlapPredicate = null)
         {
-            var rect = Screenshot.Screenshot.GetRegion(overlapPredicate);
+            var rect = Screenshot.Screenshot.GetRegion(WarnWhen(overlapPredicate));
             if (rect.IsEmpty || double.IsInfinity(rect.Width) || double.IsNaN(rect.Width) || rect.Width < 1 || rect.Height < 1) return null;
             var desktop = System.Windows.Forms.SystemInformation.VirtualScreen;
             if (!CaptureRegionBounds.TryClamp((int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Width), (int)Math.Round(rect.Height),
                     desktop.Left, desktop.Top, desktop.Width, desktop.Height, out int x, out int y, out int w, out int h))
                 return null;
+            if (!HoldsDialogue(new System.Windows.Rect(x, y, w, h)))
+            {
+                TellTooSmall(owner: null); // the setup window is minimized while the picker is open
+                return null;
+            }
             return $"{x},{y},{w},{h}";
+        }
+
+        /// <summary>The outline is red while the frame is too small to be saved, or while <paramref name="overlap"/> says so.</summary>
+        internal static Func<System.Windows.Rect, bool> WarnWhen(Func<System.Windows.Rect, bool> overlap) =>
+            r => !HoldsDialogue(r) || overlap?.Invoke(r) == true;
+
+        /// <summary>The player drew a frame and it was refused. A cancelled drawing says nothing.</summary>
+        internal static void TellTooSmall(System.Windows.Window owner)
+        {
+            static string L(string key, string fallback) => System.Windows.Application.Current?.TryFindResource(key) as string ?? fallback;
+            ModernDialog.Info(owner, L("Dialog_FrameTooSmall_Title", "That frame is too small"),
+                L("Dialog_FrameTooSmall_Body", "Draw it again around the whole dialogue text. Nothing has changed for now."));
+        }
+
+        internal static bool HoldsDialogue(System.Windows.Rect r)
+        {
+            var screen = System.Windows.Forms.Screen.FromRectangle(
+                new System.Drawing.Rectangle((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height)).Bounds;
+            return CaptureRegionBounds.HoldsDialogue(r.Width, r.Height, Math.Min(screen.Width, screen.Height));
         }
     }
 }

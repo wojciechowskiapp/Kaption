@@ -20,6 +20,14 @@ namespace GI_Test
         private const int L = 0, T = 0, W = 2560, H = 1440;
 
         [TestMethod]
+        public void ASlipOfTheMouse_IsNoDialogueFrame()
+        {
+            Assert.IsFalse(CaptureRegionBounds.HoldsDialogue(8, 8, 1080), "it would replace a frame that worked");
+            Assert.IsFalse(CaptureRegionBounds.HoldsDialogue(120, 24, 2160));
+            Assert.IsTrue(CaptureRegionBounds.HoldsDialogue(900, 60, 1080));
+        }
+
+        [TestMethod]
         public void RegionInsideTheDesktop_IsUnchanged()
         {
             Assert.IsTrue(CaptureRegionBounds.TryClamp(115, 1011, 2040, 420, L, T, W, H,
