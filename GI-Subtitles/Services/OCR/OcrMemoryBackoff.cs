@@ -9,6 +9,7 @@ namespace GI_Subtitles.Services.OCR
         private int _seconds;
         private long _lastFailure;
         private bool _notified;
+        private bool _gpuRead;
 
         private const int OutOfMemoryResult = unchecked((int)0x8007000E);
 
@@ -25,8 +26,16 @@ namespace GI_Subtitles.Services.OCR
 
         public bool Paused(long now) => _seconds > 0 && now - _lastFailure < _seconds * 1000;
 
-        public (int DelaySeconds, bool Notify) Record(long now)
+        // The card's allocations have gone away. Keep pauses for capture failures or real RAM pressure.
+        public void SwitchedToProcessor(bool memoryNearlyFull)
         {
+            if (_gpuRead && !memoryNearlyFull) _seconds = 0;
+            _gpuRead = false;
+        }
+
+        public (int DelaySeconds, bool Notify) Record(long now, bool gpuRead = false)
+        {
+            _gpuRead = gpuRead;
             bool repeatedFailure = _seconds != 0 && now - _lastFailure < 60_000;
             _seconds = repeatedFailure ? Math.Min(16, 2 * _seconds) : 2;
             _lastFailure = now;

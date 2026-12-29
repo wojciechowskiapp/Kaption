@@ -25,6 +25,34 @@ namespace GI_Test
         public void MotionOffAgain() => Motion.Override = false;
 
         [TestMethod]
+        public void DownloadStatus_StaysBesideTheActionsAtDoubleTextSize()
+        {
+            RunSta(() =>
+            {
+                foreach (string lang in new[] { "pl-PL", "en-US" })
+                {
+                    var host = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var window, "Dark");
+                    try
+                    {
+                        ShellRenderTests.Fill(host, window, ShellRenderTests.Scene.Downloading, lang);
+                        ((FrameworkElement)host.Child).LayoutTransform = new ScaleTransform(2, 2);
+                        Layout(host, 1092, 566); // 1366 x 768 at 125%, with the taskbar.
+                        var group = (FrameworkElement)((Border)window.FindName("DictChip")).Parent;
+                        var grid = (Grid)group.Parent;
+                        foreach (var name in new[] { "DashOcrDetailStatus", "DashEngineStatus", "DashDictStatus" })
+                        {
+                            var chip = (TextBlock)window.FindName(name);
+                            Rect box = chip.TransformToAncestor(grid).TransformBounds(new Rect(chip.RenderSize));
+                            Assert.IsTrue(box.Width > 0 && box.Right <= grid.ColumnDefinitions[0].ActualWidth + 1 &&
+                                box.Bottom <= grid.ActualHeight + 1, $"{lang} {name} is clipped by the status bar");
+                        }
+                    }
+                    finally { window.Close(); }
+                }
+            });
+        }
+
+        [TestMethod]
         public void StatusBar_DiscordAndAMoreMenu_WithTheFourActions()
         {
             var written = new List<string>();
@@ -327,8 +355,9 @@ namespace GI_Test
             RunSta(() =>
             {
                 foreach (string palette in WindowRenderTests.Palettes)
+                foreach (string lang in new[] { "pl-PL", "en-US" })
                 {
-                    var host = LoadLooseWindow("Views/OnboardingWindow.xaml", "pl-PL", out var window, palette);
+                    var host = LoadLooseWindow("Views/OnboardingWindow.xaml", lang, out var window, palette);
                     Layout(host, 1000, 720);
                     var strip = (Grid)window.FindName("HowItWorksStrip");
                     var frames = Descendants<HowItWorksFrame>(strip).ToList();
@@ -336,6 +365,16 @@ namespace GI_Test
                     var captions = Descendants<TextBlock>(strip).Select(t => t.Text).ToArray();
                     CollectionAssert.AreEqual(new[] { "onb_How_1", "onb_How_2", "onb_How_3" }.Select(k => host.TryFindResource(k) as string).ToArray(), captions);
                     foreach (var f in frames) Assert.IsFalse(f.IsHitTestVisible || f.Focusable, "a picture, not a control");
+
+                    // The loose window has no SizeChanged handler. Match the laptop's width at 200% text.
+                    ((Grid)window.FindName("StepRail")).Visibility = Visibility.Collapsed;
+                    Layout(host, 540, 280);
+                    var scroller = (ScrollViewer)window.FindName("StepScroller");
+                    foreach (var item in frames.Cast<FrameworkElement>().Concat(Descendants<TextBlock>(strip)))
+                    {
+                        var box = item.TransformToAncestor(scroller).TransformBounds(new Rect(item.RenderSize));
+                        Assert.IsTrue(box.Width > 0 && box.Left >= 0 && box.Right <= scroller.ViewportWidth);
+                    }
                 }
             });
         }

@@ -198,7 +198,7 @@ namespace GI_Subtitles.Services.Update
         private Stopwatch _sinceBegin;
         private UpdateAttempt _lastStart;
         private string _alreadyTried;
-        private bool _repairRan;
+        private bool _repairRan, _started;
         private StartupUpdateOutcome _repairOutcome = StartupUpdateOutcome.NotRun;
 
         /// <param name="currentVersion">This build's version as the attempt file records it.</param>
@@ -251,12 +251,16 @@ namespace GI_Subtitles.Services.Update
             return Early;
         }
 
+        /// <summary>A later failure during play must never override "Remind me later".</summary>
+        internal void StartSucceeded() => _started = true;
+
         /// <summary>
         /// A gate is about to end this start: when the early step got no answer (no time, no feed, or it never ran), ask
         /// once more with the same bounds. Once a start, whatever it ends with.
         /// </summary>
         public StartupUpdateOutcome RepairBeforeExit(string[] restartArgs)
         {
+            if (_started) return Early;
             if (Early is not (StartupUpdateOutcome.NotRun or StartupUpdateOutcome.TimedOut or StartupUpdateOutcome.CheckFailed
                     or StartupUpdateOutcome.Deferred))
                 return Early;

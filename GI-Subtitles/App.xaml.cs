@@ -14,6 +14,7 @@ using GI_Subtitles.Core.Logging;
 using GI_Subtitles.Services.Data;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Observability;
+using GI_Subtitles.Services.Startup;
 using static GI_Subtitles.Core.Config.Config;
 using Velopack;
 // NOTE: do NOT `using GI_Subtitles.Views;` — MainWindow.xaml.cs declares its own
@@ -81,17 +82,25 @@ namespace GI_Subtitles
                 Console.Error.WriteLine(ex);
                 bool polish = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pl";
                 // A file Windows blocks is not damaged: installing again would change nothing.
-                bool blocked = GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _);
-                string body = (blocked, polish) switch
+                if (AppControlBlock.Find(ex) is { } block)
                 {
-                    (true, true) => "Windows zablokował plik, którego Kaption potrzebuje. Co możesz zrobić: kaption.one/pl/security/#smart-app-control",
-                    (true, false) => "Windows blocked a file Kaption needs. What you can do: kaption.one/security/#smart-app-control",
-                    (false, true) => "Jeden z plików Kaption jest uszkodzony. Zainstaluj Kaption ponownie z kaption.one, ustawienia zostaną.",
-                    (false, false) => "One of Kaption's files is damaged. Install Kaption again from kaption.one, your settings stay.",
-                };
+                    try
+                    {
+                        if (!CrashReportingService.IsInitialized) CrashReportingService.Initialize();
+                        CrashReportingService.ReportException(ex, block.Context, endsApp: true);
+                        CrashReportingService.Shutdown();
+                    }
+                    catch { /* a blocked component can also prevent reporting */ }
+                    ShowPlainBlockNotice(block);
+                    Environment.Exit(FileBlockedExitCode);
+                    return;
+                }
+                string body = polish
+                    ? "Jeden z plików Kaption jest uszkodzony. Zainstaluj Kaption ponownie z kaption.one, ustawienia zostaną."
+                    : "One of Kaption's files is damaged. Install Kaption again from kaption.one, your settings stay.";
                 PlainMessageBox(IntPtr.Zero, body,
                     polish ? "Nie udało się uruchomić Kaption" : "Kaption couldn't start", 0x10 /* MB_ICONERROR */);
-                Environment.Exit(blocked ? FileBlockedExitCode : StartFailedExitCode);
+                Environment.Exit(StartFailedExitCode);
                 return;
             }
             app.Run();
@@ -544,6 +553,12 @@ namespace GI_Subtitles
             AppDomain.CurrentDomain.UnhandledException += (s, args) =>
             {
                 var ex = args.ExceptionObject as Exception;
+                // A terminating thread may no longer have a dispatcher to open a window.
+                if (args.IsTerminating && _blockNotice.TryHandle(ex, block =>
+                {
+                    WriteCrashLogDirect("FATAL", $"Windows file refusal ({block.Context}, 0x{block.Code:X8})");
+                    ShowPlainBlockNotice(block);
+                }, requireLibraryLoad: true)) return;
                 string msg = ex?.ToString() ?? args.ExceptionObject?.ToString() ?? "Unknown error";
                 // Log to main log first (immediateFlush=true means this lands on disk).
                 try { SentryAppender.LogWithoutForwarding(() => Logger.Log.Error($"FATAL unhandled exception (terminating={args.IsTerminating}): {msg}")); } catch { }
@@ -588,11 +603,13 @@ namespace GI_Subtitles
                     EndBrokenStart(args.Exception);
                     return;
                 }
-                ReportUnhandledException("UI", "Unhandled UI exception", args.Exception, "ui");
+                if (!TryHandleFileBlock(args.Exception, requireLibraryLoad: true))
+                    ReportUnhandledException("UI", "Unhandled UI exception", args.Exception, "ui");
                 args.Handled = true; // Prevent crash — log and continue
             };
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, args) =>
             {
+                // A failed attempt can be collected after the active reader has already recovered.
                 ReportUnhandledException("TASK", "Unobserved task exception", args.Exception, "task");
                 args.SetObserved(); // Prevent crash
             };
@@ -668,7 +685,7 @@ namespace GI_Subtitles
             if ((GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedReference(typeof(App).Assembly)
                  ?? GI_Subtitles.Services.Startup.AppControlBlock.FindBlockedLibrary()) is Exception blocked)
             {
-                QuitBecauseWindowsBlockedAFile(blocked);
+                _blockNotice.TryHandle(blocked, QuitBecauseWindowsBlockedAFile);
                 return;
             }
 
@@ -796,6 +813,7 @@ namespace GI_Subtitles
             main.Loaded += (_, _) =>   // runs only when the window's own handler got through
             {
                 _mainWindowLoading = false;
+                _startupUpdate?.StartSucceeded();
                 _oneCopy?.Started();
                 if (afterDrawingStopped) main.SayWindowsAreBack();
             };
@@ -846,7 +864,7 @@ namespace GI_Subtitles
         /// <summary>The player started Kaption again: whatever it has open comes to the front, else the Start page.</summary>
         private void ShowForAnotherStart()
         {
-            if (_drawing.Stopped && !ShutdownHasStarted())
+            if (_drawing.Stopped && TryUseExplicitShutdown())
             {
                 Logger.Log.Info("Kaption was started again and this one's windows have stopped: making way for a new one.");
                 RestartAfterDrawingStopped();
@@ -876,7 +894,7 @@ namespace GI_Subtitles
         /// <summary>Starts a new copy and closes this one, whose windows can no longer show anything. Settings are on disk already.</summary>
         private bool StartAgainBecauseDrawingStopped(string arguments, Exception error)
         {
-            if (ShutdownHasStarted()) return true;   // closing anyway (Windows is shutting down): nothing to bring back
+            if (!TryUseExplicitShutdown()) return true;   // closing anyway (Windows is shutting down): nothing to bring back
             if (!Views.AppRestartPrompt.Relaunch(arguments)) return false;
             StopAnsweringOtherStarts();   // an answer would send the new copy away
             EndIfStillOpen();             // before the report: sending it takes time off the new copy's wait
@@ -909,7 +927,7 @@ namespace GI_Subtitles
             // Not inside the handler of the fault: what is below touches windows.
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (ShutdownHasStarted()) return;
+                if (!TryUseExplicitShutdown()) return;
                 if (MainWindow is Views.MainWindow main && !_mainWindowLoading)
                 {
                     if (!main.SayWindowsStopped(RestartAfterDrawingStopped)) Logger.Log.Warn("No tray icon to tell the player from.");
@@ -1522,23 +1540,72 @@ namespace GI_Subtitles
             }
         }
 
-        /// <summary>
-        /// Windows App Control refused a file Kaption needs (Smart App Control, or an organisation's policy), or the
-        /// antivirus did: say which file and what helps, then quit. Never tells the player to switch protection off.
-        /// The words hold for a signed build too: libraries of others come without a signature.
-        /// </summary>
-        private void QuitBecauseWindowsBlockedAFile(Exception ex)
+        private readonly FileBlockNotice _blockNotice = new();
+
+        // The startup probe, a reader retry and a window can all see the same cached loader failure.
+        internal sealed class FileBlockNotice
         {
-            GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out string file, out bool antivirus);
-            file ??= "Kaption";
-            string who = antivirus ? "the antivirus" : "Windows App Control";
-            Logger.Log.Warn($"Startup: {who} blocked {file} (0x{ex.HResult:X8}); Kaption cannot start. {ex.Message}");
-            // One event per blocked start: which files are still stopped says what to sign next.
-            try { CrashReportingService.ReportException(ex, contextTag: antivirus ? "antivirus" : "app-control", endsApp: true); } catch { /* best-effort */ }
+            private int _state; // 0 idle, 1 queued, 2 displaying or displayed
+
+            public bool TryHandle(Exception error, Action<AppControlBlock.Refusal> show, bool requireLibraryLoad = false,
+                Action<Action> enqueue = null)
+            {
+                if (AppControlBlock.Find(error, requireLibraryLoad) is not { } block) return false;
+                void Display()
+                {
+                    if (Interlocked.Exchange(ref _state, 2) == 2) return;
+                    try { CrashReportingService.ReportException(error, block.Context, endsApp: true); }
+                    catch { /* reporting must not prevent the help window */ }
+                    show(block);
+                }
+                if (enqueue == null) Display(); // a terminating thread can take over a pending notice
+                else if (Interlocked.CompareExchange(ref _state, 1, 0) == 0) enqueue(Display);
+                return true;
+            }
+        }
+
+        // A late reader load may run off the UI thread, under a lock or in a retry. Never wait here for the UI.
+        internal static bool TryHandleFileBlock(Exception error, bool requireLibraryLoad = false)
+        {
+            return Current is App app && app._blockNotice.TryHandle(error, app.QuitBecauseWindowsBlockedAFile, requireLibraryLoad, show =>
+            {
+                if (!app.Dispatcher.HasShutdownStarted)
+                    app.Dispatcher.BeginInvoke(show);
+            });
+        }
+
+        // The reader has already yielded to this dispatcher and checked its generation.
+        // Claim and show now so a queued reset cannot slip in before a second UI operation.
+        internal static bool ShowReaderBlockOnUi(Exception error) =>
+            Current is App app && app.Dispatcher.CheckAccess() && !app.Dispatcher.HasShutdownStarted &&
+            app._blockNotice.TryHandle(error, app.QuitBecauseWindowsBlockedAFile);
+
+        private static void ShowPlainBlockNotice(AppControlBlock.Refusal block)
+        {
+            bool polish = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pl";
+            string file = block.File ?? "Kaption";
+            string text = (polish, block.Antivirus) switch
+            {
+                (true, true) => $"Antywirus zablokował {file}. Wyjątek w tym alercie rozważ tylko wtedy, gdy producent antywirusa potwierdzi fałszywy alarm dla tej kopii pliku.",
+                (true, false) => $"Windows zablokował {file}. Sprawdź, czy pomoże aktualizacja Kaption. Inteligentna kontrola aplikacji nie obsługuje wyjątków.",
+                (false, true) => $"Your antivirus blocked {file}. Only consider an exception in this alert if the antivirus provider confirms a false alarm for this copy.",
+                _ => $"Windows blocked {file}. Check whether a Kaption update can help. Smart App Control doesn’t allow individual exceptions."
+            };
+            text += polish
+                ? $"\nkaption.one/pl/security/#{block.HelpAnchor}"
+                : $"\nkaption.one/security/#{block.HelpAnchor}";
+            PlainMessageBox(IntPtr.Zero, text, "Kaption", 0x10);
+        }
+
+        private void QuitBecauseWindowsBlockedAFile(AppControlBlock.Refusal block)
+        {
+            // Closing the only window must leave EndFailedStart in charge of repair and the exit code.
+            if (!TryUseExplicitShutdown()) return;
+            string file = block.File ?? L("Dialog_FileBlocked_Unknown", "the blocked file");
+            bool antivirus = block.Antivirus;
+            Logger.Log.Warn($"Startup: {block.Context} blocked {block.File ?? "an unnamed file"} (0x{block.Code:X8}).");
             try
             {
-                // No window is open yet: closing the dialog must not end the app while OnStartup still runs.
-                ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 bool open = GI_Subtitles.Views.ModernDialog.Confirm(
                     owner: null,
                     title: antivirus
@@ -1546,25 +1613,20 @@ namespace GI_Subtitles
                         : L("Dialog_AppControlBlocked_Title", "Windows blocked a Kaption file"),
                     body: string.Format(antivirus
                         ? L("Dialog_AntivirusBlocked_Body",
-                            "Your antivirus stopped {0}, and Kaption can't start without it. Keep the antivirus on and leave " +
-                            "the file where it is. Send us the file's name and what the antivirus said: contact@kaption.one. " +
-                            "We'll check the file.")
+                            "Check the alert for {0}. If your antivirus provider confirms a false alarm for this copy, you can consider an exception in this alert.")
                         : L("Dialog_AppControlBlocked_Body",
-                            "Windows stopped {0}, and Kaption can't start without it. On Windows 11 this is usually Smart App " +
-                            "Control, which only lets through files it trusts. Install the newest Kaption from kaption.one, " +
-                            "your settings stay. If Windows stops it again, send us the file's name: contact@kaption.one. On a " +
-                            "work or school PC, ask the person who looks after it."), file),
+                            "Kaption needs {0} to show subtitles. Check whether an update can help. Smart App Control doesn’t allow exceptions for individual files."), file),
                     primaryText: L("Dialog_AppControlBlocked_Open", "Open the help page"),
                     secondaryText: L("Common_Close", "Close"),
                     severity: GI_Subtitles.Views.DialogSeverity.Error);
                 if (open)
-                {
-                    Views.Shell.SiteUrl.Open(antivirus
-                        ? L("Dialog_AntivirusBlocked_Url", "https://kaption.one/security/#heuristic")
-                        : L("Dialog_AppControlBlocked_Url", "https://kaption.one/security/#smart-app-control"));
-                }
+                    Views.Shell.SiteUrl.Open(L("Dialog_FileBlocked_Url", "https://kaption.one/security/") + "#" + block.HelpAnchor);
             }
-            catch (Exception dialogEx) { Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.GetType().Name}"); }
+            catch (Exception dialogEx)
+            {
+                Logger.Log.Warn($"Startup: the App Control notice failed: {dialogEx.GetType().Name}");
+                ShowPlainBlockNotice(block);
+            }
             EndFailedStart(4);
         }
 
@@ -1604,7 +1666,7 @@ namespace GI_Subtitles
         {
             // "Try once more", says the dialog: that click must wait for this copy to end, not be told that Kaption runs.
             StopAnsweringOtherStarts();
-            if (code != 2 && !ShutdownHasStarted())
+            if (code != 2 && TryUseExplicitShutdown())
             {
                 try { _startupUpdate?.RepairBeforeExit(UpdateRestartArgs); }
                 catch (Exception ex) { Logger.Log.Warn($"Update at a failed start: {ex.Message}"); }
@@ -1618,17 +1680,13 @@ namespace GI_Subtitles
         /// </summary>
         private void EndBrokenStart(Exception ex)
         {
-            if (ShutdownHasStarted())
+            if (!TryUseExplicitShutdown())
             {
                 // Windows is closing the app under the start: nothing to say to the player.
                 try { Logger.Log.Info($"Startup: stopped by the shutdown ({ex.GetType().Name})."); } catch { /* best-effort */ }
                 return;
             }
-            if (GI_Subtitles.Services.Startup.AppControlBlock.TryMatch(ex, out _))
-            {
-                QuitBecauseWindowsBlockedAFile(ex);
-                return;
-            }
+            if (_blockNotice.TryHandle(ex, QuitBecauseWindowsBlockedAFile)) return;
             try { ReportUnhandledException("START", "Kaption could not start", ex, "start"); }
             catch { /* the logger may be what is broken */ }
             string title = L("Dialog_StartFailed_Title", "Kaption couldn't start");
@@ -1644,17 +1702,17 @@ namespace GI_Subtitles
             catch (Exception) { Environment.Exit(StartFailedExitCode); }
         }
 
-        /// <summary>The ShutdownMode setter throws once Shutdown() has been called; Application.IsShuttingDown is internal.</summary>
-        private bool ShutdownHasStarted()
+        /// <summary>Keep WPF running after the last window closes. The setter refuses once shutdown has begun.</summary>
+        private bool TryUseExplicitShutdown()
         {
             try
             {
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                return false;
+                return true;
             }
             catch (InvalidOperationException)
             {
-                return true;
+                return false;
             }
         }
 

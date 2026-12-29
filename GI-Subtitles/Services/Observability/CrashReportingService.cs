@@ -434,6 +434,10 @@ namespace GI_Subtitles.Services.Observability
                     Logger.Log.Warn($"A crash report could not be cleaned and was not sent: {ex.GetType().Name}");
                     return null;
                 }
+                // The SDK may capture a fatal exception before App's handler and discard the duplicate.
+                // Classify that first event too, without relying on handler registration order.
+                if (Services.Startup.AppControlBlock.Find(e.Exception, requireLibraryLoad: true) is { } block)
+                    e.SetTag("context", block.Context);
                 // The activation id or nothing: without one the SDK puts in an id of its own, which can be the network card's address.
                 e.User = new SentryUser { Id = _userId };
                 // The one place every event passes (appender, ReportException, the PC check): facts only on the new consent.
@@ -520,7 +524,8 @@ namespace GI_Subtitles.Services.Observability
                 e.SetTag("reader.provider", reader.Provider);
                 e.SetTag("reader.model", reader.Model);
                 context["reader_warm_up_ms"] = reader.WarmUpMs;
-                double median = Services.Diagnostics.PcCheck.Default.RecentMedianMs;
+                var (initial, median) = Services.Diagnostics.PcCheck.Default.Timings.WindowMedians();
+                if (initial > 0) context["initial_median_read_ms"] = Math.Round(initial);
                 if (median > 0) context["median_read_ms"] = Math.Round(median);
             }
             if (context.Count > 0) e.Contexts["pc"] = context;

@@ -71,7 +71,7 @@ namespace GI_Subtitles.Services.Diagnostics
         public const int FewCores = 4;
 
         /// <summary>The verdict on a reader's newest reads, or null while there are too few to judge.</summary>
-        public static PcVerdict? FromReads(ReadSummary recent, ulong? freeMemoryBytes)
+        public static PcVerdict? FromReads(ReadSummary recent, Func<ulong?> freeMemoryBytes)
         {
             if (recent.Reads < MinReads) return null;
             PcVerdictKind kind;
@@ -80,7 +80,8 @@ namespace GI_Subtitles.Services.Diagnostics
             else if (recent.MedianMs >= MayLagMedianMs) kind = PcVerdictKind.MayLag;
             else return PcVerdict.Fine;
 
-            PcReason reason = freeMemoryBytes is { } free && free < ShortFreeMemoryBytes ? PcReason.MemoryShort
+            // A quarter of reads can time out while the median is still fast. Sample RAM on either kind of stall.
+            PcReason reason = freeMemoryBytes() is { } free && free < ShortFreeMemoryBytes ? PcReason.MemoryShort
                 : timeouts ? PcReason.Timeouts
                 : PcReason.ReadingSlow;
             return new PcVerdict(kind, reason);

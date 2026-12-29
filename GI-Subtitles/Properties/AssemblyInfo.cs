@@ -8,7 +8,7 @@ using System.Windows;
 // 控制。更改这些特性值可修改
 // 与程序集关联的信息。
 [assembly: AssemblyTitle("Kaption")]
-[assembly: AssemblyDescription("Real-time game subtitle translation for Genshin Impact and Honkai: Star Rail.")]
+[assembly: AssemblyDescription("Kaption reads game dialogue on screen and shows Polish subtitles in a separate window.")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Kaption")]
 [assembly: AssemblyProduct("Kaption")]

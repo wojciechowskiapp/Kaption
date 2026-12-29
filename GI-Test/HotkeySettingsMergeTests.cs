@@ -131,6 +131,16 @@ namespace GI_Test
         }
 
         [TestMethod]
+        [DataRow("10,10,2147483647,12")]
+        [DataRow("10,10,12,2147483647")]
+        [DataRow("2147483640,10,10,12")]
+        public void LastArea_OverflowCannotTurnAnInvalidCaptureIntoAScreenArea(string saved)
+        {
+            Assert.IsFalse(QuickTranslateArea.TryParse(saved, Screen, out var area));
+            Assert.AreEqual(Rectangle.Empty, area);
+        }
+
+        [TestMethod]
         public void LastArea_RejectsOffScreen()
         {
             // Saved on a monitor that is no longer connected.

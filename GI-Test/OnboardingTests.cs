@@ -163,6 +163,31 @@ namespace GI_Test
         // ── renders ─────────────────────────────────────────────────────────
 
         [TestMethod]
+        public void FinishingSetupDuringDownloadDoesNotPromiseAnIndexThatCannotLoad()
+        {
+            RunSta(() =>
+            {
+                var host = LoadLooseWindow("Views/OnboardingWindow.xaml", "pl-PL", out var window, "Dark");
+                Fill(host, window, OnboardingStep.Done, "pl-PL", packStillDownloading: true);
+                var note = (TextBlock)window.FindName("DoneIndexText");
+                Assert.AreEqual(Visibility.Collapsed, note.Visibility);
+                var start = (TextBlock)window.FindName("DoneStartText");
+                Assert.AreEqual(Visibility.Collapsed, start.Visibility);
+                Assert.IsFalse(OnboardingWindow.ShowStartAdvice(window.FindName, false, OnboardingMode.FirstRun, auto: true),
+                    "a hidden explanation must stay available on Home");
+                Assert.IsTrue(OnboardingWindow.ShowStartAdvice(window.FindName, true, OnboardingMode.FirstRun, auto: true),
+                    "the download finished while the last step was still open");
+                Assert.AreEqual(Visibility.Visible, note.Visibility);
+                Assert.AreEqual(Visibility.Visible, start.Visibility);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(note.Text));
+                Assert.IsFalse(OnboardingWindow.ShowStartAdvice(window.FindName, true, OnboardingMode.FirstRun, auto: false),
+                    "manual instructions do not explain automatic translation");
+                Assert.IsFalse(OnboardingWindow.ShowStartAdvice(window.FindName, true, OnboardingMode.Rerun, auto: true));
+                Assert.AreEqual(Visibility.Collapsed, note.Visibility);
+            });
+        }
+
+        [TestMethod]
         public void RendersEveryStepInBothPalettesAndLanguages()
         {
             var written = new List<string>();
@@ -291,8 +316,7 @@ namespace GI_Test
                     ((TextBlock)Find("DoneRegionText")).Text = L("onb_Done_Region_Set");
                     ((StatusMark)Find("DonePackMark")).State = packStillDownloading ? MarkState.Working : MarkState.Done;
                     ((TextBlock)Find("DonePackText")).Text = L(packStillDownloading ? "onb_Done_PackDownloading" : "onb_Done_Pack");
-                    ((TextBlock)Find("DoneStartText")).Text = L("onb_Done_AutoStart");
-                    ((TextBlock)Find("DoneIndexText")).Text = L("onb_Done_Index");
+                    OnboardingWindow.ShowStartAdvice(Find, !packStillDownloading, OnboardingMode.FirstRun, auto: true);
                     // The same four as the hint card and the Start tile, with the default keys.
                     var defaults = HotkeySettingsManager.GetDefaultSettings().Hotkeys;
                     ((ItemsControl)Find("DoneHotkeys")).ItemsSource = SettingsWindow.CardHotkeyIds.Select(id =>

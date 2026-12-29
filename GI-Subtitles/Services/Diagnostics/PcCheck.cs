@@ -146,8 +146,7 @@ namespace GI_Subtitles.Services.Diagnostics
         {
             long written = Timings.Written;
             ReadSummary recent = Timings.Recent(PcVerdicts.WindowReads);
-            ulong? free = recent.Reads >= PcVerdicts.MinReads && recent.MedianMs >= PcVerdicts.MayLagMedianMs ? _freeMemory() : null;
-            if (PcVerdicts.FromReads(recent, free) is not { } verdict) return false;
+            if (PcVerdicts.FromReads(recent, _freeMemory) is not { } verdict) return false;
             lock (_gate)
             {
                 _judged++;
@@ -234,9 +233,6 @@ namespace GI_Subtitles.Services.Diagnostics
                 r?.Provider ?? "unknown", r?.Model ?? "unknown", free is { } f ? PcSnapshot.Gb(f) : "unknown",
                 _game ?? "unknown", GC.GetTotalMemory(forceFullCollection: false) >> 20));
         }
-
-        /// <summary>The newest median read, for a report's context (0 before any read).</summary>
-        public double RecentMedianMs => Timings.Recent(PcVerdicts.WindowReads).MedianMs;
 
         /// <summary>The measured verdict kept from earlier sessions, or null when this PC was never judged.</summary>
         public PcVerdict? Stored =>

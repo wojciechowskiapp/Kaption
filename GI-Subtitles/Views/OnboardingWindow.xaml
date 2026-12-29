@@ -70,14 +70,14 @@
 
         <shell:TitleBar x:Name="WindowTitleBar" Title="Kaption" Subtitle="{DynamicResource onb_Window_Subtitle}" CanMaximize="False"/>
 
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="1" x:Name="StepLayout">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- ═══ Step rail on the ambience art ═══ -->
-            <Grid ClipToBounds="True">
+            <Grid x:Name="StepRail" Width="300" ClipToBounds="True">
                 <Border Background="{StaticResource BandBgBrush}"/>
                 <Border Opacity="0.6" RenderOptions.BitmapScalingMode="HighQuality">
                     <Border.Background>
@@ -142,31 +142,31 @@
                                        AutomationProperties.HeadingLevel="Level2"/>
                             <Grid x:Name="HowItWorksStrip" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*" MaxWidth="{x:Static shell:HowItWorksFrame.FrameWidth}"/>
                                     <ColumnDefinition Width="24"/>
-                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*" MaxWidth="{x:Static shell:HowItWorksFrame.FrameWidth}"/>
                                     <ColumnDefinition Width="24"/>
-                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*" MaxWidth="{x:Static shell:HowItWorksFrame.FrameWidth}"/>
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <shell:HowItWorksFrame Stage="1"/>
+                                <Viewbox StretchDirection="DownOnly"><shell:HowItWorksFrame Stage="1"/></Viewbox>
                                 <Path Grid.Column="1" Data="{StaticResource IconChevronRight}" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
                                       Stroke="{DynamicResource TextTertiaryBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <shell:HowItWorksFrame Grid.Column="2" Stage="2"/>
+                                <Viewbox Grid.Column="2" StretchDirection="DownOnly"><shell:HowItWorksFrame Stage="2"/></Viewbox>
                                 <Path Grid.Column="3" Data="{StaticResource IconChevronRight}" Width="16" Height="16" Stretch="None" StrokeThickness="1.6"
                                       Stroke="{DynamicResource TextTertiaryBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <shell:HowItWorksFrame Grid.Column="4" Stage="3"/>
+                                <Viewbox Grid.Column="4" StretchDirection="DownOnly"><shell:HowItWorksFrame Stage="3"/></Viewbox>
                                 <TextBlock Grid.Row="1" Text="{DynamicResource onb_How_1}" Style="{StaticResource HintText}" TextAlignment="Center"
-                                           Width="{x:Static shell:HowItWorksFrame.FrameWidth}" Margin="0,8,0,0"/>
+                                           Margin="0,8,0,0"/>
                                 <TextBlock Grid.Row="1" Grid.Column="2" Text="{DynamicResource onb_How_2}" Style="{StaticResource HintText}" TextAlignment="Center"
-                                           Width="{x:Static shell:HowItWorksFrame.FrameWidth}" Margin="0,8,0,0"/>
+                                           Margin="0,8,0,0"/>
                                 <TextBlock Grid.Row="1" Grid.Column="4" Text="{DynamicResource onb_How_3}" Style="{StaticResource HintText}" TextAlignment="Center"
-                                           Width="{x:Static shell:HowItWorksFrame.FrameWidth}" Margin="0,8,0,0"/>
+                                           Margin="0,8,0,0"/>
                             </Grid>
                         </StackPanel>
 
@@ -353,18 +353,18 @@
                         <!-- 5 · Gotowe -->
                         <StackPanel x:Name="DonePanel" Visibility="Collapsed" Margin="0,18,0,0">
                             <StackPanel Margin="0,0,0,20">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <DockPanel Margin="0,0,0,10">
                                     <shell:StatusMark x:Name="DoneGameMark" State="Done" Margin="0,0,12,0"/>
                                     <TextBlock x:Name="DoneGameText" Style="{StaticResource ChecklistText}"/>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,10">
                                     <shell:StatusMark x:Name="DoneRegionMark" State="Done" Margin="0,0,12,0"/>
                                     <TextBlock x:Name="DoneRegionText" Style="{StaticResource ChecklistText}"/>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal">
+                                </DockPanel>
+                                <DockPanel>
                                     <shell:StatusMark x:Name="DonePackMark" State="Done" Margin="0,0,12,0"/>
                                     <TextBlock x:Name="DonePackText" Style="{StaticResource ChecklistText}"/>
-                                </StackPanel>
+                                </DockPanel>
                             </StackPanel>
                             <TextBlock x:Name="DoneStartText" Style="{StaticResource BodyText}" FontSize="{StaticResource FontSizeLarge}"
                                        Foreground="{DynamicResource TextBrush}"/>
@@ -374,7 +374,7 @@
                                       Click="StartWithWindows_Click">
                                 <TextBlock Text="{DynamicResource onb_Done_StartWithWindows}" TextWrapping="Wrap" MaxWidth="520"/>
                             </CheckBox>
-                            <Border Style="{StaticResource Card}" Width="360" HorizontalAlignment="Left">
+                            <Border Style="{StaticResource Card}" MaxWidth="360" HorizontalAlignment="Left">
                                 <StackPanel>
                                     <TextBlock Text="{DynamicResource onb_Done_Hotkeys}" Style="{StaticResource CardTitle}" Margin="0,0,0,6"/>
                                     <ItemsControl x:Name="DoneHotkeys" ItemTemplate="{StaticResource HotkeyCapsRow}" Focusable="False"/>
@@ -391,17 +391,17 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Button x:Name="BackButton" Style="{StaticResource GhostButton}" Content="{DynamicResource onb_Back}" Click="Back_Click"/>
                         <Button x:Name="QuitButton" Style="{StaticResource GhostButton}" Content="{DynamicResource onb_Quit}" Click="Quit_Click"/>
-                        <Button x:Name="SecondaryButton" Grid.Column="2" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
-                                Content="{DynamicResource onb_Done_Characters}" Click="Characters_Click" Visibility="Collapsed"/>
-                        <Button x:Name="NextButton" Grid.Column="3" Style="{StaticResource ModernButton}" Margin="0" MinWidth="140"
-                                Content="{DynamicResource onb_Next}" Click="Next_Click" IsDefault="True"/>
-                        <Button x:Name="FinishButton" Grid.Column="3" Style="{StaticResource PrimaryHeroButton}" Margin="0" MinWidth="180"
-                                Content="{DynamicResource onb_Done_Start}" Click="Finish_Click" Visibility="Collapsed"/>
+                        <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                            <Button x:Name="SecondaryButton" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
+                                    Content="{DynamicResource onb_Done_Characters}" Click="Characters_Click" Visibility="Collapsed"/>
+                            <Button x:Name="NextButton" Style="{StaticResource ModernButton}" Margin="0" MinWidth="140"
+                                    Content="{DynamicResource onb_Next}" Click="Next_Click" IsDefault="True"/>
+                            <Button x:Name="FinishButton" Style="{StaticResource PrimaryHeroButton}" Margin="0" MinWidth="180"
+                                    Content="{DynamicResource onb_Done_Start}" Click="Finish_Click" Visibility="Collapsed"/>
+                        </WrapPanel>
                     </Grid>
                 </Border>
             </Grid>

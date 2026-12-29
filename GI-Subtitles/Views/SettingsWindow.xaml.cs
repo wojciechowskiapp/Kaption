@@ -39,6 +39,7 @@ using GI_Subtitles.Common;
 using GI_Subtitles.Core.Logging;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.OCR;
+using GI_Subtitles.Services.Startup;
 using GI_Subtitles.Services.Usage;
 using static GI_Subtitles.Core.Config.Config;
 // Explicit alias: PaddleOCRSharp also exports a `Logger`, so a bare `Logger` is ambiguous here.
@@ -259,7 +260,7 @@ namespace GI_Subtitles.Views
                 if (!int.TryParse(region[3], out int h) || h <= 0) return null;
                 return new OpenCvSharp.Size(w, h);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!AppControlBlock.TryMatch(ex, out _))
             {
                 Logger.Log.Warn($"Could not read capture region for OCR warm-up: {ex.Message}");
                 return null;
@@ -804,10 +805,14 @@ namespace GI_Subtitles.Views
             // loaded yet" warnings).
             try
             {
-                await EnsureGameDataReadyAsync();
+                await (FetchGameData ?? EnsureGameDataReadyAsync)();
                 await CheckDataAsync();
             }
-            finally { over.TrySetResult(); }
+            finally
+            {
+                over.TrySetResult();
+                ShowPackUseSoon(); // The last index update can reach setup before the first load settles.
+            }
         }
 
         /// <summary>
@@ -849,10 +854,20 @@ namespace GI_Subtitles.Views
                     license,
                     GI_Subtitles.Services.Security.FileProtectionFactory.Create());
 
+                // The game can change while Load waits for the initial sync. Show the pair this bootstrap actually
+                // requests until Load settles, so clearing download progress doesn't trigger an early file check.
+                var (game, input, output) = (Game, InputLanguage, OutputLanguage);
+                if (_firstLoad is { Task.IsCompleted: false } && !Dispatcher.HasShutdownStarted)
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _firstLoadPack = (game, output);
+                        SetupStateChanged?.Invoke();
+                    }));
+
                 // No total time cap: the pack download has its own 30-second stall watchdog and the mirror steps their
                 // own budget inside the bootstrap. A 10-minute cap here cut slow downloads off (KAPTION-DESKTOP-6).
                 var result = await bootstrap.EnsureReadyAsync(
-                    Game, InputLanguage, OutputLanguage, progress, CancellationToken.None).ConfigureAwait(false);
+                    game, input, output, progress, CancellationToken.None).ConfigureAwait(false);
 
                 if (!result.Ready)
                 {
@@ -1454,7 +1469,7 @@ namespace GI_Subtitles.Views
             var previous = TranslationStackSwap.Swap(ref contentDict, ref Matcher, ref ContextEngine, stack, newContext, resetStayingContext: live);
             ActiveLocalPair = built.LocalPair;
             _appliedLocalName = built.LocalPlayerName;
-            _appliedPack = built.LocalPair == null ? (built.Game, built.OutputLanguage) : default;
+            _appliedPack = built.LocalPair == null ? (built.Game, built.InputLanguage, built.OutputLanguage) : default;
             ActiveLocalPair?.RetireAfterLoad();
             LocalIndexUnavailable = false;
             _unreadableFiles = null;
@@ -1994,10 +2009,10 @@ namespace GI_Subtitles.Views
             string requestedId = string.IsNullOrWhiteSpace(profileOverride)
                 ? Config.Get("OcrModelProfile", OcrModelProfiles.RecommendedId)
                 : profileOverride;
-            OcrModelProfile requested = OcrModelProfiles.Resolve(requestedId, input);
             string inferenceRoot = System.IO.Path.Combine(AppContext.BaseDirectory, "inference");
+            return BuildReaderForInput(input, requestedId, useGpu, BuildProfile);
 
-            PaddleOCREngine CreateEngine(OcrModelProfile profile)
+            PaddleOCREngine BuildProfile(OcrModelProfile profile, bool tryGpu)
             {
                 OCRModelConfig config = profile.CreateModelConfig(inferenceRoot);
                 OpenCvSharp.Size? captureSize = GetConfiguredCaptureSize();
@@ -2020,10 +2035,10 @@ namespace GI_Subtitles.Views
                     gpu_id = gpuId
                 };
 
-                OCRParameter described = NewParameters(useGpu, 0);
+                OCRParameter described = NewParameters(tryGpu, 0);
                 Logger.Log.Info(
                     $"Loading OCR profile '{profile.Id}' ({profile.ModelName}); " +
-                    $"GPU acceleration: {(useGpu ? "requested" : "disabled")}, " +
+                    $"GPU acceleration: {(tryGpu ? "requested" : "disabled")}, " +
                     $"detThreshold={described.det_db_thresh:F2}, " +
                     $"detBoxThreshold={described.det_db_box_thresh:F2}, " +
                     $"detUnclip={described.det_db_unclip_ratio:F2}, " +
@@ -2059,7 +2074,7 @@ namespace GI_Subtitles.Views
                     PaddleOCREngine processor = null; // warm, from a read check that the processor passed
                     string unfitReason = null;
                     var unreadable = new List<string>();
-                    if (useGpu)
+                    if (tryGpu)
                     {
                         OcrAdapterChoice choice = OcrAdapterSelector.ChooseForThisProcess();
                         OcrAdapterSelector.RecordInUse(choice.Index);
@@ -2141,12 +2156,21 @@ namespace GI_Subtitles.Views
                     throw;
                 }
             }
+        }
 
+        // Exhaust the processor's profiles before combining its error with a DirectML refusal.
+        internal static T BuildReaderForInput<T>(
+            string input, string requestedId, bool useGpu, Func<OcrModelProfile, bool, T> build)
+            => BuildReader(useGpu, gpu => BuildWithCompatibility(input, requestedId, profile => build(profile, gpu)));
+
+        private static T BuildWithCompatibility<T>(string input, string requestedId, Func<OcrModelProfile, T> createEngine)
+        {
+            var requested = OcrModelProfiles.Resolve(requestedId, input);
             try
             {
-                return CreateEngine(requested);
+                return createEngine(requested);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!AppControlBlock.TryMatch(ex, out _))
             {
                 // A failed native load is cached for the process, so the
                 // compatibility profile would fail the same way. Warn, not Error:
@@ -2175,9 +2199,9 @@ namespace GI_Subtitles.Views
                     $"({ex.GetType().Name}: {ex.Message}). Falling back to '{fallback.Id}'.");
                 try
                 {
-                    return CreateEngine(fallback);
+                    return createEngine(fallback);
                 }
-                catch (Exception fallbackEx)
+                catch (Exception fallbackEx) when (!AppControlBlock.TryMatch(fallbackEx, out _))
                 {
                     Logger.Log.Warn($"OCR compatibility fallback failed: {fallbackEx}");
                     throw new Exception(
@@ -2187,11 +2211,26 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // BuildProfile disposes its failed engines before we retry. Only DirectML is GPU-specific.
+        internal static T BuildReader<T>(bool useGpu, Func<bool, T> build)
+        {
+            try { return build(useGpu); }
+            catch (Exception gpu) when (useGpu && AppControlBlock.Find(gpu) is { IsDirectML: true })
+            {
+                Logger.Log.Warn("Windows blocked DirectML. Trying the processor for this session.");
+                try { return build(false); }
+                catch (Exception cpu) when (cpu is not OcrRuntimeUnavailableException && !OcrMemoryBackoff.IsAllocationFailure(cpu))
+                {
+                    throw new AggregateException("The processor reader also failed.", cpu, gpu);
+                }
+            }
+        }
+
         /// <summary>
         /// Checks that a GPU engine that passed the speed gates also reads (see <see cref="OcrReadProbe"/>). Only when
         /// the GPU misses the test word and a processor engine reads it is the verdict
         /// <see cref="OcrReadProbeVerdict.GpuUnreadableCpuReads"/>, with that warm engine in <paramref name="cpuEngine"/>.
-        /// Anything else, including an exception, means "keep the GPU". Never throws.
+        /// A Windows refusal stops the start. Other failed checks keep the GPU.
         /// </summary>
         private static OcrReadProbeVerdict RunOcrReadCheck(
             PaddleOCREngine gpuEngine,
@@ -2226,7 +2265,7 @@ namespace GI_Subtitles.Views
                 }
                 return verdict;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!AppControlBlock.TryMatch(ex, out _))
             {
                 Logger.Log.Warn($"OCR read check failed ({ex.GetType().Name}: {ex.Message}); keeping the GPU.");
                 return OcrReadProbeVerdict.Inconclusive;
@@ -2260,7 +2299,7 @@ namespace GI_Subtitles.Views
                     $"{steady.TotalMilliseconds:F0}ms: slow kernel compilation, not a slow GPU. Keeping the GPU.");
                 return null;
             }
-            catch (Exception warmupEx)
+            catch (Exception warmupEx) when (!AppControlBlock.TryMatch(warmupEx, out _))
             {
                 return $"DirectML OCR warm-up failed ({warmupEx.GetType().Name}: {warmupEx.Message})";
             }
@@ -2821,6 +2860,9 @@ namespace GI_Subtitles.Views
             // self-marshals anyway if called cross-thread, so this is safe even
             // if the invariant ever slips.
 
+            var status = App.StartupStatus;
+            TrackSetupSync(status, App.InitialSyncTask);
+
             // Ready transition means the initial paid-pack sync just completed
             // (success or failure). Re-run RefreshTranslationsAsync so the
             // Translations tab flips from "Available / Download" to
@@ -2828,7 +2870,7 @@ namespace GI_Subtitles.Views
             // initial RefreshTranslationsAsync call from SettingsWindow.Load
             // runs BEFORE the download is on disk on a fresh install, so
             // without this we leave stale inventory on screen indefinitely.
-            if (App.StartupStatus == App.InitialStartupStatus.Ready)
+            if (status == App.InitialStartupStatus.Ready)
             {
                 try { _ = RefreshTranslationsAsync(); }
                 catch (Exception ex) { Logger.Log.Warn($"Post-sync RefreshTranslationsAsync failed: {ex.Message}"); }
@@ -4709,8 +4751,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // The game and target language of the pack that runs now, from ApplyStack; none with the player's own files.
-        private (string Game, string Language) _appliedPack;
+        // The game and languages of the pack that runs now, from ApplyStack; none with the player's own files.
+        private (string Game, string Input, string Language) _appliedPack;
 
         /// <summary>A load started or ended, maybe on another thread: the selected row follows.</summary>
         private void ShowPackUseSoon()
@@ -4720,6 +4762,7 @@ namespace GI_Subtitles.Views
 
         private void ShowPackUse()
         {
+            RefreshSubtitleReadiness(); // includes the end of a failed or superseded load
             foreach (var pack in _translationPacks)
             {
                 if (!pack.IsActiveTarget) continue;

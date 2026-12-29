@@ -29,6 +29,7 @@ namespace GI_Subtitles.Services.Diagnostics
         private long _windowStart;  // first entry the PC check judges (moves on a reader rebuild and a new session)
         private int _reads, _timeouts, _withLine;
         private int _skip;
+        private double _initialMedian;
 
         /// <summary>Entries ever written; the PC check measures how long slowness lasted in these.</summary>
         public long Written { get { lock (_gate) return _written; } }
@@ -36,7 +37,11 @@ namespace GI_Subtitles.Services.Diagnostics
         /// <summary>Subtitles started again: the PC check judges only this session's reads (warm-ups are the reader's).</summary>
         public void StartWindow()
         {
-            lock (_gate) _windowStart = _written;
+            lock (_gate)
+            {
+                _windowStart = _written;
+                _initialMedian = 0;
+            }
         }
 
         /// <summary>A new reader: its first <paramref name="warmUpReads"/> reads build shapes and are not judged.</summary>
@@ -45,6 +50,7 @@ namespace GI_Subtitles.Services.Diagnostics
             lock (_gate)
             {
                 _windowStart = _written;
+                _initialMedian = 0;
                 _skip = Math.Max(0, warmUpReads);
             }
         }
@@ -55,9 +61,7 @@ namespace GI_Subtitles.Services.Diagnostics
             lock (_gate)
             {
                 if (_skip > 0) { _skip--; return false; }
-                _ms[_written % Capacity] = (float)Math.Max(0, ms);
-                _written++;
-                _reads++;
+                AppendLocked((float)Math.Max(0, ms));
                 if (gaveLine) _withLine++;
                 return true;
             }
@@ -68,10 +72,28 @@ namespace GI_Subtitles.Services.Diagnostics
         {
             lock (_gate)
             {
-                _ms[_written % Capacity] = -(float)Math.Max(1, limitMs);
-                _written++;
-                _reads++;
+                AppendLocked(-(float)Math.Max(1, limitMs));
                 _timeouts++;
+            }
+        }
+
+        private void AppendLocked(float value)
+        {
+            _ms[_written % Capacity] = value;
+            _written++;
+            _reads++;
+            // Save one number before the ring wraps. A half-hour summary does not restart this comparison.
+            if (_written - _windowStart == PcVerdicts.WindowReads)
+                _initialMedian = SummarizeLocked(_windowStart, -1, -1).MedianMs;
+        }
+
+        /// <summary>Both medians must belong to the same reader and session, even during a rebuild.</summary>
+        internal (double Initial, double Recent) WindowMedians()
+        {
+            lock (_gate)
+            {
+                long from = Math.Max(_windowStart, _written - PcVerdicts.WindowReads);
+                return (_initialMedian, SummarizeLocked(from, -1, -1).MedianMs);
             }
         }
 

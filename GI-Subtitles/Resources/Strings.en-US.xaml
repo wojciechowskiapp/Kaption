@@ -370,7 +370,7 @@
     <sys:String x:Key="onb_Rail_Game" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game</sys:String>
     <sys:String x:Key="onb_Rail_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign-in</sys:String>
     <sys:String x:Key="onb_Rail_Prepare" xmlns:sys="clr-namespace:System;assembly=mscorlib">Preparing</sys:String>
-    <sys:String x:Key="onb_Rail_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Done</sys:String>
+    <sys:String x:Key="onb_Rail_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Summary</sys:String>
     <sys:String x:Key="onb_Step_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Step {0} of {1}</sys:String>
     <sys:String x:Key="onb_Welcome_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Let's get you set up</sys:String>
     <sys:String x:Key="onb_Welcome_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption reads the dialogue on your screen and shows Polish subtitles above it. Your game files stay untouched.</sys:String>
@@ -401,7 +401,7 @@
     <sys:String x:Key="onb_DisplayMode_Ok" xmlns:sys="clr-namespace:System;assembly=mscorlib">Got it</sys:String>
     <sys:String x:Key="onb_Manual_Header" xmlns:sys="clr-namespace:System;assembly=mscorlib">I'll set it up myself</sys:String>
     <sys:String x:Key="onb_Manual_SkipAutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Don't start translating by itself</sys:String>
-    <sys:String x:Key="onb_Manual_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Mark the dialogue frame with Adjust by hand. Then start translating on Home or with Ctrl+Shift+S.</sys:String>
+    <sys:String x:Key="onb_Manual_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use “Adjust by hand” to mark the dialogue area. After setup, check the subtitle status on Home.</sys:String>
     <sys:String x:Key="onb_SignIn_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign in</sys:String>
     <sys:String x:Key="onb_SignIn_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">To download the Polish subtitles and remember your settings.</sys:String>
     <sys:String x:Key="onb_SignIn_Button" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sign in with your browser</sys:String>
@@ -411,33 +411,42 @@
     <sys:String x:Key="onb_SignIn_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Signed in as {0}</sys:String>
     <sys:String x:Key="onb_SignIn_DoneNoEmail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Signed in</sys:String>
     <sys:String x:Key="onb_SignIn_DeviceLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your account is signed in on too many PCs. Sign one out on your account page, then try again.</sys:String>
-    <sys:String x:Key="onb_Prepare_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Getting your subtitles ready</sys:String>
+    <sys:String x:Key="onb_Prepare_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle setup</sys:String>
     <sys:String x:Key="onb_Prepare_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Downloading the Polish subtitles. On a slow connection this can take a few minutes. No need to wait: click Next and the download finishes in the background.</sys:String>
     <sys:String x:Key="onb_Prepare_LeadShort" xmlns:sys="clr-namespace:System;assembly=mscorlib">This takes a moment. Feel free to start the game meanwhile.</sys:String>
+    <sys:String x:Key="onb_Prepare_Rerun" xmlns:sys="clr-namespace:System;assembly=mscorlib">Select Next to finish setup.</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Start_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Downloading Polish subtitles for {0}…</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Working_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Downloading Polish subtitles for {0}: {1}% of {2}</sys:String>
-    <sys:String x:Key="onb_Prepare_Pack_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Polish subtitles for {0} are ready</sys:String>
+    <sys:String x:Key="onb_Prepare_Pack_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Polish subtitles for {0} downloaded</sys:String>
+    <sys:String x:Key="onb_Pack_Unconfirmed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption checks the subtitle file when it loads.</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn't download the subtitles. Get them on Game and subtitles, or wait: Kaption tries again the next time it starts.</sys:String>
-    <sys:String x:Key="onb_Prepare_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading the subtitles (about 20 s the first time)</sys:String>
-    <sys:String x:Key="onb_Prepare_Index_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">They load in the background once you finish</sys:String>
+    <sys:String x:Key="onb_Prepare_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game subtitles</sys:String>
+    <sys:String x:Key="onb_Prepare_Index_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">They load in the background after setup. The first load takes about 20 seconds.</sys:String>
     <sys:String x:Key="onb_Prepare_Index_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles loaded</sys:String>
-    <sys:String x:Key="onb_Prepare_Reader_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Starting the text reader ({0})</sys:String>
+    <sys:String x:Key="onb_Index_Unknown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check Home to see if the subtitles have loaded.</sys:String>
+    <sys:String x:Key="onb_Index_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading subtitles. You can follow progress on Home.</sys:String>
+    <sys:String x:Key="onb_Index_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't load the subtitles. Open Home to see what to do next.</sys:String>
+    <sys:String x:Key="onb_Index_Restart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart Kaption to load the selected subtitles.</sys:String>
+    <sys:String x:Key="onb_Reader_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">The text reader ran into a problem. Open Home for help.</sys:String>
+    <sys:String x:Key="onb_Prepare_Reader_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text reader ({0})</sys:String>
     <sys:String x:Key="onb_Prepare_Reader_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">Starts together with Kaption</sys:String>
     <sys:String x:Key="onb_Prepare_Reader_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text reader running ({0})</sys:String>
-    <sys:String x:Key="onb_Done_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">All set, go play</sys:String>
-    <sys:String x:Key="onb_Done_AutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">While Kaption is running, it starts translating by itself when the game is on screen.</sys:String>
-    <sys:String x:Key="onb_Done_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start translating on Home or with Ctrl+Shift+S.</sys:String>
-    <sys:String x:Key="onb_Done_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">The subtitles load in the background (about 20 s); translation then starts by itself.</sys:String>
-    <sys:String x:Key="onb_Done_IndexManual" xmlns:sys="clr-namespace:System;assembly=mscorlib">The subtitles load in the background (about 20 s).</sys:String>
+    <sys:String x:Key="onb_Done_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles are ready</sys:String>
+    <sys:String x:Key="onb_Done_Saved" xmlns:sys="clr-namespace:System;assembly=mscorlib">Settings saved</sys:String>
+    <sys:String x:Key="onb_Done_AutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translation is set to start automatically. Switch to the game once the subtitles load.</sys:String>
+    <sys:String x:Key="onb_Done_AutoStartRerun" xmlns:sys="clr-namespace:System;assembly=mscorlib">Auto-start is on. If you stop translation, resume it manually. Check the status on Home.</sys:String>
+    <sys:String x:Key="onb_Done_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translation is set to manual. Open Home to see what to do next.</sys:String>
+    <sys:String x:Key="onb_Done_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading starts after setup. Follow progress on Home.</sys:String>
+    <sys:String x:Key="onb_Done_IndexManual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles start loading after setup.</sys:String>
     <sys:String x:Key="onb_Done_Game_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game: {0}</sys:String>
     <sys:String x:Key="onb_Done_Region_Set" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dialogue frame: set</sys:String>
     <sys:String x:Key="onb_Done_Region_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dialogue frame: not set yet. You can set it under Game and subtitles.</sys:String>
     <sys:String x:Key="onb_Done_Region_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dialogue frame: Kaption sets it when you start the game</sys:String>
-    <sys:String x:Key="onb_Done_Pack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles: Polish</sys:String>
+    <sys:String x:Key="onb_Done_Pack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Polish subtitles downloaded</sys:String>
     <sys:String x:Key="onb_Done_PackMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles: not downloaded yet</sys:String>
     <sys:String x:Key="onb_Done_PackDownloading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles: downloading in the background</sys:String>
     <sys:String x:Key="onb_Done_Hotkeys" xmlns:sys="clr-namespace:System;assembly=mscorlib">Shortcuts to start with</sys:String>
-    <sys:String x:Key="onb_Done_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">Let's _go</sys:String>
+    <sys:String x:Key="onb_Done_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Open Home</sys:String>
     <sys:String x:Key="onb_Done_Characters" xmlns:sys="clr-namespace:System;assembly=mscorlib">Browse _characters</sys:String>
     <sys:String x:Key="onb_Next" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Next</sys:String>
     <sys:String x:Key="onb_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Back</sys:String>
@@ -463,8 +472,8 @@
     <sys:String x:Key="shell_AutoStart_Focus" xmlns:sys="clr-namespace:System;assembly=mscorlib">Only when the game window is active</sys:String>
     <sys:String x:Key="shell_AutoStart_FocusHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn off if you play in a window next to other apps: Kaption then starts as soon as the game is running.</sys:String>
     <sys:String x:Key="shell_Intro25_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Good to know</sys:String>
-    <sys:String x:Key="shell_Intro25_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption starts by itself when the game is on screen</sys:String>
-    <sys:String x:Key="shell_Intro25_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start the game and translation starts on its own. Close it and translation stops. If you stop it yourself, it waits for you. The same switch is on the Game and subtitles page.</sys:String>
+    <sys:String x:Key="shell_Intro25_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatic translation is on</sys:String>
+    <sys:String x:Key="shell_Intro25_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Once the subtitles are ready, Kaption starts translating when the game is on screen. Close the game and translation stops. If you stop it yourself, it waits for you. The same switch is on the Game and subtitles page.</sys:String>
     <sys:String x:Key="shell_Intro25_Ok" xmlns:sys="clr-namespace:System;assembly=mscorlib">Got it</sys:String>
     <sys:String x:Key="shell_Spotlight_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">New in Kaption</sys:String>
     <sys:String x:Key="shell_Spotlight_WuWa_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wuthering Waves has Polish subtitles</sys:String>
@@ -1763,16 +1772,17 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="shell_Action_LanguageGuide" xmlns:sys="clr-namespace:System;assembly=mscorlib">How to set the game's _language</sys:String>
     <sys:String x:Key="shell_Action_CheckArea" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check the dialogue _frame</sys:String>
     <sys:String x:Key="shell_Chip_Subtitles" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles ready</sys:String>
+    <sys:String x:Key="shell_Chip_Restart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart</sys:String>
     <sys:String x:Key="shell_Chip_SubtitlesLoading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Loading subtitles</sys:String>
     <sys:String x:Key="Dialog_AppCrash_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption needs to close</sys:String>
     <sys:String x:Key="Dialog_AppCrash_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">An unexpected error forced Kaption to quit. A copy of the full report was saved to:</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows blocked a Kaption file</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows stopped {0}, and Kaption can't start without it. On Windows 11 this is usually Smart App Control, which only lets through files it trusts. Install the newest Kaption from kaption.one, your settings stay. If Windows stops it again, send us the file's name: contact@kaption.one. On a work or school PC, ask the person who looks after it.</sys:String>
+    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption needs {0} to show subtitles. Check whether an update can help. Smart App Control doesn’t allow exceptions for individual files.</sys:String>
+    <sys:String x:Key="Dialog_FileBlocked_Unknown" xmlns:sys="clr-namespace:System;assembly=mscorlib">the blocked file</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open the help page</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/security/#smart-app-control</sys:String>
+    <sys:String x:Key="Dialog_FileBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/security/</sys:String>
     <sys:String x:Key="Dialog_AntivirusBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your antivirus blocked a Kaption file</sys:String>
-    <sys:String x:Key="Dialog_AntivirusBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your antivirus stopped {0}, and Kaption can't start without it. Keep the antivirus on and leave the file where it is. Send us the file's name and what the antivirus said: contact@kaption.one. We'll check the file.</sys:String>
-    <sys:String x:Key="Dialog_AntivirusBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/security/#heuristic</sys:String>
+    <sys:String x:Key="Dialog_AntivirusBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Check the alert for {0}. If your antivirus provider confirms a false alarm for this copy, you can consider an exception in this alert.</sys:String>
     <sys:String x:Key="Dialog_DrawingStopped_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows can't draw Kaption's windows right now. Restart your PC, then start Kaption again.</sys:String>
     <sys:String x:Key="Notice_DrawingBack_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption started itself again</sys:String>
     <sys:String x:Key="Notice_DrawingBack_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows had stopped drawing its windows. Your settings are as they were. If subtitles don't come back, open Kaption and click Start translating.</sys:String>
@@ -1882,7 +1892,7 @@ Answer: X: {0}   Y: {1}   W: {2}   H: {3}</sys:String>
     <sys:String x:Key="Stamina_Notice_Full_Body_Reserve" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}/{1}. It filled {2}; what comes next goes to {3}, slower, until that is full too.</sys:String>
 
     <!-- The come-back loop: start with Windows offered in setup, one notice per new game version. -->
-    <sys:String x:Key="onb_Done_StartWithWindows" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start Kaption with Windows, so subtitles are there when you launch the game.</sys:String>
+    <sys:String x:Key="onb_Done_StartWithWindows" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start Kaption with Windows</sys:String>
     <sys:String x:Key="NewStory_Line_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: the new story is in Polish now</sys:String>
     <sys:String x:Key="NewStory_Line_Part_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: part of the new story is still in English, Polish will follow</sys:String>
     <sys:String x:Key="NewStory_Balloon_Title_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}</sys:String>

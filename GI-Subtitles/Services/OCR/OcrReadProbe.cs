@@ -112,7 +112,7 @@ namespace GI_Subtitles.Services.OCR
                     $"({canvas.Width}x{canvas.Height}, saw \"{Summarize(result)}\").");
                 return reads;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!Startup.AppControlBlock.TryMatch(ex, out _))
             {
                 Logger.Log.Warn($"OCR read check could not run on {engine.ExecutionProvider}: {ex.GetType().Name}: {ex.Message}");
                 return null;

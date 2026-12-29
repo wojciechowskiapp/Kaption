@@ -2204,23 +2204,23 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="VersionChip" Style="{StaticResource BarChipButton}" Content="v2.5.1" Click="VersionChip_Click"
                             ToolTip="{DynamicResource shell_Bar_Version_Tip}" AutomationProperties.Name="{DynamicResource shell_Bar_Version_Tip}"/>
-                    <Border x:Name="StateChip" Style="{StaticResource Chip}" Margin="8,0,0,0">
+                    <Border x:Name="StateChip" Style="{StaticResource Chip}" Margin="8,2,0,2">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="StateChipDot" Style="{StaticResource StatusDot}"/>
                             <TextBlock x:Name="DashOcrDetailStatus" Style="{StaticResource ChipText}"
                                        Text="{DynamicResource shell_Status_Stopped}" AutomationProperties.LiveSetting="Polite"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="EngineChip" Style="{StaticResource Chip}" Margin="8,0,0,0">
+                    <Border x:Name="EngineChip" Style="{StaticResource Chip}" Margin="8,2,0,2">
                         <TextBlock x:Name="DashEngineStatus" Style="{StaticResource ChipText}" Text="{DynamicResource shell_Chip_ReaderStarting}"/>
                     </Border>
-                    <Border x:Name="DictChip" Style="{StaticResource Chip}" Margin="8,0,0,0">
+                    <Border x:Name="DictChip" Style="{StaticResource Chip}" Margin="8,2,0,2">
                         <TextBlock x:Name="DashDictStatus" Style="{StaticResource ChipText}" Text="{DynamicResource shell_Chip_SubtitlesLoading}"/>
                     </Border>
-                </StackPanel>
+                </WrapPanel>
                 <!-- Right: Discord, then "Więcej" (Informacje, Zgłoś problem, kaption.one, Język). The setup guide, X and the
                      same links stay on Pomoc. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal">

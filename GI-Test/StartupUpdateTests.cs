@@ -383,7 +383,9 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void AVersionThePlayerPutOff_IsNotInstalledAtAnOrdinaryStart_ButIsAtAFailedOne()
+        [DataRow(false)]
+        [DataRow(true)]
+        public void AVersionThePlayerPutOff_OnlyRepairsAFailedStart(bool started)
         {
             var updater = new FakeUpdater { Offer = "2.6.3", Deferred = true };
             var ui = new FakeUi();
@@ -393,6 +395,14 @@ namespace GI_Test
             Assert.AreEqual(StartupUpdateOutcome.Deferred, step.RunEarly(null));
             Assert.AreEqual(0, ui.Shown, "\"Remind me later\" on the banner holds at an ordinary start");
 
+            if (started)
+            {
+                step.StartSucceeded();
+                Assert.AreEqual(StartupUpdateOutcome.Deferred, step.RepairBeforeExit(null), "a Windows block during play");
+                CollectionAssert.AreEqual(new[] { "check" }, updater.Calls, "no download or restart after a successful launch");
+                Assert.AreEqual(0, ui.Shown);
+                return;
+            }
             Assert.AreEqual(StartupUpdateOutcome.Restarting, step.RepairBeforeExit(null), "a start that fails gets the release anyway");
             Assert.AreEqual(1, updater.Checks, "with the answer it already had");
         }

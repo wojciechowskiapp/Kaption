@@ -81,10 +81,11 @@ namespace GI_Subtitles.Views
 
         private void InitializeShell()
         {
+            _firstLoadPack = (Game, OutputLanguage);
+            TrackSetupSync(App.StartupStatus, App.InitialSyncTask);
             ApplyVersionToShell();
             SyncThemeRadios();
             SyncAutoStartControls();
-            ShowIntro25IfNew();
             InitializeWhatsNewLead();
             InitializeGuessNotify();
             InitializeNewStory();
@@ -294,6 +295,7 @@ namespace GI_Subtitles.Views
                 if (Intro25AutoToggle != null) Intro25AutoToggle.IsChecked = on;
                 if (AutoTranslateFocusCheck != null) AutoTranslateFocusCheck.IsChecked = Config.Get(AutoStartFocusKey, true);
                 if (AutoStartCheckBox != null) AutoStartCheckBox.IsChecked = Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
+                ShowIntro25IfNew();
             }
             finally
             {
@@ -329,13 +331,15 @@ namespace GI_Subtitles.Views
             UpdateDashboardStatus();
         }
 
-        /// <summary>Returning users see the 2.5 card until "Rozumiem"; new installs had the setup window.</summary>
+        /// <summary>Keep the explanation for anyone who missed it in setup.</summary>
         internal static bool ShouldShowIntro25(bool seen) => !seen;
 
         private void ShowIntro25IfNew()
         {
             if (Intro25Card == null) return;
-            Intro25Card.Visibility = ShouldShowIntro25(Config.Get(Intro25SeenKey, false)) ? Visibility.Visible : Visibility.Collapsed;
+            bool show = !WhatsNewLeadUp && Config.Get(AutoStartTranslationKey, true) && ShouldShowIntro25(Config.Get(Intro25SeenKey, false));
+            Intro25Card.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show && SpotlightCard != null) SpotlightCard.Visibility = Visibility.Collapsed;
         }
 
         private void Intro25Ok_Click(object sender, RoutedEventArgs e)
@@ -361,6 +365,69 @@ namespace GI_Subtitles.Views
             if (first || (_cardState != null && StartCardModel.IsTranslating(_cardState.Kind))) UpdateDashboardStatus();
         }
 
+        // Setup is modeless. The reader, selection and subtitle load can all change under either of its last steps.
+        private event Action SetupStateChanged;
+        private (string Game, string Language) _firstLoadPack;
+        private (Task Sync, string Game, string Language) _syncingPack;
+
+        internal void TrackSetupSync(App.InitialStartupStatus status, Task sync)
+        {
+            // App announces each new sync on the UI thread before the worker starts. Capture its selection
+            // once, even if a picker has changed Config ahead of the running reader or changes again later.
+            if (status != App.InitialStartupStatus.DownloadingTranslations) _syncingPack = default;
+            else if (_syncingPack.Sync != sync)
+                _syncingPack = (sync, Config.Get("Game", "Genshin") ?? "Genshin", Config.Get("Output", "PL") ?? "PL");
+        }
+
+        internal void ConnectSetup(OnboardingWindow setup)
+        {
+            setup.ReadyState = SubtitleReadiness;
+            SetupStateChanged += setup.RefreshRerun;
+            setup.Closed += (_, _) => SetupStateChanged -= setup.RefreshRerun;
+        }
+
+        private SetupSource PackSource(string game, string language)
+        {
+            bool Matches(string id, string target) => string.Equals(game, id, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(language, target, StringComparison.OrdinalIgnoreCase);
+            if (DictionarySyncService.CurrentDownload is { } dl && Matches(dl.Game, dl.Language)) return SetupSource.Downloading;
+            // Both the automatic retry and Home's retry can still be installing or indexing after progress clears.
+            if (_packRetryRunning && Matches(Game, OutputLanguage)) return SetupSource.Preparing;
+            if (_syncingPack.Sync != null && Matches(_syncingPack.Game, _syncingPack.Language)) return SetupSource.Preparing;
+            if (_firstLoad is { Task.IsCompleted: false } && Matches(_firstLoadPack.Game, _firstLoadPack.Language))
+                return SetupSource.Preparing;
+            lock (_activeDownloads) return _activeDownloads.Contains($"{game}/{language}") ? SetupSource.Preparing : SetupSource.Pack;
+        }
+
+        private SetupReadiness SubtitleReadiness(string game, string language)
+        {
+            string input = Config.Get("Input", "EN") ?? "EN";
+            var local = LocalSubtitlePair.Selected(game, input);
+            var source = local != null ? SetupSource.Local : PackSource(game, language);
+            // A reader kept for retries is still failing until a read succeeds.
+            return new(SelectedIndex(), Engine, engine?.IsUsingGpu == true, source);
+
+            SetupIndex SelectedIndex()
+            {
+                // Later can outlive a round trip through the pickers. A reload can also be pending for the same pair.
+                if (GameSwitchAwaitsRestart?.Invoke() == true || GameSwitchHold.AwaitsRestart(LoadedGame?.Invoke() ?? Game, game)
+                    || !string.Equals(_startedInput ?? "EN", input, StringComparison.OrdinalIgnoreCase)
+                    || AppRestartPrompt.Router.HasPending(TranslationRestartTag)) return SetupIndex.Restart;
+
+                if (LocalIndexUnavailable) return SetupIndex.Failed;
+                bool applied = local != null
+                    ? local == ActiveLocalPair && (!local.ExactOnly || _appliedLocalName == Config.Get("PlayerName", ""))
+                    : _appliedPack.Game != null && !GameSwitchHold.AwaitsRestart(_appliedPack.Game, game)
+                        && string.Equals(_appliedPack.Input, input, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(_appliedPack.Language, language, StringComparison.OrdinalIgnoreCase);
+                if (applied && IsMatcherReady) return SetupIndex.Ready;
+                if (source is SetupSource.Downloading or SetupSource.Preparing || !_runningLoads.IsEmpty) return SetupIndex.Loading;
+                if (IsMatcherReady && _translationRestartPending) return SetupIndex.Restart;
+                if (PackUnreadable || LocalReaderMismatch || Matcher is { Loaded: true, EntryCount: 0 }) return SetupIndex.Failed;
+                return SetupIndex.Unknown;
+            }
+        }
+
         /// <summary>Refreshes the state card and the status chips. Safe from any thread.</summary>
         public void UpdateDashboardStatus()
         {
@@ -371,6 +438,7 @@ namespace GI_Subtitles.Views
             }
             try
             {
+                RefreshSubtitleReadiness();
                 UpdateDashboardActiveTranslation();
                 StartCardInputs inputs = GatherCardInputs();
                 _cardState = StartCardModel.Compute(inputs);
@@ -795,14 +863,27 @@ namespace GI_Subtitles.Views
             }
             DashEngineStatus.SetResourceReference(TextBlock.ForegroundProperty,
                 i.Reader is ReaderState.Failed or ReaderState.Unavailable ? "ErrorBrush" : "TextSecondaryBrush");
+        }
 
-            bool loaded = IsMatcherReady;
-            DashDictStatus.Text = EngineLabels.SubtitlesChip(loaded, i.PackMissing || i.PackUnreadable, i.PackComing && !i.PackUnreadable, L);
-            DictChip.ToolTip = loaded
-                ? EngineLabels.SubtitlesTip(GameRegionProfile.DisplayNameOf(Config.Get("Game", "Genshin")), HumanLang(ActiveLocalPair?.Target ?? Config.Get("Output", "PL")),
-                    IsAdvancedMode, contentDict.Count, Matcher?.EntryCount ?? 0, culture, L)
+        private void RefreshSubtitleReadiness()
+        {
+            SetupStateChanged?.Invoke();
+            if (DashDictStatus == null) return;
+            string game = Config.Get("Game", "Genshin") ?? "Genshin";
+            string language = Config.Get("Output", "PL") ?? "PL";
+            var state = SubtitleReadiness(game, language);
+            bool restart = state.Index == SetupIndex.Restart;
+            bool loaded = state.Index == SetupIndex.Ready;
+            bool failed = state.Index == SetupIndex.Failed;
+            bool coming = failed && state.Source == SetupSource.Pack && !PackUnreadable && PackAvailability.IsComing(game, language);
+            DashDictStatus.Text = restart ? L("shell_Chip_Restart", "Restart")
+                : EngineLabels.SubtitlesChip(loaded, failed, coming, L);
+            DictChip.ToolTip = restart ? L("onb_Index_Restart", "Restart Kaption to load the selected subtitles.")
+                : loaded ? EngineLabels.SubtitlesTip(GameRegionProfile.DisplayNameOf(game), HumanLang(ActiveLocalPair?.Target ?? language),
+                    IsAdvancedMode, contentDict.Count, Matcher?.EntryCount ?? 0, CultureInfo.CurrentUICulture, L)
                 : null;
-            DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, i.PackUnreadable || (i.PackMissing && !i.PackComing) ? "ErrorBrush" : "TextSecondaryBrush");
+            System.Windows.Automation.AutomationProperties.SetHelpText(DashDictStatus, DictChip.ToolTip as string ?? string.Empty);
+            DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, failed && !coming ? "ErrorBrush" : "TextSecondaryBrush");
         }
 
         /// <summary>The tray icon's state for the Start card's state: the same groups (and colours) as the status chip.</summary>

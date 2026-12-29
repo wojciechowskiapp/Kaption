@@ -4,6 +4,11 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.2](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.2)
+
+- **Subtitles recover after a reader error.** If the graphics card can’t run the text reader, Kaption tries the processor. When memory runs short, it frees what it no longer needs and tries again. If a file is blocked, the warning opens the right help page.
+- **See when your subtitles are ready.** At the end of setup, Kaption tells you if it’s still downloading or loading your subtitles. If you need to restart, you’ll see that too. You can also check the status on Home.
+
 ## [2.9.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.0)
 
 - **Missing subtitles, fixed from Start.** When the subtitles for your game are missing or their file is damaged, Start has one button that downloads them, and they work right away, no restart needed. Started Kaption without internet? It tries again by itself once you're back online.

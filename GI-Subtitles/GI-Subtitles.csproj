@@ -209,7 +209,7 @@
          verified). GHSA-4f7c-pmjv-c25w (NU1902) is fixed in 3.3.0 — NOT in 3.x
          generally: OSV shows 3.0.0 and 3.2.0 still carry it. Never go below 3.3.0.
          3.5.0 (2026-09-25) adds the audit hardening of 3.4.0 and appender fixes. -->
-    <PackageReference Include="log4net" Version="3.6.0" />
+    <PackageReference Include="log4net" Version="3.7.0" />
     <!-- Their makers' own binaries, left as they are: precompiling them too gained no start time (measured 2026-12-25). -->
     <PublishReadyToRunExclude Include="CommunityToolkit.Mvvm.dll;Microsoft.ML.OnnxRuntime.dll;System.Management.dll;System.Numerics.Tensors.dll" />
   </ItemGroup>

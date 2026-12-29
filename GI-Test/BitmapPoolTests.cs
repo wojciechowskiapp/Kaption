@@ -15,6 +15,39 @@ namespace GI_Test
     public class BitmapPoolTests
     {
         [TestMethod]
+        public void ARepeatedReturnAfterCaptureFallbackCannotGiveTwoReadersTheSameImage()
+        {
+            using var pool = new BitmapPool();
+            var original = pool.Rent(130, 77);
+            pool.ReturnCapture(ref original); // DXGI had no frame
+            var fallback = pool.Rent(130, 77);
+            var usedByGdi = fallback;
+            pool.ReturnCapture(ref fallback); // GDI failed too
+            using var first = pool.Rent(130, 77);
+            Assert.AreSame(usedByGdi, first);
+            pool.ReturnCapture(ref original); // outer catch runs after another reader acquired the frame
+            pool.ReturnCapture(ref fallback);
+            using var second = pool.Rent(130, 77);
+            Assert.AreNotSame(first, second);
+        }
+
+        [TestMethod]
+        public void PickingNewAreas_ReleasesOldCapturesAndReusesTheCurrentOne()
+        {
+            using var pool = new BitmapPool();
+            var first = pool.Rent(100, 50);
+            pool.Return(first);
+            for (int width = 101; width < 200; width++)
+                pool.Return(pool.Rent(width, 50));
+
+            var recent = pool.Rent(200, 50);
+            pool.Return(recent);
+            Assert.ThrowsExactly<ArgumentException>(() => _ = first.Width);
+            using var again = pool.Rent(200, 50);
+            Assert.AreSame(recent, again);
+        }
+
+        [TestMethod]
         public void Rent_Returns_Bitmap_With_Correct_Shape()
         {
             using (var pool = new BitmapPool())

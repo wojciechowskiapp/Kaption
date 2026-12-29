@@ -2,6 +2,34 @@
   "schema": 1,
   "entries": [
     {
+      "id": "reader-recovery-2.9.2",
+      "since": "2.9.2",
+      "order": 1,
+      "kind": "info",
+      "en": {
+        "title": "Subtitles recover after a reader error",
+        "body": "If the graphics card can’t run the text reader, Kaption tries the processor. When memory runs short, it frees what it no longer needs and tries again. If a file is blocked, the warning opens the right help page."
+      },
+      "pl": {
+        "title": "Napisy wracają po błędzie odczytu",
+        "body": "Gdy karta graficzna nie uruchomi czytnika tekstu, Kaption spróbuje na procesorze. Gdy zabraknie pamięci, zwolni zbędne dane i spróbuje ponownie. Jeśli coś zablokuje plik programu, z komunikatu otworzysz pomoc."
+      }
+    },
+    {
+      "id": "pack-status-2.9.2",
+      "since": "2.9.2",
+      "order": 2,
+      "kind": "info",
+      "en": {
+        "title": "See when your subtitles are ready",
+        "body": "At the end of setup, Kaption tells you if it’s still downloading or loading your subtitles. If you need to restart, you’ll see that too. You can also check the status on Home."
+      },
+      "pl": {
+        "title": "Sprawdź, czy napisy są gotowe",
+        "body": "Na końcu konfiguracji zobaczysz, czy Kaption jeszcze pobiera lub wczytuje napisy. Jeśli trzeba uruchomić program ponownie, pojawi się wskazówka. Stan napisów sprawdzisz też na ekranie Start."
+      }
+    },
+    {
       "id": "pack-retry-2.9.0",
       "since": "2.9.0",
       "order": 1,

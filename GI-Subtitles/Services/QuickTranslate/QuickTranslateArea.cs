@@ -40,7 +40,10 @@ namespace GI_Subtitles.Services.QuickTranslate
             if (v[2] < MinSide || v[3] < MinSide) return false;
 
             var r = new Rectangle(v[0], v[1], v[2], v[3]);
-            if (!screenBounds.Contains(r)) return false;
+            // Rectangle.Contains adds the edges as int. A damaged saved area can wrap back onto the screen.
+            if (r.X < screenBounds.X || r.Y < screenBounds.Y ||
+                (long)r.X + r.Width > (long)screenBounds.X + screenBounds.Width ||
+                (long)r.Y + r.Height > (long)screenBounds.Y + screenBounds.Height) return false;
             area = r;
             return true;
         }

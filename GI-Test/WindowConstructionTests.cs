@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Windows;
 using System.Windows.Controls;
 using GI_Subtitles.Services.QuickTranslate;
 using GI_Subtitles.Views;
@@ -69,6 +70,8 @@ namespace GI_Test
                     Assert.IsFalse(AppConfig.Get(SettingsWindow.AutoStartFocusKey, true), "the same for the focus setting");
                     var toggle = Find<CheckBox>(w, "AutoTranslateToggle");
                     var card = Find<CheckBox>(w, "Intro25AutoToggle");
+                    var intro = Find<Border>(w, "Intro25Card");
+                    Assert.AreEqual(Visibility.Collapsed, intro.Visibility, "manual start must not promise automatic translation");
                     var focus = Find<CheckBox>(w, "AutoTranslateFocusCheck");
                     Assert.AreEqual(false, toggle.IsChecked, "the switch shows the saved setting, not the XAML default");
                     Assert.AreEqual(false, card.IsChecked);
@@ -99,9 +102,14 @@ namespace GI_Test
                     toggle.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(SettingsWindow.AutoStartTranslationKey, false));
                     Assert.AreEqual(true, card.IsChecked);
+                    Assert.AreEqual(Visibility.Visible, intro.Visibility, "the explanation was missed in setup");
                     card.IsChecked = false;
                     Assert.IsFalse(AppConfig.Get(SettingsWindow.AutoStartTranslationKey, true));
                     Assert.AreEqual(false, toggle.IsChecked);
+                    Assert.AreEqual(Visibility.Collapsed, intro.Visibility);
+                    Assert.IsFalse(AppConfig.Get(SettingsWindow.Intro25SeenKey, false));
+                    toggle.IsChecked = true;
+                    Assert.AreEqual(Visibility.Visible, intro.Visibility);
                     focus.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(SettingsWindow.AutoStartFocusKey, false));
 
@@ -112,6 +120,10 @@ namespace GI_Test
                     Assert.IsTrue(AppConfig.Get(SettingsWindow.Intro25SeenKey, false));
                     before[SettingsWindow.Intro25SeenKey] = "true";
                     AssertUnchanged(before, "Rozumiem");
+                    toggle.IsChecked = false;
+                    toggle.IsChecked = true;
+                    Assert.AreEqual(Visibility.Collapsed, intro.Visibility, "a dismissed card stays dismissed");
+                    toggle.IsChecked = false;
                 }
                 finally
                 {

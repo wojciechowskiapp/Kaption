@@ -371,7 +371,7 @@
     <sys:String x:Key="onb_Rail_Game" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gra</sys:String>
     <sys:String x:Key="onb_Rail_SignIn" xmlns:sys="clr-namespace:System;assembly=mscorlib">Logowanie</sys:String>
     <sys:String x:Key="onb_Rail_Prepare" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przygotowanie</sys:String>
-    <sys:String x:Key="onb_Rail_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gotowe</sys:String>
+    <sys:String x:Key="onb_Rail_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Podsumowanie</sys:String>
     <sys:String x:Key="onb_Step_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Krok {0} z {1}</sys:String>
     <sys:String x:Key="onb_Welcome_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zacznijmy</sys:String>
     <sys:String x:Key="onb_Welcome_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption czyta dialogi z ekranu i pokazuje nad nimi polskie napisy. Pliki gry zostają nietknięte.</sys:String>
@@ -402,7 +402,7 @@
     <sys:String x:Key="onb_DisplayMode_Ok" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozumiem</sys:String>
     <sys:String x:Key="onb_Manual_Header" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ustawię sam</sys:String>
     <sys:String x:Key="onb_Manual_SkipAutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie uruchamiaj tłumaczenia samodzielnie</sys:String>
-    <sys:String x:Key="onb_Manual_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramkę dialogu zaznaczysz przyciskiem Popraw ręcznie. Tłumaczenie uruchomisz potem na Starcie albo skrótem Ctrl+Shift+S.</sys:String>
+    <sys:String x:Key="onb_Manual_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramkę dialogu zaznaczysz przyciskiem „Popraw ręcznie”. Po konfiguracji sprawdź stan napisów na ekranie Start.</sys:String>
     <sys:String x:Key="onb_SignIn_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się</sys:String>
     <sys:String x:Key="onb_SignIn_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Żeby pobrać polskie napisy i zapamiętać ustawienia.</sys:String>
     <sys:String x:Key="onb_SignIn_Button" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaloguj się przez przeglądarkę</sys:String>
@@ -412,33 +412,42 @@
     <sys:String x:Key="onb_SignIn_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zalogowano jako {0}</sys:String>
     <sys:String x:Key="onb_SignIn_DoneNoEmail" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zalogowano</sys:String>
     <sys:String x:Key="onb_SignIn_DeviceLimit" xmlns:sys="clr-namespace:System;assembly=mscorlib">Twoje konto jest zalogowane na zbyt wielu komputerach. Wyloguj jeden na stronie konta i spróbuj ponownie.</sys:String>
-    <sys:String x:Key="onb_Prepare_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przygotowuję napisy</sys:String>
+    <sys:String x:Key="onb_Prepare_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przygotowanie napisów</sys:String>
     <sys:String x:Key="onb_Prepare_Lead" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram polskie napisy. Przy wolnym internecie może to potrwać kilka minut. Nie musisz czekać: kliknij Dalej, a pobieranie skończy się w tle.</sys:String>
     <sys:String x:Key="onb_Prepare_LeadShort" xmlns:sys="clr-namespace:System;assembly=mscorlib">To chwila. W tym czasie możesz odpalić grę.</sys:String>
+    <sys:String x:Key="onb_Prepare_Rerun" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kliknij Dalej, żeby dokończyć konfigurację.</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Start_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram polskie napisy do {0}…</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Working_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobieram polskie napisy do {0}: {1} % z {2}</sys:String>
-    <sys:String x:Key="onb_Prepare_Pack_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Polskie napisy do {0} są gotowe</sys:String>
+    <sys:String x:Key="onb_Prepare_Pack_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobrano polskie napisy do {0}</sys:String>
+    <sys:String x:Key="onb_Pack_Unconfirmed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sprawdza plik z napisami przy wczytywaniu.</sys:String>
     <sys:String x:Key="onb_Prepare_Pack_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się pobrać napisów. Pobierz je w zakładce Gra i napisy albo poczekaj: Kaption spróbuje znowu przy następnym uruchomieniu.</sys:String>
-    <sys:String x:Key="onb_Prepare_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję napisy (pierwszy raz ok. 20 s)</sys:String>
-    <sys:String x:Key="onb_Prepare_Index_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytam je w tle, gdy skończysz</sys:String>
+    <sys:String x:Key="onb_Prepare_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy do gry</sys:String>
+    <sys:String x:Key="onb_Prepare_Index_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">Po konfiguracji wczytam je w tle. Pierwsze wczytanie trwa około 20 s.</sys:String>
     <sys:String x:Key="onb_Prepare_Index_Done" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy wczytane</sys:String>
-    <sys:String x:Key="onb_Prepare_Reader_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchamiam czytnik ({0})</sys:String>
+    <sys:String x:Key="onb_Index_Unknown" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na ekranie Start sprawdzisz, czy napisy się wczytały.</sys:String>
+    <sys:String x:Key="onb_Index_Loading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję napisy. Postęp sprawdzisz na ekranie Start.</sys:String>
+    <sys:String x:Key="onb_Index_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się wczytać napisów. Na ekranie Start zobaczysz, co zrobić dalej.</sys:String>
+    <sys:String x:Key="onb_Index_Restart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchom Kaption ponownie, żeby wczytać wybrane napisy.</sys:String>
+    <sys:String x:Key="onb_Reader_Failed" xmlns:sys="clr-namespace:System;assembly=mscorlib">Błąd czytnika tekstu. Na ekranie Start znajdziesz pomoc.</sys:String>
+    <sys:String x:Key="onb_Prepare_Reader_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik tekstu ({0})</sys:String>
     <sys:String x:Key="onb_Prepare_Reader_Later" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wystartuje razem z Kaption</sys:String>
     <sys:String x:Key="onb_Prepare_Reader_Done_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czytnik działa ({0})</sys:String>
-    <sys:String x:Key="onb_Done_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gotowe, możesz grać</sys:String>
-    <sys:String x:Key="onb_Done_AutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gdy Kaption jest włączony, sam zaczyna tłumaczyć, kiedy gra jest na ekranie.</sys:String>
-    <sys:String x:Key="onb_Done_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumaczenie uruchomisz na Starcie albo skrótem Ctrl+Shift+S.</sys:String>
-    <sys:String x:Key="onb_Done_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy wczytują się w tle (ok. 20 s), tłumaczenie wystartuje samo.</sys:String>
-    <sys:String x:Key="onb_Done_IndexManual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy wczytują się w tle (ok. 20 s).</sys:String>
+    <sys:String x:Key="onb_Done_Heading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy są gotowe</sys:String>
+    <sys:String x:Key="onb_Done_Saved" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ustawienia zapisane</sys:String>
+    <sys:String x:Key="onb_Done_AutoStart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatyczny start tłumaczenia jest włączony. Gdy napisy się wczytają, przełącz się na grę.</sys:String>
+    <sys:String x:Key="onb_Done_AutoStartRerun" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatyczny start jest włączony. Jeśli zatrzymasz tłumaczenie, wznów je ręcznie. Stan sprawdzisz na ekranie Start.</sys:String>
+    <sys:String x:Key="onb_Done_Manual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumaczenie włączasz ręcznie. Otwórz Start i sprawdź, co zrobić dalej.</sys:String>
+    <sys:String x:Key="onb_Done_Index" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie zacznie się po konfiguracji. Postęp sprawdzisz na ekranie Start.</sys:String>
+    <sys:String x:Key="onb_Done_IndexManual" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytywanie napisów zacznie się po konfiguracji.</sys:String>
     <sys:String x:Key="onb_Done_Game_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gra: {0}</sys:String>
     <sys:String x:Key="onb_Done_Region_Set" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramka dialogu: ustawiona</sys:String>
     <sys:String x:Key="onb_Done_Region_None" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramka dialogu: jeszcze jej nie ma. Ustawisz ją w zakładce Gra i napisy.</sys:String>
     <sys:String x:Key="onb_Done_Region_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ramka dialogu: Kaption ustawi ją sam, gdy włączysz grę</sys:String>
-    <sys:String x:Key="onb_Done_Pack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy: polskie</sys:String>
+    <sys:String x:Key="onb_Done_Pack" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pobrano polskie napisy</sys:String>
     <sys:String x:Key="onb_Done_PackMissing" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy: jeszcze niepobrane</sys:String>
     <sys:String x:Key="onb_Done_PackDownloading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy: pobieram w tle</sys:String>
     <sys:String x:Key="onb_Done_Hotkeys" xmlns:sys="clr-namespace:System;assembly=mscorlib">Skróty na start</sys:String>
-    <sys:String x:Key="onb_Done_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Zaczynamy</sys:String>
+    <sys:String x:Key="onb_Done_Start" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Otwórz Start</sys:String>
     <sys:String x:Key="onb_Done_Characters" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zobacz _postacie</sys:String>
     <sys:String x:Key="onb_Next" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Dalej</sys:String>
     <sys:String x:Key="onb_Back" xmlns:sys="clr-namespace:System;assembly=mscorlib">_Wstecz</sys:String>
@@ -464,8 +473,8 @@
     <sys:String x:Key="shell_AutoStart_Focus" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tylko gdy okno gry jest aktywne</sys:String>
     <sys:String x:Key="shell_AutoStart_FocusHint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyłącz, jeśli grasz w oknie obok innych programów: Kaption ruszy, gdy tylko gra jest uruchomiona.</sys:String>
     <sys:String x:Key="shell_Intro25_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Warto wiedzieć</sys:String>
-    <sys:String x:Key="shell_Intro25_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sam startuje, gdy gra jest na ekranie</sys:String>
-    <sys:String x:Key="shell_Intro25_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz grę, a tłumaczenie ruszy samo. Zamknij ją, a zatrzyma się. Jeśli wyłączysz je ręcznie, poczeka na Ciebie. Ten sam przełącznik znajdziesz w zakładce Gra i napisy.</sys:String>
+    <sys:String x:Key="shell_Intro25_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatyczne tłumaczenie jest włączone</sys:String>
+    <sys:String x:Key="shell_Intro25_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Po wczytaniu napisów Kaption sam zacznie tłumaczyć, gdy gra pojawi się na ekranie. Zamknij grę, a tłumaczenie się zatrzyma. Jeśli wyłączysz je ręcznie, poczeka na Ciebie. Ten sam przełącznik znajdziesz w zakładce Gra i napisy.</sys:String>
     <sys:String x:Key="shell_Intro25_Ok" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozumiem</sys:String>
     <sys:String x:Key="shell_Spotlight_Eyebrow" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nowość w Kaption</sys:String>
     <sys:String x:Key="shell_Spotlight_WuWa_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wuthering Waves ma już polskie napisy</sys:String>
@@ -1635,16 +1644,17 @@
     <sys:String x:Key="shell_Action_LanguageGuide" xmlns:sys="clr-namespace:System;assembly=mscorlib">Jak ustawić _język gry</sys:String>
     <sys:String x:Key="shell_Action_CheckArea" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sprawdź _ramkę dialogu</sys:String>
     <sys:String x:Key="shell_Chip_Subtitles" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy gotowe</sys:String>
+    <sys:String x:Key="shell_Chip_Restart" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart</sys:String>
     <sys:String x:Key="shell_Chip_SubtitlesLoading" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wczytuję napisy</sys:String>
     <sys:String x:Key="Dialog_AppCrash_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption musi się zamknąć</sys:String>
     <sys:String x:Key="Dialog_AppCrash_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nieoczekiwany błąd zamknął Kaption. Pełny raport zapisaliśmy tutaj:</sys:String>
     <sys:String x:Key="Dialog_AppControlBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows zablokował plik Kaption</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows zatrzymał plik {0}, a bez niego Kaption nie ruszy. W Windows 11 robi to zwykle Inteligentna kontrola aplikacji (Smart App Control), która przepuszcza tylko pliki, którym ufa. Zainstaluj najnowszy Kaption z kaption.one, ustawienia zostaną. Jeśli Windows znowu go zatrzyma, wyślij nam nazwę pliku: contact@kaption.one. Na komputerze z pracy lub szkoły zapytaj osobę, która się nim opiekuje.</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz stronę pomocy</sys:String>
-    <sys:String x:Key="Dialog_AppControlBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/pl/security/#smart-app-control</sys:String>
+    <sys:String x:Key="Dialog_AppControlBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Bez {0} napisy nie ruszą. Sprawdź, czy pomoże aktualizacja Kaption. Inteligentna kontrola aplikacji nie pozwala dodać wyjątku dla jednego pliku.</sys:String>
+    <sys:String x:Key="Dialog_FileBlocked_Unknown" xmlns:sys="clr-namespace:System;assembly=mscorlib">zablokowanego pliku</sys:String>
+    <sys:String x:Key="Dialog_AppControlBlocked_Open" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz pomoc</sys:String>
+    <sys:String x:Key="Dialog_FileBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/pl/security/</sys:String>
     <sys:String x:Key="Dialog_AntivirusBlocked_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Antywirus zablokował plik Kaption</sys:String>
-    <sys:String x:Key="Dialog_AntivirusBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Antywirus zatrzymał plik {0}, a bez niego Kaption nie ruszy. Zostaw antywirusa włączonego, a plik tam, gdzie jest. Wyślij nam nazwę pliku i treść komunikatu: contact@kaption.one. Sprawdzimy ten plik.</sys:String>
-    <sys:String x:Key="Dialog_AntivirusBlocked_Url" xmlns:sys="clr-namespace:System;assembly=mscorlib">https://kaption.one/pl/security/#heuristic</sys:String>
+    <sys:String x:Key="Dialog_AntivirusBlocked_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sprawdź ostrzeżenie dla {0}. Jeśli producent antywirusa potwierdzi fałszywy alarm dla tej kopii, możesz rozważyć wyjątek w tym alercie.</sys:String>
     <sys:String x:Key="Dialog_DrawingStopped_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows nie może teraz rysować okien Kaption. Uruchom ponownie komputer, a potem włącz Kaption.</sys:String>
     <sys:String x:Key="Notice_DrawingBack_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sam włączył się od nowa</sys:String>
     <sys:String x:Key="Notice_DrawingBack_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Windows przestał rysować jego okna. Ustawienia zostały bez zmian. Jeśli napisy nie wrócą, otwórz Kaption i kliknij „Uruchom tłumaczenie”.</sys:String>
@@ -1754,7 +1764,7 @@
     <sys:String x:Key="Stamina_Notice_Full_Body_Reserve" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0}/{1}. Zapełniło się {2}. Reszta trafia teraz do {3}, wolniej, dopóki i tam nie zabraknie miejsca.</sys:String>
 
     <!-- The come-back loop: start with Windows offered in setup, one notice per new game version. -->
-    <sys:String x:Key="onb_Done_StartWithWindows" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchamiaj Kaption razem z Windows, żeby napisy czekały, gdy włączysz grę.</sys:String>
+    <sys:String x:Key="onb_Done_StartWithWindows" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchamiaj Kaption razem z Windows</sys:String>
     <sys:String x:Key="NewStory_Line_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: nowa fabuła jest już po polsku</sys:String>
     <sys:String x:Key="NewStory_Line_Part_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}: część nowej fabuły jest jeszcze po angielsku, polskie napisy dojdą później</sys:String>
     <sys:String x:Key="NewStory_Balloon_Title_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">{0} {1}</sys:String>

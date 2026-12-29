@@ -162,21 +162,21 @@
             <Border Grid.Row="3" Background="{DynamicResource Surface2Brush}"
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0"
                     CornerRadius="0,0,12,12"
-                    Padding="16,12">
-                <StackPanel Orientation="Horizontal"
-                            HorizontalAlignment="Right">
+                    Padding="16,8">
+                <!-- Larger labels can need a second row. Keep the keyboard order and room between rows. -->
+                <WrapPanel HorizontalAlignment="Right">
                     <Button x:Name="SecondaryButton"
                             Style="{StaticResource SecondaryButton}"
                             MinWidth="96"
-                            Margin="0,0,8,0"
+                            Margin="0,4,8,4"
                             Click="SecondaryButton_Click"
                             Visibility="Collapsed"/>
                     <Button x:Name="PrimaryButton"
-                            Style="{StaticResource ModernButton}" Margin="0"
+                            Style="{StaticResource ModernButton}" Margin="0,4"
                             MinWidth="96"
                             IsDefault="True"
                             Click="PrimaryButton_Click"/>
-                </StackPanel>
+                </WrapPanel>
             </Border>
         </Grid>
     </Border>

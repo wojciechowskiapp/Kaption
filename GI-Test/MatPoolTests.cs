@@ -14,6 +14,22 @@ namespace GI_Test
     public class MatPoolTests
     {
         [TestMethod]
+        public void ComparingDifferentRows_ReleasesOldMatsAndReusesTheCurrentOne()
+        {
+            using var pool = new MatPool();
+            var first = pool.Rent(32, 50, MatType.CV_8UC1);
+            pool.Return(first);
+            for (int width = 51; width < 150; width++)
+                pool.Return(pool.Rent(32, width, MatType.CV_8UC1));
+
+            var recent = pool.Rent(32, 150, MatType.CV_8UC1);
+            pool.Return(recent);
+            Assert.IsTrue(first.IsDisposed);
+            using var again = pool.Rent(32, 150, MatType.CV_8UC1);
+            Assert.AreSame(recent, again);
+        }
+
+        [TestMethod]
         public void Rent_Returns_Mat_With_Correct_Shape()
         {
             using (var pool = new MatPool())

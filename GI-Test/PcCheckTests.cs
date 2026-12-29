@@ -165,6 +165,24 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ALongSessionKeepsTheFirstMedianOnlyUntilTheReaderOrSessionChanges()
+        {
+            var timings = new ReadTimings();
+            for (int i = 0; i < PcVerdicts.WindowReads; i++) timings.Record(90, true);
+            timings.StartPeriod();
+            for (int i = 0; i < ReadTimings.Capacity; i++) timings.Record(1600, true);
+            Assert.AreEqual((90d, 1600d), timings.WindowMedians());
+            timings.ReaderBuilt(1);
+            timings.Record(3000, false);
+            timings.Record(50, true);
+            Assert.AreEqual((0d, 50d), timings.WindowMedians());
+            for (int i = 1; i < PcVerdicts.WindowReads; i++) timings.RecordTimeout(15000);
+            Assert.AreEqual((15000d, 15000d), timings.WindowMedians());
+            timings.StartWindow();
+            Assert.AreEqual((0d, 0d), timings.WindowMedians());
+        }
+
+        [TestMethod]
         public void AShortSession_IsNotJudged()
         {
             var check = NewCheck();
@@ -184,16 +202,23 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void TimeoutsCount_EvenWhenTheFinishedReadsAreFast()
+        [DataRow(6144, PcReason.Timeouts)]
+        [DataRow(500, PcReason.MemoryShort)]
+        public void TimeoutsCount_EvenWhenTheFinishedReadsAreFast(int freeMiB, PcReason expected)
         {
             var check = NewCheck();
+            _free = (ulong)freeMiB << 20;
+            if (expected == PcReason.MemoryShort) check.Dismiss(PcReason.Timeouts);
             Play(check, 3, 50);
             for (int i = 0; i < 2 * PcVerdicts.SustainedReads; i++)
             {
                 if (i % 3 == 0) check.RecordTimeout(15000); else check.RecordRead(60, true);
             }
             Assert.AreEqual(PcVerdictKind.CannotKeepUp, check.Stored?.Kind);
-            Assert.AreEqual(PcReason.Timeouts, check.Stored?.Reason);
+            Assert.AreEqual(expected, check.Stored?.Reason);
+            check.EndSession("stopped");
+            var reopened = new PcCheck(_store, () => _now, () => _free, _reports);
+            Assert.AreEqual(expected, reopened.StartVerdict(BigPc)?.Reason);
         }
 
         [TestMethod]

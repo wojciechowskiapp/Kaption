@@ -19,11 +19,14 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
+    internal enum SetupIndex { Unknown, Loading, Failed, Ready, Restart }
+    internal enum SetupSource { Pack, Downloading, Preparing, Local }
+    internal readonly record struct SetupReadiness(SetupIndex Index, SettingsWindow.EngineStatus? Reader, bool OnGpu, SetupSource Source = SetupSource.Pack);
+
     /// <summary>
     /// The setup window. First run: Witaj (language, licence) → Gra (the running game, its dialogue area, display
-    /// mode) → Zaloguj → Przygotowuję (file key, pack download with real numbers) → Gotowe (as soon as the pack is on
-    /// disk; the index builds afterwards on the Start page). Rerun ("Uruchom kreator" in Help): the same steps over the
-    /// live app, through the host hooks below. Flow rules live in <see cref="OnboardingFlow"/>.
+    /// mode) → Zaloguj → Przygotowanie → Podsumowanie. The download can outlive setup. The index builds afterwards.
+    /// A rerun from Help follows the live app through the host hooks below. Flow rules live in <see cref="OnboardingFlow"/>.
     /// </summary>
     public partial class OnboardingWindow : Window
     {
@@ -52,7 +55,11 @@ namespace GI_Subtitles.Views
         private readonly OnboardingFlow _flow;
         private readonly ObservableCollection<RailItem> _rail = new();
         private CancellationTokenSource _signInCts;
-        private bool _syncingRadios, _gameEntered, _preparing, _finishing, _quitConfirmed, _regionSaved, _modal;
+        private bool _syncingRadios, _gameEntered, _preparing, _finishing, _quitConfirmed, _regionSaved, _modal, _closed;
+        private SetupPackState _pack;
+        private Task<SetupPackState> _packCheck;
+        private (string Game, string Language, SetupReadiness State, bool Auto, OnboardingStep Step)? _shown;
+        private bool _explainingAutoStart;
 
         public Outcome Result { get; private set; }
         /// <summary>First run: what closing meant (0 start the app, 1 not signed in, 2 terms declined, 3 no file key).</summary>
@@ -73,14 +80,19 @@ namespace GI_Subtitles.Views
         public Action<string> SwitchGame;
         /// <summary>Rerun: the auto-start setting changed in the game step (MainWindow tells the controller and the page).</summary>
         public Action<bool> AutoStartChanged;
-        /// <summary>Rerun: index ready, reader ready, reader on the GPU.</summary>
-        public Func<(bool IndexReady, bool ReaderReady, bool OnGpu)> ReadyState;
+        /// <summary>Rerun: the live subtitle and reader state for the game chosen in setup.</summary>
+        internal Func<string, string, SetupReadiness> ReadyState;
 
         public OnboardingWindow(LicenseService license, OnboardingMode mode)
         {
             _license = license;
             _flow = new OnboardingFlow(mode);
             InitializeComponent();
+            // Text scaling shrinks the space inside the window. The step number remains above the heading.
+            StepLayout.SizeChanged += (_, e) => StepRail.Visibility = Vis(e.NewSize.Width >= 800);
+            StepScroller.ScrollChanged += (_, _) => MarkStartAdviceIfVisible();
+            StateChanged += (_, _) => MarkStartAdviceIfVisible();
+            Activated += (_, _) => MarkStartAdviceIfVisible();
             _gameRadios = BuildGameRadios(GameRadios, GameRegionProfile.RegisteredProfiles, Game_Checked);
             foreach (string key in RailKeys) _rail.Add(new RailItem { Label = L(key, key) });
             StepList.ItemsSource = _rail;
@@ -102,6 +114,7 @@ namespace GI_Subtitles.Views
             Services.Startup.StartWithWindowsSwitch.Default.Changed += OnStartWithWindowsChanged;
             Closed += (_, __) =>
             {
+                _closed = true;
                 UiLanguage.Changed -= OnLanguageChanged;
                 Services.Startup.StartWithWindowsSwitch.Default.Changed -= OnStartWithWindowsChanged;
                 DictionarySyncService.DownloadProgress -= OnDownloadProgress;
@@ -153,6 +166,8 @@ namespace GI_Subtitles.Views
             ApplyLocalizedInlineText();
             for (int i = 0; i < _rail.Count; i++) _rail[i].Label = L(RailKeys[i], _rail[i].Label);
             RefreshStepTexts();
+            if (Mode == OnboardingMode.Rerun) RefreshRerun(force: true);
+            else if (_flow.Step == OnboardingStep.Done) ShowDonePack();
             if (_gameEntered) ApplyRegionPane(); // the sample's chip
         }
 
@@ -185,12 +200,17 @@ namespace GI_Subtitles.Views
         {
             Typo.SetEyebrow(StepEyebrow, string.Format(CultureInfo.CurrentUICulture, L("onb_Step_Format", "Step {0} of {1}"),
                 _flow.Index + 1, OnboardingFlow.Steps.Count));
+            StepLead.Visibility = Vis(_flow.Step != OnboardingStep.Done);
+            if (_flow.Step == OnboardingStep.Done) return; // the current subtitle state supplies the heading
             StepHeading.SetResourceReference(TextBlock.TextProperty, $"onb_{StepKeys[_flow.Index]}_Heading");
             // Step 4 says "click Dalej, it finishes in the background" only once that is true; a rerun downloads nothing.
-            string lead = _flow.Step == OnboardingStep.Prepare && (Mode == OnboardingMode.Rerun || !_flow.PackStarted)
-                ? "onb_Prepare_LeadShort" : $"onb_{StepKeys[_flow.Index]}_Lead";
+            string lead = _flow.Step switch
+            {
+                OnboardingStep.Prepare when Mode == OnboardingMode.Rerun => "onb_Prepare_Rerun",
+                OnboardingStep.Prepare when !_flow.PackStarted => "onb_Prepare_LeadShort",
+                _ => $"onb_{StepKeys[_flow.Index]}_Lead",
+            };
             StepLead.SetResourceReference(TextBlock.TextProperty, lead);
-            StepLead.Visibility = Vis(_flow.Step != OnboardingStep.Done);
         }
 
         private void UpdateFooter()
@@ -658,13 +678,15 @@ namespace GI_Subtitles.Views
 
         private async Task EnterPrepareAsync()
         {
-            bool gpu = Config.Get("UseGpuOcr", true);
-            ReaderText.Text = string.Format(CultureInfo.CurrentUICulture, L("onb_Prepare_Reader_Format", "Starting the text reader ({0})"), gpu ? "GPU" : "CPU");
             if (Mode == OnboardingMode.Rerun)
             {
-                ShowRerunPrepare();
+                _flow.KeyReady = _flow.PackSettled = true;
+                RefreshRerun(force: true); // the language may have changed on an earlier step
+                UpdateFooter();
                 return;
             }
+            bool gpu = Config.Get("UseGpuOcr", true);
+            ReaderText.Text = string.Format(CultureInfo.CurrentUICulture, L("onb_Prepare_Reader_Format", "Text reader ({0})"), gpu ? "GPU" : "CPU");
             if (_preparing) return;
             _preparing = true;
             try
@@ -693,14 +715,19 @@ namespace GI_Subtitles.Views
                 {
                     DictionarySyncService.DownloadProgress -= OnDownloadProgress;
                 }
-                bool onDisk = PackOnDisk();
+                if (_closed) return;
                 PackBar.Visibility = Visibility.Collapsed;
-                ShowPackResult(onDisk, game);
+                _pack = PackOnDisk();
+                ShowPackResult(_pack, game);
                 _flow.PackSettled = true;
                 UpdateFooter();
-                if (_flow.Step == OnboardingStep.Done) ShowDonePack(); // the player went on while it downloaded
+                if (_flow.Step == OnboardingStep.Done)
+                {
+                    ShowDonePack(); // the player went on while it downloaded
+                    return;
+                }
                 await Task.Delay(900).ConfigureAwait(true);
-                if (_flow.Step == OnboardingStep.Prepare) GoNext();
+                if (!_closed && _flow.Step == OnboardingStep.Prepare) GoNext();
             }
             finally
             {
@@ -754,7 +781,8 @@ namespace GI_Subtitles.Views
             if (info == null) return;
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_flow.Step != OnboardingStep.Prepare) return;
+                if (_closed || _flow.PackSettled || _flow.Step != OnboardingStep.Prepare || !SameGame(info.Game)
+                    || !string.Equals(info.Language, Config.Get("Output", "PL") ?? "PL", StringComparison.OrdinalIgnoreCase)) return;
                 var culture = CultureInfo.CurrentUICulture;
                 string game = GameRegionProfile.DisplayNameOf(info.Game);
                 PackText.Text = info.TotalBytes > 0
@@ -766,14 +794,20 @@ namespace GI_Subtitles.Views
             }));
         }
 
-        /// <summary>Ready, on the way (a beta game whose first pack is not out), or a failed download.</summary>
-        private void ShowPackResult(bool onDisk, string game)
+        private static string UnconfirmedPack => L("onb_Pack_Unconfirmed", "Kaption checks the subtitle file when it loads.");
+
+        private void ShowPackResult(SetupPackState pack, string game)
         {
             var culture = CultureInfo.CurrentUICulture;
-            if (onDisk)
+            if (pack == SetupPackState.Installed)
             {
                 PackMark.State = MarkState.Done;
-                PackText.Text = string.Format(culture, L("onb_Prepare_Pack_Done_Format", "Polish subtitles for {0} are ready"), game);
+                PackText.Text = string.Format(culture, L("onb_Prepare_Pack_Done_Format", "Polish subtitles for {0} downloaded"), game);
+            }
+            else if (pack == SetupPackState.Unconfirmed)
+            {
+                PackMark.State = MarkState.Pending;
+                PackText.Text = UnconfirmedPack;
             }
             else if (PackComing())
             {
@@ -791,30 +825,92 @@ namespace GI_Subtitles.Views
         private bool PackComing() =>
             PackAvailability.IsComing(_flow.Game ?? Config.Get("Game", "Genshin"), Config.Get("Output", "PL"));
 
-        private bool PackOnDisk()
+        private SetupPackState PackOnDisk()
         {
             string game = (_flow.Game ?? Config.Get("Game", "Genshin")).ToLowerInvariant();
             string lang = (Config.Get("Output", "PL") ?? "PL").ToLowerInvariant();
-            return !string.IsNullOrEmpty(DictionarySyncService.GetInstalledFileVersionId(game, lang));
+            return DictionarySyncService.CheckInstalledPack(game, lang);
         }
 
-        private void ShowRerunPrepare()
+        internal void RefreshRerun() => RefreshRerun(force: false);
+
+        private void RefreshRerun(bool force)
         {
-            _flow.KeyReady = true;
-            _flow.PackSettled = true;
-            var state = ReadyState?.Invoke() ?? (false, false, false);
-            bool onDisk = PackOnDisk();
-            string game = GameRegionProfile.DisplayNameOf(_flow.Game ?? Config.Get("Game", "Genshin"));
-            ShowPackResult(onDisk, game);
-            IndexMark.State = state.IndexReady ? MarkState.Done : MarkState.Working;
-            IndexText.Text = L(state.IndexReady ? "onb_Prepare_Index_Done" : "onb_Prepare_Index", "Index");
+            if (_closed || Mode != OnboardingMode.Rerun || _flow.Step is not (OnboardingStep.Prepare or OnboardingStep.Done)) return;
+            string game = _flow.Game ?? Config.Get("Game", "Genshin");
+            string language = Config.Get("Output", "PL") ?? "PL";
+            var state = ReadyState?.Invoke(game, language) ?? default;
+            var current = (game, language, state, Config.Get(SettingsWindow.AutoStartTranslationKey, true), _flow.Step);
+            if (!force && _shown == current) return;
+            var previous = _shown;
+            _shown = current;
+            // Neither a new download nor the player's own subtitles can use an earlier pack check.
+            if (state.Source != SetupSource.Pack)
+            {
+                _packCheck = null;
+                _pack = default;
+            }
+            else if (previous is not { } old || old.State.Source != state.Source || old.Language != language || old.Game != game || old.Step != _flow.Step ||
+                old.State.Index != state.Index && state.Index is SetupIndex.Ready or SetupIndex.Failed)
+                _ = RecheckPackAsync(game, language);
+            if (_flow.Step == OnboardingStep.Done) { ShowDonePack(state); return; }
+
+            if (LiveSubtitleRow(state) is { } row)
+            {
+                PackMark.State = row.Mark;
+                PackText.SetResourceReference(TextBlock.TextProperty, row.Key);
+            }
+            else ShowPackResult(_pack, GameRegionProfile.DisplayNameOf(game));
+            IndexMark.Visibility = IndexText.Visibility = Vis(state.Source == SetupSource.Local ||
+                _pack == SetupPackState.Installed || state.Index is SetupIndex.Ready or SetupIndex.Restart);
+            var index = IndexRow(state.Index);
+            IndexMark.State = index.Mark;
+            IndexText.SetResourceReference(TextBlock.TextProperty, index.Key);
             IndexNote.Visibility = Visibility.Collapsed;
-            ReaderMark.State = state.ReaderReady ? MarkState.Done : MarkState.Working;
-            if (state.ReaderReady)
-                ReaderText.Text = string.Format(CultureInfo.CurrentUICulture, L("onb_Prepare_Reader_Done_Format", "Text reader running ({0})"), state.OnGpu ? "GPU" : "CPU");
+            var reader = ReaderRow(state.Reader);
+            ReaderMark.State = reader.Mark;
+            if (state.Reader == SettingsWindow.EngineStatus.Ready)
+                ReaderText.Text = string.Format(CultureInfo.CurrentUICulture, L(reader.Key, "Text reader running ({0})"), state.OnGpu ? "GPU" : "CPU");
+            else ReaderText.SetResourceReference(TextBlock.TextProperty, reader.Key);
             ReaderNote.Visibility = Visibility.Collapsed;
-            UpdateFooter();
         }
+
+        private async Task RecheckPackAsync(string game, string language)
+        {
+            var check = _packCheck = Task.Run(() => DictionarySyncService.CheckInstalledPack(game.ToLowerInvariant(), language.ToLowerInvariant()));
+            var pack = await check;
+            if (_closed || check != _packCheck) return;
+            _packCheck = null;
+            _pack = pack;
+            RefreshRerun(force: true);
+        }
+
+        private (MarkState Mark, string Key)? LiveSubtitleRow(SetupReadiness state) => state.Source switch
+        {
+            SetupSource.Local => (IndexRow(state.Index).Mark, "LocalMap_Title"),
+            SetupSource.Preparing => (MarkState.Working, "shell_Protect_Working_Title"),
+            SetupSource.Downloading => (MarkState.Working, _flow.Step == OnboardingStep.Done ? "onb_Done_PackDownloading" : "shell_Card_Downloading"),
+            _ when _packCheck != null => (MarkState.Working, "shell_Packs_Loading"),
+            _ when state.Index == SetupIndex.Restart && _pack == SetupPackState.Missing => (MarkState.Pending, "onb_Pack_Unconfirmed"),
+            _ => null,
+        };
+
+        private static (MarkState Mark, string Key) IndexRow(SetupIndex index) => index switch
+        {
+            SetupIndex.Ready => (MarkState.Done, "onb_Prepare_Index_Done"),
+            SetupIndex.Loading => (MarkState.Working, "onb_Index_Loading"),
+            SetupIndex.Failed => (MarkState.Warning, "onb_Index_Failed"),
+            SetupIndex.Restart => (MarkState.Pending, "onb_Index_Restart"),
+            _ => (MarkState.Pending, "onb_Index_Unknown"),
+        };
+
+        private static (MarkState Mark, string Key) ReaderRow(SettingsWindow.EngineStatus? reader) => reader switch
+        {
+            SettingsWindow.EngineStatus.Ready => (MarkState.Done, "onb_Prepare_Reader_Done_Format"),
+            SettingsWindow.EngineStatus.Failed => (MarkState.Warning, "onb_Reader_Failed"),
+            SettingsWindow.EngineStatus.Loading => (MarkState.Working, "shell_Card_StartingReader"),
+            _ => (MarkState.Pending, "onb_Index_Unknown"),
+        };
 
         // ── 5 · Gotowe ──────────────────────────────────────────────────────
 
@@ -846,11 +942,8 @@ namespace GI_Subtitles.Views
             DoneRegionText.Text = regionSet ? L("onb_Done_Region_Set", "Dialogue area: set")
                 : placedLater ? L("onb_Done_Region_Auto", "Dialogue area: Kaption sets it when the game starts")
                 : L("onb_Done_Region_None", "Dialogue area: not set");
-            ShowDonePack();
-            bool auto = Config.Get(SettingsWindow.AutoStartTranslationKey, true);
-            DoneStartText.Text = L(auto ? "onb_Done_AutoStart" : "onb_Done_Manual", "");
-            DoneIndexText.Text = Mode == OnboardingMode.FirstRun ? L(auto ? "onb_Done_Index" : "onb_Done_IndexManual", "") : string.Empty;
-            DoneIndexText.Visibility = Vis(Mode == OnboardingMode.FirstRun);
+            if (Mode == OnboardingMode.Rerun) RefreshRerun();
+            else ShowDonePack();
             // Shows the saved value: on for a profile that never chose (ConfigMigrations v6), else the player's choice.
             StartWithWindowsCheck.IsChecked = Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
             DoneHotkeys.ItemsSource = HotkeyRows();
@@ -858,7 +951,6 @@ namespace GI_Subtitles.Views
             {
                 Config.Set("SetupCompleted", true);
                 Config.Set("SetupDismissed", false);
-                Config.Set(SettingsWindow.Intro25SeenKey, true); // the setup already said what 2.5 does
                 IntroMemory.NewPlayer(); // the first-visit cards; the early close below does the same
                 Config.Set(SettingsWindow.FirstLinePendingKey, true); // the Start card confirms this install's first line, once
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true); // area.json's first-run report, once
@@ -869,16 +961,56 @@ namespace GI_Subtitles.Views
         }
 
         /// <summary>The pack row of Gotowe: ready, still downloading in the background, on the way, or missing.</summary>
-        private void ShowDonePack()
+        private void ShowDonePack(SetupReadiness readiness = default)
         {
-            bool pack = PackOnDisk();
-            bool downloading = !pack && Mode == OnboardingMode.FirstRun && _flow.PackStarted && !_flow.PackSettled;
-            bool coming = !pack && !downloading && PackComing();
-            DonePackMark.State = pack ? MarkState.Done : downloading ? MarkState.Working : coming ? MarkState.Pending : MarkState.Warning;
-            DonePackText.Text = pack ? L("onb_Done_Pack", "Subtitles: Polish")
-                : downloading ? L("onb_Done_PackDownloading", "Subtitles: downloading in the background")
-                : coming ? L("onb_Done_PackComing", "Subtitles: on the way")
-                : L("onb_Done_PackMissing", "Subtitles: not downloaded yet");
+            if (Mode == OnboardingMode.FirstRun && _flow.PackStarted && !_flow.PackSettled)
+                readiness = readiness with { Source = SetupSource.Downloading };
+            (MarkState mark, string key) = LiveSubtitleRow(readiness) ?? _pack switch
+            {
+                SetupPackState.Installed => (MarkState.Done, "onb_Done_Pack"),
+                SetupPackState.Unconfirmed => (MarkState.Pending, "onb_Pack_Unconfirmed"),
+                _ when PackComing() => (MarkState.Pending, "onb_Done_PackComing"),
+                _ => (MarkState.Warning, "onb_Done_PackMissing"),
+            };
+            DonePackMark.State = mark;
+            DonePackText.SetResourceReference(TextBlock.TextProperty, key);
+            bool canExplain = mark == MarkState.Done && (Mode == OnboardingMode.FirstRun ||
+                readiness.Index == SetupIndex.Ready && readiness.Reader == SettingsWindow.EngineStatus.Ready);
+            _explainingAutoStart = ShowStartAdvice(FindName, canExplain, Mode, Config.Get(SettingsWindow.AutoStartTranslationKey, true));
+            if (Mode == OnboardingMode.Rerun && !canExplain &&
+                (mark == MarkState.Done || readiness.Source == SetupSource.Local || readiness.Index == SetupIndex.Restart))
+            {
+                DoneIndexText.SetResourceReference(TextBlock.TextProperty, readiness.Index == SetupIndex.Ready
+                    ? ReaderRow(readiness.Reader).Key : IndexRow(readiness.Index).Key);
+                DoneIndexText.Visibility = Visibility.Visible;
+            }
+            if (_explainingAutoStart)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(MarkStartAdviceIfVisible));
+        }
+
+        private void MarkStartAdviceIfVisible()
+        {
+            // At large text sizes the explanation can be below the scroll area even though IsVisible is true.
+            if (!_explainingAutoStart || _closed || !IsActive || WindowState == WindowState.Minimized ||
+                !DoneStartText.IsVisible || DoneStartText.ActualHeight <= 0) return;
+            double top = DoneStartText.TransformToAncestor(StepScroller).Transform(new Point()).Y;
+            if (top < 0 || top + DoneStartText.ActualHeight > StepScroller.ViewportHeight) return;
+            _explainingAutoStart = false;
+            Config.Set(SettingsWindow.Intro25SeenKey, true);
+        }
+
+        // The player can finish before the download does. Refresh the heading and start advice with the pack row.
+        internal static bool ShowStartAdvice(Func<string, object> find, bool show, OnboardingMode mode, bool auto)
+        {
+            ((TextBlock)find("StepHeading")).SetResourceReference(TextBlock.TextProperty, show && mode == OnboardingMode.Rerun ? "onb_Done_Heading" : "onb_Done_Saved");
+            var start = (TextBlock)find("DoneStartText");
+            start.SetResourceReference(TextBlock.TextProperty, !auto ? "onb_Done_Manual"
+                : mode == OnboardingMode.Rerun ? "onb_Done_AutoStartRerun" : "onb_Done_AutoStart");
+            start.Visibility = Vis(show);
+            var note = (TextBlock)find("DoneIndexText");
+            note.SetResourceReference(TextBlock.TextProperty, auto ? "onb_Done_Index" : "onb_Done_IndexManual");
+            note.Visibility = Vis(show && mode == OnboardingMode.FirstRun);
+            return auto && mode == OnboardingMode.FirstRun && start.Visibility == Visibility.Visible;
         }
 
         /// <summary>The four most used shortcuts with the user's own bindings.</summary>
@@ -956,7 +1088,6 @@ namespace GI_Subtitles.Views
                 Result = Outcome.Start;
                 Config.Set("SetupCompleted", true);
                 Config.Set("SetupDismissed", false);
-                Config.Set(SettingsWindow.Intro25SeenKey, true);
                 IntroMemory.NewPlayer();
                 Config.Set(SettingsWindow.FirstLinePendingKey, true);
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true);

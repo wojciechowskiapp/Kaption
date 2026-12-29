@@ -54,6 +54,18 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ASwitchKeepsThePauseForCaptureOrLowSystemMemory()
+        {
+            var guard = new OcrMemoryBackoff();
+            guard.Record(0, gpuRead: true);
+            guard.SwitchedToProcessor(memoryNearlyFull: true);
+            Assert.IsTrue(guard.Paused(1000));
+            guard.Record(2000);
+            guard.SwitchedToProcessor(memoryNearlyFull: false);
+            Assert.IsTrue(guard.Paused(3000));
+        }
+
+        [TestMethod]
         public void RecoveryAttemptsAreSpacedAndBounded_AndTheNoticeIsOnce()
         {
             var guard = new OcrMemoryBackoff();

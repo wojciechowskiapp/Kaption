@@ -154,6 +154,20 @@ namespace GI_Test
 
         [TestMethod]
         [TestCategory("DirectML")]
+        public void DirectML_WindowsBlockDuringReaderCheckDoesNotTryAnotherModel()
+        {
+            if (!DirectMLTestSupport.TryEnable(out string why)) Assert.Inconclusive(why);
+            int checks = 0;
+            var failure = new TypeInitializationException("OpenCvSharp.Internal.NativeMethods",
+                new DllNotFoundException("OpenCvSharpExtern (0x800711C7)"));
+            var actual = Assert.ThrowsExactly<TypeInitializationException>(() =>
+                Scenario((_, _) => { checks++; throw failure; }, _ => Assert.Fail("Windows refused the reader")));
+            Assert.AreSame(failure, actual);
+            Assert.AreEqual(1, checks, "Both models require the same blocked library.");
+        }
+
+        [TestMethod]
+        [TestCategory("DirectML")]
         public void DirectML_LoadEngine_LeavesTheGpuUnlessTheProcessorProvesItWrong()
         {
             if (!DirectMLTestSupport.TryEnable(out string why)) Assert.Inconclusive(why);

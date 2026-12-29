@@ -188,6 +188,43 @@ namespace GI_Test
             _ => Array.Empty<string>(),
         };
 
+        [TestMethod]
+        public void ABlockedLibrary_CountedOnceEvenWhenTheSdkSeesTheCrashFirst()
+        {
+            StartWithConsent(_server.Dsn);
+            var error = Thrown(new DllNotFoundException("OpenCvSharpExtern (0x800711C7)"));
+            SentrySdk.CaptureException(error);
+            var notice = new GI_Subtitles.App.FileBlockNotice();
+            Assert.IsTrue(notice.TryHandle(error, _ => { }, requireLibraryLoad: true));
+            CrashReportingService.Shutdown();
+            _server.WaitFor(items => items.Any(i => i.Type == "event"));
+            using var payload = JsonDocument.Parse(_server.Items.Single(i => i.Type == "event").Payload);
+            Assert.AreEqual("app-control", payload.RootElement.GetProperty("tags").GetProperty("context").GetString());
+        }
+
+        [TestMethod]
+        public void ABlockedReaderAndItsRetry_ShowOneNoticeAndCountAsOneWindowsBlock()
+        {
+            StartWithConsent(_server.Dsn);
+            var notice = new GI_Subtitles.App.FileBlockNotice();
+            var native = new DllNotFoundException("OpenCvSharpExtern (0x800711C7)");
+            var error = new Exception("Failed to load both OCR models",
+                new TypeInitializationException("OpenCvSharp.Internal.NativeMethods", native));
+            var files = new List<string>();
+            Action queued = null;
+            Assert.IsFalse(notice.TryHandle(new DllNotFoundException("missing"), b => files.Add(b.File)));
+            Assert.IsTrue(notice.TryHandle(error, _ => files.Add("queued"), enqueue: callback => queued = callback));
+            Assert.AreEqual(0, files.Count);
+            // A terminating thread must be able to display help before the dispatcher runs.
+            Assert.IsTrue(notice.TryHandle(new AggregateException(error), b => files.Add(b.File)));
+            queued();
+            CollectionAssert.AreEqual(new[] { "OpenCvSharpExtern.dll" }, files);
+            CrashReportingService.Shutdown();
+            _server.WaitFor(items => items.Any(i => i.Type == "event"));
+            using var payload = JsonDocument.Parse(_server.Items.Single(i => i.Type == "event").Payload);
+            Assert.AreEqual("app-control", payload.RootElement.GetProperty("tags").GetProperty("context").GetString());
+        }
+
         /// <summary>
         /// The unhandled-exception handlers log the crash and report its exception: one crash, one event
         /// (KAPTION-DESKTOP-4 and -5 were the same start-up crash, once from each).
@@ -364,6 +401,11 @@ namespace GI_Test
                 AppConfig.Set(CrashConsent.PromptShownKey, true);
                 StartWithConsent(_server.Dsn);
                 Assert.AreEqual(CrashReportLevel.ErrorsOnly, CrashConsent.Default.Level);
+                var timings = PcCheck.Default.Timings;
+                timings.ReaderBuilt(PcVerdicts.WarmUpReads);
+                for (int i = 0; i < PcVerdicts.WarmUpReads; i++) timings.Record(3000, false);
+                for (int i = 0; i < PcVerdicts.WindowReads; i++) timings.Record(100, true);
+                for (int i = 0; i < PcVerdicts.WindowReads; i++) timings.Record(1700, true);
                 WriteEveryPcLine(id);
                 AppLogger.Log.Error($"old consent {id}");
                 CrashReportingService.ReportException(Thrown(new OcrRuntimeUnavailableException("0x8007045A",
@@ -398,9 +440,13 @@ namespace GI_Test
                 using var doc = JsonDocument.Parse(slow);
                 Assert.AreEqual("warning", doc.RootElement.GetProperty("level").GetString());
                 Assert.AreEqual("Reading cannot keep up on this PC", MessageText(doc.RootElement), "a constant title groups it");
+                var facts = doc.RootElement.GetProperty("contexts").GetProperty("pc");
+                Assert.AreEqual(100, facts.GetProperty("initial_median_read_ms").GetInt32());
+                Assert.AreEqual(1700, facts.GetProperty("median_read_ms").GetInt32());
             }
             finally
             {
+                PcCheck.Default.Timings.StartWindow();
                 foreach (string k in keys) AppConfig.Remove(k);
             }
         }

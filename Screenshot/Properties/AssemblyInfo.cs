@@ -6,11 +6,11 @@ using System.Runtime.InteropServices;
 // associated with an assembly.
 
 [assembly: AssemblyTitle("GI.Screenshot")]
-[assembly: AssemblyDescription("Simple screenshot capture library for the .NET Framework.")]
+[assembly: AssemblyDescription("Kaption's modified build of GI.Screenshot for screen region selection")]
 [assembly: AssemblyConfiguration("")]
-[assembly: AssemblyCompany("George Ilyes")]
+[assembly: AssemblyCompany("Kaption")]
 [assembly: AssemblyProduct("GI.Screenshot")]
-[assembly: AssemblyCopyright("Copyright (c) 2019")]
+[assembly: AssemblyCopyright("Copyright (c) 2019 George Ilyes")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 

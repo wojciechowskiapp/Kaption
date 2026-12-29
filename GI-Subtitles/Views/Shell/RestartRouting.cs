@@ -59,6 +59,12 @@ namespace GI_Subtitles.Views.Shell
         /// <summary>The newest request, which the Start card shows, or null. <see cref="Changed"/> is raised on whichever thread changed it.</summary>
         public RestartRequest Pending { get { lock (_lock) return _entries.Count == 0 ? null : _entries[^1].Request; } }
 
+        /// <summary>A later request can cover an outstanding change on the card without settling it.</summary>
+        internal bool HasPending(string tag)
+        {
+            lock (_lock) return _entries.Exists(e => e.Request.Tag == tag);
+        }
+
         /// <summary>A dialog still has to be shown once Kaption is in front.</summary>
         public bool DialogOwed { get { lock (_lock) return _entries.Exists(e => e.DialogOwed); } }
 

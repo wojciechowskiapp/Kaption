@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Threading;
@@ -13,7 +11,7 @@ namespace GI_Subtitles.Core.Pooling
     /// </summary>
     /// <remarks>
     /// <para>Per-key bounded capacity (<see cref="MaxPerKey"/>) — extras are disposed on return to
-    /// avoid retaining LOH memory for scenarios the app has stopped using.</para>
+    /// release native pixel data when the player changes areas.</para>
     /// <para>Callers MUST NOT hold a reference to a returned Bitmap after calling
     /// <see cref="Return"/> — the pool may hand the same instance to another caller.</para>
     /// </remarks>
@@ -25,10 +23,7 @@ namespace GI_Subtitles.Core.Pooling
         /// <summary>Bounded per-key capacity. Extras on return are disposed.</summary>
         public const int MaxPerKey = 4;
 
-        private readonly ConcurrentDictionary<BitmapKey, ConcurrentBag<Bitmap>> _buckets
-            = new ConcurrentDictionary<BitmapKey, ConcurrentBag<Bitmap>>();
-
-        private int _disposed;
+        private readonly IdleFrames<BitmapKey, Bitmap> _idle = new(MaxPerKey);
 
         /// <summary>
         /// Rent a Bitmap of the requested dimensions and pixel format. Returns a ready-to-use
@@ -38,18 +33,7 @@ namespace GI_Subtitles.Core.Pooling
         {
             if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
             if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height));
-            ThrowIfDisposed();
-
-            var key = new BitmapKey(width, height, pixelFormat);
-            if (_buckets.TryGetValue(key, out var bag) && bag.TryTake(out var bmp))
-            {
-                if (bmp != null)
-                {
-                    return bmp;
-                }
-            }
-
-            return new Bitmap(width, height, pixelFormat);
+            return _idle.Take(new BitmapKey(width, height, pixelFormat)) ?? new Bitmap(width, height, pixelFormat);
         }
 
         /// <summary>
@@ -60,13 +44,6 @@ namespace GI_Subtitles.Core.Pooling
         {
             if (bitmap == null)
             {
-                return;
-            }
-
-            // If pool is being disposed, dispose instance instead of racing.
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                SafeDispose(bitmap);
                 return;
             }
 
@@ -81,67 +58,17 @@ namespace GI_Subtitles.Core.Pooling
                 return;
             }
 
-            var bag = _buckets.GetOrAdd(key, _ => new ConcurrentBag<Bitmap>());
-
-            // ConcurrentBag has no Count-cap; we approximate with a best-effort check.
-            // Racing readers may over-fill slightly, which is acceptable for 4-slot buckets.
-            if (bag.Count >= MaxPerKey)
-            {
-                SafeDispose(bitmap);
-                return;
-            }
-
-            bag.Add(bitmap);
+            _idle.Return(key, bitmap);
         }
 
-        /// <summary>Diagnostic — total pooled Bitmaps across all keys.</summary>
-        public int Count
-        {
-            get
-            {
-                int total = 0;
-                foreach (var bag in _buckets.Values)
-                {
-                    total += bag.Count;
-                }
-                return total;
-            }
-        }
+        // A fallback or an outer catch can revisit the same rental after another reader has taken it.
+        // Relinquish this capture's ownership before making the bitmap available to anyone else.
+        internal void ReturnCapture(ref Bitmap rented) => Return(Interlocked.Exchange(ref rented, null));
 
-        /// <summary>Diagnostic — number of distinct (w, h, pf) buckets currently tracked.</summary>
-        public int BucketCount => _buckets.Count;
-
-        /// <summary>Drain and dispose every pooled instance. Further calls to <see cref="Return"/> dispose their argument.</summary>
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            foreach (var kvp in _buckets)
-            {
-                while (kvp.Value.TryTake(out var bmp))
-                {
-                    SafeDispose(bmp);
-                }
-            }
-            _buckets.Clear();
-        }
-
-        private void ThrowIfDisposed()
-        {
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                throw new ObjectDisposedException(nameof(BitmapPool));
-            }
-        }
-
-        private static void SafeDispose(Bitmap bmp)
-        {
-            try { bmp?.Dispose(); }
-            catch { /* already disposed — ignore */ }
-        }
+        public int Count => _idle.Count;
+        public int BucketCount => _idle.BucketCount;
+        internal void ReleaseIdle() => _idle.ReleaseIdle();
+        public void Dispose() => _idle.Dispose();
 
         /// <summary>Composite key so differently-sized captures don't share a bucket.</summary>
         private readonly struct BitmapKey : IEquatable<BitmapKey>

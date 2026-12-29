@@ -447,13 +447,13 @@ namespace GI_Subtitles.Views
                 "Dialogue region", () => DescribeRegion(notify?.Region));
 
             Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
-                "Answer region", () => DescribeRegion(notify?.Region2));
+                "Alternate dialogue region", () => DescribeRegion(notify?.Region2));
 
             Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
                 "Selected game", () => Config.Get<string>("Game", "(unset)"));
 
             Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
-                "Target language", () => Config.Get<string>("TargetLanguage", "(unset)"));
+                "Pack target language", () => Config.Get("Output", "PL") ?? "PL");
 
             Services.Diagnostics.DiagnosticBundle.RegisterStateProvider(
                 "Subtitles in recordings", () => $"{CaptureStatus} (Windows: {_windowsHideAnswer})");
@@ -869,7 +869,13 @@ namespace GI_Subtitles.Views
                     // (OnEngineStatusChanged calls UpdateDashboardStatus) but
                     // cheap, and belt-and-braces matters on a cold boot
                     // where the first refresh drives the first visible pill.
-                    Dispatcher.BeginInvoke(new Action(() => data.UpdateDashboardStatus()));
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (generation != Volatile.Read(ref _engineInitGeneration)) return;
+                        if (runtimeRecoveryLevel == 1 && data.engine is { IsUsingGpu: false })
+                            _ocrMemoryBackoff.SwitchedToProcessor(Services.Diagnostics.SystemMemory.NearlyFull);
+                        data.UpdateDashboardStatus();
+                    }));
                 }
                 catch (Exception ex)
                 {
@@ -881,6 +887,8 @@ namespace GI_Subtitles.Views
                         }
                         return;
                     }
+                    // Both profiles need the blocked file. Use the same notice and report as the startup probe.
+                    if (TryHandleInitBlock(ex, generation)) return;
                     // Warn, not Error: SentryAppender forwards Error lines, and the
                     // ReportException below is this failure's single Sentry event.
                     // Its [CRASH-REPORT] line keeps the full trace in app.log.
@@ -995,14 +1003,58 @@ namespace GI_Subtitles.Views
             catch (Exception reportEx) { Logger.Log.Warn($"Could not report engine-init failure: {reportEx.Message}"); }
         }
 
+        internal Func<Exception, bool> HandleReaderFileBlock { get; set; } = App.ShowReaderBlockOnUi;
+
+        // The notice ends the app, so a newer start of the reader that is already queued must win.
+        private bool TryHandleInitBlock(Exception error, int generation)
+        {
+            if (Services.Startup.AppControlBlock.Find(error) is null) return false;
+            if (!Dispatcher.HasShutdownStarted)
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (generation == Volatile.Read(ref _engineInitGeneration)) HandleReaderFileBlock(error);
+                }));
+            return true;
+        }
+
+        private bool TryHandleReaderBlock(Exception error, PaddleOCREngine engine)
+        {
+            if (Services.Startup.AppControlBlock.Find(error) is not { } block) return false;
+
+            // Before or after inference there is no owning reader. The caller checks the
+            // pipeline under its lock. Keep that identity across the dispatcher hop.
+            int generation = Volatile.Read(ref _ocrPipelineGeneration);
+            void HandleOnUi()
+            {
+                if (engine == null)
+                {
+                    if (generation == Volatile.Read(ref _ocrPipelineGeneration)) HandleReaderFileBlock(error);
+                    return;
+                }
+                if (!_engineReady || !ReferenceEquals(engine, data?.engine)) return;
+                if (block.IsDirectML && engine.IsUsingGpu) ScheduleOcrRuntimeRecovery(error);
+                else HandleReaderFileBlock(error);
+            }
+            // The UI can also report a failure from inside the pipeline lock. Defer once,
+            // then check ownership immediately before claiming the notice on the dispatcher.
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(HandleOnUi));
+            return true;
+        }
+
         /// <summary>
         /// A read that threw is not an empty one: no picture becomes the baseline, so the line on screen is read again
         /// after a pause that grows. Call under <see cref="_ocrPipelineStateLock"/>.
         /// </summary>
         /// <param name="engine">The reader when the failure is its own; null when it never had the picture or was done.</param>
-        /// <returns>True when memory ran out: the pipeline was reset and the last line stays up.</returns>
+        /// <returns>True after a memory reset or a Windows refusal. Leave the last line on screen.</returns>
         private bool AfterFailedRead(Exception error, bool cancelled, PaddleOCREngine engine)
         {
+            if (TryHandleReaderBlock(error, engine))
+            {
+                _lastOcrBinaryFrame?.Dispose();
+                _lastOcrBinaryFrame = null;
+                return true;
+            }
             // A lost device first: a hung GPU may throw only after the watchdog fired, and the timeout ladder would
             // blame a GPU that is not at fault.
             bool deviceLost = TryRecoverFromOcrDeviceLoss(error, engine, "read");
@@ -1012,7 +1064,7 @@ namespace GI_Subtitles.Views
 
             if (!deviceLost && OcrMemoryBackoff.IsAllocationFailure(error))
             {
-                PauseAfterOcrAllocationFailure("inference", error);
+                PauseAfterOcrAllocationFailure("inference", error, gpuRead: counts && engine.IsUsingGpu);
                 // With memory to spare on the PC it is the card's own that is full, and waiting may never free it.
                 if (counts && engine.IsUsingGpu && !Services.Diagnostics.SystemMemory.NearlyFull &&
                     _ocrRecoveryPolicy.RecordError())
@@ -1088,7 +1140,7 @@ namespace GI_Subtitles.Views
                 profileOverride = null;
                 reason = readError == null
                     ? "DirectML timed out repeatedly; rebuilding the selected OCR model on CPU"
-                    : "Reads keep failing on DirectML; rebuilding the selected OCR model on CPU for this session";
+                    : "DirectML read failed; rebuilding the selected OCR model on CPU for this session";
             }
             else if (readError != null)
             {
@@ -1446,7 +1498,10 @@ namespace GI_Subtitles.Views
                     if (isAnswerRegionValid)
                     {
                         try { answerTarget = CaptureAndMask(answerRegion); }
-                        catch (Exception ex) { Logger.Log.Error($"Answer capture failed: {ex.Message}"); }
+                        catch (Exception ex)
+                        {
+                            if (!App.TryHandleFileBlock(ex)) Logger.Log.Error($"Answer capture failed: {ex.Message}");
+                        }
                     }
 
                     // What else the player asked Kaption to read off the game screen (the stamina number): the screen
@@ -1741,7 +1796,7 @@ namespace GI_Subtitles.Views
                             }
                             catch (Exception ex)
                             {
-                                Logger.Log.Error($"Answer change detection failed: {ex.Message}");
+                                if (!App.TryHandleFileBlock(ex)) Logger.Log.Error($"Answer change detection failed: {ex.Message}");
                             }
                         }
 
@@ -1771,7 +1826,7 @@ namespace GI_Subtitles.Views
                     // stuck capture backend can't write a stack trace 5×/s for
                     // an hour; a genuinely new failure still logs immediately.
                     string key = ex.GetType().FullName + "|" + ex.Message;
-                    if (_ocrTickFailureLog.ShouldLog(key, out int suppressed))
+                    if (!App.TryHandleFileBlock(ex) && _ocrTickFailureLog.ShouldLog(key, out int suppressed))
                     {
                         if (suppressed > 0)
                             Logger.Log.Error($"OCR tick failed{_ocrTickFailureLog.SuppressionSuffix(suppressed)}", ex);
@@ -2588,7 +2643,7 @@ namespace GI_Subtitles.Views
                 Bitmap captured = _captureBackend.CaptureRegionInto(x, y, width, height, rented);
                 if (captured == null)
                 {
-                    BitmapPool.Default.Return(rented);
+                    BitmapPool.Default.ReturnCapture(ref rented);
                     if (_captureBackend is DxgiScreenCapture)
                     {
                         int failures = ++_consecutiveDxgiNullFrames;
@@ -2606,7 +2661,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                BitmapPool.Default.Return(rented);
+                BitmapPool.Default.ReturnCapture(ref rented);
 
                 // If DXGI fails at runtime, fall back to GDI (same fallback semantics as before).
                 if (_captureBackend is DxgiScreenCapture dxgi)
@@ -2719,14 +2774,14 @@ namespace GI_Subtitles.Views
                     x, y, width, height, fallbackRented);
                 if (captured == null)
                 {
-                    BitmapPool.Default.Return(fallbackRented);
+                    BitmapPool.Default.ReturnCapture(ref fallbackRented);
                     return null;
                 }
                 return captured;
             }
             catch
             {
-                BitmapPool.Default.Return(fallbackRented);
+                BitmapPool.Default.ReturnCapture(ref fallbackRented);
                 throw;
             }
         }
@@ -2802,14 +2857,16 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        private void PauseAfterOcrAllocationFailure(string stage, Exception error)
+        private void PauseAfterOcrAllocationFailure(string stage, Exception error, bool gpuRead = false)
         {
-            var decision = _ocrMemoryBackoff.Record(Environment.TickCount64);
+            var decision = _ocrMemoryBackoff.Record(Environment.TickCount64, gpuRead);
             // Retry the same region without discarding the last published dialogue.
             lock (_ocrPipelineStateLock)
             {
                 DropOcrFrames(ref _ocrPipelineGeneration, ref _lastBinaryFrame, ref _lastOcrBinaryFrame, _stabilityBuffer, _ocrGate);
             }
+            BitmapPool.Default.ReleaseIdle();
+            MatPool.Default.ReleaseIdle();
             Logger.Log.Warn($"Not enough memory during {stage} ({error.GetType().Name}: {error.Message}). Retrying OCR in {decision.DelaySeconds}s.");
             if (!decision.Notify) return;
             try
@@ -4183,13 +4240,13 @@ namespace GI_Subtitles.Views
             {
                 ChooseRegion = () => notify.ChooseRegion(),
                 SwitchGame = id => data?.SwitchGame(id),
-                ReadyState = () => (data?.IsMatcherReady == true, data?.Engine == SettingsWindow.EngineStatus.Ready, data?.engine?.IsUsingGpu == true),
                 AutoStartChanged = on =>
                 {
-                    _autoStart?.SetEnabled(on);
+                    data?.AutoStartSettingChanged?.Invoke(on);
                     data?.RefreshAutoStartControls();
                 },
             };
+            data?.ConnectSetup(w);
             w.RegionChanged = () =>
             {
                 // DialogueAreaStore.Changed already gave the reader the new area.
@@ -4259,7 +4316,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"ForceOcrTranslate error: {ex}");
+                if (!App.TryHandleFileBlock(ex)) Logger.Log.Error($"ForceOcrTranslate error: {ex}");
             }
             finally
             {
@@ -4345,7 +4402,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"QuickTranslate error: {ex}");
+                if (!App.TryHandleFileBlock(ex)) Logger.Log.Error($"QuickTranslate error: {ex}");
             }
             finally
             {
@@ -4389,7 +4446,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                if (TryRecoverFromOcrDeviceLoss(ex, engine, "quick translate")) return none;
+                if (TryHandleReaderBlock(ex, engine) || TryRecoverFromOcrDeviceLoss(ex, engine, "quick translate")) return none;
                 if (IsOcrTimeout(ex)) Logger.Log.Warn($"QuickTranslate gave up after {QuickTranslateLimit.TotalSeconds:0} s: {ex.Message}");
                 else Logger.Log.Error($"QuickTranslate OCR error: {ex}");
                 return none;
@@ -4715,7 +4772,7 @@ namespace GI_Subtitles.Views
                             }
                             catch (Exception ex)
                             {
-                                if (!TryRecoverFromOcrDeviceLoss(ex, answerEngine, "answer read"))
+                                if (!TryHandleReaderBlock(ex, answerEngine) && !TryRecoverFromOcrDeviceLoss(ex, answerEngine, "answer read"))
                                     Logger.Log.Error($"Answer OCR failed: {ex.Message}");
                                 // Keep existing predictions on error
                             }
@@ -4879,7 +4936,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                Logger.Log.Error($"Unexpected OCR pipeline failure: {ex}");
+                if (!App.TryHandleFileBlock(ex)) Logger.Log.Error($"Unexpected OCR pipeline failure: {ex}");
             }
             finally
             {
@@ -4966,11 +5023,12 @@ namespace GI_Subtitles.Views
             {
                 await Task.Run(() =>
                 {
+                    var answerEngine = data?.engine;
                     try
                     {
                         using (var answerMat = answerBitmap.ToMat())
                         {
-                            var answerOcr = data.engine.DetectTextFromMat(answerMat);
+                            var answerOcr = answerEngine.DetectTextFromMat(answerMat);
                             if (answerOcr?.TextBlocks != null && answerOcr.TextBlocks.Count > 0)
                             {
                                 var answerLines = MergeAnswerBlocks(answerOcr.TextBlocks);
@@ -4991,7 +5049,7 @@ namespace GI_Subtitles.Views
                     }
                     catch (Exception ex)
                     {
-                        Logger.Log.Error($"Answer-only OCR failed: {ex.Message}");
+                        if (!TryHandleReaderBlock(ex, answerEngine)) Logger.Log.Error($"Answer-only OCR failed: {ex.Message}");
                     }
                 });
             }

@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Concurrent;
-using System.Threading;
 using OpenCvSharp;
 
 namespace GI_Subtitles.Core.Pooling
@@ -24,10 +22,7 @@ namespace GI_Subtitles.Core.Pooling
         /// <summary>Bounded per-key capacity. Surplus instances on return are disposed.</summary>
         public const int MaxPerKey = 4;
 
-        private readonly ConcurrentDictionary<MatKey, ConcurrentBag<Mat>> _buckets
-            = new ConcurrentDictionary<MatKey, ConcurrentBag<Mat>>();
-
-        private int _disposed;
+        private readonly IdleFrames<MatKey, Mat> _idle = new(MaxPerKey);
 
         /// <summary>
         /// Rent an uninitialised Mat with the requested shape. Never null.
@@ -37,18 +32,8 @@ namespace GI_Subtitles.Core.Pooling
         {
             if (rows <= 0) throw new ArgumentOutOfRangeException(nameof(rows));
             if (cols <= 0) throw new ArgumentOutOfRangeException(nameof(cols));
-            ThrowIfDisposed();
-
-            var key = new MatKey(rows, cols, type);
-            if (_buckets.TryGetValue(key, out var bag) && bag.TryTake(out var mat))
-            {
-                if (mat != null && !mat.IsDisposed)
-                {
-                    return mat;
-                }
-            }
-
-            return new Mat(rows, cols, type);
+            var mat = _idle.Take(new MatKey(rows, cols, type));
+            return mat is { IsDisposed: false } ? mat : new Mat(rows, cols, type);
         }
 
         /// <summary>
@@ -59,18 +44,8 @@ namespace GI_Subtitles.Core.Pooling
         /// </summary>
         public Mat RentBlank()
         {
-            ThrowIfDisposed();
-
-            var key = MatKey.Blank;
-            if (_buckets.TryGetValue(key, out var bag) && bag.TryTake(out var mat))
-            {
-                if (mat != null && !mat.IsDisposed)
-                {
-                    return mat;
-                }
-            }
-
-            return new Mat();
+            var mat = _idle.Take(MatKey.Blank);
+            return mat is { IsDisposed: false } ? mat : new Mat();
         }
 
         /// <summary>
@@ -81,12 +56,6 @@ namespace GI_Subtitles.Core.Pooling
         {
             if (mat == null)
             {
-                return;
-            }
-
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                SafeDispose(mat);
                 return;
             }
 
@@ -110,75 +79,17 @@ namespace GI_Subtitles.Core.Pooling
             }
             catch
             {
-                SafeDispose(mat);
+                mat.Dispose();
                 return;
             }
 
-            var bag = _buckets.GetOrAdd(key, _ => new ConcurrentBag<Mat>());
-
-            if (bag.Count >= MaxPerKey)
-            {
-                SafeDispose(mat);
-                return;
-            }
-
-            bag.Add(mat);
+            _idle.Return(key, mat);
         }
 
-        /// <summary>Diagnostic — total pooled Mats across all keys.</summary>
-        public int Count
-        {
-            get
-            {
-                int total = 0;
-                foreach (var bag in _buckets.Values)
-                {
-                    total += bag.Count;
-                }
-                return total;
-            }
-        }
-
-        /// <summary>Diagnostic — number of distinct buckets currently tracked.</summary>
-        public int BucketCount => _buckets.Count;
-
-        /// <summary>Drain and dispose every pooled Mat. Further <see cref="Return"/> calls dispose their argument.</summary>
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            foreach (var kvp in _buckets)
-            {
-                while (kvp.Value.TryTake(out var mat))
-                {
-                    SafeDispose(mat);
-                }
-            }
-            _buckets.Clear();
-        }
-
-        private void ThrowIfDisposed()
-        {
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                throw new ObjectDisposedException(nameof(MatPool));
-            }
-        }
-
-        private static void SafeDispose(Mat mat)
-        {
-            try
-            {
-                if (mat != null && !mat.IsDisposed)
-                {
-                    mat.Dispose();
-                }
-            }
-            catch { /* already disposed — ignore */ }
-        }
+        public int Count => _idle.Count;
+        public int BucketCount => _idle.BucketCount;
+        internal void ReleaseIdle() => _idle.ReleaseIdle();
+        public void Dispose() => _idle.Dispose();
 
         /// <summary>Composite key — separates buckets by shape and pixel type.</summary>
         private readonly struct MatKey : IEquatable<MatKey>

@@ -55,6 +55,8 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Services.Translation
 {
+    internal enum SetupPackState { Missing, Unconfirmed, Installed }
+
     /// <summary>How a <see cref="DictionarySyncService.SyncAsync"/> call ended, for the player-facing line.</summary>
     public enum DictionarySyncStatus
     {
@@ -210,6 +212,35 @@ namespace GI_Subtitles.Services.Translation
         /// </summary>
         public static string GetInstalledFileVersionId(string game, string language)
             => FindFileVersionId(LoadManifest(), game, language);
+
+        /// <summary>Setup checks the file the reader will open. The pairing id can outlive a removed pack.</summary>
+        internal static SetupPackState CheckInstalledPack(string game, string language)
+        {
+            var manifest = LoadManifest();
+            if (FindFileVersionId(manifest, game, language) == null) return SetupPackState.Missing;
+            if (manifest[ManifestKey(game, language)].Refetch) return SetupPackState.Missing;
+            string path = GameDataPaths.TextMapGisub(game, language.ToUpperInvariant());
+
+            try
+            {
+                // Only the header here. The loader authenticates the whole pack off the UI thread.
+                using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                var header = ProtectedFileFormat.ReadHeaderAny(file);
+                const int BlockBytes = 16; // v2 uses AES-CBC with padding.
+                long payload = file.Length - ProtectedFileFormat.HeaderSize;
+                if (header.version != ProtectedFileFormat.HeaderVersion2ServerKey
+                    || header.category != ProtectedFileFormat.FileCategory.CustomTranslation
+                    || payload <= 0 || payload % BlockBytes != 0) return SetupPackState.Missing;
+
+                // Older installs have no record. FileSizeBytes describes the download, not the local file.
+                if (!File.Exists(PackRecord.PathFor(path))) return SetupPackState.Unconfirmed;
+                return PackRecord.Read(path) != null ? SetupPackState.Installed : SetupPackState.Missing;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return SetupPackState.Missing;
+            }
+        }
 
         internal static string FindFileVersionId(
             IReadOnlyDictionary<string, ManifestEntry> manifest, string game, string language)
