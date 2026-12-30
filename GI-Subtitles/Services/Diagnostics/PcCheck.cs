@@ -7,7 +7,6 @@ using GI_Subtitles.Services.Usage;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    /// <summary>Where the PC check's two kinds of report go (Sentry in the app, a list in tests).</summary>
     public interface IPcReports
     {
         /// <summary>"Reading cannot keep up on this PC". True when it was sent (the player's consent allows it).</summary>
@@ -17,12 +16,7 @@ namespace GI_Subtitles.Services.Diagnostics
         void RecoveryExhausted();
     }
 
-    /// <summary>
-    /// Does this PC keep up with the game's dialogue? Judged from real reads (<see cref="PcVerdicts"/>), remembered across
-    /// starts, told once on Start and at most once a week in the tray, and summed up in app.log at the end of a session
-    /// and every 30 minutes of a long one. The read path calls <see cref="RecordRead"/>, which writes one number; every
-    /// <see cref="EvaluateEvery"/>th read the newest reads are judged.
-    /// </summary>
+    // Judge real reads across sessions. Keep the capture path cheap by recording one number per read.
     public sealed class PcCheck
     {
         public const string VerdictKey = "PcCheck.Verdict";
@@ -36,7 +30,7 @@ namespace GI_Subtitles.Services.Diagnostics
 
         public static readonly TimeSpan BalloonGap = TimeSpan.FromDays(7);
 
-        /// <summary>One "cannot keep up" event a day per install keeps 300 players under Sentry's free 5,000 a month.</summary>
+        // Limit daily reports per install to protect the shared 5,000-event monthly quota.
         public static readonly TimeSpan ReportGap = TimeSpan.FromDays(1);
 
         public static readonly TimeSpan SummaryEvery = TimeSpan.FromMinutes(30);
@@ -45,7 +39,6 @@ namespace GI_Subtitles.Services.Diagnostics
         private static readonly Lazy<PcCheck> _default = new(() => new PcCheck(ConfigSettingsStore.Instance,
             () => DateTimeOffset.UtcNow, () => SystemMemory.Read()?.AvailablePhysical, Observability.CrashReportingService.PcReports));
 
-        /// <summary>The app's check, reporting to Sentry through the player's consent.</summary>
         public static PcCheck Default => _default.Value;
 
         private readonly ISettingsStore _store;
@@ -56,12 +49,11 @@ namespace GI_Subtitles.Services.Diagnostics
 
         private int _sinceEvaluation;
         private DateTimeOffset _periodStartedAt;
-        // This session's judgements: how many, how many slow or lagging, and the newest reason of each.
         private int _sessionReads, _judged, _slow, _lagging;
         private PcReason _slowReason, _lagReason;
-        // Where the current run of slow judgements began, in ReadTimings.Written; -1 when the last one was not slow.
+        // ReadTimings.Written at the start of sustained slowness, or -1.
         private long _slowSince = -1;
-        // The newest judgement at which that run had lasted long enough to tell the player, in the same count; -1 for none.
+        // Last reading that warranted a warning, or -1.
         private long _sustainedSlowAt = -1;
         private bool _exhaustedThisSession, _cannotKeepUpThisSession, _balloonThisRun, _exhaustedThisRun;
         private ReaderFacts _reader;
@@ -76,12 +68,10 @@ namespace GI_Subtitles.Services.Diagnostics
             _periodStartedAt = clock();
         }
 
-        /// <summary>The stored verdict, the dismissal or the reader changed: the Start line should look again.</summary>
         public event Action Changed;
 
         public ReadTimings Timings { get; } = new();
 
-        /// <summary>The PC facts arrived (read at start, off the UI thread): the Start line may change.</summary>
         public void Refresh() => Changed?.Invoke();
 
         /// <summary>A reader is ready: its first reads are warm-ups, and the PC check judges it on its own reads.</summary>
@@ -99,7 +89,6 @@ namespace GI_Subtitles.Services.Diagnostics
             Changed?.Invoke();
         }
 
-        /// <summary>Subtitles were started: a new session begins, judged on its own reads.</summary>
         public void SessionStarted()
         {
             lock (_gate)
@@ -121,10 +110,8 @@ namespace GI_Subtitles.Services.Diagnostics
             _exhaustedThisSession = _cannotKeepUpThisSession = false;
         }
 
-        /// <summary>A finished read. Says whether the tray should tell the player now.</summary>
         public bool RecordRead(double ms, bool gaveLine) => Timings.Record(ms, gaveLine) && AfterRecord();
 
-        /// <summary>A read that hit the live-frame limit.</summary>
         public bool RecordTimeout(double limitMs)
         {
             Timings.RecordTimeout(limitMs);
@@ -175,10 +162,7 @@ namespace GI_Subtitles.Services.Diagnostics
 
         private static readonly PcVerdict Exhausted = new(PcVerdictKind.CannotKeepUp, PcReason.RecoveryExhausted);
 
-        /// <summary>
-        /// Automatic recovery ran out (the processor with the compatibility model still times out). The Start line every
-        /// time; once per run a Warn line, one report and maybe the tray. True when the tray should tell the player now.
-        /// </summary>
+        // Always show exhausted recovery on Start. Limit the warning and report to once per run.
         public bool RecoveryExhausted()
         {
             bool first;
@@ -195,14 +179,13 @@ namespace GI_Subtitles.Services.Diagnostics
             return TakeBalloon();
         }
 
-        /// <summary>Subtitles stopped or the app is closing: the summary line, and what this session showed is kept.</summary>
         public void EndSession(string why)
         {
             WriteSummary(why);
             PcVerdict? keep;
             lock (_gate)
             {
-                // Told and not fast for two full windows since: the advice stays, however long the fast part before was.
+                // Keep the advice until two full windows of fast reads follow the warning.
                 bool endedSlow = _sustainedSlowAt >= 0 && Timings.Written - _sustainedSlowAt < PcVerdicts.SustainedReads;
                 keep = _exhaustedThisSession ? Exhausted
                     : endedSlow ? new PcVerdict(PcVerdictKind.CannotKeepUp, _slowReason)
@@ -234,13 +217,12 @@ namespace GI_Subtitles.Services.Diagnostics
                 _game ?? "unknown", GC.GetTotalMemory(forceFullCollection: false) >> 20));
         }
 
-        /// <summary>The measured verdict kept from earlier sessions, or null when this PC was never judged.</summary>
         public PcVerdict? Stored =>
             Enum.TryParse(_store.Get<string>(VerdictKey, null), out PcVerdictKind kind) &&
             Enum.TryParse(_store.Get<string>(ReasonKey, null) ?? nameof(PcReason.None), out PcReason reason)
                 ? new PcVerdict(kind, reason) : null;
 
-        /// <summary>What Start says: the measured verdict, else a mild hint from the specs; null when nothing is said.</summary>
+        // Prefer measurements. Use hardware hints only for an unmeasured PC.
         public PcVerdict? StartVerdict(PcSnapshot specs)
         {
             PcVerdict v = Stored ?? (specs != null ? PcVerdicts.FromSpecs(specs.TotalMemoryBytes, specs.LogicalCores, specs.HasUsableGpu) : PcVerdict.Fine);
@@ -258,7 +240,6 @@ namespace GI_Subtitles.Services.Diagnostics
 
         private void Store(PcVerdict v)
         {
-            // Unchanged: nothing to write (the exhausted path reaches this on every escalation).
             if (Stored == v) return;
             _store.Set(VerdictKey, v.Kind.ToString());
             _store.Set(ReasonKey, v.Reason.ToString());
@@ -268,7 +249,7 @@ namespace GI_Subtitles.Services.Diagnostics
             Changed?.Invoke();
         }
 
-        /// <summary>One tray notice per run and at most one a week (the week counts from a notice that showed).</summary>
+        // Allow one tray notice per run and per week. Start the week only when a notice appears.
         private bool TakeBalloon()
         {
             lock (_gate)
@@ -279,7 +260,6 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>The tray really showed the notice: the week starts now.</summary>
         public void BalloonShown(PcReason reason)
         {
             _store.Set(LastBalloonKey, _clock().ToString("o", CultureInfo.InvariantCulture));

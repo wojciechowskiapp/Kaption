@@ -5,36 +5,33 @@ using GI_Subtitles.Services.Detection;
 
 namespace GI_Subtitles.Core.Input
 {
-    /// <summary>
-    /// When Windows holds a shortcut for Kaption. RegisterHotKey takes a combination away from every other program, so
-    /// only quick translate (Ctrl+Q and Ctrl+Shift+Q: any text on the screen) is held all the time. The others are held
-    /// only while the selected game or one of Kaption's own windows is in front; elsewhere a browser gets Ctrl+1 and
-    /// Ctrl+Shift+R back, an editor Ctrl+Shift+S and Ctrl+Shift+E. The chat key is held only for a player who turned
-    /// chat on: everyone else keeps Ctrl+K, in the game too.
-    /// </summary>
+    // RegisterHotKey takes a shortcut away from other apps. Limit most bindings to the game or Kaption.
+    // Quick translation works anywhere. Reserve the chat key only for players who enable chat.
     internal static class HotkeyScope
     {
-        /// <summary>Quick translate and its repeat: they work on any window, so they stay registered.</summary>
         public static bool IsAlwaysOn(int id) => id is 9005 or 9006;
 
-        // Saved bindings can outlive a build that offered the action. A save keeps them; only this build's actions are held.
+        // The XML format stores one char. Reserve private-use characters for F1 through F24.
+        internal const char FirstFunctionKey = '\uE001';
+        internal static bool IsFunctionKey(char key) => key is >= FirstFunctionKey and <= '\uE018';
+        internal static string KeyName(char key) => IsFunctionKey(key)
+            ? $"F{key - FirstFunctionKey + 1}" : char.ToUpperInvariant(key).ToString();
+
+        internal static bool Allowed(int id, char key, bool ctrl, bool shift, bool alt) =>
+            !IsAlwaysOn(id) || ctrl || shift || alt || IsFunctionKey(key);
+
+        // Preserve saved bindings for unavailable actions without registering them.
         private static readonly HashSet<int> Supported =
             HotkeySettingsManager.GetDefaultSettings().Hotkeys.Select(h => h.Id).ToHashSet();
 
         public static bool IsAvailable(int id) => Supported.Contains(id);
 
-        /// <summary>This build has the action and the player wants it: the chat key only while chat is on.</summary>
         public static bool IsWanted(int id, bool chatOn) =>
             IsAvailable(id) && (id != HotkeySettingsManager.PlayerChatHotkeyId || chatOn);
 
-        /// <summary>The game-only shortcuts are wanted while the game or Kaption is in front.</summary>
         public static bool InScope(ForegroundTarget target) => target != ForegroundTarget.Other;
 
-        /// <summary>
-        /// What to register and what to unregister to go from <paramref name="registered"/> to what the scope wants.
-        /// A key that was refused before is not in <paramref name="registered"/>, so it is tried again.
-        /// While the player records a shortcut (<paramref name="recording"/>) nothing is held, quick translate included.
-        /// </summary>
+        // Retry refused keys on the next pass. Release even global shortcuts while recording a binding.
         public static (List<int> Register, List<int> Unregister) Plan(IEnumerable<int> ids, ISet<int> registered, bool inScope,
             bool chatOn, bool recording = false)
         {
@@ -50,10 +47,7 @@ namespace GI_Subtitles.Core.Input
             return (register, unregister);
         }
 
-        /// <summary>
-        /// The keys another program holds, after a round of attempts: a key let go because the game left the front is
-        /// not a refusal, so only the keys tried in this round change their answer.
-        /// </summary>
+        // Leaving the foreground is not a refusal. Update only the keys attempted this round.
         public static HashSet<int> Refused(ISet<int> refusedBefore, IReadOnlyDictionary<int, bool> attempts)
         {
             var refused = new HashSet<int>(refusedBefore);

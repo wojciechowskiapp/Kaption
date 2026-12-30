@@ -12,10 +12,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The PC check's line on Start (Services/Diagnostics/PcCheck.cs decides, MainWindow sends the tray notice) and the
-    /// privacy question, asked once from this window when it is in front and subtitles are not running.
-    /// </summary>
     public partial class SettingsWindow
     {
         private PcVerdict? _pcVerdict;
@@ -44,7 +40,6 @@ namespace GI_Subtitles.Views
         // The line's words are set in code, so a language switch sets them again.
         private void OnPcCheckLanguageChanged(object sender, EventArgs e) => OnPcCheckChanged();
 
-        /// <summary>Where the reader runs and what the player can switch, so the advice is true for this PC.</summary>
         internal PcReaderState CurrentReaderState() => new(
             OnGpu: engine?.IsUsingGpu == true,
             UsableGpu: PcSnapshot.Current?.HasUsableGpu == true,
@@ -57,10 +52,15 @@ namespace GI_Subtitles.Views
             if (PcCheckCard == null) return;
             _pcVerdict = PcCheck.Default.StartVerdict(PcSnapshot.Current);
             ApplyPcCheckLineTo(FindName, _pcVerdict, CurrentReaderState(), L);
-            if (PcCheckCard.Visibility == Visibility.Visible) UsageCounters.Default.AddDaily(UsageItems.SlowPcHint);
+            CountPcHint();
         }
 
-        /// <summary>Fills and shows the line, or hides it for null (the render tests call this).</summary>
+        // Count only visible notices, at most once per day.
+        private void CountPcHint()
+        {
+            if (StartOnceCards.Shows(PcCheckCard)) UsageCounters.Default.AddDaily(UsageItems.SlowPcHint);
+        }
+
         internal static void ApplyPcCheckLineTo(Func<string, object> find, PcVerdict? verdict, PcReaderState state, Func<string, string, string> L)
         {
             if (!(find("PcCheckCard") is UIElement card)) return;
@@ -79,16 +79,15 @@ namespace GI_Subtitles.Views
             if (_pcVerdict is { } v) PcCheck.Default.Dismiss(v.Reason);
         }
 
-        /// <summary>
-        /// The privacy question is owed: ask it once this window is in front, never in the end-to-end mode, never while
-        /// a game or subtitles run, never when Config.json could not be read (nobody knows what was answered, and a new
-        /// answer would not be kept). Not inside the activation: the question is modal.
-        /// </summary>
+        // Ask once in the foreground outside gameplay, translation and automation. Defer modal work until activation ends.
+        // Unreadable settings mean we can neither verify earlier consent nor save a new answer.
         private void OnActivatedOwedPrivacyQuestion(object sender, EventArgs e) => AskOwedPrivacyQuestion();
 
-        private static bool PrivacyQuestionOwed => CrashConsent.Default.QuestionOwed || UsageConsent.Default.QuestionOwed;
+        private bool PrivacyQuestionOwed => CrashConsent.Default.QuestionOwed || UsageConsent.Default.QuestionOwed || PlayStatsQuestionOwed;
 
-        /// <summary>Also called by the game watcher when its probe finds no game, as no new activation may come.</summary>
+        private bool PlayStatsQuestionOwed => PlayStatsNotice.Default.QuestionOwed && !WhatsNewTellsPlayStats;
+
+        // The game may close without reactivating Settings. Let the watcher retry the question.
         internal void AskOwedPrivacyQuestion()
         {
             if (Common.E2EMode.IsActive || Core.Config.Config.SettingsUnreadable || _privacyQuestionOpen || !PrivacyQuestionOwed) return;
@@ -97,18 +96,25 @@ namespace GI_Subtitles.Views
 
         private void AskPrivacyQuestion()
         {
-            // Unknown counts as running: the first probe lands about 1.5 s after start and asks again.
+            // Unknown counts as running: the first probe lands about 1.5 s
+            // after start and asks again.
             bool gameMayRun = IsGameRunning != null && IsGameRunning() != false;
             if (_privacyQuestionOpen || !IsActive || !IsVisible || gameMayRun || IsOcrRunning?.Invoke() == true
                 || !PrivacyQuestionOwed) return;
             _privacyQuestionOpen = true;
             try
             {
-                var question = new PrivacyQuestionWindow(CrashConsent.Default, UsageConsent.Default) { Owner = this };
+                var question = new PrivacyQuestionWindow(CrashConsent.Default, UsageConsent.Default, PlayStatsQuestionOwed ? PlayStatsNotice.Default : null)
+                {
+                    Owner = this,
+                    MaxHeight = Core.Monitors.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea.Height
+                        / System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleY,
+                };
                 Logger.Log.Info($"Privacy question: asking ({string.Join(", ", question.Rows.Select(r => r.Id))}; crash consent text v{CrashConsent.CurrentTextVersion}).");
                 question.ShowDialog();
                 SyncCrashCheckBox();
                 SyncUsageCountsCheckBox();
+                RefreshPlayerChatPrivacy();
             }
             catch (Exception ex)
             {

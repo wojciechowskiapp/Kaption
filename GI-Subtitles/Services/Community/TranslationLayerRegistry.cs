@@ -9,17 +9,13 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>
-    /// One <see cref="TranslationLayers"/> per game and target language for the whole process, so the overlay, Ctrl+Q,
-    /// the fix window and Settings all see the same fixes. Files live next to the packs:
-    /// <c>%APPDATA%\Kaption\&lt;Game&gt;\overrides.&lt;lang&gt;.json</c> and <c>community.&lt;lang&gt;.json</c>.
-    /// </summary>
+    // Share fixes across the overlay, Ctrl+Q and settings by game and language.
+    // Store overrides.<lang>.json and community.<lang>.json beside the packs.
     public static class TranslationLayerRegistry
     {
         private static readonly object Gate = new object();
         private static readonly Dictionary<string, TranslationLayers> Cache = new Dictionary<string, TranslationLayers>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The shared instance; its files load in the background the first time it is asked for.</summary>
         public static TranslationLayers For(string game, string language)
         {
             string folder = string.IsNullOrWhiteSpace(game) ? "Genshin" : game.Trim();
@@ -29,7 +25,6 @@ namespace GI_Subtitles.Services.Community
             lock (Gate)
             {
                 if (Cache.TryGetValue(key, out layers)) return layers;
-                // The same per-game folder name the packs use (GameDataPaths sanitises it), under the test root in tests.
                 string dir = GameDataPaths.GameDir(folder);
                 if (TestRoot is string root) dir = Path.Combine(root, Path.GetFileName(dir));
                 layers = new TranslationLayers(folder, WireGameOf(folder), lang,
@@ -45,13 +40,12 @@ namespace GI_Subtitles.Services.Community
             return layers;
         }
 
-        /// <summary><c>%APPDATA%\Kaption</c>, where the send queue lives too.</summary>
         public static string DataRoot => TestRoot ?? GameDataPaths.Root;
 
         /// <summary>Tests point fixes and the queue at a temporary folder; set before anything uses the registry.</summary>
         internal static string TestRoot { get; set; }
 
-        /// <summary>Wire id: the registered profile's GameId in lower case ("ZZZ" and its aliases → "zzz").</summary>
+        // Resolve aliases before sending the lower-case game ID.
         public static string WireGameOf(string game)
         {
             string id = GameRegionProfile.Get(game)?.GameId;

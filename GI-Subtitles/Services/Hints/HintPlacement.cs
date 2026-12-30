@@ -8,31 +8,21 @@ using GI_Subtitles.Services.Stamina;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>The card's two places: above the dialogue at the left edge, or centred at the top.</summary>
     public enum HintPlace
     {
         Left,
         Top,
     }
 
-    /// <summary>Where the card goes. <see cref="Compact"/>: the short form was needed to fit (a sheet without header and footer).</summary>
+    // Compact sheets omit the header and footer.
     public readonly record struct HintPlaced(HintPlace Place, bool Compact, Rectangle Bounds);
 
-    /// <summary>
-    /// What the card is placed against, all in physical pixels of one monitor. <see cref="Client"/> is the game's
-    /// client area, or, for a card shown outside the game, the work area of the screen where the translation is
-    /// (<see cref="HintPlacement.ScreenOutsideGame"/>). <see cref="Dialogue"/> is the
-    /// dialogue area (empty: none). <see cref="KeepClear"/> is everything else the card must not touch: the subtitle
-    /// panel and Kaption's other windows, and <see cref="HintPlacement.GameAreas"/>. <see cref="Scale"/> is pixels
-    /// per DIP.
-    /// </summary>
+    // Use physical pixels on one monitor and a scale in pixels per DIP.
+    // Outside the game, use the translation monitor's work area.
     public readonly record struct HintScene(Rectangle Client, Rectangle Dialogue, IReadOnlyList<Rectangle> KeepClear, double Scale);
 
-    /// <summary>
-    /// Where the hint card goes. Pure. The card never lies
-    /// on the dialogue, on a subtitle, on the answers or on anything Kaption reads: a place where it would is
-    /// refused, the short form is tried there, then the other place, and when nothing fits nothing is shown.
-    /// </summary>
+    // Try both sizes and positions. Hide the card if it would cover
+    // dialogue, subtitles or any reading area.
     public static class HintPlacement
     {
         /// <summary>DIPs from the client's left edge.</summary>
@@ -41,7 +31,7 @@ namespace GI_Subtitles.Services.Hints
         public const double AboveDialogueDip = 24;
         /// <summary>The card keeps this many DIPs away from everything it must not touch.</summary>
         public const double ClearDip = 8;
-        /// <summary>The left place is refused when the card's top would be above this share of the client's height: that is the game's quest tracker.</summary>
+        // Leave the upper left clear for the game's quest tracker.
         public const double LeftTopLimit = 0.42;
         /// <summary>The top place's top edge, as a share of the client's height.</summary>
         public const double TopShare = 0.04;
@@ -53,20 +43,13 @@ namespace GI_Subtitles.Services.Hints
 
         public static string NameOf(HintPlace place) => place == HintPlace.Top ? TopName : LeftName;
 
-        /// <summary>
-        /// Finds a place for a card of <paramref name="full"/> pixels, or of <paramref name="compact"/> pixels when the
-        /// full one does not fit (empty: the card has no short form). <paramref name="first"/> is the place tried first.
-        /// </summary>
         public static bool TryPlace(in HintScene scene, HintPlace first, Size full, Size compact, out HintPlaced placed)
         {
             HintPlace second = first == HintPlace.Left ? HintPlace.Top : HintPlace.Left;
             return TryAt(scene, first, full, compact, out placed) || TryAt(scene, second, full, compact, out placed);
         }
 
-        /// <summary>
-        /// For a card that is up: it stays where it is while it touches nothing, and is placed again (its own place
-        /// first) when something came under it, such as a subtitle. False: it has to go.
-        /// </summary>
+        // Keep a visible card in place until something overlaps it.
         public static bool TryKeep(in HintScene scene, HintPlaced current, Size full, Size compact, out HintPlaced placed)
         {
             placed = current;
@@ -121,7 +104,6 @@ namespace GI_Subtitles.Services.Hints
             return true;
         }
 
-        /// <summary>Whether a card at <paramref name="card"/> is inside the client and touches nothing it must keep clear of.</summary>
         public static bool IsClear(in HintScene scene, Rectangle card)
         {
             if (card.IsEmpty || !scene.Client.Contains(card)) return false;
@@ -134,18 +116,8 @@ namespace GI_Subtitles.Services.Hints
             return true;
         }
 
-        /// <summary>
-        /// The most the subtitle panel can ever cover, so a card placed beside it now is still beside it when a long
-        /// line comes (a pinned sheet does not jump to its other place in the middle of a dialogue).
-        /// <paramref name="window"/> is the subtitle window as it is: the panel is centred in it, at most
-        /// <paramref name="maxPanelWidth"/> wide, and grows from the edge next to the dialogue up to
-        /// <paramref name="maxPanelHeight"/>. All in pixels.
-        /// </summary>
-        /// <summary>
-        /// The work area for a card shown outside the game: the screen where the translation is, not the one Kaption's
-        /// window is on. The first of <paramref name="anchors"/> (in order: the dialogue area, the game's window,
-        /// Kaption's window) that lies on a screen picks it, by the largest overlap; with none, the primary screen.
-        /// </summary>
+        // Reserve the largest possible subtitle panel in pixels so long lines cannot displace a pinned sheet.
+        // Outside the game, choose by largest overlap with dialogue, game or app in that order, then use the primary monitor.
         public static Rectangle ScreenOutsideGame(IReadOnlyList<(Rectangle Bounds, Rectangle WorkArea, bool Primary)> screens, params Rectangle[] anchors)
         {
             if (screens == null || screens.Count == 0) return Rectangle.Empty;
@@ -174,10 +146,8 @@ namespace GI_Subtitles.Services.Hints
             return new Rectangle(window.Left + (window.Width - width) / 2, growsUpward ? window.Bottom - height : window.Top, width, height);
         }
 
-        /// <summary>
-        /// What the game itself has where the card could go, from its manifest: the answers box, and while the stamina
-        /// reader is on, the strip it searches and the screen watch's anchors (a card over them would blind the read).
-        /// </summary>
+        // Keep answer choices, active stamina strips and screen anchors clear
+        // so the card cannot blind a reader.
         public static List<Rectangle> GameAreas(GameDesktop desktop, Rectangle client, bool staminaReaderOn)
         {
             var areas = new List<Rectangle>(2);

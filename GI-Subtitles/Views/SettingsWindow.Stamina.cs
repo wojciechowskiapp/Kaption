@@ -10,11 +10,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Start › the stamina card: the selected game's timer, kept by the number the capture loop reads off the game
-    /// screen once the player switches that on here (MainWindow.Stamina.cs, Services/Stamina). The card reads Config
-    /// only; it draws itself again every half minute while the window is on screen, because its texts count minutes.
-    /// </summary>
+    // Screen reading requires opt-in.
+    // The card uses saved readings and refreshes twice a minute while visible.
     public partial class SettingsWindow
     {
         private DispatcherTimer _staminaCardClock;
@@ -57,15 +54,14 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                _staminaCardClock?.Stop(); // nobody sees the card; showing the window draws it again
+                _staminaCardClock?.Stop();
             }
         }
 
-        /// <summary>Draws the card again: after a new reading, a switch, a game or a language change. Safe from any thread.</summary>
         public void RefreshStaminaCard()
         {
             if (Dispatcher.HasShutdownStarted) return;
-            // BeginInvoke, not Invoke: it never throws once the dispatcher has shut down.
+            // Worker updates use BeginInvoke so dispatcher shutdown cannot throw.
             if (!Dispatcher.CheckAccess()) Dispatcher.BeginInvoke(new Action(ApplyStaminaCard));
             else ApplyStaminaCard();
         }

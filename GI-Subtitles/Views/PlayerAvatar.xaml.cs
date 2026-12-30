@@ -17,7 +17,8 @@ public partial class PlayerAvatar : UserControl
 
     [ThreadStatic] private static DrawingImage[,,] _portraits;
 
-    // Positions are in the same 96-unit space as the face drawings. Each piece is drawn around its pin.
+    // Positions are in the same 96-unit space as the face drawings.
+    // Each piece is drawn around its pin.
     private readonly record struct Pin(double X, double Y, double Scale = 1, double Angle = 0);
     private sealed record Face(string Key, Pin Bow, Pin Star, Pin Moon, Pin Crown);
     private static readonly Face[] Faces =
@@ -49,7 +50,6 @@ public partial class PlayerAvatar : UserControl
 
         if (frame != 0)
         {
-            // Share the finished face, with its ornament, between all frames. The small crest sits on top.
             var trim = (DrawingGroup)_drawings[FrameKeys[frame]];
             var inset = new DrawingGroup
             {
@@ -69,8 +69,8 @@ public partial class PlayerAvatar : UserControl
             var head = (DrawingGroup)image.Drawing;
             if (accessory is 2 or 3)
             {
-                // The first layer is the disc. Tuck trails and wings behind the silhouette, leaving
-                // the ears, horns and headphones in front and retaining the original circular crop.
+                // Layer trails and wings behind the portrait but keep
+                // accessories in front of the circular crop.
                 composition.Children.Add(head.Children[0]);
                 composition.Children.Add(accessory == 2 ? Pinned("ChatCometTrail", fit.Star)
                     : (DrawingGroup)_drawings["ChatBatWings"]);

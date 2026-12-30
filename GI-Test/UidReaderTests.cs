@@ -20,12 +20,7 @@ using Size = System.Drawing.Size;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The build card's UID reader: synthetic game frames (a scene, HUD text, "UID 735366201" in a corner in a game-like
-    /// face, Kaption's subtitle panel over it) read by the real PP-OCRv6 recognizer on the processor, plus the strict block
-    /// rule and the label's misreads, the region order, the time budget (and the longer one while translating, against a
-    /// reader another pass holds) and the mask over Kaption's own windows, with fakes.
-    /// </summary>
+    // Synthetic frames use the real PP-OCRv6 CPU recognizer to avoid GPU-dependent results.
     [TestClass]
     public class UidReaderTests
     {
@@ -35,8 +30,6 @@ namespace GI_Test
         [ClassInitialize]
         public static void LoadReader(TestContext _)
         {
-            // The app's own engine settings for the recommended model, on the processor so the result does not depend on
-            // a graphics card (or on the Kaption that may be running next to the tests).
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             OcrModelProfile profile = OcrModelProfiles.Resolve(OcrModelProfiles.RecommendedId, "EN");
             var parameters = new OCRParameter
@@ -61,12 +54,7 @@ namespace GI_Test
             _fonts?.Dispose();
         }
 
-        // ── synthetic frames ──────────────────────────────────────────────
-
-        /// <summary>
-        /// A game-like face: Source Sans 3 Semibold, which ships with the app (a rounded, heavy sans like the HUD text of
-        /// the three games), else Segoe UI Semibold.
-        /// </summary>
+        // The bundled Source Sans 3 Semibold approximates the games' HUD lettering. Fall back to Segoe UI Semibold.
         private static Font HudFont(float px)
         {
             try
@@ -88,11 +76,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// A "screen" with the game's client area at <paramref name="client"/>: a sky-to-grass scene with soft shapes, a
-        /// minimap and a few HUD numbers, and the given texts in the bottom corners, white with a dark rim as the games
-        /// draw them over the scene. Sizes follow the client height (Genshin's UID line is about 1.6 % of it).
-        /// </summary>
+        // Scale corner text by client height. Genshin's UID line measures about 1.6% of that height.
         private static Bitmap Screen(Size screen, Rectangle client, string bottomRight = null, string bottomLeft = null,
             IEnumerable<string> otherHud = null, int seed = 7)
         {
@@ -115,7 +99,6 @@ namespace GI_Test
             // A bright patch of sky right behind the bottom-right corner: the hard case for white text.
             using (var glare = new SolidBrush(Color.FromArgb(120, 236, 240, 246)))
                 g.FillEllipse(glare, client.Right - client.Width / 5, client.Bottom - client.Height / 9, client.Width / 4, client.Height / 6);
-            // Minimap and HUD numbers away from the corners.
             using (var ring = new Pen(Color.FromArgb(200, 240, 230, 200), 3))
                 g.DrawEllipse(ring, client.X + client.Width * 0.03f, client.Y + client.Height * 0.04f, client.Height * 0.16f, client.Height * 0.16f);
             float px = client.Height * 0.016f;
@@ -141,10 +124,7 @@ namespace GI_Test
             g.DrawString(text, font, white, left, y);
         }
 
-        /// <summary>
-        /// Kaption's subtitle panel as the overlay draws it (SubtitleOverlayDefaults): a black panel at 176 of 255 with
-        /// rounded corners over <paramref name="panel"/> (screen pixels) and a 22 px white line with a dark rim, centred.
-        /// </summary>
+        // Use screen pixels for the panel, black at 176/255 opacity with a 22 px outlined white line.
         private static void DrawSubtitlePanel(Graphics g, Rectangle panel, string line)
         {
             const int r = 10;
@@ -164,7 +144,6 @@ namespace GI_Test
             DrawHud(g, line, panel.X + (panel.Width - size.Width) / 2, panel.Y + (panel.Height - size.Height) / 2, px, alignRight: false);
         }
 
-        /// <summary>The capture the reader asks for: a copy of a screen rectangle, as GDI would return it; counts calls.</summary>
         private static Func<Rectangle, Bitmap> CaptureFrom(Bitmap screen, List<Rectangle> asked) => area =>
         {
             asked?.Add(area);
@@ -178,7 +157,6 @@ namespace GI_Test
 
         private static OCRResult Recognize(Mat frame, CancellationToken token) => _engine.DetectTextFromMat(frame, token);
 
-        /// <summary>The engine, printing what it read (text and confidence) to the test output.</summary>
         private static OCRResult RecognizeAndShow(Mat frame, CancellationToken token)
         {
             OCRResult result = Recognize(frame, token);
@@ -187,7 +165,6 @@ namespace GI_Test
             return result;
         }
 
-        /// <summary>Keeps a synthetic frame next to the review renders, to see what the reader was given.</summary>
         private static void Keep(Bitmap screen, string name)
         {
             string path = Path.Combine(RenderTestKit.ReviewDir, "uid", name);
@@ -204,11 +181,8 @@ namespace GI_Test
             }
         }
 
-        // A generous budget for the real reader: a slow CI machine must not turn a read into a timeout. The 1.5 s
-        // budget itself is covered with a fake below; the timings print to the test output.
+        // Allow slow CI hosts more time for real OCR. A fake checks the 1.5 s deadline separately.
         private static readonly TimeSpan TestBudget = TimeSpan.FromSeconds(20);
-
-        // ── the real reader on synthetic frames ───────────────────────────
 
         [TestMethod]
         public void ReadsTheUid_FromTheBottomRightCorner_OfAGenshinLikeFrame()
@@ -266,8 +240,7 @@ namespace GI_Test
             using var screen = Screen(new Size(1920, 1080), client, bottomRight: "UID 735366201");
             Assert.AreEqual("735366201", UidReader.Read(client, CaptureFrom(screen, null), Recognize, budget: TestBudget).Uid,
                 "uncovered, the corner reads");
-            // The Settings window over the game's bottom-right corner: masked out, so nothing there is read (here the
-            // game's own UID; in the app, Kaption's own text).
+            // Mask Settings even when it covers the game's UID to avoid reading the app's own text.
             var window = new Rectangle(1300, 600, 900, 600);
 
             var result = UidReader.Read(client, CaptureFrom(screen, null), Recognize, exclude: new[] { window }, budget: TestBudget);
@@ -279,9 +252,7 @@ namespace GI_Test
         [TestMethod]
         public void ReadsTheUid_AboveTheSubtitlePanel_WhenThePanelOverTheCornerIsMasked()
         {
-            // The subtitle panel low over the game's bottom-right corner (dragged down there, or a long line in a small
-            // window) with the UID just above it, both inside the strip the reader takes. Settings hands the panel's
-            // rectangle to the read (MainWindow.OverlayScreenAreas): the subtitle is blacked out, the UID is read alone.
+            // A low panel can share the UID strip. Mask only the subtitle rectangle supplied by OverlayScreenAreas.
             var client = new Rectangle(0, 0, 1920, 1080);
             var panel = Rectangle.FromLTRB(980, 1032, 1880, 1080);
             using var screen = Screen(new Size(1920, 1080), client, seed: 5);
@@ -320,8 +291,6 @@ namespace GI_Test
             Assert.IsTrue(seen.Count > 0 && seen.All(t => UidReader.ParseText(t) == "618285856"),
                 "masked, nothing of the subtitle is left: the UID is the only text read");
         }
-
-        // ── the rules, with fakes ─────────────────────────────────────────
 
         private static TextBlock Block(string text, float score = 0.95f) => new TextBlock { Text = text, Score = score };
 
@@ -407,7 +376,6 @@ namespace GI_Test
             var client = new Rectangle(0, 0, 1920, 1080);
             using var screen = new Bitmap(1920, 1080, PixelFormat.Format32bppArgb);
             var asked = new List<Rectangle>();
-            // A reader that never answers on its own: it waits until the reader's deadline cancels it.
             OCRResult Hang(Mat frame, CancellationToken token)
             {
                 token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
@@ -435,7 +403,7 @@ namespace GI_Test
             var client = new Rectangle(0, 0, 1920, 1080);
             using var screen = new Bitmap(1920, 1080, PixelFormat.Format32bppArgb);
             using var gate = new SemaphoreSlim(1, 1);
-            // The engine as PaddleOCREngine runs it: one read at a time behind a gate, waited for with the caller's token.
+            // Model PaddleOCREngine's single-reader gate with cancelable waits.
             OCRResult Engine(Mat frame, CancellationToken token)
             {
                 gate.Wait(token);
@@ -449,8 +417,7 @@ namespace GI_Test
                     gate.Release();
                 }
             }
-            // The dialogue pass that was under way when the click came: it holds the reader for 2.2 s (a slow processor).
-            // The capture loop starts no new pass while Settings is in front, so this one pass is all the read waits for.
+            // A slow CPU can hold the engine for 2.2 s. Settings prevents new dialogue passes while in front.
             var hold = TimeSpan.FromMilliseconds(2200);
             Task HoldTheReader()
             {
@@ -471,7 +438,7 @@ namespace GI_Test
             Assert.IsTrue(translating.Elapsed >= hold - TimeSpan.FromMilliseconds(100), "the read waited for the pass");
             Assert.IsTrue(translating.Elapsed < UidReader.TranslatingBudget, $"and ended inside the budget ({translating.Elapsed.TotalMilliseconds:0} ms)");
 
-            // The same pass against the idle budget: the read gives up at 1.5 s, which is why translating raises it.
+            // The idle budget expires at 1.5 s, so reading during translation needs extra time.
             pass = HoldTheReader();
             var idle = UidReader.Read(client, CaptureFrom(screen, null), Engine, budget: UidReader.BudgetFor(translating: false));
             pass.Wait();

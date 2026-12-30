@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "silverpalace",
+  "gameId": "SilverPalace",
+  "name": "Silver Palace",
+  "shortName": "Silver Palace",
+  "publisher": "Elementa",
+  "status": "beta",
+  "order": 6,
+  "aliases": ["Silver Palace", "白银之城", "白銀の城", "실버 팰리스"],
+  "steamAppId": null,
+  "detect": { "processNames": ["SilverPalaceClient-Win64-Shipping"], "windowTitles": ["Silver Palace"] },
+  "desktop": {
+    "dialogue": { "x": 0.18, "y": 0.755, "w": 0.64, "h": 0.15, "text": { "x": 0.22, "y": 0.785, "w": 0.56, "h": 0.095 } },
+    "vision": { "classifier": "inline-speaker", "ocrJunkFilter": true },
+    "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
+    "sample": { "speaker": "Lorin", "en": "You are the best detective in Silvernia.", "pl": "W całej Silvernii nie ma lepszego detektywa od ciebie.", "source": "Silver Palace game data (SilverPalaceWiki, the commit pinned in tools/build-gamedata-silverpalace.cjs), text key 1166694109502987 (speaker from its dialogue node); the Polish is the first pack's text for that key" },
+    "dialogueContext": "passthrough",
+    "upstreamTextMap": "none",
+    "displayModeTip": false,
+    "answers": {
+      "canvas": { "width": 1920, "height": 1080, "scale": "min" },
+      "box": { "edge": "bottomRight", "x": -663, "y": -640, "w": 323, "h": 380 },
+      "optionRoles": ["SILVERPALACE_OPTION"],
+      "ink": { "level": 150, "lineHeight": 22 },
+      "pillPad": 14,
+      "checked": { "version": "1.0", "aspects": ["16:9"], "source": "33 menus with 76 choices on public frames at 1920x1080 and 1920x1079, one to four choices; .plan/in-progress/NEW-GAMES-DESKTOP.md" }
+    },
+    "playerNameTokens": ["Player Name"],
+    "printedNames": [{ "token": "Player Name", "role": "Detective" }, { "token": "Partner Name", "role": "Partner" }],
+    "notes": [
+      "Measured 2026-12-29 on 123 public frames, nearly all 1920x1080, one to three rows. Only 16:9. The pacing is WuWa's until recordings of this game are measured (both type their lines letter by letter). Nobody has tried it in the running game.",
+      "The gold name, an optional role and a colon stand in front of the white line on its first row.",
+      "The process name comes from a public compatibility tool. The window title is unconfirmed, so the game is found by its process alone."
+    ]
+  },
+  "look": { "accent": "#99DACF", "accentDark": "#286960", "ambience": "silverpalace" },
+  "source": { "kind": "datamine", "host": "github", "repo": "mc-ctrl/SilverPalaceWiki", "branch": "main", "keySpace": "minted" },
+  "translation": { "targets": ["pl"], "sources": ["community"] },
+  "news": { "hoyolabGid": null, "officialFeeds": [], "codes": null }
+}

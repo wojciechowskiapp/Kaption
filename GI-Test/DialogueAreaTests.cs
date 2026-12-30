@@ -5,11 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The dialogue area is the game's measured block on its window, placed again when the window moves, and a box the
-    /// player drew is a hint. These guard the rules a
-    /// player meets: what is placed, what is kept, and when nothing may be touched.
-    /// </summary>
+    // A player-drawn box guides placement of the measured dialogue block.
     [TestClass]
     public class DialogueAreaTests
     {
@@ -24,8 +20,6 @@ namespace GI_Test
             Assert.AreEqual(PlacementStatus.Placed, placed.Status);
             return (placed.Area, placed.Text);
         }
-
-        // ── The reconcile table (2.4), row by row ───────────────────────────
 
         [TestMethod]
         public void NothingSaved_PlacesTheBlock_OnceTheWindowIsSeen()
@@ -135,8 +129,6 @@ namespace GI_Test
             Assert.AreEqual(DialogueAreaMode.Hand, DialogueArea.ModeOf("bogus", "300,800,1300,220", null), "a hand-edited value reads by the area");
         }
 
-        // ── Placement ───────────────────────────────────────────────────────
-
         [TestMethod]
         public void AMove_KeepsTheSize_SoTheReaderKeepsItsShape()
         {
@@ -152,7 +144,7 @@ namespace GI_Test
             foreach (GameRegionProfile game in GameRegionProfile.RegisteredProfiles)
             {
                 var placed = DialogueAreaPlacement.Place(game, FullHd, Desktop);
-                var (expected, _) = GameWindowDetector.CalculateFromRatios(game, 0, 0, 1920, 1080);
+                var expected = GameWindowDetector.CalculateFromRatios(game, 0, 0, 1920, 1080);
                 Assert.AreEqual(expected, DialogueArea.Format(placed.Area), game.GameId);
                 Assert.IsTrue(placed.Area.Contains(placed.Text), game.GameId);
             }
@@ -164,7 +156,6 @@ namespace GI_Test
             Assert.AreEqual(PlacementStatus.Unusable, DialogueAreaPlacement.Place(Genshin, new Rectangle(0, 0, 600, 340), Desktop).Status,
                 "a launcher or a splash");
             var oneScreen = new Rectangle(0, 0, 1920, 1080);
-            // Most of the window, and with it the dialogue, is below the screen.
             Assert.AreEqual(PlacementStatus.OffScreen, DialogueAreaPlacement.Place(Genshin, new Rectangle(0, 900, 1920, 1080), oneScreen).Status);
             // A bit of margin off the left edge only: the text is still whole, so it is placed and trimmed.
             var trimmed = DialogueAreaPlacement.Place(Genshin, new Rectangle(-200, 0, 1920, 1080), oneScreen);
@@ -178,7 +169,7 @@ namespace GI_Test
             // A 1440p monitor beside a 1080p one: the desktop's bounding box has a corner no monitor shows.
             var monitors = new[] { new Rectangle(0, 0, 2560, 1440), new Rectangle(2560, 0, 1920, 1080) };
             var desktop = new Rectangle(0, 0, 4480, 1440);
-            var window = new Rectangle(2560, 400, 1920, 1080); // dragged down on the smaller monitor
+            var window = new Rectangle(2560, 400, 1920, 1080);
             Assert.AreEqual(PlacementStatus.Placed, DialogueAreaPlacement.Place(Genshin, window, desktop).Status,
                 "the bounding box alone would accept it");
             Assert.AreEqual(PlacementStatus.OffScreen, DialogueAreaPlacement.Place(Genshin, window, desktop, monitors).Status);
@@ -188,8 +179,7 @@ namespace GI_Test
         [TestMethod]
         public void TextOverAShorterMiddleMonitor_IsNotPlaced_ThoughEveryCornerIsOnAMonitor()
         {
-            // Three top-aligned monitors, the middle one shorter: the text's corners are on the outer two, its middle in
-            // the gap under the middle monitor.
+            // All four corners can be visible while the center falls below a shorter middle monitor.
             var monitors = new[] { new Rectangle(0, 0, 1920, 1440), new Rectangle(1920, 0, 800, 600), new Rectangle(2720, 0, 1920, 1440) };
             var desktop = new Rectangle(0, 0, 4640, 1440);
             var spanning = new Rectangle(900, 300, 2800, 1100);
@@ -197,8 +187,6 @@ namespace GI_Test
             Assert.IsTrue(placed.Text.Left < 1920 && placed.Text.Right > 2720 && placed.Text.Top > 600, "the setup is what it says");
             Assert.AreEqual(PlacementStatus.OffScreen, placed.Status);
         }
-
-        // ── The follow rule while translating ───────────────────────────────
 
         [TestMethod]
         public void ADrag_PlacesNothing_UntilTheWindowIsStill()
@@ -227,8 +215,6 @@ namespace GI_Test
             Assert.IsTrue(follow.IsPlacedFor(FullHd));
         }
 
-        // ── When nothing may be placed ──────────────────────────────────────
-
         [TestMethod]
         public void NothingIsPlaced_UnderTheDevSwitch_InACloudSession_OrOverExactlyAsDrawn()
         {
@@ -242,8 +228,6 @@ namespace GI_Test
             Assert.IsTrue(DialogueArea.MayPlace(ok with { Mode = DialogueAreaMode.Hand }), "a drawing is checked once a session");
             Assert.IsFalse(DialogueArea.MayPlace(ok with { Mode = DialogueAreaMode.Hand, HandDecided = true }), "and then left alone");
         }
-
-        // ── The probe watch while translation is off ────────────────────────
 
         [TestMethod]
         public void TheWatch_WaitsForThreeSteadyProbes_AndAMinimisedGameNeverUsesUpTheTry()
@@ -293,8 +277,6 @@ namespace GI_Test
             Assert.AreEqual(WatchStep.Wait, watch.Observe(GameWindowState.NotFound, default), "said once");
         }
 
-        // ── Local counters ──────────────────────────────────────────────────
-
         [TestMethod]
         public void TheCounters_KeepCountsOnly_AndTheFirstRunOnce()
         {
@@ -320,8 +302,6 @@ namespace GI_Test
                 try { System.IO.Directory.Delete(dir, recursive: true); } catch (System.IO.IOException) { }
             }
         }
-
-        // ── The one store ───────────────────────────────────────────────────
 
         [TestMethod]
         public void TheStore_SavesTheAreaAndItsMode_AndTellsTheApp()

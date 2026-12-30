@@ -14,14 +14,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Help › Experiments: every experiment of this build for the selected game, each with its own switch. The switches
-    /// are <see cref="ExperimentSwitches"/>; a switch-on the player never confirmed shows the row's question first, and
-    /// only "Turn on" sets it. The host calls <see cref="Refresh"/> when the page shows, the game or the language changes.
-    /// </summary>
     public partial class ExperimentsCard : UserControl
     {
-        /// <summary>One row with the state its template shows.</summary>
         public sealed class RowModel : INotifyPropertyChanged
         {
             private bool _switchOn, _asking;
@@ -53,7 +47,6 @@ namespace GI_Subtitles.Views
                 set { if (_switchOn != value) { _switchOn = value; Changed(nameof(SwitchOn)); } }
             }
 
-            /// <summary>The question of a first switch-on is open under the row.</summary>
             public bool Asking
             {
                 get => _asking;
@@ -76,12 +69,11 @@ namespace GI_Subtitles.Views
             Rows.ItemsSource = _rows;
         }
 
-        /// <summary>The selected game, whose manifest may hold experimental readers (tests set their own).</summary>
         internal Func<GameManifest> GameSource { get; set; } = () => GameRegistry.Current.Find(Config.Get("Game", "Genshin"));
 
         public IReadOnlyList<RowModel> Shown => _rows;
 
-        /// <summary>Draws the rows again from the switches; an open question stays open for a row that is still there.</summary>
+        // Preserve the open question when refreshing a row that still exists.
         public void Refresh()
         {
             var asking = _rows.Where(r => r.Asking).Select(r => r.Row.Id).ToHashSet(StringComparer.Ordinal);
@@ -101,8 +93,8 @@ namespace GI_Subtitles.Views
 
         private static RowModel ModelOf(object sender) => (sender as FrameworkElement)?.DataContext as RowModel;
 
-        // The binding is one way: the switch shows what is true. A flip away from that is the player's (a click, the space
-        // bar, a screen reader's Toggle); a change that agrees with the row is the binding drawing it.
+        // One-way binding can redraw the switch.
+        // Only a value different from the model signals player input.
         private void Switch_Changed(object sender, RoutedEventArgs e)
         {
             if (sender is not CheckBox box || ModelOf(sender) is not RowModel m) return;
@@ -113,7 +105,7 @@ namespace GI_Subtitles.Views
             if (m.Asking) FocusAnswer(box);
         }
 
-        // The question opened: the keyboard goes to "Turn on" once it is laid out, so Space or Enter answers it.
+        // Wait for layout before moving keyboard focus to the confirmation.
         private void FocusAnswer(CheckBox box) => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (box.Parent is Grid row && Answers(row).FirstOrDefault() is { IsVisible: true } turnOn) turnOn.Focus();
@@ -156,7 +148,7 @@ namespace GI_Subtitles.Views
             m.Asking = false;
         }
 
-        // The question closes under the keyboard: the focus goes back to the row's own switch, never to the window.
+        // Return focus to the switch when its question disappears.
         private static void FocusSwitch(object sender)
         {
             for (var d = sender as DependencyObject; d != null; d = VisualTreeHelper.GetParent(d))

@@ -8,14 +8,12 @@ using GI_Subtitles.Services.QuickTranslate;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>What Esc does in the Ctrl+Q popup.</summary>
     public enum PopupEscape
     {
         Collapse,
         Close,
     }
 
-    /// <summary>How one translated line relates to the recognised character.</summary>
     public readonly struct LineMark
     {
         public LineMark(bool fromCard, string badge)
@@ -24,16 +22,10 @@ namespace GI_Subtitles.Views
             Badge = badge ?? "";
         }
 
-        /// <summary>The line is one of the character's skill titles.</summary>
         public bool FromCard { get; }
-        /// <summary>The skill's type, as the badge shows it ("E", "Q", "Atak", "C3"); "" for none.</summary>
         public string Badge { get; }
     }
 
-    /// <summary>
-    /// The character Kaption recognised under a Ctrl+Q selection: the strip under the translation, and whether the
-    /// character's page is open inline. Esc closes an open page first, then the popup.
-    /// </summary>
     public sealed class QuickTranslateContext : INotifyPropertyChanged
     {
         private readonly CharacterRecord _record;
@@ -54,21 +46,17 @@ namespace GI_Subtitles.Views
 
         public CharacterOverviewModel Model { get; }
         public bool Tentative { get; }
-        /// <summary>The first of the character's skills the selection shows, or null.</summary>
         public OverviewSkill Skill { get; }
 
         public string Name => Model.Name;
-        /// <summary>"5★ Geo", "S Ice": rarity and element, short.</summary>
         public string Facts => string.Join(" ", new[] { RarityShort(Model), Model.Element }.Where(s => !string.IsNullOrEmpty(s)));
         public string PortraitPath => Model.IconPath;
         public string Initial => CharacterOverviewViewModel.InitialOf(Model.Name);
         public bool HasSkill => Skill != null;
-        /// <summary>"Fluttering Hasode (E)": the name the game shows, with its type.</summary>
         public string SkillTitle => Skill == null ? "" : SkillMarkers.WithMarker(EnglishOf(Skill), Skill.Marker);
         public string SkillIconPath => Skill?.IconPath;
         public Geometry SkillGlyph => Skill == null ? null : SkillGlyphs.For(Skill.Kind);
 
-        /// <summary>The section to open the page at: where the recognised skill sits.</summary>
         public string SectionToOpen =>
             Skill == null ? null
             : SkillMarkers.IsRankKind(Skill.Kind) ? "Ranks"
@@ -94,7 +82,7 @@ namespace GI_Subtitles.Views
 
         public void Collapse() => IsExpanded = false;
 
-        /// <summary>Esc: an open page closes first; with the translation showing, the popup closes.</summary>
+        // Escape closes the inline guide before dismissing the translation.
         public PopupEscape Escape()
         {
             if (!IsExpanded) return PopupEscape.Close;
@@ -102,7 +90,6 @@ namespace GI_Subtitles.Views
             return PopupEscape.Collapse;
         }
 
-        /// <summary>For each translated line: whether it is one of the character's skill titles, and its type.</summary>
         public IReadOnlyList<LineMark> MarksFor(IReadOnlyList<QuickTranslateSegment> segments)
         {
             var marks = new LineMark[segments?.Count ?? 0];

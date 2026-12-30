@@ -11,20 +11,14 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Rotation flags: a held skill, an optional input, a choice of two inputs, a step's note and a
-    /// rotation's covers, from loading to the chips. Words and orders are the site's.
-    /// </summary>
+    // Match the site's wording and input order.
     [TestClass]
     public class CharacterRotationFlagTests
     {
         private const string Varka = CharacterRotationTests.Varka, Durin = CharacterRotationTests.Durin,
             Prune = CharacterRotationTests.Prune, Nicole = CharacterRotationTests.Nicole, Chiori = CharacterRotationTests.Chiori;
 
-        /// <summary>
-        /// Varka's team with every flag in the shapes the updater writes: a held skill with a count, optional inputs and a
-        /// whole optional turn, a choice of two icons and one of a skill and a text input, a turn's notes. Not game facts.
-        /// </summary>
+        // Varka's turns are synthetic examples of the updater's flag format.
         internal const string VarkaFlagRotations = """
             [
               { "variant": null, "covers": true,
@@ -37,7 +31,7 @@ namespace GI_Test
             ]
             """;
 
-        /// <summary>Chiori's Geo team, whose skill icons the app's cache holds: held icons, a pair of icons, an optional disc; Xilonen sits out.</summary>
+        // Chiori's team uses cached skill icons.
         internal const string GeoFlagRotations = """
             [
               { "covers": false,
@@ -73,11 +67,8 @@ namespace GI_Test
         private static string Step(string member, string actions, string extra = "") =>
             "{ \"member\": \"" + member + "\", \"actions\": " + actions + extra + " }";
 
-        /// <summary>One rotation of one Durin turn; <paramref name="rotationExtra"/> goes before "steps", <paramref name="stepExtra"/> after "actions".</summary>
         private static string One(string actions, string rotationExtra = "", string stepExtra = "") =>
             "{ " + rotationExtra + "\"steps\": [ " + Step(Durin, actions, stepExtra) + " ] }";
-
-        // ── loading ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void Load_ReadsTheFlags_TheNotesAndCovers()
@@ -113,7 +104,6 @@ namespace GI_Test
             Assert.IsTrue(r.Steps[0].Actions.All(a => !a.Hold && !a.Optional && a.Alt == ""), "false and null are no flag");
             Assert.AreEqual("", r.Steps[0].Note);
 
-            // The round 3 data (no flags anywhere) reads as before.
             var old = Loaded(CharacterRotationTests.VarkaRotations);
             Assert.AreEqual(2, old.Count);
             Assert.IsTrue(old.All(x => x.Covers == null && x.Steps.All(s => s.Note == "" && s.Actions.All(a => !a.Hold && !a.Optional && a.Alt == ""))));
@@ -176,8 +166,6 @@ namespace GI_Test
             string atCap = new string('x', CharacterCatalog.MaxStepNoteLength);
             Assert.AreEqual(atCap, Loaded("[ " + One(EQ, "", ", \"note\": \"" + atCap + "\"") + " ]").Single().Steps.Single().Note);
         }
-
-        // ── builder ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void Builder_CarriesTheFlags_TheChoicesSkillAndIcon_AndTheNotes()
@@ -279,8 +267,6 @@ namespace GI_Test
             Assert.AreEqual("Skip the Ultimate without full Decibels", rows[1].Note);
         }
 
-        // ── notation (identical on the site) ────────────────────────────────
-
         [TestMethod]
         public void Notation_ChoiceHoldAndOptional_AsTheSite()
         {
@@ -314,7 +300,6 @@ namespace GI_Test
             static string D(string name, string alt, int n, string marker, bool hold, bool opt, RotationWords words) =>
                 RotationNotation.Describe(name, alt, n, marker, RotationNotation.Flags(!string.IsNullOrEmpty(alt), hold, opt, words));
 
-            // Word for word the site's own expectations.
             Assert.AreEqual("Elemental Skill: Binding Flame ×2 (hold)", D("Elemental Skill: Binding Flame", "", 2, "", true, false, en));
             Assert.AreEqual("Elemental Burst: Blazing Dawn (optional)", D("Elemental Burst: Blazing Dawn", "", 1, "", false, true, en));
             Assert.AreEqual("Elemental Skill: Binding Flame / Elemental Burst: Blazing Dawn (either)",
@@ -340,14 +325,12 @@ namespace GI_Test
                 keys.Select(k => XDocument.Load(Path.Combine(RenderTestKit.RepoRoot(), "GI-Subtitles", "Resources", $"Strings.{culture}.xaml"))
                     .Root.Elements().Single(e => (string)e.Attribute(x + "Key") == k).Value).ToArray();
 
-            // The landing's rotationFlags: "hold" is the game's own word in both languages.
+            // Keep the game's term “hold” in both languages.
             CollectionAssert.AreEqual(new[] { "hold", "optional", "either" }, Words("en-US"));
             CollectionAssert.AreEqual(new[] { "hold", "opcjonalnie", "do wyboru" }, Words("pl-PL"));
             Assert.AreEqual(RotationWords.English, new RotationWords(Words("en-US")[0], Words("en-US")[1], Words("en-US")[2]));
             Assert.AreEqual(Polish, new RotationWords(Words("pl-PL")[0], Words("pl-PL")[1], Words("pl-PL")[2]));
         }
-
-        // ── chips ───────────────────────────────────────────────────────────
 
         private static OverviewRotationAction Input(string a, int n = 1, bool hold = false, bool opt = false, string alt = "",
                                                     bool icon = false, bool altIcon = false, string name = "") =>
@@ -450,8 +433,6 @@ namespace GI_Test
             }, actions.Select(a => new RotationChipRow(a, Polish).Description).ToArray(), "game terms English, the flag words Polish");
         }
 
-        // ── view model ──────────────────────────────────────────────────────
-
         private static RotationChipRow Chip(CharacterOverviewViewModel vm, int step, int chip) =>
             vm.Teams.Single().Rotations.Single().Steps[step].Chips[chip];
 
@@ -459,18 +440,17 @@ namespace GI_Test
         public void ViewModel_TheInterfaceWords_RebuildTheCards_OnlyWhenTheyChange()
         {
             var vm = new CharacterOverviewViewModel(Page());
-            var changed = new List<string>();
-            vm.PropertyChanged += (s, e) => changed.Add(e.PropertyName);
+            vm.ShowTeams(vm.Teams.Count);
             Assert.AreEqual("Elemental Burst: Principle of Purity: As the Light Shifts (optional)", Chip(vm, 0, 1).Description, "English until the view says otherwise");
 
             vm.SetRotationWords(Polish);
-            CollectionAssert.AreEqual(new[] { "Teams" }, changed);
             Assert.AreEqual("Elemental Burst: Principle of Purity: As the Light Shifts (opcjonalnie)", Chip(vm, 0, 1).Description);
+            Assert.AreSame(vm.Teams.Single(), vm.ShownTeams.Single(), "the card on the page is the new one");
 
-            changed.Clear();
+            var card = vm.ShownTeams.Single();
             vm.SetRotationWords(new RotationWords("hold", "opcjonalnie", "do wyboru"));
             vm.SetRotationWords(null);
-            Assert.AreEqual(0, changed.Count, "the same words, or none: nothing rebuilt");
+            Assert.AreSame(card, vm.ShownTeams.Single(), "the same words, or none: nothing rebuilt");
 
             var plain = new CharacterOverviewViewModel(VarkaPage("[]"));
             var before = plain.Teams;
@@ -494,8 +474,6 @@ namespace GI_Test
             Assert.IsTrue(chips[7].IsText && chips[7].IsChoice, "N / CA: the charged attack has no icon");
             CollectionAssert.AreEqual(new[] { "* " + CharacterRotationTests.VarkaCombo }, rotation.Footnotes.ToArray());
         }
-
-        // ── icons ───────────────────────────────────────────────────────────
 
         [TestMethod]
         public async Task Icons_AChoicesSecondIcon_IsFetchedOnceAndApplied()

@@ -10,8 +10,7 @@
         Style="{DynamicResource KaptionWindow}"
         Closing="Window_Closing">
 
-    <!-- Legal acceptance for returning users when CurrentEulaVersion is bumped (new installs accept it in the
-         setup window). Accept = EulaAcceptedVersion + time; Decline quits with code 2. Crash reports stay opt-in. -->
+    <!-- Setup handles first acceptance. Returning players see this when the legal version changes. Declining exits with code 2. -->
 
     <Window.Resources>
         <ResourceDictionary>
@@ -31,9 +30,8 @@
 
         <Grid Grid.Row="1" ClipToBounds="True">
             <Border Background="{StaticResource BandBgBrush}"/>
-            <Image x:Name="Backdrop" Stretch="UniformToFill" Opacity="0.6" RenderOptions.BitmapScalingMode="HighQuality"
+            <Image x:Name="Backdrop" Stretch="UniformToFill" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"
                    AutomationProperties.Name=""/>
-            <Border Background="{StaticResource BackdropScrimBrush}"/>
 
             <Border Style="{StaticResource DialogCard}" VerticalAlignment="Center" Margin="28,20" Padding="0">
                 <Grid>
@@ -75,7 +73,6 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Clicking Accept is the consent; this line says so. -->
                             <TextBlock Style="{StaticResource HintText}" Margin="0,14,0,0">
                                 <Run x:Name="RunLegalPrefix"/><Run x:Name="RunLegalAction" FontWeight="SemiBold"/><Run x:Name="RunLegalSuffix"/>
                             </TextBlock>

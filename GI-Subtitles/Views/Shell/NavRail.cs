@@ -1,19 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
+using System.Windows.Threading;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// A TabControl shown as a left navigation rail (style RailTabControl in Themes/Shell.xaml): per-item icon, compact
-    /// icon-only mode under a width, and Up/Down/Home/End/Enter keyboard handling. Tab indices and Tags stay as they
-    /// are, so code that selects tabs keeps working.
-    /// </summary>
+    // Preserve tab indices and tags so programmatic navigation still works in compact mode.
     public static class NavRail
     {
         public static readonly DependencyProperty IconProperty = DependencyProperty.RegisterAttached(
@@ -26,47 +26,71 @@ namespace GI_Subtitles.Views.Shell
         public static string GetBadge(DependencyObject d) => (string)d.GetValue(BadgeProperty);
         public static void SetBadge(DependencyObject d, string value) => d.SetValue(BadgeProperty, value);
 
-        /// <summary>Inherited by the items: true while the rail shows icons only.</summary>
+        // Child pages share their parent's selected rail item.
+        // The strip provides sibling navigation and a way back.
+        public static readonly DependencyProperty UnderProperty = DependencyProperty.RegisterAttached(
+            "Under", typeof(string), typeof(NavRail), new PropertyMetadata(null, (d, e) =>
+            {
+                if (d is TabItem page) page.Visibility = e.NewValue is string ? Visibility.Collapsed : Visibility.Visible;
+            }));
+        public static string GetUnder(DependencyObject d) => (string)d.GetValue(UnderProperty);
+        public static void SetUnder(DependencyObject d, string value) => d.SetValue(UnderProperty, value);
+
+        public static readonly DependencyProperty StripNameProperty = DependencyProperty.RegisterAttached(
+            "StripName", typeof(string), typeof(NavRail), new PropertyMetadata(null));
+        public static string GetStripName(DependencyObject d) => (string)d.GetValue(StripNameProperty);
+        public static void SetStripName(DependencyObject d, string value) => d.SetValue(StripNameProperty, value);
+
+        public static readonly DependencyProperty StripHintProperty = DependencyProperty.RegisterAttached(
+            "StripHint", typeof(string), typeof(NavRail), new PropertyMetadata(null));
+        public static string GetStripHint(DependencyObject d) => (string)d.GetValue(StripHintProperty);
+        public static void SetStripHint(DependencyObject d, string value) => d.SetValue(StripHintProperty, value);
+
+        public static readonly DependencyProperty StripIconProperty = DependencyProperty.RegisterAttached(
+            "StripIcon", typeof(Geometry), typeof(NavRail), new PropertyMetadata(null));
+        public static Geometry GetStripIcon(DependencyObject d) => (Geometry)d.GetValue(StripIconProperty);
+        public static void SetStripIcon(DependencyObject d, Geometry value) => d.SetValue(StripIconProperty, value);
+
+        public static readonly DependencyProperty IsCurrentProperty = DependencyProperty.RegisterAttached(
+            "IsCurrent", typeof(bool), typeof(NavRail), new PropertyMetadata(false));
+        public static bool GetIsCurrent(DependencyObject d) => (bool)d.GetValue(IsCurrentProperty);
+        public static void SetIsCurrent(DependencyObject d, bool value) => d.SetValue(IsCurrentProperty, value);
+
+        public static readonly DependencyProperty StripProperty = DependencyProperty.RegisterAttached(
+            "Strip", typeof(RailStrip), typeof(NavRail), new PropertyMetadata(null));
+        public static RailStrip GetStrip(DependencyObject d) => (RailStrip)d.GetValue(StripProperty);
+        public static void SetStrip(DependencyObject d, RailStrip value) => d.SetValue(StripProperty, value);
+
         public static readonly DependencyProperty IsCompactProperty = DependencyProperty.RegisterAttached(
             "IsCompact", typeof(bool), typeof(NavRail),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
         public static bool GetIsCompact(DependencyObject d) => (bool)d.GetValue(IsCompactProperty);
         public static void SetIsCompact(DependencyObject d, bool value) => d.SetValue(IsCompactProperty, value);
 
-        /// <summary>
-        /// Inherited by the items: the active item's indicator colour (the current game's accent, set on the TabControl as
-        /// a resource reference so a palette switch follows). Unset, the indicator keeps the app accent.
-        /// </summary>
+        // Inherit the palette resource reference so theme changes update the game's indicator.
         public static readonly DependencyProperty AccentProperty = DependencyProperty.RegisterAttached(
             "Accent", typeof(Brush), typeof(NavRail),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits, OnAccentChanged));
         public static Brush GetAccent(DependencyObject d) => (Brush)d.GetValue(AccentProperty);
         public static void SetAccent(DependencyObject d, Brush value) => d.SetValue(AccentProperty, value);
 
-        /// <summary>Inherited: true where <see cref="AccentProperty"/> has a brush (the template's trigger condition).</summary>
         public static readonly DependencyProperty HasAccentProperty = DependencyProperty.RegisterAttached(
             "HasAccent", typeof(bool), typeof(NavRail), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
         public static bool GetHasAccent(DependencyObject d) => (bool)d.GetValue(HasAccentProperty);
 
         private static void OnAccentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            // Set once where the accent is set (the TabControl); the items inherit both.
             if (d is TabControl) d.SetValue(HasAccentProperty, e.NewValue != null);
         }
 
-        /// <summary>The palette key of a game's rail indicator (the game's accent, deepened on the light palette).</summary>
         public static string AccentKeyFor(string game) => GI_Subtitles.Themes.GameLook.RailIndicatorKey(game);
 
-        /// <summary>Points the rail's indicator at the game's accent; follows a palette switch.</summary>
         public static void UseGameAccent(TabControl rail, string game) => rail?.SetResourceReference(AccentProperty, AccentKeyFor(game));
 
-        /// <summary>Window width under which the rail collapses to icons; set on the TabControl to enable the rail.</summary>
         public static readonly DependencyProperty CompactBelowProperty = DependencyProperty.RegisterAttached(
             "CompactBelow", typeof(double), typeof(NavRail), new PropertyMetadata(double.NaN, OnCompactBelowChanged));
         public static double GetCompactBelow(DependencyObject d) => (double)d.GetValue(CompactBelowProperty);
         public static void SetCompactBelow(DependencyObject d, double value) => d.SetValue(CompactBelowProperty, value);
-
-        public const double ExpandedWidth = 220, CompactWidth = 64;
 
         public static bool ShouldBeCompact(double windowWidth, double threshold) =>
             !double.IsNaN(threshold) && windowWidth > 0 && windowWidth < threshold;
@@ -80,16 +104,70 @@ namespace GI_Subtitles.Views.Shell
             tabs.Loaded += OnRailLoaded;
             tabs.SelectionChanged -= OnPageChanged;
             tabs.SelectionChanged += OnPageChanged;
+            tabs.RemoveHandler(ToggleButton.CheckedEvent, (RoutedEventHandler)OnStripChosen);
+            tabs.AddHandler(ToggleButton.CheckedEvent, (RoutedEventHandler)OnStripChosen);
+            tabs.RemoveHandler(ButtonBase.ClickEvent, (RoutedEventHandler)OnStripBack);
+            tabs.AddHandler(ButtonBase.ClickEvent, (RoutedEventHandler)OnStripBack);
             Update(tabs);
         }
 
-        // Selection changes from inside a page (a list, a combo box) bubble up here too; only the rail's own count.
+        // Ignore selection events bubbling from lists and combo boxes inside the active page.
         private static void OnPageChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (ReferenceEquals(e.OriginalSource, sender) && sender is TabControl tabs && tabs.IsLoaded) PageEntered(tabs);
+            if (!ReferenceEquals(e.OriginalSource, sender) || sender is not TabControl tabs) return;
+            bool keyboard = tabs.IsKeyboardFocusWithin;
+            ShowWhere(tabs);
+            if (tabs.IsLoaded) PageEntered(tabs);
+            // The launching tile disappears and child pages have no visible tab.
+            // Give keyboard focus to the navigation strip.
+            if (keyboard && tabs.SelectedItem is TabItem page && GetUnder(page) != null)
+                tabs.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => FocusStrip(tabs)));
         }
 
-        /// <summary>The page the rail just opened rises in (Motion: 160 ms, none with animations off).</summary>
+        internal static void ShowWhere(TabControl tabs)
+        {
+            var pages = tabs.Items.OfType<TabItem>().ToList();
+            var open = tabs.SelectedItem as TabItem;
+            string parentId = open == null ? null : GetUnder(open) ?? open.Tag as string;
+            foreach (TabItem page in pages) SetIsCurrent(page, page == open || (parentId != null && Equals(page.Tag, parentId)));
+
+            TabItem parent = pages.FirstOrDefault(p => parentId != null && Equals(p.Tag, parentId));
+            RailStrip strip = null;
+            if (parent != null && GetStripName(parent) != null)
+                strip = new RailStrip(pages.Where(p => p == parent || Equals(GetUnder(p), parentId)).Select(p => new RailPage(p)).ToList(), null);
+            else if (parent != null && parent != open)
+                strip = new RailStrip([], new RailPage(parent));
+            // The same choices keep their buttons, and with them the keyboard's place.
+            if (GetStrip(tabs)?.SameAs(strip) != true) SetStrip(tabs, strip);
+            // A screen reader keeps the old list of buttons until it is told, once the new ones are drawn.
+            if (UIElementAutomationPeer.FromElement(tabs) != null)
+                tabs.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => RailTabs.TellScreenReader(tabs)));
+        }
+
+        private static void OnStripChosen(object sender, RoutedEventArgs e)
+        {
+            if (e.OriginalSource is not RadioButton { DataContext: RailPage choice } button || choice.Page.IsSelected) return;
+            bool focused = button.IsKeyboardFocusWithin;
+            choice.Page.IsSelected = true;
+            if (focused) button.Focus(); // the TabControl moved it into the page
+        }
+
+        private static void FocusStrip(TabControl tabs)
+        {
+            if (tabs.Template?.FindName("PART_Strip", tabs) is not Grid strip) return;
+            RailTabs.TellScreenReader(tabs); // it looks for the focused button on the page right away
+            if (GetStrip(tabs) is { Back: not null }) (tabs.Template.FindName("PART_Back", tabs) as Button)?.Focus();
+            else if (!strip.IsKeyboardFocusWithin) strip.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+
+        private static void OnStripBack(object sender, RoutedEventArgs e)
+        {
+            if (e.OriginalSource is not Button { Name: "PART_Back", DataContext: RailPage parent }) return;
+            parent.Page.IsSelected = true;
+            parent.Page.Focus();
+            e.Handled = true;
+        }
+
         internal static void PageEntered(TabControl tabs)
         {
             if (tabs.Template?.FindName("PART_SelectedContentHost", tabs) is UIElement page) Motion.Enter(page, rise: 8);
@@ -98,19 +176,30 @@ namespace GI_Subtitles.Views.Shell
         private static void OnRailLoaded(object sender, RoutedEventArgs e)
         {
             var tabs = (TabControl)sender;
+            // Loaded comes again after a theme change, so each is listened to once.
             var window = Window.GetWindow(tabs);
-            if (window != null)
+            if (window != null && !ReferenceEquals(tabs.GetValue(SizedByProperty), window))
             {
-                window.SizeChanged -= Handler;
-                window.SizeChanged += Handler;
+                tabs.SetValue(SizedByProperty, window);
+                window.SizeChanged += (_, _) => Update(tabs);
             }
+            tabs.SizeChanged -= OnRailSized;
+            tabs.SizeChanged += OnRailSized; // larger Windows text shrinks the room without resizing the window
+            ShowWhere(tabs);
             Update(tabs);
-            void Handler(object s, SizeChangedEventArgs a) => Update(tabs);
         }
+
+        private static readonly DependencyProperty SizedByProperty = DependencyProperty.RegisterAttached(
+            "SizedBy", typeof(Window), typeof(NavRail), new PropertyMetadata(null));
+
+        private static void OnRailSized(object sender, SizeChangedEventArgs e) => Update((TabControl)sender);
 
         private static void Update(TabControl tabs)
         {
-            double width = Window.GetWindow(tabs)?.ActualWidth ?? tabs.ActualWidth;
+            // In the content's own units: at double text size
+            // a 1280 px window has room for 640.
+            Window window = Window.GetWindow(tabs);
+            double width = window == null ? tabs.ActualWidth : window.ActualWidth / ShellWindow.TextScaleOf(window);
             SetIsCompact(tabs, ShouldBeCompact(width, GetCompactBelow(tabs)));
         }
 
@@ -138,7 +227,6 @@ namespace GI_Subtitles.Views.Shell
             }
             if (e.Key is Key.Enter or Key.Right)
             {
-                // Into the page: the first focusable control of the selected content.
                 current.IsSelected = true;
                 tabs.Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -163,7 +251,14 @@ namespace GI_Subtitles.Views.Shell
         }
     }
 
-    /// <summary>"_Start" → "Start": a header with an access-key marker as plain text (tooltips, automation names).</summary>
+    public sealed record RailPage(TabItem Page);
+
+    public sealed record RailStrip(IReadOnlyList<RailPage> Pages, RailPage Back)
+    {
+        internal bool SameAs(RailStrip other) => other != null && Back == other.Back && Pages.SequenceEqual(other.Pages);
+    }
+
+    // Strip access-key markers for tooltips and screen reader names.
     public sealed class AccessKeyTextConverter : IValueConverter
     {
         public static string Strip(string s)

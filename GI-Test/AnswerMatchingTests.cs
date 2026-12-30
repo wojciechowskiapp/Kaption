@@ -9,16 +9,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Dialogue choices are matched exactly, or against the few options the graph expects, or not at all: a dash is
-    /// always better than a wrong line. Each case is one the old answer service got wrong or a real short option.
-    /// </summary>
+    // Prefer a dash to a wrong translation. Only graph candidates allow inexact matches.
     [TestClass]
     public class AnswerMatchingTests
     {
         private static readonly string[] OptionRoles = { "WUWA_OPTION" };
 
-        // A WuWa-shaped menu: an NPC line whose successors are five options, an NPC line and a menu item.
+        // The WuWa fixture mixes five choices with an NPC line and a menu item.
         private static readonly (long id, string text, string role, long[] next)[] Graph =
         {
             (1, "Our farmhouse restaurant is finally open! Here to sample the new menu?", "WUWA_TALK", new long[] { 2, 3, 4, 5, 6, 7, 8 }),
@@ -78,7 +75,7 @@ namespace GI_Test
         public static void Cleanup()
         {
             try { if (_dir != null && Directory.Exists(_dir)) Directory.Delete(_dir, true); }
-            catch { /* best-effort */ }
+            catch { }
         }
 
         [TestMethod]
@@ -110,7 +107,7 @@ namespace GI_Test
         [TestMethod]
         public void MatchAll_TwoRowsClaimingOneOption_BothBecomeDashes()
         {
-            // The second row is really "Okay?" with its "?" lost to the read: one of the two would paint wrong Polish.
+            // OCR dropped the question mark from the second row, making the two translations ambiguous.
             var rows = AnswerRows.Build(
                 new[] { new AnswerReadBox("Okay", Row1), new AnswerReadBox("Okay", Row2) },
                 Array.Empty<AnswerInkBand>(), Box, LineHeight, PillPad, Array.Empty<Rectangle>());
@@ -126,7 +123,7 @@ namespace GI_Test
         public void PackKeysThatNormaliseAlike_WithOtherPolish_GiveNothing()
         {
             var pack = new Dictionary<string, string> { ["Let's go!"] = "Chodźmy!", ["Let's go."] = "Idziemy." };
-            using var optimized = new OptimizedMatcher(pack, "EN");
+            var optimized = new OptimizedMatcher(pack, "EN");
             var matcher = new AnswerMatcher(null, Array.Empty<string>(), pack, optimized);
 
             Assert.IsNull(matcher.Match("Lets go", Array.Empty<AnswerCandidate>()).Translation);

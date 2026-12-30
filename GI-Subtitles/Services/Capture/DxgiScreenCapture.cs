@@ -8,12 +8,8 @@ using GI_Subtitles.Common;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// The requested capture rectangle does not live on the DXGI output this
-    /// backend duplicates — a game on the secondary monitor, in practice.
-    /// Distinct from the generic <see cref="InvalidOperationException"/> the
-    /// backend throws for a dead device, because this one is permanent for the
-    /// current region: the caller must switch to GDI and stay there instead of
-    /// re-probing DXGI on a timer.
+    /// A region outside this output needs GDI until the region changes.
+    /// Retrying DXGI cannot fix it.
     /// </summary>
     public sealed class DxgiRegionOutsideOutputException : InvalidOperationException
     {
@@ -21,28 +17,18 @@ namespace GI_Subtitles.Services.Capture
     }
 
     /// <summary>
-    /// DXGI Desktop Duplication-based screen capture.
-    /// Uses GPU-side frame copy — significantly faster than GDI CopyFromScreen.
-    ///
-    /// Key advantages over GDI:
-    ///   - ~0.5-2ms capture vs 5-15ms (GPU texture copy, not CPU BitBlt)
-    ///   - Properly respects WDA_EXCLUDEFROMCAPTURE (overlay invisible in captures)
-    ///   - Can detect "no frame change" via AcquireNextFrame timeout (zero-cost stability check)
-    ///   - Near-zero CPU during stable frames
-    ///
-    /// Constraints:
-    ///   - Only one app can hold Desktop Duplication per output at a time
-    ///   - Requires Windows 8+ and WDDM 1.2+ driver
-    ///   - Captures from a single monitor (primary by default)
-    ///
-    /// Falls back gracefully: IsAvailable = false if init fails.
+    /// Desktop Duplication requires Windows 8 and WDDM 1.2 or later. Another client may prevent access.
+    /// A read takes about 1 ms at 2560x1440 versus 5–15 ms with GDI.
     /// </summary>
     public sealed class DxgiScreenCapture : IScreenCapture
     {
         private IntPtr _device;
         private IntPtr _context;
         private IntPtr _duplication;
+        // The held frame stays on the card. Only the rectangles somebody reads cross into memory.
+        private IntPtr _frameTexture;
         private IntPtr _stagingTexture;
+        private Rectangle _staged; // the part of the held frame that already crossed
         private readonly int _adapterIndex;
         private readonly int _outputIndex;
         private int _outputLeft;
@@ -53,33 +39,24 @@ namespace GI_Subtitles.Services.Capture
         private bool _disposed;
         private bool _hasValidFrame;
 
-        /// <summary>
-        /// True if the last AcquireNextFrame returned a new frame.
-        /// False if timed out (no desktop change). Callers can skip
-        /// OCR preprocessing when no frame change is detected.
-        /// </summary>
         public bool LastFrameWasNew { get; private set; }
 
         private static long _frameSerial;
 
         /// <summary>
-        /// A number that moves every time any instance takes a new frame off the desktop. Two equal readings mean
-        /// the held frame is still the one seen then, however many captures timed out in between (a second capture
-        /// on one tick overwrites <see cref="LastFrameWasNew"/>; this does not go back).
+        /// A second capture can overwrite LastFrameWasNew on the same tick.
+        /// This serial survives timeouts across readers.
         /// </summary>
         public static long FrameSerial => System.Threading.Interlocked.Read(ref _frameSerial);
 
         /// <summary>
-        /// How many new pictures of the desktop this reader has taken into the frame it holds. Unlike
-        /// <see cref="FrameSerial"/> it is this reader's own, and it does not move for a frame that brought nothing but
-        /// a pointer move (Windows hands those out with the picture it had before). The overlay read check counts
-        /// these: it has to know that what it looks at was drawn after it changed something. Read on the capture thread.
+        /// Count redraws on the capture thread.
+        /// Pointer-only frames reuse the picture and cannot prove overlay exclusion.
         /// </summary>
         public long PictureSerial { get; private set; }
 
         /// <summary>
-        /// How often this reader lost its duplication and set it up again (a mode change, the secure desktop). What was
-        /// proven about its frames before does not carry over.
+        /// Recreating duplication invalidates earlier evidence about overlay visibility.
         /// </summary>
         public long Restarts { get; private set; }
 
@@ -90,6 +67,9 @@ namespace GI_Subtitles.Services.Capture
 
         public bool HoldsFrame => true;
 
+        private const int NotRotated = 1; // DXGI_MODE_ROTATION_IDENTITY; 0 is unspecified
+        private static string _lastFailure;
+
         public DxgiScreenCapture(int adapterIndex = 0, int outputIndex = 0)
         {
             _adapterIndex = adapterIndex;
@@ -98,6 +78,7 @@ namespace GI_Subtitles.Services.Capture
             {
                 Initialize(adapterIndex, outputIndex);
                 _initialized = true;
+                _lastFailure = null;
                 Logger.Log.Info(
                     $"DXGI Desktop Duplication initialized (adapter={adapterIndex}, output={outputIndex}, " +
                     $"bounds={_outputLeft},{_outputTop} {_outputWidth}x{_outputHeight})");
@@ -105,16 +86,13 @@ namespace GI_Subtitles.Services.Capture
             catch (Exception ex)
             {
                 _initialized = false;
-                Logger.Log.Warn($"DXGI init failed (will use GDI fallback): {ex.Message}");
+                // Tried again every 30 s for as long as the cause lasts: one line per cause is enough.
+                if (System.Threading.Interlocked.Exchange(ref _lastFailure, ex.Message) != ex.Message)
+                    Logger.Log.Warn($"DXGI init failed (will use GDI fallback): {ex.Message}");
                 Cleanup();
             }
         }
 
-        /// <summary>
-        /// Allocates a fresh Bitmap and captures the region into it. Convenience overload —
-        /// the OCR hot path should call <see cref="CaptureRegionInto"/> with a pool-rented
-        /// Bitmap to avoid per-tick LOH churn.
-        /// </summary>
         public Bitmap CaptureRegion(int x, int y, int width, int height)
         {
             if (!_initialized)
@@ -124,10 +102,8 @@ namespace GI_Subtitles.Services.Capture
 
             EnsureRegionBelongsToOutput(x, y, width, height);
 
-            // Acquire the next frame (updates the staging texture in-place).
             if (!AcquireFrameIntoStaging()) return null;
 
-            // Allocate the destination only after we know we have a frame to copy.
             Bitmap bitmap = null;
             try
             {
@@ -147,12 +123,6 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        /// <summary>
-        /// Captures the region into the provided Bitmap. The destination's pixel format MUST
-        /// be <see cref="PixelFormat.Format32bppArgb"/> — DXGI delivers BGRA8 bytes which is
-        /// the in-memory byte order for that format on little-endian Windows. No byte swap is
-        /// performed; a non-ARGB destination will throw.
-        /// </summary>
         public Bitmap CaptureRegionInto(int x, int y, int width, int height, Bitmap destination)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -166,9 +136,7 @@ namespace GI_Subtitles.Services.Capture
                     $"Destination Bitmap too small: got {destination.Width}x{destination.Height}, need >= {width}x{height}",
                     nameof(destination));
 
-            // DXGI staging is DXGI_FORMAT_B8G8R8A8_UNORM — the in-memory byte order of
-            // PixelFormat.Format32bppArgb on little-endian Windows. Any other format would
-            // require a byte swap we don't (yet) implement.
+            // DXGI BGRA8 matches Format32bppArgb on little-endian Windows without a byte swap.
             if (destination.PixelFormat != PixelFormat.Format32bppArgb)
             {
                 throw new ArgumentException(
@@ -183,11 +151,6 @@ namespace GI_Subtitles.Services.Capture
             return CopyStagingIntoBitmap(x, y, width, height, destination);
         }
 
-        /// <summary>
-        /// Acquires the next duplicated frame (or reuses the last on timeout) and copies it
-        /// to the staging texture. Returns true when the staging texture holds usable pixels.
-        /// On <c>DXGI_ERROR_ACCESS_LOST</c> the backend reinitializes; subsequent ticks retry.
-        /// </summary>
         private bool AcquireFrameIntoStaging()
         {
             IntPtr desktopResource = IntPtr.Zero;
@@ -200,9 +163,8 @@ namespace GI_Subtitles.Services.Capture
 
                 if (hr == DXGI_ERROR_WAIT_TIMEOUT)
                 {
-                    // No frame change — staging still holds the previous desktop content.
-                    // Before the first successful CopyResource the texture is uninitialised,
-                    // so it must never be exposed to OCR as a valid desktop frame.
+                    // A timeout can reuse a previous frame, but staging contains
+                    // uninitialized pixels until the first copy.
                     LastFrameWasNew = false;
                     return _hasValidFrame;
                 }
@@ -214,7 +176,11 @@ namespace GI_Subtitles.Services.Capture
                         Logger.Log.Warn("DXGI access lost — reinitializing");
                         Cleanup();
                         try { Initialize(_adapterIndex, _outputIndex); _initialized = true; }
-                        catch { _initialized = false; }
+                        catch (Exception ex)
+                        {
+                            _initialized = false;
+                            Logger.Log.Warn($"DXGI reinitialization failed: {ex.Message}");
+                        }
                         Restarts++;
                     }
                     else
@@ -232,10 +198,10 @@ namespace GI_Subtitles.Services.Capture
                 bool copied = false;
                 if (hr >= 0 && desktopTexture != IntPtr.Zero)
                 {
-                    ID3D11DeviceContext_CopyResource(_context, _stagingTexture, desktopTexture);
+                    ID3D11DeviceContext_CopyResource(_context, _frameTexture, desktopTexture);
+                    _staged = Rectangle.Empty;
                     copied = true;
                     _hasValidFrame = true;
-                    // Zero means the desktop picture was not updated since the last frame: a pointer move alone.
                     if (frameInfo.LastPresentTime != 0) PictureSerial++;
                     Marshal.Release(desktopTexture);
                 }
@@ -262,11 +228,8 @@ namespace GI_Subtitles.Services.Capture
         }
 
         /// <summary>
-        /// Copies small rectangles out of the frame the last capture acquired: one map, the row copies, no new frame
-        /// (<see cref="IScreenCapture.TryCopyFromLastFrame"/>). <see cref="CaptureRegionInto"/> waits up to a frame
-        /// (16 ms) for the next one, which is what the dialogue capture wants once per tick and what a second,
-        /// unhurried reader on the same tick must not pay again. A rectangle off this output is an answer, not an
-        /// exception: a caller that looks once a second must not throw once a second.
+        /// A second AcquireNextFrame could block the UI for another 16 ms.
+        /// Reuse the held frame for all rectangles.
         /// </summary>
         public FrameCopy TryCopyFromLastFrame(ReadOnlySpan<Rectangle> regions, Span<byte> destination)
         {
@@ -279,6 +242,12 @@ namespace GI_Subtitles.Services.Capture
                     return FrameCopy.OutsideOutput;
             }
             if (regions.Length == 0) return FrameCopy.Copied;
+
+            foreach (Rectangle r in regions)
+            {
+                var area = new Rectangle(r.X - _outputLeft, r.Y - _outputTop, r.Width, r.Height);
+                if (!_staged.Contains(area)) CopyToStaging(area);
+            }
 
             int hr = ID3D11DeviceContext_Map(_context, _stagingTexture, 0, D3D11_MAP_READ, 0, out D3D11_MAPPED_SUBRESOURCE mapped);
             if (hr < 0) return FrameCopy.NoFrame;
@@ -311,14 +280,33 @@ namespace GI_Subtitles.Services.Capture
             return FrameCopy.Copied;
         }
 
-        /// <summary>
-        /// Maps the staging texture and memcpys the requested region into <paramref name="destination"/>.
-        /// Region is clamped to output bounds — if the clamped region is empty, returns null
-        /// without touching the destination.
-        /// </summary>
+        private void CopyToStaging(Rectangle area)
+        {
+            var box = new D3D11_BOX { Left = (uint)area.Left, Top = (uint)area.Top, Right = (uint)area.Right, Bottom = (uint)area.Bottom, Back = 1 };
+            ID3D11DeviceContext_CopySubresourceRegion(_context, _stagingTexture, (uint)area.Left, (uint)area.Top, _frameTexture, ref box);
+        }
+
         private Bitmap CopyStagingIntoBitmap(int x, int y, int width, int height, Bitmap destination)
         {
             if (_stagingTexture == IntPtr.Zero) return null;
+
+            // The picker uses virtual desktop pixels and DXGI uses output-local pixels.
+            // Clamping a region from another monitor would leave stale pixels in the OCR input.
+            if (!TryTranslateRegionToOutput(
+                x, y, width, height,
+                _outputLeft, _outputTop, _outputWidth, _outputHeight,
+                out int sx, out int sy))
+            {
+                throw new DxgiRegionOutsideOutputException(
+                    $"Capture region {x},{y} {width}x{height} is outside DXGI output " +
+                    $"{_outputLeft},{_outputTop} {_outputWidth}x{_outputHeight}.");
+            }
+            var area = new Rectangle(sx, sy, width, height);
+            if (!_staged.Contains(area))
+            {
+                CopyToStaging(area);
+                _staged = area;
+            }
 
             D3D11_MAPPED_SUBRESOURCE mapped;
             int hr = ID3D11DeviceContext_Map(_context, _stagingTexture, 0,
@@ -327,26 +315,10 @@ namespace GI_Subtitles.Services.Capture
 
             try
             {
-                // Desktop Duplication surfaces are output-local, while the region picker
-                // stores absolute virtual-desktop coordinates. Translate instead of
-                // clamping: clamping a second-monitor X to the rightmost primary-monitor
-                // pixel used to return a mostly stale bitmap and feed random desktop noise
-                // into OCR. Regions outside this output are rejected earlier and make the
-                // caller use its correctness-first GDI fallback.
-                if (!TryTranslateRegionToOutput(
-                    x, y, width, height,
-                    _outputLeft, _outputTop, _outputWidth, _outputHeight,
-                    out int sx, out int sy))
-                {
-                    throw new DxgiRegionOutsideOutputException(
-                        $"Capture region {x},{y} {width}x{height} is outside DXGI output " +
-                        $"{_outputLeft},{_outputTop} {_outputWidth}x{_outputHeight}.");
-                }
                 int sw = width;
                 int sh = height;
 
-                // Destination may be oversized (pool bucket granularity) — lock only the
-                // region we're about to overwrite.
+                // Pooled bitmaps can be larger than the region.
                 var bmpData = destination.LockBits(
                     new Rectangle(0, 0, sw, sh),
                     ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
@@ -381,37 +353,36 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
+        private static void Check(int hr, string call)
+        {
+            if (hr < 0) throw new InvalidOperationException($"{call} failed: 0x{hr:X8}", Marshal.GetExceptionForHR(hr));
+        }
+
         private void Initialize(int adapterIndex, int outputIndex)
         {
-            // Create DXGI Factory
             IntPtr factory;
             int hr = CreateDXGIFactory1(ref IID_IDXGIFactory1, out factory);
-            if (hr < 0) { Logger.Log.Warn($"CreateDXGIFactory1 failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+            Check(hr, "CreateDXGIFactory1");
 
             try
             {
-                // Get adapter
                 IntPtr adapter;
                 hr = IDXGIFactory1_EnumAdapters1(factory, adapterIndex, out adapter);
-                if (hr < 0) { Logger.Log.Warn($"EnumAdapters1 failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+                Check(hr, "EnumAdapters1");
 
                 try
                 {
-                    // Create D3D11 device with feature level 11.0
                     int[] featureLevels = { 0xb000 }; // D3D_FEATURE_LEVEL_11_0
                     hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero,
                         0, featureLevels, featureLevels.Length, 7, out _device, out _, out _context);
-                    if (hr < 0) { Logger.Log.Warn($"D3D11CreateDevice failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+                    Check(hr, "D3D11CreateDevice");
 
-                    // Get output
                     IntPtr output;
                     hr = IDXGIAdapter1_EnumOutputs(adapter, outputIndex, out output);
-                    if (hr < 0) { Logger.Log.Warn($"EnumOutputs failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+                    Check(hr, "EnumOutputs");
 
                     try
                     {
-                        // Get output description for dimensions
-                        // Use Marshal.PtrToStructure for reliable struct marshaling
                         int descSize = Marshal.SizeOf(typeof(DXGI_OUTPUT_DESC));
                         IntPtr descPtr = Marshal.AllocHGlobal(descSize);
                         try
@@ -425,33 +396,33 @@ namespace GI_Subtitles.Services.Capture
                             Logger.Log.Debug(
                                 $"DXGI output: origin={_outputLeft},{_outputTop}, size={_outputWidth}x{_outputHeight}, " +
                                 $"rotation={outputDesc.Rotation}");
+                            // Windows hands over the picture as the panel is built, not as it is turned: the text would come
+                            // from another part of the screen, upside down or on its side.
+                            if (outputDesc.Rotation > NotRotated) throw new NotSupportedException("the display is rotated");
                         }
                         finally { Marshal.FreeHGlobal(descPtr); }
 
-                        // QI to IDXGIOutput1
                         IntPtr output1;
                         hr = IUnknown_QueryInterface(output, ref IID_IDXGIOutput1, out output1);
-                        if (hr < 0) { Logger.Log.Warn($"QI IDXGIOutput1 failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+                        Check(hr, "QI IDXGIOutput1");
 
                         try
                         {
-                            // Create duplication
                             hr = IDXGIOutput1_DuplicateOutput(output1, _device, out _duplication);
-                            if (hr < 0) { Logger.Log.Warn($"DuplicateOutput failed: 0x{hr:X8}"); Marshal.ThrowExceptionForHR(hr); }
+                            Check(hr, "DuplicateOutput");
                         }
                         finally { Marshal.Release(output1); }
                     }
                     finally { Marshal.Release(output); }
 
-                    // Create staging texture for CPU read
-                    CreateStagingTexture();
+                    CreateTextures();
                 }
                 finally { Marshal.Release(adapter); }
             }
             finally { Marshal.Release(factory); }
         }
 
-        private void CreateStagingTexture()
+        private void CreateTextures()
         {
             var desc = new D3D11_TEXTURE2D_DESC
             {
@@ -469,7 +440,13 @@ namespace GI_Subtitles.Services.Capture
             };
 
             int hr = ID3D11Device_CreateTexture2D(_device, ref desc, IntPtr.Zero, out _stagingTexture);
-            Marshal.ThrowExceptionForHR(hr);
+            Check(hr, "CreateTexture2D");
+
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            desc.CPUAccessFlags = 0;
+            hr = ID3D11Device_CreateTexture2D(_device, ref desc, IntPtr.Zero, out _frameTexture);
+            Check(hr, "CreateTexture2D");
         }
 
         private void Cleanup()
@@ -477,20 +454,15 @@ namespace GI_Subtitles.Services.Capture
             _hasValidFrame = false;
             _initialized = false;
             if (_duplication != IntPtr.Zero) { Marshal.Release(_duplication); _duplication = IntPtr.Zero; }
+            _staged = Rectangle.Empty;
+            if (_frameTexture != IntPtr.Zero) { Marshal.Release(_frameTexture); _frameTexture = IntPtr.Zero; }
             if (_stagingTexture != IntPtr.Zero) { Marshal.Release(_stagingTexture); _stagingTexture = IntPtr.Zero; }
             if (_context != IntPtr.Zero) { Marshal.Release(_context); _context = IntPtr.Zero; }
             if (_device != IntPtr.Zero) { Marshal.Release(_device); _device = IntPtr.Zero; }
         }
 
         /// <summary>
-        /// Best-effort adapter description for diagnostics — "which GPU is this
-        /// machine actually running Kaption on" is the first question every
-        /// DirectML performance ticket raises, and app.log is all we get.
-        /// Reuses the factory/adapter interop already needed for duplication so
-        /// no extra dependency is pulled in for one log line.
-        ///
-        /// Returns false (and logs nothing beyond Debug) whenever the adapter
-        /// cannot be enumerated — this must never be able to break engine init.
+        /// Failure to identify the GPU for diagnostics must never block engine startup.
         /// </summary>
         public static bool TryGetAdapterName(int adapterIndex, out string name)
         {
@@ -515,8 +487,8 @@ namespace GI_Subtitles.Services.Capture
                     var desc = (DXGI_ADAPTER_DESC1)Marshal.PtrToStructure(descPtr, typeof(DXGI_ADAPTER_DESC1));
                     if (string.IsNullOrWhiteSpace(desc.Description)) return false;
 
-                    // DedicatedVideoMemory is SIZE_T; report MB so the line stays
-                    // readable and an integrated-GPU misroute is obvious.
+                    // DedicatedVideoMemory is a SIZE_T in bytes.
+                    // Report MB to help spot integrated GPUs.
                     ulong dedicatedMb = (ulong)desc.DedicatedVideoMemory / (1024UL * 1024UL);
                     name = $"{desc.Description.Trim()} (vendor 0x{desc.VendorId:X4}, " +
                            $"device 0x{desc.DeviceId:X4}, {dedicatedMb} MB dedicated)";
@@ -539,7 +511,7 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        /// <summary>Adapters in <c>EnumAdapters1</c> order (DirectML's device ids). Empty when DXGI cannot be asked.</summary>
+        // DirectML device IDs follow EnumAdapters1 order.
         internal static IReadOnlyList<GpuAdapterInfo> EnumerateAdapters()
         {
             var adapters = new List<GpuAdapterInfo>();
@@ -569,10 +541,7 @@ namespace GI_Subtitles.Services.Capture
             return adapters;
         }
 
-        /// <summary>
-        /// Adapter LUIDs in the order Windows ranks them for <paramref name="preference"/>
-        /// (<c>IDXGIFactory6::EnumAdapterByGpuPreference</c>, Windows 10 1803+). Null when that interface is missing.
-        /// </summary>
+        // GPU preference ranking requires IDXGIFactory6 (Windows 10 1803 or later).
         internal static IReadOnlyList<long> EnumerateAdapterLuidsByPreference(DxgiGpuPreference preference)
         {
             IntPtr factory = IntPtr.Zero;
@@ -634,11 +603,7 @@ namespace GI_Subtitles.Services.Capture
             finally { Marshal.FreeHGlobal(descPtr); }
         }
 
-        /// <summary>
-        /// Convert an absolute virtual-desktop capture rectangle to coordinates local to
-        /// one DXGI output. Desktop Duplication exposes one surface per output; it cannot
-        /// legally satisfy a rectangle on another monitor or spanning two monitors.
-        /// </summary>
+        // One duplication surface cannot span monitors.
         internal static bool TryTranslateRegionToOutput(
             int x, int y, int width, int height,
             int outputLeft, int outputTop, int outputWidth, int outputHeight,
@@ -686,12 +651,12 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        // --- COM interop via vtable calls ---
-
         private const int DXGI_ERROR_WAIT_TIMEOUT = unchecked((int)0x887A0027);
         private const int DXGI_ERROR_ACCESS_LOST = unchecked((int)0x887A0026);
         private const int DXGI_FORMAT_B8G8R8A8_UNORM = 87;
+        private const int D3D11_USAGE_DEFAULT = 0;
         private const int D3D11_USAGE_STAGING = 3;
+        private const int D3D11_BIND_SHADER_RESOURCE = 8;
         private const int D3D11_CPU_ACCESS_READ = 0x20000;
         private const int D3D11_MAP_READ = 1;
 
@@ -709,16 +674,6 @@ namespace GI_Subtitles.Services.Capture
             IntPtr Software, uint Flags, int[] pFeatureLevels, int FeatureLevels,
             int SDKVersion, out IntPtr ppDevice, out int pFeatureLevel, out IntPtr ppImmediateContext);
 
-        // COM vtable helpers — call interface methods via function pointers
-        private static int CallVtbl(IntPtr obj, int slot, params object[] args)
-        {
-            IntPtr vtbl = Marshal.ReadIntPtr(obj);
-            IntPtr fn = Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size);
-            // Simplified — actual vtable calls need delegate caching for production perf
-            return 0;
-        }
-
-        // Delegate-based vtable calls for the interfaces we need
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int QueryInterfaceDelegate(IntPtr self, ref Guid riid, out IntPtr ppvObject);
 
@@ -752,6 +707,12 @@ namespace GI_Subtitles.Services.Capture
         private delegate void CopyResourceDelegate(IntPtr self, IntPtr pDstResource, IntPtr pSrcResource);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate void CopySubresourceRegionDelegate(IntPtr self, IntPtr dst, uint dstSubresource, uint x, uint y, uint z, IntPtr src, uint srcSubresource, ref D3D11_BOX box);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct D3D11_BOX { public uint Left, Top, Front, Right, Bottom, Back; }
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int MapDelegate(IntPtr self, IntPtr pResource, int subresource,
             int mapType, int mapFlags, out D3D11_MAPPED_SUBRESOURCE pMappedResource);
 
@@ -762,16 +723,8 @@ namespace GI_Subtitles.Services.Capture
         private delegate int CreateTexture2DDelegate(IntPtr self, ref D3D11_TEXTURE2D_DESC pDesc,
             IntPtr pInitialData, out IntPtr ppTexture2D);
 
-        // Vtable slot numbers (from COM interface definitions)
-        // IUnknown: 0=QI, 1=AddRef, 2=Release
-        // IDXGIFactory1: 12=EnumAdapters1
-        // IDXGIFactory6: 29=EnumAdapterByGpuPreference (Factory2 adds 14-24, 3 adds 25, 4 adds 26-27, 5 adds 28)
-        // IDXGIAdapter1: 7=EnumOutputs, 10=GetDesc1
-        // IDXGIOutput: 7=GetDesc
-        // IDXGIOutput1: 22=DuplicateOutput
-        // IDXGIOutputDuplication: 8=AcquireNextFrame, 14=ReleaseFrame
-        // ID3D11DeviceContext: 14=Map, 15=Unmap, 47=CopyResource
-        // ID3D11Device: 5=CreateTexture2D
+        // COM slots include inherited methods.
+        // IDXGIFactory2 through 5 occupy slots 14–28 before GPU preference.
 
         private static T GetVtblDelegate<T>(IntPtr obj, int slot) where T : Delegate
         {
@@ -813,6 +766,9 @@ namespace GI_Subtitles.Services.Capture
         private static void ID3D11DeviceContext_CopyResource(IntPtr ctx, IntPtr dst, IntPtr src)
             => GetVtblDelegate<CopyResourceDelegate>(ctx, 47)(ctx, dst, src);
 
+        private static void ID3D11DeviceContext_CopySubresourceRegion(IntPtr ctx, IntPtr dst, uint x, uint y, IntPtr src, ref D3D11_BOX box)
+            => GetVtblDelegate<CopySubresourceRegionDelegate>(ctx, 46)(ctx, dst, 0, x, y, 0, src, 0, ref box);
+
         private static int ID3D11DeviceContext_Map(IntPtr ctx, IntPtr resource, int sub,
             int mapType, int flags, out D3D11_MAPPED_SUBRESOURCE mapped)
             => GetVtblDelegate<MapDelegate>(ctx, 14)(ctx, resource, sub, mapType, flags, out mapped);
@@ -823,8 +779,6 @@ namespace GI_Subtitles.Services.Capture
         private static int ID3D11Device_CreateTexture2D(IntPtr device, ref D3D11_TEXTURE2D_DESC desc,
             IntPtr init, out IntPtr ppTexture)
             => GetVtblDelegate<CreateTexture2DDelegate>(device, 5)(device, ref desc, init, out ppTexture);
-
-        // --- Native structs ---
 
         [StructLayout(LayoutKind.Sequential)]
         private struct DXGI_OUTDUPL_FRAME_INFO

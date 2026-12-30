@@ -4,11 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test;
 
-/// <summary>
-/// A slow DirectML warm-up is mostly kernel compilation, which load elsewhere on the machine stretches.
-/// On 2026-11-01 one 3.8 s warm-up on an RTX 5070 Ti moved a whole release to CPU. Only a GPU that is
-/// still slow on a compiled pass is quarantined.
-/// </summary>
+// Kernel compilation stretched one RTX 5070 Ti warm-up to 3.8 seconds under load.
+// Only quarantine a GPU that remains slow on a compiled pass.
 [TestClass]
 public class OcrGpuFitnessTests
 {

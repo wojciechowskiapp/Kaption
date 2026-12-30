@@ -23,7 +23,7 @@ namespace GI_Test
             });
 
             Task first = reloader.RequestAsync(TranslationReloadScope.Pack, "download");
-            // Three more land while the first build runs: a dialogue rebuild among them must not be shrunk by a later pack-only one.
+            // A pack-only request must not downgrade a queued dialogue rebuild.
             Task second = reloader.RequestAsync(TranslationReloadScope.Pack, "row click");
             Task third = reloader.RequestAsync(TranslationReloadScope.PackAndDialogue, "TextMap refreshed");
             Task fourth = reloader.RequestAsync(TranslationReloadScope.Pack, "another download");
@@ -68,8 +68,8 @@ namespace GI_Test
         public void ABigPackOnATightPC_IsLeftToARestart()
         {
             const long Gb = 1024L * 1024 * 1024;
-            Assert.IsFalse(ReloadMemoryGuard.Fits(552_000, 4 * Gb), "Genshin's pack peaks near 5 GB beside the running stack");
-            Assert.IsTrue(ReloadMemoryGuard.Fits(552_000, 8 * Gb));
+            Assert.IsFalse(ReloadMemoryGuard.Fits(552_000, 2 * Gb), "Genshin's pack needs about 1 GB beside the running one, and the game its own");
+            Assert.IsTrue(ReloadMemoryGuard.Fits(552_000, 3 * Gb));
             Assert.IsTrue(ReloadMemoryGuard.Fits(40_000, 2 * Gb), "a small game's pack always fits");
             Assert.IsFalse(ReloadMemoryGuard.Fits(40_000, 0), "Windows not saying how much is free (AvailableBytes returns 0) leaves it to a restart");
         }
@@ -85,7 +85,7 @@ namespace GI_Test
             });
 
             await reloader.RequestAsync(TranslationReloadScope.PackAndDialogue, "TextMap refreshed");
-            // Long after, with nothing queued: a pack-only request must not settle the change with the old graph in place.
+            // An unapplied graph change stays pending even after the queue empties.
             await reloader.RequestAsync(TranslationReloadScope.Pack, "pack downloaded");
             await reloader.RequestAsync(TranslationReloadScope.Pack, "another download");
 

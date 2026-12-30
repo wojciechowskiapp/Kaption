@@ -17,7 +17,6 @@ namespace GI_Subtitles.Views
 {
     internal sealed record EndgameRow(EndgameTeam Team, string Title, CharacterListItem[] Members, string Status, string Accessible)
     {
-        /// <summary>Listed before anything is saved: every member is drawn as not owned.</summary>
         public bool Unowned => Team.Owned == 0;
     }
 
@@ -37,13 +36,12 @@ namespace GI_Subtitles.Views
         private int _limit;
         private DateTimeOffset _lastAttempt;
         private IReadOnlyList<EndgameTeam> _teams = [];
-        // Null: the bound catalog's game decides the feed (its manifest) and the roster (its wire id).
+        // Without an override the catalog determines both the feed and roster.
         internal Func<CancellationToken, Task<EndgameMode[]>> Fetch { get; set; }
         internal Func<string> GetLanguage { get; set; } = () => UiLanguage.Current;
         internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
         internal Func<IReadOnlyCollection<string>> ReadRoster { get; set; }
         internal event Action<EndgameTeam> Leave;
-        /// <summary>"Pick your characters": the page shows the roster picker and brings the player back here.</summary>
         internal event Action PickRoster;
         internal Task PendingTeams { get; private set; } = Task.CompletedTask;
         internal Task PendingFetch { get; private set; } = Task.CompletedTask;
@@ -63,11 +61,11 @@ namespace GI_Subtitles.Views
             _catalog = catalog;
             _portraits = items.DistinctBy(i => i.Id).ToDictionary(i => i.Id);
             _selected = selected;
-            // A new catalog can reorder or drop lineups: rows built from the old one must never stay clickable.
+            // A new catalog can reorder or drop lineups: rows built
+            // from the old one must never stay clickable.
             if (_running && Mode != null) Present();
         }
 
-        /// <summary>The player is back from the roster picker: match the saved roster again.</summary>
         internal void Rematch()
         {
             if (_running && Mode != null) Match();
@@ -169,7 +167,8 @@ namespace GI_Subtitles.Views
             if (Mode != null) PickMode(prior?.Slug == Mode.Slug ? priorBoss : null, keepPlace: SameSeason(prior, Mode));
         }
 
-        // Records compare their arrays by reference, so a fetched copy of the same season is never Equal.
+        // Records compare their arrays by reference,
+        // so a fetched copy of the same season is never Equal.
         private static bool SameSeason(EndgameMode a, EndgameMode b) => a != null && b != null &&
             a.Slug == b.Slug && a.Season == b.Season && a.StartMs == b.StartMs && a.EndMs == b.EndMs;
 
@@ -178,8 +177,8 @@ namespace GI_Subtitles.Views
             if (!_binding && Mode != null) PickMode(null);
         }
 
-        // keepPlace: a background refresh of the season and boss on screen keeps the filter, the list length and the
-        // scroll position; the player's own change of mode starts at the top.
+        // Preserve filters and scroll position on background refresh.
+        // A player changing modes starts at the top.
         private void PickMode(string previousBoss, bool keepPlace = false)
         {
             _binding = true;
@@ -260,7 +259,8 @@ namespace GI_Subtitles.Views
                     Match();
                 }
             }
-            // Re-evaluate the absolute clock after sleep. At most one background request per hour.
+            // Re-evaluate the absolute clock after sleep.
+            // At most one background request per hour.
             var elapsed = Now() - _lastAttempt;
             if (elapsed >= TimeSpan.FromHours(1) || elapsed < TimeSpan.Zero) Reload();
         }
@@ -299,7 +299,7 @@ namespace GI_Subtitles.Views
         {
             int revision = ++_revision;
             bool matching = Mode != null && _phase == SeasonPhase.Active && Mode.HasRule(Boss);
-            // Kept rows stay on screen until the new ones replace them, so the list never empties and the offset holds.
+            // Keep existing rows until their replacements arrive to preserve the scroll offset.
             keepPlace &= matching && _teams.Count > 0;
             if (!keepPlace) ClearRows();
             if (Mode == null) return;
@@ -330,9 +330,9 @@ namespace GI_Subtitles.Views
                     Tick();
                     return;
                 }
-                if (result.teams.Count == 0) ClearRows(); // rows kept through a refresh never outlive their result
+                if (result.teams.Count == 0) ClearRows();
                 _teams = result.teams;
-                // Nothing saved yet: the teams in the guides' order, and one way to pick characters.
+                // Without a saved roster, use guide order.
                 bool unsorted = result.owned is { Count: 0 } && _teams.Count > 0;
                 Pick.Visibility = Show(unsorted);
                 if (result.owned == null) Summary.SetResourceReference(TextBlock.TextProperty, "Char_Finder_ReadError");
@@ -364,7 +364,6 @@ namespace GI_Subtitles.Views
             {
                 var members = team.Members.Select(c => _portraits[c.Id]).ToArray();
                 string title = string.IsNullOrWhiteSpace(team.Name) ? _portraits[team.HostId].Display : team.Name;
-                // With nothing owned the portraits already say who is missing: the count alone.
                 string status = $"{team.Owned} / {members.Length}" + (team.Owned == 0 ? "" : "  ·  " + (team.Owned == members.Length
                     ? TryFindResource("Char_Finder_Complete") : TryFindResource("Char_Finder_Missing") + " · " + team.Missing));
                 string accessible = $"{L("Endgame_View")}. {title}. {string.Join(", ", members.Select(m => m.Display))}. {status}";

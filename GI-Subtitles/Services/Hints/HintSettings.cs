@@ -12,27 +12,20 @@ using GI_Subtitles.Services.QuickTranslate;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>
-    /// The in-game hint card's Config keys. Everything stays in Config.json on this PC; the card has no server side.
-    /// </summary>
+    // Hint settings stay on this PC.
     public static class HintSettings
     {
         /// <summary>The card shows on its own. An absent key means on, and nothing writes it until the player chooses.</summary>
         public const string EnabledKey = "Hints.Enabled";
         public const bool DefaultEnabled = true;
-        /// <summary>The sheet stays up while translation runs and the game is in front.</summary>
         public const string PinnedKey = "Hints.Pinned";
         /// <summary>Per game (wire id): "left" or "top", the place the player moved the card to.</summary>
         public const string PlaceKeyPrefix = "Hints.Place.";
-        /// <summary>Written by Kaption: <see cref="HintState"/>.</summary>
         public const string StateKey = "Hints.State";
         /// <summary>Lets the card out in the end-to-end test mode, where it is otherwise silent.</summary>
         public const string InE2EKey = "Hints.InE2E";
 
-        /// <summary>
-        /// A switch, the pin or a place was written here (on the writer's thread). The window keeps the three values
-        /// and reads them again on this, so its once-a-second look never goes to Config.
-        /// </summary>
+        // Changes arrive on the writing thread. Cache the values so the timer never reads Config.
         public static event Action Changed;
 
         public static bool Enabled
@@ -59,7 +52,6 @@ namespace GI_Subtitles.Services.Hints
             }
         }
 
-        /// <summary>The place tried first for this game; left until the player moves the card.</summary>
         public static HintPlace Place(string wireId) =>
             string.IsNullOrEmpty(wireId) ? HintPlace.Left : HintPlacement.ParsePlace(Config.Get<string>(PlaceKeyPrefix + wireId, null));
 
@@ -70,14 +62,10 @@ namespace GI_Subtitles.Services.Hints
             Changed?.Invoke();
         }
 
-        /// <summary>False in the end-to-end test mode unless <see cref="InE2EKey"/> is set: its windows are driven by a script.</summary>
         public static bool AllowedInThisMode => !E2EMode.IsActive || Config.Get(InE2EKey, false);
 
-        /// <summary>
-        /// What the card remembers. An install without a readable memory gets a new one, saved at once, because this
-        /// is the only moment that tells a new install from a player who already had Kaption.
-        /// </summary>
-        /// <param name="newInstall">The setup has finished and no line has ever shown on this install.</param>
+        // Save initial state immediately. Only completed setup with no subtitle
+        // ever shown distinguishes a new install here.
         public static HintState LoadState(bool newInstall, DateTimeOffset now)
         {
             // Read as a node: a value of the wrong kind is then nothing, not a failed read for Sentry.
@@ -114,7 +102,6 @@ namespace GI_Subtitles.Services.Hints
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Not knowing costs one tip at most.
             }
             return false;
         }

@@ -7,55 +7,41 @@ using System.Threading;
 
 namespace GI_Subtitles.Services.Startup
 {
-    /// <summary>What a start learned about the other copies of Kaption.</summary>
     internal enum StartClaim
     {
-        /// <summary>This copy is the one that runs.</summary>
         Running,
-        /// <summary>Another copy runs and answered (or this was a quiet start): this one ends.</summary>
         HandedOver,
         /// <summary>Another copy holds the place and cannot be reached or replaced (started as administrator).</summary>
         Unreachable,
     }
 
-    /// <summary>
-    /// One running Kaption per Windows session. A second start asks the first to show its window and ends; only a first
-    /// copy that does not answer is replaced. The names carry no <c>Global\</c>, so another user's Kaption is never seen.
-    /// Claim runs before the first log line (app.log is locked by the copy that has it open): the caller logs
-    /// <see cref="Notes"/>.
-    /// </summary>
+    // Keep the mutex local to the Windows session. Claim it before logging because the running copy locks app.log.
+    // Replace only an unresponsive instance.
     internal sealed class SingleInstance : IDisposable
     {
         public const string AppName = "Kaption";
 
-        /// <summary>
-        /// How long the window thread of the running copy has to answer; one that needs longer is frozen, and its player
-        /// would have to end it in Task Manager. Measured longest block with a full dictionary being built: 0.6 s, and
-        /// 4.5 s with the process held to one core.
-        /// </summary>
+        // Building a full dictionary blocked the UI for up to 0.6 s, or 4.5 s on one core.
         internal static readonly TimeSpan AnswerWait = TimeSpan.FromSeconds(10);
-        /// <summary>
-        /// How long a start may keep the window thread to itself: 5 to 12 s measured, plus 5 s of the update check without
-        /// a network, and a slow disk takes several times that.
-        /// </summary>
+        // A copy that has not answered for a minute in all, and whose window thread does nothing, may be replaced.
+        private static readonly TimeSpan ReplaceAfter = TimeSpan.FromSeconds(60);
+        // Startup took 5–12 s plus 5 s offline for updates. Allow extra time on slow disks.
         private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(60);
-        /// <summary>How long a restart waits for the copy that started it to finish closing.</summary>
         private static readonly TimeSpan RestartWait = TimeSpan.FromSeconds(15);
-        /// <summary>How long a closed copy may take to be gone (Windows frees its graphics memory first): until then it holds app.log and the hotkeys.</summary>
+        // Windows releases graphics memory before exit.
+        // Until then the process holds app.log and its hotkeys.
         private static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(10);
 
         private readonly string _name;
         private readonly Action<Action> _showWindow;
         private readonly Func<IReadOnlyList<Process>> _otherCopies;
         private Mutex _place;
+        private EventWaitHandle _owner;
         private EventWaitHandle _show, _answer;
         private volatile bool _closing, _started;
         private readonly Stopwatch _sinceClaim = new();
 
-        /// <param name="showWindow">
-        /// Called on a background thread each time another start asks for the window. It gets the answer to give, which
-        /// must be called on the window thread: that it ran there is what the answer says.
-        /// </param>
+        // The request arrives on a worker. Reply on the window thread to prove it is responsive.
         public SingleInstance(string name, Action<Action> showWindow, Func<IReadOnlyList<Process>> otherCopies)
         {
             _name = name;
@@ -63,10 +49,9 @@ namespace GI_Subtitles.Services.Startup
             _otherCopies = otherCopies;
         }
 
-        /// <summary>What happened, for the log.</summary>
         public List<string> Notes { get; } = new();
 
-        /// <summary>Takes the place or finds out who has it. The thread that calls it must live as long as the app.</summary>
+        // The thread claiming the mutex must live as long as the application.
         public StartClaim Claim(bool quiet, bool restarted)
         {
             try
@@ -85,15 +70,7 @@ namespace GI_Subtitles.Services.Startup
                     _answer.Reset();
                     AllowSetForegroundWindow(AnyProcess);
                     _show.Set();
-                    switch (WaitAny(_answer, _place, AnswerWait))
-                    {
-                        case 0: return StartClaim.HandedOver;
-                        case 1: return Run();   // it was closing
-                    }
-                    _show.Reset();   // unanswered: this copy would take it for a new start
-                    Notes.Add("Another Kaption holds the place and does not answer: replacing it.");
-                    foreach (Process other in _otherCopies()) Replace(other);
-                    return TryTake(_place, ExitWait) ? Run() : StartClaim.Unreachable;
+                    return Answered(AnswerWait) ?? WaitForOwner();
                 }
                 finally { turn.ReleaseMutex(); }
             }
@@ -113,6 +90,7 @@ namespace GI_Subtitles.Services.Startup
         private StartClaim Run()
         {
             OpenSignals();
+            _owner = new EventWaitHandle(false, EventResetMode.ManualReset, OwnerName(Environment.ProcessId, GetCurrentThreadId()));
             _sinceClaim.Start();
             new Thread(Listen) { IsBackground = true, Name = "Kaption second start" }.Start();
             return StartClaim.Running;
@@ -135,24 +113,74 @@ namespace GI_Subtitles.Services.Startup
             }
         }
 
-        private void Replace(Process other)
+        private string OwnerName(int pid, int tid) => $"{_name}-Owner-{pid}-{tid}";
+
+        // Its place comes free when it was closing. Null: neither happened in time.
+        private StartClaim? Answered(TimeSpan wait) => WaitAny(_answer, _place, wait) switch
         {
-            using (other)
+            0 => StartClaim.HandedOver,
+            1 => Run(),
+            _ => null,
+        };
+
+        private StartClaim WaitForOwner()
+        {
+            IReadOnlyList<Process> copies = [];
+            try
             {
-                try
+                copies = _otherCopies();
+                foreach (var copy in copies)
                 {
-                    int id = other.Id;
-                    other.Kill();
-                    Notes.Add($"Closed the copy that did not answer (PID={id}, gone={other.WaitForExit(ExitWait)}).");
+                    if (!Runs(copy, Environment.ProcessPath)) continue;
+                    foreach (ProcessThread thread in copy.Threads)
+                    {
+                        if (!EventWaitHandle.TryOpenExisting(OwnerName(copy.Id, thread.Id), out var marker)) continue;
+                        using var owner = marker;
+                        var cpu = thread.TotalProcessorTime;
+                        if (Answered(ReplaceAfter - AnswerWait) is { } claim) return claim;
+                        // A dispatcher still doing work may just be building a large index.
+                        if (!owner.WaitOne(0) && thread.TotalProcessorTime == cpu)
+                        {
+                            _show.Reset();
+                            if (Replace(copy))
+                            {
+                                _answer.Reset();   // an answer it gave at the last moment came from a copy that is gone
+                                return TryTake(_place, ExitWait) ? Run() : StartClaim.Unreachable;
+                            }
+                        }
+                        return Answered(ExitWait) ?? StartClaim.Unreachable;
+                    }
                 }
-                catch (Exception ex) { Notes.Add($"Could not close another copy: {ex.Message}"); }
+            }
+            catch (Exception ex)
+            {
+                Notes.Add($"Could not verify the other copy ({ex.GetType().Name}).");
+            }
+            finally
+            {
+                foreach (var copy in copies) copy.Dispose();
+            }
+            return Answered(ExitWait) ?? StartClaim.Unreachable;
+        }
+
+        private bool Replace(Process other)
+        {
+            try
+            {
+                int id = other.Id;
+                other.Kill();
+                bool gone = other.WaitForExit(ExitWait);
+                Notes.Add($"Closed the copy that did not answer (PID={id}, gone={gone}).");
+                return true;   // on its way out even when Windows needs longer: its answer no longer counts
+            }
+            catch (Exception ex)
+            {
+                Notes.Add($"Could not close another copy: {ex.Message}");
+                return false;
             }
         }
 
-        /// <summary>
-        /// The other processes named like this one in this Windows session; another user's Kaption is not ours to close.
-        /// With <paramref name="programFile"/> only those running that very file.
-        /// </summary>
+        // Only replace copies in this Windows session and, when specified, running the same executable.
         internal static IReadOnlyList<Process> OtherCopies(string processName, string programFile = null)
         {
             using var self = Process.GetCurrentProcess();
@@ -161,9 +189,9 @@ namespace GI_Subtitles.Services.Startup
                 .ToList();
         }
 
-        private static bool Runs(Process process, string programFile)
+        internal static bool Runs(Process process, string programFile)
         {
-            try { return string.Equals(process.MainModule?.FileName, programFile, StringComparison.OrdinalIgnoreCase); }
+            try { return programFile != null && string.Equals(process.MainModule?.FileName, programFile, StringComparison.OrdinalIgnoreCase); }
             catch (Exception) { return false; }
         }
 
@@ -182,8 +210,17 @@ namespace GI_Subtitles.Services.Startup
         /// <summary>The main window is up: from now on only the window thread answers.</summary>
         public void Started() => _started = true;
 
-        /// <summary>The app is closing: later starts are not answered any more. The place itself is let go by the process's end.</summary>
-        public void Dispose() => _closing = true;
+        // Stop answering during shutdown but keep the mutex until exit.
+        public void Dispose()
+        {
+            _closing = true;
+            _owner?.Set();
+            _owner?.Dispose();
+            _owner = null;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern int GetCurrentThreadId();
 
         private const int AnyProcess = -1;
 

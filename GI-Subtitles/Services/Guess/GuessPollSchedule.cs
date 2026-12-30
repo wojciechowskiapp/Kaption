@@ -4,21 +4,14 @@ using System.Linq;
 
 namespace GI_Subtitles.Services.Guess
 {
-    /// <summary>
-    /// Values pinned in Config (docs/CONFIG.md, "Guess game notices"); null where the file says nothing.
-    /// <see cref="RetryMinutes"/> null or empty keeps the default steps.
-    /// </summary>
     public sealed record GuessPollPins(int? FirstDelaySeconds, int? PollMinutes, int? IdlePollMinutes, int? NoSessionRecheckMinutes,
                                        IReadOnlyList<int> RetryMinutes, int? GateRetrySeconds)
     {
         public static readonly GuessPollPins None = new(null, null, null, null, null, null);
     }
 
-    /// <summary>
-    /// When the ranking notice reads its standing and re-checks a waiting notice. Each value: a Config pin wins, else
-    /// what the server sent with the last standing (<c>poll</c>, the two read intervals only), else the default; then
-    /// clamped, so a bad file or a bad answer can neither hammer the API nor leave the notice quiet for days.
-    /// </summary>
+    // Config overrides the server's poll intervals, then defaults apply.
+    // Clamp both sources to avoid excessive or stalled polling.
     public sealed record GuessPollSchedule(TimeSpan FirstDelay, TimeSpan Interval, TimeSpan IdleInterval, TimeSpan NoSessionRecheck,
                                            IReadOnlyList<TimeSpan> Retry, TimeSpan GateRetry)
     {
@@ -36,11 +29,6 @@ namespace GI_Subtitles.Services.Guess
         public static readonly TimeSpan MinGateRetry = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan MaxGateRetry = TimeSpan.FromMinutes(15);
 
-        /// <summary>
-        /// The shipped cadence (R4 section 2.3): 2 min after start, then every 4 h, every 12 h for a player who has
-        /// played nothing this month, 15 min while signed out, 15 min → 1 h → 4 h after failures, and a waiting notice
-        /// re-checked every 60 s.
-        /// </summary>
         public static readonly GuessPollSchedule Default = new(
             TimeSpan.FromMinutes(2), TimeSpan.FromHours(4), TimeSpan.FromHours(12), TimeSpan.FromMinutes(15),
             new[] { TimeSpan.FromMinutes(15), TimeSpan.FromHours(1), TimeSpan.FromHours(4) }, TimeSpan.FromSeconds(60));

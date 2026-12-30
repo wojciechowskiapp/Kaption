@@ -4,10 +4,7 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>
-    /// The stamina reader's Config keys (docs/CONFIG.md, "Stamina from the screen"). Everything here stays in
-    /// Config.json on this PC: the feature has no server side.
-    /// </summary>
+    // Reader settings and readings stay on this PC.
     public static class StaminaSettings
     {
         public const string EnabledKey = "Stamina.Enabled";
@@ -24,7 +21,7 @@ namespace GI_Subtitles.Services.Stamina
         public const int DefaultGateRetrySeconds = 60, MinGateRetrySeconds = 15, MaxGateRetrySeconds = 3600;
         public const int DefaultSampleLimit = 200, MinSampleLimit = 10, MaxSampleLimit = 5000;
 
-        /// <summary>Raised after <see cref="Enabled"/> or <see cref="Notice"/> changes, from the thread that changed it.</summary>
+        // Changes to reading or notices are raised on the writing thread.
         public static event Action Changed;
 
         /// <summary>The player's consent to read the number off the game screen. Off until they switch it on.</summary>
@@ -39,7 +36,6 @@ namespace GI_Subtitles.Services.Stamina
             }
         }
 
-        /// <summary>Whether a tray notice says when the pool is nearly full.</summary>
         public static bool Notice
         {
             get => Config.Get(NoticeKey, true);
@@ -51,24 +47,19 @@ namespace GI_Subtitles.Services.Stamina
             }
         }
 
-        /// <summary>How long before the pool fills the notice is due.</summary>
         public static TimeSpan NoticeLead =>
             TimeSpan.FromMinutes(Math.Clamp(Config.Get(NoticeLeadMinutesKey, DefaultNoticeLeadMinutes), MinNoticeLeadMinutes, MaxNoticeLeadMinutes));
 
-        /// <summary>How often a notice that may not show yet (a game in front, subtitles running) is tried again.</summary>
         public static TimeSpan GateRetry =>
             TimeSpan.FromSeconds(Math.Clamp(Config.Get(GateRetrySecondsKey, DefaultGateRetrySeconds), MinGateRetrySeconds, MaxGateRetrySeconds));
 
-        /// <summary>
-        /// Testing aid: keep a small picture of every number read (and of misses) in the game's data folder. On with
-        /// its own key or with the in-game helper's Diagnostics switch.
-        /// </summary>
+        // Either the stamina sample setting or helper diagnostics can
+        // enable local pictures of reads and misses.
         public static bool SaveSamples => Assist.AssistSettings.SaveSamples;
 
         /// <summary>The most sample pictures kept per game; the oldest go first.</summary>
         public static int SampleLimit => Math.Clamp(Config.Get(SampleLimitKey, DefaultSampleLimit), MinSampleLimit, MaxSampleLimit);
 
-        /// <summary>The reading the timer runs from, per game (wire id); null when there is none or it does not parse.</summary>
         public static StaminaReading LoadReading(string wireId) =>
             string.IsNullOrEmpty(wireId) ? null : ParseReading(Config.Get<string>(ReadingKeyPrefix + wireId, null));
 
@@ -78,10 +69,7 @@ namespace GI_Subtitles.Services.Stamina
             Config.Set(ReadingKeyPrefix + wireId, FormatReading(reading));
         }
 
-        /// <summary>
-        /// When the number on screen last agreed with the timer, per game; null when never. Kept apart from the reading
-        /// so that seeing a full pool again does not move the moment it filled.
-        /// </summary>
+        // Track confirmations separately so seeing a full pool again never moves its fill time.
         public static DateTimeOffset? LoadSeen(string wireId)
         {
             if (string.IsNullOrEmpty(wireId)) return null;
@@ -96,7 +84,6 @@ namespace GI_Subtitles.Services.Stamina
             if (!string.IsNullOrEmpty(wireId)) Config.Set(SeenKeyPrefix + wireId, at.ToUnixTimeMilliseconds());
         }
 
-        /// <summary>Whether a notice is still owed for the current fill (see <see cref="StaminaNotice"/>).</summary>
         public static bool LoadArmed(string wireId) => !string.IsNullOrEmpty(wireId) && Config.Get(ArmedKeyPrefix + wireId, false);
 
         public static void SaveArmed(string wireId, bool armed)
@@ -105,11 +92,8 @@ namespace GI_Subtitles.Services.Stamina
             Config.Set(ArmedKeyPrefix + wireId, armed);
         }
 
-        /// <summary>
-        /// An accepted reading with what belongs to it, in one write of Config.json: the reading, when it was seen and,
-        /// unless <paramref name="armed"/> is null (a one-point correction keeps what is owed), whether a notice is
-        /// owed for this fill. Written apart, a crash between the two could leave a new fill with no notice owed.
-        /// </summary>
+        // Save reading, freshness and notice state atomically so a crash cannot lose a reminder.
+        // A one-point correction preserves the existing notice.
         public static void SaveAccepted(string wireId, StaminaReading reading, bool? armed, DateTimeOffset seen)
         {
             if (string.IsNullOrEmpty(wireId) || reading == null) return;
@@ -122,7 +106,6 @@ namespace GI_Subtitles.Services.Stamina
             Config.SetMany(values);
         }
 
-        /// <summary>Forgets a game's reading, when it was seen and the notice owed for it ("delete what was read").</summary>
         public static void Forget(string wireId)
         {
             if (string.IsNullOrEmpty(wireId)) return;

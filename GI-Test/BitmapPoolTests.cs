@@ -7,13 +7,28 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Unit tests for <see cref="BitmapPool"/>. Covers rent/return/evict/dispose contract
-    /// used by the OCR capture hot path.
-    /// </summary>
     [TestClass]
     public class BitmapPoolTests
     {
+        [TestMethod]
+        public void LargeSelectionsCannotFillMemoryOrDisplaceTheDialogueBuffer()
+        {
+            using var pool = new BitmapPool();
+            var dialogue = pool.Rent(1200, 300);
+            pool.Return(dialogue);
+            var selection = pool.Rent(3840, 2160);
+            pool.Return(selection);
+            Assert.ThrowsExactly<ArgumentException>(() => _ = selection.Width);
+            var again = pool.Rent(1200, 300);
+            Assert.AreSame(dialogue, again);
+
+            // The selection can also come back while the dialogue buffer is in use.
+            pool.Return(pool.Rent(3840, 2160));
+            pool.Return(again);
+            using var next = pool.Rent(1200, 300);
+            Assert.AreSame(dialogue, next);
+        }
+
         [TestMethod]
         public void ARepeatedReturnAfterCaptureFallbackCannotGiveTwoReadersTheSameImage()
         {
@@ -107,7 +122,6 @@ namespace GI_Test
         {
             using (var pool = new BitmapPool())
             {
-                // Create more than MaxPerKey bitmaps of the same shape and return them all.
                 int overflow = BitmapPool.MaxPerKey + 3;
                 var bitmaps = new Bitmap[overflow];
                 for (int i = 0; i < overflow; i++)
@@ -129,7 +143,7 @@ namespace GI_Test
         {
             using (var pool = new BitmapPool())
             {
-                pool.Return(null); // must not throw
+                pool.Return(null);
                 Assert.AreEqual(0, pool.Count);
             }
         }
@@ -166,7 +180,6 @@ namespace GI_Test
             var bmp = pool.Rent(8, 8);
             pool.Dispose();
 
-            // Should not throw, and the bitmap should end up disposed.
             pool.Return(bmp);
 
             Assert.ThrowsExactly<ArgumentException>(() =>
@@ -193,7 +206,6 @@ namespace GI_Test
                     }
                 });
 
-                // After bursty concurrent use, bucket count shouldn't exceed the cap.
                 Assert.IsTrue(pool.Count <= BitmapPool.MaxPerKey * 2,
                     $"Bucket overflow: {pool.Count}");
             }

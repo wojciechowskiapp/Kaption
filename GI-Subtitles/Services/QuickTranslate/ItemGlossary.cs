@@ -10,10 +10,8 @@ using GI_Subtitles.Services.Detection;
 
 namespace GI_Subtitles.Services.QuickTranslate;
 
-/// <summary>
-/// A manual lookup only. These games share item terminology but have no dialogue pack, capture
-/// schedule or predefined screen region. The same executable can host more than one game.
-/// </summary>
+// Shared executables can host several games.
+// These item glossaries support manual lookup only, without dialogue capture.
 internal sealed partial class ItemGlossary
 {
     internal sealed record Data(Dictionary<string, string> Games, string[] ProcessNames, Dictionary<string, string> Terms);
@@ -70,8 +68,8 @@ internal sealed partial class ItemGlossary
         return result;
     }
 
-    // Keep a wrapped condition with its modifier. A failed match must never turn a conditional
-    // bonus into an unconditional one. The normal segmenter still groups unknown lines for display.
+    // Keep wrapped conditions with their modifiers so a missed match
+    // cannot turn a conditional bonus into a guarantee.
     internal IReadOnlyList<QuickTranslateSegment> Translate(IReadOnlyList<string> lines)
     {
         var rows = new List<string>();
@@ -82,7 +80,9 @@ internal sealed partial class ItemGlossary
             if (rows.Count >= QuickTranslateSegmenter.MaxLines || (size += line.Length) > QuickTranslateSegmenter.MaxChars)
                 return [];
             // The dialogue segmenter discards punctuation-only rows. Keep a detached sign with its value.
-            if (rows.Count > 0 && (rows[^1].Trim() is "-" or "−" or "–" or "—" or "+" || Continuation().IsMatch(line.TrimStart())))
+            // A modifier never starts with a small letter, so such a row belongs to the one above it.
+            if (rows.Count > 0 && (rows[^1].Trim() is "-" or "−" or "–" or "—" or "+" ||
+                char.IsLower(line.TrimStart()[0]) || Continuation().IsMatch(line.TrimStart())))
                 rows[^1] += "\n" + line;
             else
                 rows.Add(line);
@@ -92,8 +92,8 @@ internal sealed partial class ItemGlossary
 
     private MatchProbe Probe(string source)
     {
-        // Replace numbers before removing OCR spacing, so "1 5" cannot become "15". Never guess a
-        // missing sign, unit or condition. Only exact templates can use a number read from the screen.
+        // Replace numbers before removing spaces so "1 5" cannot become "15".
+        // Only exact templates can use screen values. Never infer a sign, unit or condition.
         if (source.Contains('#')) return default;
         var values = new Queue<string>();
         string key = Number().Replace(source, match =>
@@ -120,7 +120,7 @@ internal sealed partial class ItemGlossary
     [GeneratedRegex(@"[0-9]+(?:[.,][0-9]+)?")]
     private static partial Regex Number();
 
-    [GeneratedRegex(@"^(?:taken|received|reflected|recharge|recovery|regeneration|as|if|while|when|per|for|to|with|against|during|on|after|unless|from|in|and|or|by|without|until|at|every)\b",
+    [GeneratedRegex(@"^(?:taken|received|reflected|recharge|recovery|regeneration|reservation|rating|over|as|if|while|when|per|for|to|with|against|during|on|after|unless|from|in|and|or|by|without|until|at|every)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Continuation();
 }

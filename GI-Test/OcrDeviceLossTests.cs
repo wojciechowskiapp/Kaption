@@ -5,16 +5,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A lost GPU device (a crash report) failed every read until a restart. These pin how the
-    /// error is recognised and the rebuild-once-then-cooldown rule, without a GPU.
-    /// </summary>
+    // Device loss can break every later read. Rebuild once and respect the cooldown.
     [TestClass]
     public class OcrDeviceLossTests
     {
         private static readonly DateTime T0 = new DateTime(2026, 11, 12, 17, 34, 40, DateTimeKind.Utc);
 
-        // The event's message word for word, Polish Windows text included: only the code is stable across languages.
+        // Verbatim Polish Windows crash message. Only the error code is stable across languages.
         private const string SentryMessage =
             @"[ErrorCode:Fail] E:\_work\1\s\onnxruntime\core\providers\dml\DmlExecutionProvider\src\ExecutionProvider.cpp(952)" +
             @"\onnxruntime.dll!00007FFDCFBF1449: (caller: 00007FFDCFBF181B) Exception(277) tid(278c) 887A0005 " +
@@ -61,7 +58,7 @@ namespace GI_Test
         }
 
         [TestMethod]
-        [DataRow("[ErrorCode:Fail] Exception(277) tid(278c) 887A0001 invalid call")] // DXGI_ERROR_INVALID_CALL: our bug, not a lost device
+        [DataRow("[ErrorCode:Fail] Exception(277) tid(278c) 887A0001 invalid call")] // DXGI_ERROR_INVALID_CALL indicates caller error rather than device loss.
         [DataRow("[ErrorCode:Fail] Non-zero status code returned while running Conv node.")]
         [DataRow("buffer at 0x1887A00050 overflowed")] // the code inside a longer hex number
         [DataRow("")]
@@ -98,7 +95,7 @@ namespace GI_Test
         [TestMethod]
         public void Decide_LossAfterCooldown_RebuildsOnTheGpuAgain()
         {
-            // A laptop that sleeps every evening loses its device each time; each time is a fresh first loss.
+            // Each wake from sleep can cause a fresh loss.
             var policy = new OcrDeviceLossPolicy();
             policy.Decide(T0);
 

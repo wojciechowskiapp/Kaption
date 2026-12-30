@@ -20,17 +20,10 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The game registry built from games/*.json: the lookups that replaced hand-written tables give the old answers
-    /// for Genshin, Star Rail and ZZZ, every manifest in the repository is embedded, and a fourth manifest reaches the
-    /// profiles, the pickers, the dialogue factory and the colours without a code change.
-    /// </summary>
     [TestClass]
     [DoNotParallelize]
     public class GameRegistryTests
     {
-        // ── the replaced tables, answer for answer ──────────────────────────
-
         [TestMethod]
         [DataRow("Genshin", "genshin")]
         [DataRow("genshin", "genshin")]
@@ -47,6 +40,27 @@ namespace GI_Test
         [DataRow(null, "genshin")]
         public void AmbienceArt_ForGame_AnswersAsTheOldTable(string tag, string asset) =>
             Assert.AreEqual(asset, AmbienceArt.ForGame(tag));
+
+        /// <summary>A tile without its picture is an empty dark box: every game brings one for each scene the app asks for.</summary>
+        [TestMethod]
+        public void EveryGame_HasAPictureForEveryTile()
+        {
+            string root = RenderTestKit.RepoRoot() ?? "";
+            string games = Path.Combine(root, "GI-Subtitles", "Assets", "Games");
+            if (!Directory.Exists(games)) Assert.Inconclusive("The public source has no game pictures.");
+            string views = Path.Combine(root, "GI-Subtitles", "Views");
+            var scenes = Directory.GetFiles(views, "*.xaml").SelectMany(file => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"Tile\.Scene=""(\w+)""")
+                .Select(match => match.Groups[1].Value)).Concat(["world", "hero1", "hero2", "hero3", "game"]).Distinct().ToList();
+            Assert.IsGreaterThan(8, scenes.Count);
+            var missing = from game in GameRegistry.Current.Manifests
+                          from scene in scenes
+                          where !(scene == "quests" && GameRegistry.QuestGuidesGame(game.Id) == null)
+                          let picture = AmbienceArt.Scene(game.GameId, scene)
+                          let file = Path.Combine(games, AmbienceArt.FileOf(picture))
+                          where !File.Exists(file) || AmbienceArt.LoadSmallAsync(picture).GetAwaiter().GetResult() == null // in the app too
+                          select file;
+            Assert.AreEqual("", string.Join("\n", missing));
+        }
 
         [TestMethod]
         [DataRow("starrail", "#FF6FD6E8")]
@@ -213,8 +227,6 @@ namespace GI_Test
 
         private static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 
-        // ── embedding and order ─────────────────────────────────────────────
-
         [TestMethod]
         public void EveryManifestInTheRepository_IsEmbedded()
         {
@@ -262,7 +274,7 @@ namespace GI_Test
         [TestMethod]
         public void ListedGames_AreBetaOrLive_InOrder_WithTheShippedThreeFirst()
         {
-            // The app's own registry (the run's lists every shipped game, see ShippedGames): a withdrawn game is left out.
+            // The app filters withdrawn games even when the test registry lists every shipped game.
             GameRegistry embedded = ShippedGames.Embedded();
             var listed = embedded.Listed;
             var manifests = GameManifestLoader.LoadEmbedded();
@@ -275,8 +287,6 @@ namespace GI_Test
                 CollectionAssert.AreEqual(listed.Select(m => m.GameId).ToArray(), GameRegionProfile.RegisteredGameIds.ToArray());
         }
 
-        // ── loader and builder guards ───────────────────────────────────────
-
         [TestMethod]
         public void Loader_SkipsWhatTheAppCannotUse()
         {
@@ -287,7 +297,7 @@ namespace GI_Test
             Assert.IsNull(GameManifestLoader.TryParse(good.Replace("\"gameId\": \"FixtureGame\"", "\"gameId\": \"Other\""), "id mismatch"));
             var noDesktop = GameManifestLoader.Parse(good);
             noDesktop.Desktop = null;
-            CollectionAssert.Contains(GameManifestLoader.Problems(noDesktop), "desktop.dialogue and desktop.answer are required for a beta or live game");
+            CollectionAssert.Contains(GameManifestLoader.Problems(noDesktop), "desktop.dialogue is required for a beta or live game");
             noDesktop.Status = GameManifest.StatusPlanned;
             Assert.AreEqual(0, GameManifestLoader.Problems(noDesktop).Count, "a planned game needs no desktop block");
 
@@ -316,15 +326,12 @@ namespace GI_Test
             Assert.IsTrue(GameProfileBuilder.Build(GameManifestLoader.Parse(titled)).RequiresWindowTitle);
         }
 
-        // ── a fourth game, from a manifest alone ────────────────────────────
-
         [TestMethod]
         public void AFourthManifest_ReachesTheRegistryPickersFactoryAndColours()
         {
             var registry = GameRegistry.FromManifests(ShippedGames.Manifests().Append(GameManifestLoader.Parse(FixtureJson())));
             using (GameRegistry.Use(registry))
             {
-                // Registry and profile lookups.
                 Assert.AreEqual("FixtureGame", GameRegionProfile.RegisteredGameIds.Last());
                 var profile = GameRegionProfile.Get("Fixture-Game");
                 Assert.IsTrue(GameRegionProfile.RegisteredProfiles.Contains(profile), "the alias resolves to the registered profile");
@@ -335,7 +342,6 @@ namespace GI_Test
                 Assert.AreEqual(-140, profile.SubtitlePadVertical, "vision knobs it leaves out keep the shipping defaults");
                 CollectionAssert.AreEqual(new[] { "FixtureGame-Win64-Shipping" }, profile.ProcessNames);
 
-                // Accent classifier, passthrough dialogue context, no upstream mirror, no display-mode tip.
                 Assert.IsInstanceOfType(TextBlockClassifierFactory.Create("FixtureGame"), typeof(AccentColorTextBlockClassifier));
                 var context = GameDialogueContextFactory.Create("FixtureGame");
                 Assert.AreEqual("fixturegame", ExpectedBundleGameOf(context));
@@ -345,32 +351,29 @@ namespace GI_Test
                 Assert.AreEqual("fixturegame", AmbienceArt.ForGame("FixtureGame"));
                 Assert.AreEqual(Parse("#7FE0A8"), GameAccents.For("fixturegame"));
 
-                // The three shipped games are untouched.
                 Assert.AreEqual("zzz", ExpectedBundleGameOf(GameDialogueContextFactory.Create("ZZZ")));
                 Assert.AreEqual("ZZZ", GameRegionProfile.Get("Zenless").GameId);
 
                 RunSta(() =>
                 {
-                    // Pickers: one entry per registered game, the new one last.
-                    var pills = SettingsWindow.BuildGamePills(new WrapPanel(), GameRegionProfile.RegisteredProfiles, null);
+                    var pills = GameTiles.Build<Button>(new WrapPanel(), GameRegionProfile.RegisteredProfiles);
                     CollectionAssert.AreEqual(new[] { "Genshin", "StarRail", "ZZZ" }, pills.Take(3).Select(b => (string)b.Tag).ToArray());
                     Assert.AreEqual("FixtureGame", pills.Last().Tag);
                     Assert.AreEqual("Genshin Impact", pills[0].Content, "a live game is its name alone");
                     // The fixture is beta: its name and a Beta badge, and a name screen readers say in full.
-                    var beta = (StackPanel)pills.Last().Content;
+                    var beta = (Panel)pills.Last().Content;
                     Assert.AreEqual("Fixture Game", ((TextBlock)beta.Children[0]).Text);
                     Assert.AreEqual("Beta", ((TextBlock)((Border)beta.Children[1]).Child).Text);
                     Assert.AreEqual("Fixture Game, Beta", System.Windows.Automation.AutomationProperties.GetName(pills.Last()));
                     var radios = OnboardingWindow.BuildGameRadios(new WrapPanel(), GameRegionProfile.RegisteredProfiles, null);
                     Assert.AreEqual("FixtureGame", radios.Last().Tag);
-                    Assert.IsInstanceOfType(radios.Last().Content, typeof(StackPanel), "the setup window's choice carries the badge too");
+                    Assert.IsInstanceOfType(radios.Last().Content, typeof(Panel), "the setup window's choice carries the badge too");
                     Assert.IsTrue(radios.All(r => r.GroupName == "OnbGame"));
                     var combo = new ComboBox();
                     SettingsWindow.FillGameSelector(combo, GameRegionProfile.RegisteredProfiles);
                     Assert.AreEqual("FixtureGame", ((ComboBoxItem)combo.Items[combo.Items.Count - 1]).Tag);
                     Assert.AreEqual(0, combo.SelectedIndex);
 
-                    // Colours: keys derived from the GameId, filled from the manifest; the shipped keys are left alone.
                     Assert.AreEqual("GameFixtureGameBrush", GameLook.AccentBrushKey("FixtureGame"));
                     var tokens = Dictionary("Themes/Tokens.xaml");
                     var app = new ResourceDictionary();
@@ -378,7 +381,7 @@ namespace GI_Test
                     GameLook.AddMissingTokens(app);
                     Assert.AreEqual(Parse("#7FE0A8"), ((SolidColorBrush)app["GameFixtureGameBrush"]).Color);
                     Assert.AreEqual(Parse("#7FE0A8"), (Color)app["GameFixtureGameGlowColor"], "no glow in the manifest: the accent");
-                    // Every game Tokens.xaml doesn't define gets its keys from its manifest; the shipped three keep theirs.
+                    // Manifests supply colors only for keys missing from Tokens.xaml.
                     string[] added = app.Keys.Cast<object>().Select(k => k.ToString()).ToArray();
                     CollectionAssert.IsSubsetOf(new[] { "GameFixtureGameColor", "GameFixtureGameBrush", "GameFixtureGameGlowColor" }, added);
                     Assert.IsFalse(added.Any(k => k.StartsWith("GameGenshin", StringComparison.Ordinal) || k.StartsWith("GameStarRail", StringComparison.Ordinal)

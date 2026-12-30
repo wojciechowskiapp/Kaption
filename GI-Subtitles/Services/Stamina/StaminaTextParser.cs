@@ -5,15 +5,10 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>
-    /// Turns the text read beside the stamina icon into a value, or refuses it. The line must start with digits, a
-    /// slash and the game's own cap ("121/200", "93 / 200"); the cap must be the manifest's, digit for digit. After it
-    /// only the "+" button or a divider may follow ("+", "|"); anything else refuses the line. No letter is ever taken
-    /// for a digit: a doubtful read is dropped and the next look gets its turn.
-    /// </summary>
+    // Require the manifest cap digit for digit.
+    // Never substitute letters for digits in an uncertain reading.
     public static class StaminaTextParser
     {
-        /// <summary>The value's digits: what "current" can show at most.</summary>
         public const int MaxValueDigits = 4;
 
         /// <summary>The highest value a read may claim: the manifest's hold, else what four digits can show.</summary>
@@ -40,8 +35,8 @@ namespace GI_Subtitles.Services.Stamina
             string cap = stamina.Max.ToString(CultureInfo.InvariantCulture);
             if (s.Length - i < cap.Length || !s.Slice(i, cap.Length).SequenceEqual(cap)) return false;
             i += cap.Length;
-            // After the cap: nothing, or the "+" button and the divider beside it. A letter or a digit there (also a
-            // digit after a space, or one in another script) means the cap was longer than the game's.
+            // Only the plus button and divider may follow.
+            // Even a separated digit in another script could extend the cap.
             for (; i < s.Length; i++)
                 if (!char.IsWhiteSpace(s[i]) && s[i] != '+' && s[i] != '|') return false;
 

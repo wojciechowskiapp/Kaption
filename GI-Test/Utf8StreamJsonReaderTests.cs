@@ -8,12 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Covers the streaming reader that replaced Newtonsoft's JsonTextReader in
-    /// the dialogue-graph loaders. These loaders parse an 18 MB file that the app
-    /// writes itself, so a parse regression here silently disables chain
-    /// prediction rather than failing loudly.
-    /// </summary>
+    // A parse failure in the 18 MB dialogue graph silently disables chain prediction.
     [TestClass]
     public class Utf8StreamJsonReaderTests
     {
@@ -31,8 +26,7 @@ namespace GI_Test
             return ms;
         }
 
-        /// <summary>Feeds at most <c>chunk</c> bytes per Read so token boundaries
-        /// land inside the buffer refill path.</summary>
+        // Short reads force tokens across buffer boundaries.
         private sealed class ChokedStream : Stream
         {
             private readonly Stream _inner;
@@ -68,9 +62,7 @@ namespace GI_Test
         [TestMethod]
         public void SkipsUtf8Bom()
         {
-            // DialogGraphDownloader.SaveCompactJson writes a BOM, so every
-            // plaintext graph file on disk starts with EF BB BF. Utf8JsonReader
-            // rejects one as an invalid start of value.
+            // SaveCompactJson writes a UTF-8 BOM (EF BB BF) which Utf8JsonReader rejects.
             var names = ReadPropertyNames(Utf8("{\"a\":1,\"b\":2}", withBom: true));
             CollectionAssert.AreEqual(new[] { "a", "b" }, names);
         }
@@ -93,8 +85,8 @@ namespace GI_Test
         [TestMethod]
         public void QuotedHashAboveInt64MaxRoundTripsExactly()
         {
-            // HSR TextMap hashes are xxhash64. Roughly half exceed long.MaxValue,
-            // and the builders emit them quoted to preserve the full range.
+            // About half of Star Rail's xxHash64 values exceed long.MaxValue.
+            // Builders quote them to preserve the full range.
             const ulong expected = 13056811057485265789UL;
             using (var r = new Utf8StreamJsonReader(Utf8("{\"h\":\"13056811057485265789\"}")))
             {
@@ -120,8 +112,7 @@ namespace GI_Test
         [TestMethod]
         public void NumericValueReadsAsStringLikeTheOldReader()
         {
-            // RoleId arrives as either a JSON string or a number; the Newtonsoft
-            // path used jr.Value?.ToString() and callers still expect a string.
+            // Callers expect RoleId as text even when the source JSON uses a number.
             using (var r = new Utf8StreamJsonReader(Utf8("{\"ri\":1005}")))
             {
                 Assert.IsTrue(r.Read());
@@ -166,6 +157,18 @@ namespace GI_Test
             var expected = ReadPropertyNames(Utf8(json));
             var actual = ReadPropertyNames(new ChokedStream(Utf8(json), chunk));
             CollectionAssert.AreEqual(expected, actual, $"chunk size {chunk} changed the token stream");
+        }
+
+        /// <summary>Otherwise a damaged file passes for a whole one and replaces the player's working subtitles.</summary>
+        [TestMethod]
+        public void TextThatIsNotUtf8_IsRefused_EvenWhenNobodyAsksForIt()
+        {
+            byte[] json = Encoding.UTF8.GetBytes("{\"1\":\"ab\"}");
+            json[6] = 0xFF;
+            using var r = new Utf8StreamJsonReader(new MemoryStream(json));
+            Assert.IsTrue(r.Read());
+            Assert.IsTrue(r.Read());
+            Assert.ThrowsExactly<InvalidOperationException>(() => r.Read());
         }
 
         [TestMethod]

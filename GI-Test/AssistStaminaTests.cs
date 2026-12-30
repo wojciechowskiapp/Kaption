@@ -22,10 +22,7 @@ using Rect = OpenCvSharp.Rect;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The stamina reader as the screen watch's first reader: the same frames, the same manifest spec, the embedded
-    /// icon and the real recognizer on the processor, now through the watch's copy and its one look at a time.
-    /// </summary>
+    // The watch uses the shipped manifest, embedded stamina icon and CPU recognizer.
     [TestClass]
     public class AssistStaminaTests
     {
@@ -45,7 +42,6 @@ namespace GI_Test
 
         private static GameManifest Game(string id) => GameRegistry.Current.FindByWireId(id);
 
-        /// <summary>A composed game picture as the frame a capture backend holds.</summary>
         private static MemoryCapture Held(Bitmap frame)
         {
             var held = new MemoryCapture(frame.Width, frame.Height);
@@ -86,7 +82,7 @@ namespace GI_Test
                 Assert.IsTrue(reader.BlacksOutOwnWindows);
                 var client = new Rectangle(40, 30, 1920, 1080);
                 Assert.AreEqual(StaminaLocator.SearchArea(client, game.Desktop.StaminaScreen), reader.Area(client, false), "the same strip as before, whatever the window shape");
-                // A kind, a way of locating or a spec this build does not know is not approximated.
+                // Unknown reader specifications must fail closed.
                 Assert.IsNull(AssistReaders.Create(game, "x", new GameAssistReader { Kind = "count", Locate = "search", Spec = "staminaScreen", Cap = "stamina.max" }));
                 Assert.IsNull(AssistReaders.Create(game, "x", new GameAssistReader { Kind = "fraction", Locate = "box", Screen = "map", Cap = "stamina.max" }));
             }
@@ -127,19 +123,17 @@ namespace GI_Test
                 Assert.IsTrue(read.All(r => r.Outcome == AssistOutcome.Read && r.Value == value && r.GameId == id && r.ReaderId == "stamina"), $"{id}: {string.Join(", ", read.Select(r => r.Value))}");
                 Assert.AreEqual(1, host.Frame.Rectangles / host.Frame.Copies, "one strip a look");
 
-                // The screen closes: looks go on, readings stop.
                 read.Clear();
                 host.Frame = Held(without);
                 Run(7_000);
                 Assert.AreEqual(0, read.Count, id);
                 Assert.IsTrue(host.Frame.Copies >= 2, id);
 
-                // The text engine is busy with dialogue: nothing is read and nothing waits.
+                // Dialogue takes priority. Stamina reads must never queue behind it.
                 host.Frame = Held(with);
                 host.Line = (Mat line, out string t, out float s) => { t = null; s = 0; return false; };
                 Run(7_000);
                 Assert.AreEqual(0, read.Count, id);
-                // No engine yet (it is still loading): the same.
                 host.Line = null;
                 Run(7_000);
                 Assert.AreEqual(0, read.Count, id);
@@ -165,12 +159,10 @@ namespace GI_Test
                 Assert.AreEqual((StaminaSampleOutcome.Read, 81), (b.Outcome, b.Value), size.ToString());
                 Console.WriteLine($"{size.Width}x{size.Height}: second read at a known place: {b.KnownPlace} (icon {b.IconScore:0.000})");
                 if (size.Width == 1920) Assert.IsTrue(b.KnownPlace, "at the reference size the remembered place answers");
-                // Another screen draws the pill somewhere else: the remembered place misses and the search finds it.
                 StaminaSample c = StaminaScreenReaderTests.Read(game, elsewhere, reader, line);
                 Assert.AreEqual((StaminaSampleOutcome.Read, 80, false), (c.Outcome, c.Value, c.KnownPlace), size.ToString());
                 Assert.AreEqual(StaminaSampleOutcome.NoIcon, StaminaScreenReaderTests.Read(game, closed, reader, line).Outcome, size.ToString());
-                // The known place shows something that is not the number (another cap): it is read once, refused, and
-                // the search that follows arrives at the same cut without asking the text engine again.
+                // A rejected crop can turn up again in the search. Run OCR only once for that crop.
                 using Bitmap otherCap = StaminaScreenReaderTests.Frame(size, game, "81/300", seed: 9);
                 int asked = 0;
                 StaminaSample refused = StaminaScreenReaderTests.Read(game, otherCap, reader, (Mat l, out string text, out float score) =>
@@ -180,7 +172,6 @@ namespace GI_Test
                 });
                 Assert.AreEqual(StaminaSampleOutcome.Refused, refused.Outcome, size.ToString());
                 Assert.IsTrue(asked <= 1 || !b.KnownPlace, $"{size}: the refused cut was recognised {asked} times");
-                // Both places are remembered now.
                 Assert.IsTrue(StaminaScreenReaderTests.Read(game, first, reader, line).Value == 121 && StaminaScreenReaderTests.Read(game, elsewhere, reader, line).Value == 80);
             }
         }
@@ -225,7 +216,6 @@ namespace GI_Test
                 StaminaSettings.SaveAccepted(game.Id, corrected, null, at.AddMinutes(1));
                 Assert.AreEqual(corrected, StaminaSettings.LoadReading(game.Id));
                 Assert.IsTrue(StaminaSettings.LoadArmed(game.Id));
-                // The file on disk has all of it: one write, not three.
                 string json = File.ReadAllText(Path.Combine(TestEnvironment.ConfigDir, "Config.json"));
                 StringAssert.Contains(json, "Stamina.Reading.starrail");
                 StringAssert.Contains(json, "Stamina.NoticeArmed.starrail");
@@ -279,15 +269,13 @@ namespace GI_Test
             StringAssert.StartsWith(on.ReadLines[0], "Original Resin: 63/200, read ");
             StringAssert.StartsWith(on.ReadLines[1], "gone-reader: 1, read ");
 
-            // Star Rail's cap is its own.
             StringAssert.Contains(AssistCardModel.Build(Game("starrail"), _ => false, null, l, en).Readers[0].Sentence, "121/300");
 
-            // A game with nothing measured says so instead of showing an empty list.
             AssistCardModel zzz = AssistCardModel.Build(Game("zzz"), _ => true, null, l, en);
             Assert.AreEqual(0, zzz.Readers.Count);
             Assert.AreEqual("There is nothing to read in Zenless Zone Zero yet.", zzz.NothingToRead);
             Assert.IsFalse(zzz.HasReadings);
-            // ...and still shows, and can delete, what an older version read there.
+            // Keep saved readings available for deletion even if the game no longer has a reader.
             AssistCardModel left = AssistCardModel.Build(Game("zzz"), _ => true, new[] { new AssistStoredReading("local", "stamina", "200/240", "", at) }, l, en);
             Assert.IsTrue(left.HasReadings);
             StringAssert.StartsWith(left.ReadLines[0], "stamina: 200/240, read ");
@@ -318,11 +306,9 @@ namespace GI_Test
                     {
                         string text = host.TryFindResource(key) as string;
                         Assert.IsFalse(string.IsNullOrWhiteSpace(text), $"{lang}: {key}");
-                        // The words a player must never read here.
                         foreach (string banned in new[] { "OCR", "AI", "model" })
                             Assert.IsFalse(text.Split(' ', '.', ',', ':').Contains(banned), $"{lang}: {key} says {banned}");
                     }
-                    // The card's sentences take the pool's name and its cap.
                     string body = string.Format((string)host.TryFindResource("Assist_Reader_stamina_Body"), "Original Resin", 200);
                     StringAssert.Contains(body, "Original Resin");
                     StringAssert.Contains(body, "121/200");
@@ -363,8 +349,7 @@ namespace GI_Test
                 Assert.IsTrue(StaminaSettings.SaveSamples, "the Diagnostics switch turns the stamina pictures on as well");
                 Assert.AreEqual(3, changes);
 
-                // A Config from before this switch existed: the old key counts, the checkbox shows it, and switching
-                // it off really stops the pictures.
+                // Honor the existing consent key so turning off the switch stops screenshots.
                 AssistSettings.SaveSamples = false;
                 AppConfig.Set(StaminaSettings.SaveSamplesKey, true);
                 Assert.IsTrue(AssistSettings.SaveSamples);
@@ -382,13 +367,8 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Recorded gameplay in which the number is never on screen (dialogue scenes), one frame a second, through the
-        /// game's stamina reader: any read fails the test. What it read or refused is printed with the moment and
-        /// kept as a small picture to look at. Set KAPTION_ASSIST_VIDEOS to <c>game=folder;game=folder</c>; every <c>*.mp4</c> under a folder
-        /// is played. Footage is never committed, so without the variable the test is inconclusive. The frames come from
-        /// the ffmpeg CLI (the benchmark's prerequisite): the slim OpenCV runtime the app ships has no video module.
-        /// </summary>
+        // Sample dialogue footage without stamina once per second. Bundled OpenCV lacks video support.
+        // For local MP4 files, set KAPTION_ASSIST_VIDEOS to game=folder pairs separated by semicolons.
         [TestMethod]
         [TestCategory("Diagnostics")]
         public void RecordedGameplayWithoutTheNumber_GivesNoReading()
@@ -442,7 +422,6 @@ namespace GI_Test
         }
     }
 
-    /// <summary>The second look at the held frame, on the real backends: needs a desktop.</summary>
     [TestClass]
     public class AssistCaptureTests
     {
@@ -470,7 +449,6 @@ namespace GI_Test
             return (ms[runs / 2], ms[Math.Min(runs - 1, runs * 99 / 100)]);
         }
 
-        /// <summary>Ten anchor patches (a 48x48 picture plus slack) spread over the top of the screen.</summary>
         private static Rectangle[] TenPatches()
         {
             int side = 48 + ScreenProbe.Slack * 2;
@@ -489,8 +467,7 @@ namespace GI_Test
             if (gdi.TryCopyFromLastFrame(patches, buffer) != FrameCopy.Copied) Assert.Inconclusive("The screen cannot be copied right now (a locked PC).");
             Assert.IsTrue(buffer.Any(b => b != 0), "pixels arrived");
 
-            // No pixel is compared with another capture: this path copies the live screen each time, and a desktop
-            // nobody owns may have moved in between. The packing is checked on a frame in memory (AssistWatchTests).
+            // Live captures can differ between calls. Check packing against a fixed frame in memory.
             var (p50, p99) = Time(100, () => gdi.TryCopyFromLastFrame(patches, buffer));
             var (one50, one99) = Time(200, () => gdi.TryCopyFromLastFrame(patches.AsSpan(0, 1), buffer));
             Console.WriteLine($"GDI, 10 patches of {patches[0].Width}x{patches[0].Height}: p50 {p50:0.000} ms, p99 {p99:0.000} ms; one patch (the watch's ration, once a second): p50 {one50:0.000} ms, p99 {one99:0.000} ms");
@@ -525,7 +502,6 @@ namespace GI_Test
                     int at = (2 * patches[0].Width + 3) * 4;
                     Assert.AreEqual((pixel.B, pixel.G, pixel.R), (buffer[at], buffer[at + 1], buffer[at + 2]), "the same frame the capture returned");
                 }
-                // A rectangle off this output is an answer, not an exception.
                 Assert.AreEqual(FrameCopy.OutsideOutput, dxgi.TryCopyFromLastFrame(new[] { new Rectangle(-50_000, 0, 10, 10) }, buffer));
 
                 var probe = new ScreenProbe();

@@ -17,12 +17,8 @@ using Size = System.Drawing.Size;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The stamina reader on composed frames: the app's own icon for each game and a number drawn in a game-like face,
-    /// in a dark pill over a busy scene, laid out as the real frames were measured (digit size, gap, where the "+"
-    /// button sits). Read through the shipping path with the real recognizer on the processor. Real footage is not in
-    /// the repository; <see cref="StaminaFootageTests"/> runs the same path over it when a folder is given.
-    /// </summary>
+    // Synthetic frames combine shipped icons with digits laid out from gameplay measurements.
+    // StaminaFootageTests uses the same CPU recognition path on local footage.
     [TestClass]
     public class StaminaScreenReaderTests
     {
@@ -35,7 +31,7 @@ namespace GI_Test
 
         private static readonly Dictionary<string, Pill> Pills = new()
         {
-            // Genshin: 15 px digits 10 px right of the icon, the "+" about 26 px after them; dialogs write "93 / 200".
+            // Genshin digits are 15 px high, 10 px from the icon. The plus follows by about 26 px. Dialogs use “93 / 200”.
             ["genshin"] = new Pill(15, 10, null, 26, 236, false),
             // Star Rail: grey 16 px digits 11 px right of the icon, "180 / 240" with thin spaces, the "+" 22 px after.
             ["starrail"] = new Pill(16, 11, null, 22, 172, true),
@@ -75,11 +71,7 @@ namespace GI_Test
             return new Bitmap(loaded);
         }
 
-        /// <summary>
-        /// A game picture of <paramref name="client"/> size: a scene of soft shapes, and (when <paramref name="text"/>
-        /// is given) the stamina pill in the top band at <paramref name="xFraction"/> of the width, drawn
-        /// <paramref name="iconScale"/> times the template's size (Genshin's dialogs draw it at 0.86 of the map's).
-        /// </summary>
+        // Genshin dialogs draw the icon at 0.86 times its map size.
         internal static Bitmap Frame(Size client, GameManifest game, string text, double xFraction = 0.78, double iconScale = 1.0,
             int seed = 3, string iconOf = null, bool plus = true, double tracking = 0)
         {
@@ -133,7 +125,6 @@ namespace GI_Test
             }
             if (plus)
             {
-                // The "+" button after the number: as bright as the digits, one wide gap away.
                 float side = (float)(pill.DigitHeight * ui), px = textX + width + (float)(pill.PlusGap * ui), py = y + iconH / 2 - side / 2;
                 using var pen = new Pen(ink, Math.Max(2f, side / 6));
                 g.DrawLine(pen, px, py + side / 2, px + side, py + side / 2);
@@ -219,8 +210,7 @@ namespace GI_Test
         [TestMethod]
         public void AWindowJustOffTheReferenceSize_IsReadInItsOwnPixels()
         {
-            // Within 2 % of 1080 high the strip is searched unscaled; what is found must then not be scaled back, or the
-            // number's cut starts in the wrong place (a pill at x 1500 would be looked for 28 px to the left).
+            // Within 2% of 1080p the search runs unscaled. Scaling back would shift a crop at x=1500 by 28 px.
             foreach (Size size in new[] { new Size(1920, 1060), new Size(1890, 1080), new Size(1950, 1100) })
             foreach (string id in new[] { "genshin", "starrail", "wuwa" })
             {
@@ -267,8 +257,7 @@ namespace GI_Test
         [TestMethod]
         public void DigitsThatTouch_AreReadWhole_NeverAsASmallerNumber()
         {
-            // Tight kerning joins neighbouring digits into one blob. The cut must keep such a blob: dropping the joined
-            // "12" of "120/240" would leave "0/240", a valid-looking and wrong value.
+            // Tight kerning can join “12” in “120/240”. Dropping that blob leaves a plausible but wrong “0/240”.
             var wrong = new List<string>();
             int read = 0, total = 0;
             foreach (string id in new[] { "genshin", "starrail", "wuwa" })
@@ -285,7 +274,7 @@ namespace GI_Test
                 }
             }
             Assert.AreEqual(0, wrong.Count, string.Join(Environment.NewLine, wrong));
-            // Most still read; the tightest ones may be refused, which is the safe answer.
+            // Refusing an unreadable value is safer than guessing.
             Assert.IsTrue(read >= total * 2 / 3, $"only {read} of {total} read");
             Console.WriteLine($"touching digits: {read} of {total} read, none wrong");
         }
@@ -296,21 +285,18 @@ namespace GI_Test
             foreach (string id in new[] { "genshin", "starrail", "wuwa" })
             {
                 GameManifest game = Game(id);
-                // No pill at all, at three sizes and three scenes.
                 foreach (Size size in new[] { new Size(1920, 1080), new Size(3840, 2160), new Size(1600, 900) })
                 for (int seed = 0; seed < 3; seed++)
                 {
                     using Bitmap frame = Frame(size, game, null, seed: 40 + seed);
                     Assert.AreEqual(StaminaSampleOutcome.NoIcon, Read(game, frame).Outcome, $"{id} {size} seed {seed}");
                 }
-                // Another game's icon is not this game's.
                 string other = id == "genshin" ? "wuwa" : "genshin";
                 using (Bitmap frame = Frame(new Size(1920, 1080), game, $"50/{game.Stamina.Max}", iconOf: other))
                     Assert.AreEqual(StaminaSampleOutcome.NoIcon, Read(game, frame).Outcome, $"{id}: {other}'s icon");
                 // The right icon beside a plain count (Genshin's Fragile Resin pill looks like this): no slash, no value.
                 using (Bitmap frame = Frame(new Size(1920, 1080), game, "9", plus: false))
                     Assert.AreNotEqual(StaminaSampleOutcome.Read, Read(game, frame).Outcome, $"{id}: a bare count");
-                // A cap that is not the game's: an old version, another counter, a misread.
                 using (Bitmap frame = Frame(new Size(1920, 1080), game, $"121/{game.Stamina.Max - 40}"))
                 {
                     StaminaSample sample = Read(game, frame);
@@ -345,7 +331,7 @@ namespace GI_Test
             Assert.AreEqual((StaminaSampleOutcome.Read, 121, false), (a.Outcome, a.Value, a.Reused));
             int afterFirst = calls;
 
-            // The scene behind the pill moved, the pill did not: the same pixels, so no second recognition.
+            // Background movement alone must not trigger another recognition of unchanged digits.
             StaminaSample b = Read(game, sameNumberOtherScene, reader, line);
             Assert.AreEqual((StaminaSampleOutcome.Read, 121, true), (b.Outcome, b.Value, b.Reused));
             Assert.AreEqual(afterFirst, calls, "an unchanged number costs no recognition");
@@ -381,7 +367,7 @@ namespace GI_Test
                 Assert.AreEqual(3, Directory.GetFiles(dir, "*.png").Length, "the oldest pictures go first");
                 Assert.IsTrue(Directory.GetFiles(dir).All(f => !f.EndsWith("-read-100.png") && !f.EndsWith("-read-101.png")));
 
-                // A look that found no icon keeps the strip, at most once a minute.
+                // Save at most one missed-icon strip per minute.
                 using Bitmap empty = Frame(client, game, null);
                 using Mat emptyMat = BitmapConverter.ToMat(empty);
                 using var emptyStrip = new Mat(emptyMat, new Rect(area.X, area.Y, area.Width, area.Height));
@@ -391,8 +377,8 @@ namespace GI_Test
                 Assert.IsNotNull(saver.Save(emptyStrip, miss, t.AddMinutes(6).AddSeconds(1)));
                 Assert.IsNull(saver.Save(emptyStrip, new StaminaSample(StaminaSampleOutcome.ReaderBusy, 0, 0.9, 0, default, null, false), t.AddMinutes(9)));
 
-                // The night the clocks go back (Poland, 25 October 2026, 01:00 UTC) local time repeats an hour. The names
-                // are in UTC, so the pictures taken after the change are the ones kept, not the ones deleted.
+                // Poland repeated a local hour at 01:00 UTC on 25 October 2026.
+                // UTC filenames keep newer samples from being pruned first.
                 string night = dir + "-dst";
                 try
                 {
@@ -443,7 +429,7 @@ namespace GI_Test
             }
             times.Sort();
             Console.WriteLine($"look at 3840x2160 with no icon: median {times[times.Count / 2]:0.0} ms, worst {times[^1]:0.0} ms ({area.Width}x{area.Height} strip)");
-            // Generous: other agents share this machine. The look runs off the UI thread once every few seconds.
+            // Allow for shared CPU load. The reader runs off the UI thread every few seconds.
             Assert.IsTrue(times[times.Count / 2] < 250, $"median {times[times.Count / 2]:0.0} ms");
         }
     }

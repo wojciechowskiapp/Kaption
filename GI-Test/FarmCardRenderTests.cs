@@ -13,11 +13,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Renders the farm card to PNG over a game-like backdrop: dark and light, with and without a UID, a weekday and
-    /// Sunday, Polish and English. Output: %TEMP%\kaption-render\farm-card-*.png. Icons come from the app's image
-    /// cache; KAPTION_RENDER_FETCH=1 downloads the missing ones first.
-    /// </summary>
+    // Use the app's cached icons. KAPTION_RENDER_FETCH=1 allows missing icons to download.
     [TestClass]
     public class FarmCardRenderTests
     {
@@ -110,7 +106,6 @@ namespace GI_Test
             return (backdrop, view);
         }
 
-        // Nothing clipped: every text inside the card's width, the card at its fixed width.
         private static void AssertFits(FarmCardView view, string name)
         {
             Assert.AreEqual(404, view.ActualWidth, 0.5, name);

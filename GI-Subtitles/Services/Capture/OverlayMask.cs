@@ -4,16 +4,13 @@ using System.Drawing;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// Blacks Kaption's own windows out of a frame the app is about to read, so it never reads its own Polish line
-    /// (black is below the reader's threshold). Everything is in screen pixels, like the capture itself. A frame can be
-    /// one composition older than the layout, so the areas of the previous read are covered too: a panel that just
-    /// moved, shrank or finished fading is still blacked out where the frame shows it.
+    /// Black falls below the OCR threshold.
+    /// Mask previous positions too because composition can lag the layout.
     /// </summary>
     public static class OverlayMask
     {
         /// <summary>
-        /// The rectangles to fill, relative to the frame: every overlay area, now and at the previous read, cut to the
-        /// captured rectangle. Empty when nothing of Kaption's is inside it.
+        /// Clip screen pixels to the captured rectangle and return frame-relative coordinates.
         /// </summary>
         public static List<Rectangle> Plan(Rectangle capture, IReadOnlyList<Rectangle> now, IReadOnlyList<Rectangle> before = null)
         {
@@ -35,7 +32,6 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        /// <summary>Fills the planned rectangles with black; returns how many were filled.</summary>
         public static int Apply(Bitmap frame, Rectangle capture, IReadOnlyList<Rectangle> now, IReadOnlyList<Rectangle> before = null)
         {
             if (frame == null) return 0;

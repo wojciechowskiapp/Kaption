@@ -10,14 +10,10 @@ namespace GI_Subtitles.Services.Diagnostics
 {
     public sealed record GpuFact(string Name, ulong DedicatedMb, bool IsSoftware);
 
-    /// <summary>The reader as it was built: where it runs, which model, how long its warm-up took.</summary>
     public sealed record ReaderFacts(string Provider, string Model, bool OnGpu, long WarmUpMs);
 
-    /// <summary>
-    /// What this PC is, read once off the UI thread at start (no WMI: Windows' memory call, CPUID and the DXGI list the
-    /// GPU choice already makes). One Info line in app.log, one block in the diagnostic bundle, and the facts a crash
-    /// report carries for players who agreed to the current consent text.
-    /// </summary>
+    // Collect hardware facts once off the UI thread.
+    // Crash reports include them only with the required consent.
     public sealed record PcSnapshot(
         ulong TotalMemoryBytes, ulong FreeMemoryBytes, int LogicalCores, string CpuName, X86Level CpuLevel,
         IReadOnlyList<GpuFact> Gpus, string WindowsVersion)
@@ -33,7 +29,6 @@ namespace GI_Subtitles.Services.Diagnostics
         /// <summary>The graphics card a report names: the biggest hardware one.</summary>
         public GpuFact MainGpu => Gpus.Where(g => !g.IsSoftware).OrderByDescending(g => g.DedicatedMb).FirstOrDefault();
 
-        /// <summary>Reads the PC and keeps it as <see cref="Current"/>. Never throws.</summary>
         public static PcSnapshot CaptureCurrent()
         {
             var snapshot = Capture();
@@ -52,7 +47,7 @@ namespace GI_Subtitles.Services.Diagnostics
         public static PcSnapshot Capture()
         {
             MemoryStatus? memory = null;
-            try { memory = SystemMemory.Read(); } catch { /* the line says unknown */ }
+            try { memory = SystemMemory.Read(); } catch { }
             string cpu = "";
             X86Level level = X86Level.Unknown;
             try { cpu = CpuBaseline.ReadBrand(); level = CpuBaseline.ReadHardware()?.Level ?? X86Level.Unknown; } catch { }
@@ -62,14 +57,13 @@ namespace GI_Subtitles.Services.Diagnostics
                 foreach (GpuAdapterInfo a in DxgiScreenCapture.EnumerateAdapters())
                     gpus.Add(new GpuFact(a.Description ?? "", a.DedicatedMb, a.IsSoftware));
             }
-            catch { /* none listed */ }
+            catch { }
             return new PcSnapshot(memory?.TotalPhysical ?? 0, memory?.AvailablePhysical ?? 0, Environment.ProcessorCount,
                 cpu, level, gpus, Environment.OSVersion.Version.ToString());
         }
 
         public static string Gb(ulong bytes) => (bytes / (1024.0 * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture);
 
-        /// <summary>One line for app.log.</summary>
         public string Describe()
         {
             var sb = new StringBuilder("PC: ");
@@ -83,7 +77,6 @@ namespace GI_Subtitles.Services.Diagnostics
             return sb.ToString();
         }
 
-        /// <summary>The diagnostic bundle's block, with the reader when it is known.</summary>
         public string DescribeBlock(ReaderFacts reader, PcVerdict? verdict)
         {
             var sb = new StringBuilder();

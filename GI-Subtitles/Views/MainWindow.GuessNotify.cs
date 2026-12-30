@@ -12,19 +12,13 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// "Someone passed you in Gendle": the guess ranking notice (design section 6, R4). A background poller reads the
-    /// player's standing; a drop on the selected game's board or the global one becomes one tray balloon a day at most,
-    /// never while subtitles run, a game is in front or Windows says not now. Settings › Start shows the same text in a
-    /// strip while the balloon waits and after it; the strip never stands in for the balloon.
-    /// Never over the game, and never anything that could end the session: the feature has no path to the licence.
-    /// </summary>
+    // Show at most one ranking balloon a day, outside gameplay and translation. The Start strip does not replace it.
+    // Ranking checks must never end the sign-in session.
     public partial class MainWindow
     {
         private GuessStandingPoller _guessPoller;
         private DispatcherTimer _guessGateTicker;
         private readonly GuessNoticeDelivery _guessDelivery = new();
-        /// <summary>The delivery step last logged for the waiting notice, so a re-check logs only a change.</summary>
         private GuessDeliveryStep? _guessLoggedStep;
 
         private void InitGuessNotify()
@@ -48,18 +42,14 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>The selected game's board id (its wire id, "genshin"); null for a game the registry does not list.</summary>
         private static string CurrentGuessBoard() => GameRegistry.Current.Find(Config.Get("Game", "Genshin"))?.Id;
 
         private static bool HasGuessSession() =>
             GuessNotifySettings.StandingUrlOverride != null
             || !string.IsNullOrEmpty(App.LicenseService?.CurrentActivation?.DeviceSessionJwt);
 
-        /// <summary>
-        /// One standing request. <c>since</c> carries each watched board's stored server time (GuessOvertakeRule.Since): the server
-        /// adds the place after the last score only for a board scored on later, so a pass made while Kaption was
-        /// closed still counts.
-        /// </summary>
+        // Send each board's saved server time in since so passes
+        // while Kaption was closed still count.
         private static Task<GuessStanding> FetchGuessStandingAsync(KaptionApiClient api, CancellationToken ct)
         {
             string board = CurrentGuessBoard();
@@ -88,9 +78,8 @@ namespace GI_Subtitles.Views
             if (standing == null || !GuessNotifySettings.Enabled) return;
             GuessNotifySettings.Baselines = _guessDelivery.Read(GuessNotifySettings.Baselines, standing, CurrentGuessBoard(),
                 GuessNotifySettings.Today(DateTime.Now), GuessNotifySettings.LastShownDay, c => GuessNoticeText.Build(c, GuessL), out var candidate);
-            // One line per read: each watched board, what it was measured from, the notice it found, the next read.
             Logger.Log.Info(GuessOvertakeRule.Describe(standing, _guessDelivery.LastOutcome, _guessPoller.DelayAfter(standing)));
-            if (candidate != null) _guessLoggedStep = null; // a fresh notice: its first delivery decision is logged
+            if (candidate != null) _guessLoggedStep = null;
             // A read without a drop replaces what the strip said.
             data?.ShowGuessRankNotice(_guessDelivery.Notice);
             TryDeliverGuessNotice();
@@ -100,14 +89,13 @@ namespace GI_Subtitles.Views
         {
             if (_guessDelivery.Notice == null || !_guessDelivery.Undelivered)
             {
-                // Nothing waits any more (a read without a drop replaced it): its place in the gate's order goes too.
+                // Remove superseded notices from the shared queue too.
                 NoticeGate.Default.Withdraw(NoticeKind.GuessRank);
                 _guessGateTicker?.Stop();
                 return;
             }
             string today = GuessNotifySettings.Today(DateTime.Now);
-            // The notice's own state first (switched off, from an earlier day); only one that could show asks the
-            // app's gate, where it takes its place among the other notices (Services/Notices/NoticeGate).
+            // Only eligible notices may reserve a place in NoticeGate.
             DateTimeOffset now = DateTimeOffset.Now;
             var decision = _guessDelivery.Next(today, GuessNotifySettings.Enabled, NoticeGateResult.Show);
             if (decision.Step == GuessDeliveryStep.ShowBalloon)
@@ -156,7 +144,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Logs a delivery decision once per notice and step: the 60-second re-checks and strip events repeat them.</summary>
+        // Log transitions only because polls repeat every 60 seconds.
         private void LogGuessDecision(GuessDeliveryStep step, string line)
         {
             if (_guessLoggedStep == step) return;
@@ -181,7 +169,7 @@ namespace GI_Subtitles.Views
             data?.ShowGuessRankNotice(null);
         }
 
-        /// <summary>The ranking was opened (balloon or strip): the next drop is measured from the place seen now.</summary>
+        // Opening the ranking resets the baseline for the next drop.
         private void OnGuessLobbyOpened()
         {
             GuessNotifySettings.Baselines = _guessDelivery.LobbyOpened(GuessNotifySettings.Baselines, CurrentGuessBoard());

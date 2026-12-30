@@ -14,8 +14,8 @@
         KeyDown="Window_KeyDown">
 
     <!-- The privacy question (PrivacyQuestionWindow.xaml.cs): asked once, from the main window, never over a running game
-         or on a start into the tray. One row per choice still owed, each with its own switch, all off until the player
-         turns one on. -->
+         or on a start into the tray. One row per choice still owed, each with its own switch: off where a yes is needed, on
+         for the play statistics. -->
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -32,8 +32,9 @@
             <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="0" Opacity="0.28"/>
         </Border.Effect>
 
-        <StackPanel Margin="24,20,16,20">
-            <Grid>
+        <!-- MaxHeight comes from the monitor (SettingsWindow.PcCheck.cs): then the choices scroll and Save stays. -->
+        <DockPanel Margin="24,20,16,20">
+            <Grid DockPanel.Dock="Top">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -47,26 +48,31 @@
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
             </Grid>
-            <TextBlock x:Name="LeadText" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,6,8,16"/>
+            <TextBlock x:Name="LeadText" DockPanel.Dock="Top" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,6,8,16"/>
 
-            <ItemsControl x:Name="Choices" Focusable="False" Margin="0,0,8,0">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,14">
-                            <CheckBox Style="{DynamicResource ToggleSwitch}" IsChecked="{Binding On, Mode=TwoWay}"
-                                      AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Body}">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                    <TextBlock Text="{Binding Body}" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                </StackPanel>
-                            </CheckBox>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <Button x:Name="SaveButton" DockPanel.Dock="Bottom" Style="{DynamicResource ModernButton}" HorizontalAlignment="Right"
+                    Margin="0,8,8,0" MinWidth="96" IsDefault="True" Click="Save_Click"/>
+            <TextBlock x:Name="ErrorText" DockPanel.Dock="Bottom" Style="{DynamicResource HintText}" Foreground="{DynamicResource ErrorBrush}"
+                       Text="{DynamicResource Privacy_Question_SaveFailed}" TextWrapping="Wrap" Margin="0,8,8,0" Visibility="Collapsed"
+                       AutomationProperties.LiveSetting="Assertive"/>
 
-            <Button x:Name="SaveButton" Style="{DynamicResource ModernButton}" HorizontalAlignment="Right" Margin="0,8,8,0"
-                    MinWidth="96" IsDefault="True" Click="Save_Click"/>
-        </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <ItemsControl x:Name="Choices" Focusable="False" Margin="0,0,8,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,14">
+                                <CheckBox Style="{DynamicResource ToggleSwitch}" IsChecked="{Binding On, Mode=TwoWay}"
+                                          AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Body}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Body}" Style="{DynamicResource HintText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
     </Border>
 </Window>

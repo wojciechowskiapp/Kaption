@@ -1,13 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  CrashReportingSdkTests.cs
-//  ---------------------------------------------------------------------------
-//  The crash-report path with the real Sentry SDK, sending to a listener on
-//  this machine (never the kaption-desktop project): an Error log line becomes
-//  an event without the player's name, folders or tokens, nothing leaves without
-//  consent or with an empty DSN, and only error events ever leave (no logs,
-//  metrics, sessions or transactions). A major SDK release can flip a default;
-//  these tests are what tells.
-// ─────────────────────────────────────────────────────────────────────────────
+// Send only redacted errors with consent and a configured DSN.
+// Check SDK defaults against a local listener.
 
 using System;
 using System.Collections.Generic;
@@ -59,8 +51,7 @@ namespace GI_Test
             _hadDsn = AppConfig.Has(DsnKey);
             _dsn = AppConfig.Get<string>(DsnKey, null);
 
-            // Whatever started the SDK before this class (another test, a bootstrap) is closed first: StartSdk keeps
-            // a running SDK, so its DSN would win over the local one and these Error lines would leave the machine.
+            // StartSdk reuses an active SDK. Close it first so a production DSN cannot receive test errors.
             CrashReportingService.Shutdown();
             if (SentrySdk.IsEnabled) SentrySdk.Close();
             Assert.IsFalse(SentrySdk.IsEnabled, "no Sentry SDK may be running when a test starts");
@@ -100,7 +91,7 @@ namespace GI_Test
             else AppConfig.Remove(key);
         }
 
-        /// <summary>The DSN goes in first and is read back, so consent never meets the baked production DSN.</summary>
+        // Verify the local DSN before granting consent so no report can reach production.
         private void StartWithConsent(string dsn)
         {
             AppConfig.Set(DsnKey, dsn);
@@ -128,10 +119,7 @@ namespace GI_Test
             Assert.AreEqual(50, o.MaxBreadcrumbs);
         }
 
-        /// <summary>
-        /// What a player who said yes is promised: a report names the error and the file, and nowhere in it, whatever field
-        /// the SDK puts it in, is their Windows name, a folder of theirs or a token. So every string of the event is read.
-        /// </summary>
+        // Check every event string because the SDK can copy usernames, paths and tokens across fields.
         [TestMethod]
         public void ErrorReports_CarryNoWindowsNameFolderOrToken()
         {
@@ -167,7 +155,7 @@ namespace GI_Test
                     Assert.IsFalse(text.Contains(secret), "a token left: " + text);
                     Assert.IsFalse(text.Contains("mail-" + id), "the e-mail left: " + text);
                 }
-                // The fields the SDK fills with the machine or the person when SendDefaultPii is on.
+                // SendDefaultPii populates these machine and user fields.
                 Assert.IsFalse(root.TryGetProperty("server_name", out _), "no server name");
                 if (root.TryGetProperty("contexts", out var contexts) && contexts.TryGetProperty("device", out var device))
                     Assert.IsFalse(device.TryGetProperty("name", out _), "no device name");
@@ -179,7 +167,6 @@ namespace GI_Test
             StringAssert.Contains(ExceptionValue(exception.RootElement), $"'{id}.json'");
         }
 
-        /// <summary>Every name and string value of an event.</summary>
         private static IEnumerable<string> Strings(JsonElement e) => e.ValueKind switch
         {
             JsonValueKind.Object => e.EnumerateObject().SelectMany(p => Strings(p.Value).Prepend(p.Name)),
@@ -225,10 +212,7 @@ namespace GI_Test
             Assert.AreEqual("app-control", payload.RootElement.GetProperty("tags").GetProperty("context").GetString());
         }
 
-        /// <summary>
-        /// The unhandled-exception handlers log the crash and report its exception: one crash, one event
-        /// (KAPTION-DESKTOP-4 and -5 were the same start-up crash, once from each).
-        /// </summary>
+        // Logging and reporting the same unhandled exception must produce one event.
         [TestMethod]
         public void AHandlerLineItReportsItself_IsOneEvent()
         {
@@ -248,10 +232,7 @@ namespace GI_Test
             Assert.IsFalse(events.Any(e => e.Payload.Contains("Unhandled UI exception")), "the handler's own line stays local");
         }
 
-        /// <summary>
-        /// An error in a loop, whichever way it goes out, gets a few reports a day. It must not hide another error that fails in
-        /// the same .NET call, nor the crash that closes the app, and the player's own log keeps every one of them.
-        /// </summary>
+        // Rate limits must spare distinct errors and fatal crashes. The local log keeps every occurrence.
         [TestMethod]
         public void OneRepeatingError_NeverHidesAnotherOrTheCrash_AndEachDayStartsFresh()
         {
@@ -307,7 +288,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>One .NET failure reached through <paramref name="ours"/>: the deepest frame is always the same.</summary>
+        // Distinct failures can share the deepest .NET frame.
         private static Exception Denied(Action<Action> ours)
         {
             try { ours(() => File.ReadAllText(Path.GetTempPath() + "no such folder/x")); }
@@ -337,7 +318,6 @@ namespace GI_Test
             AppLogger.Log.Error($"no consent {Guid.NewGuid():N}");
             CrashReportingService.ReportException(Thrown(new InvalidOperationException("no consent")), "test");
 
-            // On, then switched off again in the same run.
             AppConfig.Set(ConsentKey, true);
             CrashReportingService.RefreshConsent();
             Assert.IsTrue(CrashReportingService.IsEnabled);
@@ -383,14 +363,10 @@ namespace GI_Test
             Assert.AreEqual(0, others.Count, "only error events (and the SDK's dropped-event counts) leave: " + string.Join(", ", others));
         }
 
-        /// <summary>
-        /// A yes to the first consent text sends what it said (the error, no PC facts) until the new text is answered;
-        /// then reports carry the PC. The exhausted recovery is one event however often it is hit, never an Error line too.
-        /// </summary>
+        // The original consent excludes PC details until the player accepts the updated terms.
         [TestMethod]
         public void PcFacts_OnlyAfterTheNewConsent_AndExhaustedRecoveryIsOneEvent()
         {
-            // The temporary test profile: these keys start absent and are removed again.
             string[] keys = { CrashConsent.TextVersionKey, CrashConsent.PromptShownKey, CrashConsent.PromptShownAtKey, CrashConsent.QuestionVersionKey, CrashConsent.PcFactsKey };
             string id = Guid.NewGuid().ToString("N");
             try
@@ -451,7 +427,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>The whole event as it left: no PC name or figure anywhere, and only the fields the first consent text's events had.</summary>
         private static void AssertNoPcFacts(string payload)
         {
             foreach (string fact in new[] { "Test CPU", "Test GPU", "Test provider", "Test model", "logical cores", "Reading summary", "free memory", "\"pc." })
@@ -459,7 +434,7 @@ namespace GI_Test
             if (GI_Subtitles.Services.Capture.DxgiScreenCapture.TryGetAdapterName(0, out string card) && !string.IsNullOrWhiteSpace(card))
                 Assert.IsFalse(payload.Contains(card), "this machine's graphics card left on the old consent");
 
-            // Names, not values: whatever a new SDK version adds by itself (2.7.0's sent memory and the core count) fails here.
+            // Check field names to catch SDK additions like memory and core count even when their values vary.
             using var doc = JsonDocument.Parse(payload);
             JsonElement root = doc.RootElement;
             Assert.IsFalse(root.TryGetProperty("breadcrumbs", out _), "log lines are no breadcrumbs");
@@ -474,7 +449,6 @@ namespace GI_Test
         private static void AssertOnly(JsonElement element, params string[] allowed) =>
             Assert.AreEqual("", string.Join(", ", element.EnumerateObject().Select(p => p.Name).Except(allowed)), "fields the first consent text does not cover");
 
-        /// <summary>Every log line and report of the PC check: the facts, the reader, a slow PC, an exhausted recovery, the summary.</summary>
         private static void WriteEveryPcLine(string id)
         {
             var pc = new PcSnapshot(8_350_000_000UL, 600_000_000UL, 4, $"Test CPU {id}", X86Level.V3, new[] { new GpuFact($"Test GPU {id}", 128, false) }, "10.0.19045.0");
@@ -508,10 +482,7 @@ namespace GI_Test
             string.Join("\n", root.GetProperty("exception").GetProperty("values").EnumerateArray()
                 .Select(v => v.TryGetProperty("value", out var value) ? value.GetString() : ""));
 
-        /// <summary>
-        /// A Sentry ingest endpoint on localhost: takes envelopes, answers 200 and keeps every item it was sent.
-        /// HttpListener on a localhost prefix needs no URL reservation or admin rights.
-        /// </summary>
+        // A localhost prefix needs no URL reservation or admin rights.
         private sealed class LoopbackSentry : IDisposable
         {
             public sealed record Item(string Type, string Payload);
@@ -592,7 +563,8 @@ namespace GI_Test
                 return ms.ToArray();
             }
 
-            /// <summary>Envelope: a header line, then per item a header line and a payload (length bytes, or one line).</summary>
+            // A Sentry envelope starts with a header line. Each item has a header followed by
+            // the declared number of payload bytes or one line if length is absent.
             private static List<Item> ParseEnvelope(byte[] body)
             {
                 var items = new List<Item>();

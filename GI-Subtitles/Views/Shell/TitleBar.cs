@@ -5,10 +5,7 @@ using System.Windows.Controls.Primitives;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Kaption's title bar (the brand mark, a title, a muted subtitle such as the version, caption buttons). Lives at
-    /// the top of a window's content so ShellWindow.UseChrome can drop the native frame. Template: Themes/Shell.xaml.
-    /// </summary>
+    // The in-content title bar replaces the native frame when ShellWindow.UseChrome is enabled.
     [TemplatePart(Name = "PART_Minimize", Type = typeof(ButtonBase))]
     [TemplatePart(Name = "PART_Maximize", Type = typeof(ButtonBase))]
     [TemplatePart(Name = "PART_Close", Type = typeof(ButtonBase))]
@@ -32,7 +29,6 @@ namespace GI_Subtitles.Views.Shell
         public static readonly DependencyProperty IsMaximizedProperty = DependencyProperty.Register(
             nameof(IsMaximized), typeof(bool), typeof(TitleBar), new PropertyMetadata(false));
 
-        /// <summary>Optional content between the title and the caption buttons (kept hit-testable).</summary>
         public static readonly DependencyProperty ExtraContentProperty = DependencyProperty.Register(
             nameof(ExtraContent), typeof(object), typeof(TitleBar), new PropertyMetadata(null));
 

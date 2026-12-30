@@ -7,10 +7,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>A fix waiting to reach <c>POST /api/community/suggestions</c>.</summary>
+    // Pending POST /api/community/suggestions request.
     public sealed record PendingSuggestion
     {
         public string Id { get; init; } = Guid.NewGuid().ToString("N");
+        /// <summary>Who wrote it. Null in a file of 2.9.2 or older: nobody can prove the author, so it is never sent and expires here.</summary>
+        public string AccountId { get; init; }
+
+        // Only its author's session may carry a fix: the note and the lines around it are theirs.
+        internal bool ForAccount(string accountId) => !string.IsNullOrEmpty(AccountId) && AccountId == accountId;
+
         /// <summary>Wire id (genshin, starrail, zzz).</summary>
         public string Game { get; init; } = "";
         public string Lang { get; init; } = "";
@@ -27,16 +33,15 @@ namespace GI_Subtitles.Services.Community
 
         // EnText is sent exactly as the pack key; edge whitespace does not make it another line.
         internal bool SameLine(PendingSuggestion other) =>
-            other != null &&
-            string.Equals(Game, other.Game, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(Lang, other.Lang, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals((EnText ?? "").Trim(), (other.EnText ?? "").Trim(), StringComparison.Ordinal);
+            other != null && (AccountId ?? "") == (other.AccountId ?? "") && IsLine(other.Game, other.Lang, other.EnText);
+
+        internal bool IsLine(string game, string lang, string enText) =>
+            string.Equals(Game, game, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Lang, lang, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals((EnText ?? "").Trim(), (enText ?? "").Trim(), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// Suggestions that have not reached the server yet, kept in <c>%APPDATA%\Kaption\community-queue.json</c> so an
-    /// offline evening or a closed app loses nothing. Thread-safe; every change is written through.
-    /// </summary>
+    // Persist each change to community-queue.json under lock so offline suggestions survive a restart.
     public sealed class SuggestionQueue
     {
         public const int MaxItems = 200;
@@ -49,6 +54,7 @@ namespace GI_Subtitles.Services.Community
         private readonly Func<DateTimeOffset> _clock;
         private List<PendingSuggestion> _items = new List<PendingSuggestion>();
         private bool _loaded;
+        private bool _unsaved;
 
         public SuggestionQueue(string path, Func<DateTimeOffset> clock = null)
         {
@@ -68,7 +74,6 @@ namespace GI_Subtitles.Services.Community
             get { lock (_gate) { EnsureLoadedLocked(); return _items.ToList(); } }
         }
 
-        /// <summary>1 min, doubling per failed attempt, at most 6 h.</summary>
         public static TimeSpan Backoff(int attempts)
         {
             if (attempts <= 1) return FirstRetry;
@@ -105,7 +110,6 @@ namespace GI_Subtitles.Services.Community
             Logger.Log.Warn($"The fix send queue is full ({MaxItems}); the {over} oldest waiting suggestion(s) were dropped.");
         }
 
-        /// <summary>Items whose next attempt is due, oldest first; expired ones are dropped on the way.</summary>
         public IReadOnlyList<PendingSuggestion> Due()
         {
             lock (_gate)
@@ -121,38 +125,55 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        /// <summary>The earliest time anything is due, or null when the queue is empty.</summary>
-        public DateTimeOffset? NextDue()
+        internal bool Contains(string id)
+        {
+            lock (_gate) return _items.Any(i => i.Id == id);
+        }
+
+        public DateTimeOffset? NextDue(string accountId)
         {
             lock (_gate)
             {
                 EnsureLoadedLocked();
-                return _items.Count == 0 ? (DateTimeOffset?)null : _items.Min(i => i.NextAttemptAt);
+                return _items.Where(i => i.ForAccount(accountId)).Min(i => (DateTimeOffset?)i.NextAttemptAt);
             }
         }
 
         public void Complete(string id) => Remove(id);
 
-        /// <summary>Takes back a not-yet-sent suggestion for the line (its fix was removed); true when one was waiting.</summary>
-        public bool Withdraw(string game, string lang, string enText)
+        /// <summary>
+        /// Takes back a waiting suggestion; true when it was still waiting. Throws when the file cannot say so too:
+        /// the next start would send it.
+        /// </summary>
+        public bool Withdraw(string id)
         {
-            var probe = new PendingSuggestion { Game = game ?? "", Lang = lang ?? "", EnText = enText ?? "" };
             lock (_gate)
             {
                 EnsureLoadedLocked();
-                if (_items.RemoveAll(i => i.SameLine(probe)) == 0) return false;
-                PersistLocked();
-                return true;
+                if (!_loaded) throw new IOException("The fix send queue could not be read.");
+                int index = _items.FindIndex(i => i.Id == id);
+                // Gone here, but the file may still hold it: the next start would send it.
+                if (index < 0) return _unsaved ? throw new IOException("The fix send queue could not be saved.") : false;
+                var item = _items[index];
+                _items.RemoveAt(index);
+                if (PersistLocked()) return true;
+                _items.Insert(index, item);
+                throw new IOException("The fix send queue could not be saved.");
             }
         }
 
-        /// <summary>Waiting suggestions for one game and language.</summary>
-        public int CountFor(string game, string lang)
+        /// <summary>The exit's last try to write what could not be written before.</summary>
+        internal void SaveIfOwed()
+        {
+            lock (_gate) if (_loaded || _items.Count > 0) EnsureLoadedLocked();
+        }
+
+        public int CountFor(string game, string lang, string accountId)
         {
             lock (_gate)
             {
                 EnsureLoadedLocked();
-                return _items.Count(i => string.Equals(i.Game, game, StringComparison.OrdinalIgnoreCase)
+                return _items.Count(i => i.ForAccount(accountId) && string.Equals(i.Game, game, StringComparison.OrdinalIgnoreCase)
                                       && string.Equals(i.Lang, lang, StringComparison.OrdinalIgnoreCase));
             }
         }
@@ -162,7 +183,6 @@ namespace GI_Subtitles.Services.Community
             if (Remove(id)) Logger.Log.Warn($"A fix suggestion was not accepted by the server and was dropped: {reason}");
         }
 
-        /// <summary>Counts a failed attempt and schedules the next one; returns when it is due.</summary>
         public DateTimeOffset Retry(string id, string error, TimeSpan? notBefore = null)
         {
             lock (_gate)
@@ -182,8 +202,8 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        /// <summary>Moves every waiting item to no earlier than <paramref name="time"/> (one offline failure pauses all).</summary>
-        public void DeferAll(DateTimeOffset time)
+        // One offline failure delays this account’s queue.
+        public void DeferAll(DateTimeOffset time, string accountId)
         {
             lock (_gate)
             {
@@ -191,7 +211,7 @@ namespace GI_Subtitles.Services.Community
                 bool changed = false;
                 for (int i = 0; i < _items.Count; i++)
                 {
-                    if (_items[i].NextAttemptAt >= time) continue;
+                    if (!_items[i].ForAccount(accountId) || _items[i].NextAttemptAt >= time) continue;
                     _items[i] = _items[i] with { NextAttemptAt = time };
                     changed = true;
                 }
@@ -210,15 +230,17 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        // ── file ─────────────────────────────────────────────────────────
-
         // A file that cannot be read right now is never overwritten; what was queued meanwhile is merged in later.
         private void EnsureLoadedLocked()
         {
-            if (_loaded) return;
+            if (_loaded)
+            {
+                if (_unsaved) PersistLocked();
+                return;
+            }
             var fromDisk = Read(_path, out var state);
             if (state == LayerFileState.Unreadable) return;
-            bool hadPending = _items.Count > 0;
+            bool changed = _items.Count > 0;
             // Queued while the file was unreadable, so newer than its copy of the same line.
             foreach (var pending in _items)
             {
@@ -228,12 +250,12 @@ namespace GI_Subtitles.Services.Community
             _items = fromDisk;
             TrimToCapLocked();
             _loaded = true;
-            if (hadPending || state == LayerFileState.Corrupt) PersistLocked();
+            if (changed || state == LayerFileState.Corrupt) PersistLocked();
         }
 
-        private void PersistLocked()
+        private bool PersistLocked()
         {
-            if (!_loaded) return;
+            if (!_loaded) return false;
             try
             {
                 AtomicFile.WriteAllBytes(_path, LayerFiles.Build(w =>
@@ -244,6 +266,7 @@ namespace GI_Subtitles.Services.Community
                     {
                         w.WriteStartObject();
                         w.WriteString("id", i.Id);
+                        if (i.AccountId != null) w.WriteString("accountId", i.AccountId);
                         w.WriteString("game", i.Game);
                         w.WriteString("lang", i.Lang);
                         w.WriteString("enText", i.EnText);
@@ -260,11 +283,15 @@ namespace GI_Subtitles.Services.Community
                     }
                     w.WriteEndArray();
                 }));
+                _unsaved = false;
+                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // Still queued in memory; the next change writes it again.
+                // The next use of the queue writes it again, at the latest the exit.
+                _unsaved = true;
                 Logger.Log.Warn($"Could not save the fix send queue: {ex.Message}");
+                return false;
             }
         }
 
@@ -285,6 +312,7 @@ namespace GI_Subtitles.Services.Community
                     items.Add(new PendingSuggestion
                     {
                         Id = id.Length > 0 ? id : Guid.NewGuid().ToString("N"),
+                        AccountId = LayerFiles.Has(e, "accountId") ? LayerFiles.Str(e, "accountId") : null,
                         Game = game,
                         Lang = lang,
                         EnText = en,

@@ -6,15 +6,10 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Themes
 {
-    /// <summary>
-    /// Per-game colours as resource keys derived from the GameId: Game&lt;Stem&gt;Brush, Game&lt;Stem&gt;Color,
-    /// Game&lt;Stem&gt;GlowColor (Tokens.xaml) and RailIndicator&lt;Stem&gt;Brush (Palette.*.xaml). Genshin, Star Rail
-    /// and ZZZ keep the keys those files define; any other listed game gets them from its manifest at startup, so
-    /// views can bind every game with DynamicResource and a new game needs no XAML.
-    /// </summary>
+    // Fill missing theme keys from game manifests so adding a game needs no XAML.
     public static class GameLook
     {
-        /// <summary>The key stem for a GameId: as written, with an all-capitals id title-cased (ZZZ → Zzz).</summary>
+        // Resource keys title-case all-capital IDs (ZZZ becomes Zzz).
         public static string KeyStem(string gameId)
         {
             if (string.IsNullOrEmpty(gameId)) return string.Empty;
@@ -23,18 +18,16 @@ namespace GI_Subtitles.Themes
         }
 
         public static string AccentBrushKey(string game) => "Game" + StemOf(game) + "Brush";
-        public static string AccentColorKey(string game) => "Game" + StemOf(game) + "Color";
         public static string GlowColorKey(string game) => "Game" + StemOf(game) + "GlowColor";
         public static string RailIndicatorKey(string game) => "RailIndicator" + StemOf(game) + "Brush";
 
-        // Any spelling of a listed game finds it; anything else borrows the first game's keys, as before.
+        // Unknown IDs use the first game's keys.
         private static string StemOf(string game)
         {
             var registry = GameRegistry.Current;
             return KeyStem((registry.FindLoose(game) ?? registry.Default)?.GameId ?? "Genshin");
         }
 
-        /// <summary>Adds the theme-independent keys (accent colour and brush, glow) each listed game lacks.</summary>
         public static void AddMissingTokens(ResourceDictionary target, GameRegistry registry = null)
         {
             foreach (GameManifest m in (registry ?? GameRegistry.Current).Listed)
@@ -47,7 +40,6 @@ namespace GI_Subtitles.Themes
             }
         }
 
-        /// <summary>Adds each listed game's missing rail indicator to a palette: the accent on dark, accentDark on light.</summary>
         public static ResourceDictionary AddMissingPaletteKeys(ResourceDictionary palette, bool dark, GameRegistry registry = null)
         {
             foreach (GameManifest m in (registry ?? GameRegistry.Current).Listed)
@@ -60,7 +52,6 @@ namespace GI_Subtitles.Themes
             return palette;
         }
 
-        /// <summary>The manifest accent of <paramref name="game"/> (any spelling); the first game's for anything else.</summary>
         public static Color AccentOf(string game)
         {
             var registry = GameRegistry.Current;

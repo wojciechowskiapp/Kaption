@@ -35,8 +35,8 @@ A new dialogue game needs both halves.
    every row, with a margin, in fractions of the window: `x` is its left edge divided by the width, `y` its top divided
    by the height, `w` and `h` its size divided the same way. `text` inside it is the tight box round the letters of
    all the lines you measured. Note what you measured in `desktop.notes`.
-4. **Pick the speaker rule:** `desktop.vision.classifier` is `geometry` or `speaker-row`, or left out for the accent
-   colour (`game.schema.json` says what each one expects). A game that shows its speaker in none of these ways needs a
+4. **Pick the speaker rule:** `desktop.vision.classifier` can be `geometry`, `speaker-row`, `inline-speaker` or `centred-row`. Omit it
+   to use the accent colour (`game.schema.json` says what each one expects). A game that shows its speaker in none of these ways needs a
    new classifier in `GI-Subtitles/Services/OCR/Classification/`.
 5. **Name the game in the app:** add `Game_<gameId>` to `GI-Subtitles/Resources/Strings.en-US.xaml` and
    `Strings.pl-PL.xaml`; a test checks both.
@@ -104,7 +104,8 @@ After a change, build the app and run the desktop tests (`dotnet test GI-Test/GI
 Rules that keep the live games working: `id`, `gameId`, `site.hub`, `site.guideKey` and the guide paths never
 change once a game ships. `id` is always `gameId` lower-cased. A key left out of `desktop.vision` or
 `desktop.pacing` keeps the app's default. A candidate becomes a game by moving to `games/<key>.json` with the same
-key as its id, which keeps its votes.
+key as its id, which keeps its votes. While it is `planned` it also needs the candidate's `pitch`: without one the game
+leaves the vote and the public catalogue.
 
 `site.guessName` (optional) is the daily guessing game's own name on the site: Gendle, Stardle, Zendle, Wuwdle. It
 titles the game's guess hub ("Gendle – daily Genshin Impact character guessing game") and starts every shared result
@@ -199,8 +200,8 @@ When you copy another game's manifest for a new game, delete its `desktop.study`
 `desktop.answers.optionRoles`, which switches on translating the choices on screen. `noticeLines` (150 when left out)
 is how many lines a session needs before the app itself mentions the lesson.
 
-The old `desktop.answer` rectangle (fractions of the 16:9 band) is still required and read by nothing; it goes once
-the answers card ships.
+`desktop.questGuides` (optional) says the site has quest guides for the game: Start offers them, and the quest search
+reads `/data/quests/<id>.json`. It needs `site.hub`.
 
 When the executable name is generic (Unreal's `Client-Win64-Shipping` is shared by many games), set
 `"detect": { …, "requireTitle": true }`: the app then counts a process as the game only while one of its windows

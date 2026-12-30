@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace GI_Subtitles.Services.Assist.Table
 {
-    /// <summary>What a row of a pull history is worth to the count.</summary>
     public enum PullRank
     {
         Other,
@@ -13,65 +12,45 @@ namespace GI_Subtitles.Services.Assist.Table
         Top,
     }
 
-    /// <summary>One vouched-for row: the game's own time, its rank and its name's ink as a small grid (never read as text).</summary>
+    // Use game time and rank. Compare ink grids without reading names as text.
     public readonly record struct PullRow(DateTime Time, PullRank Rank, byte[] Signature);
 
-    /// <summary>
-    /// One page as the game numbers it, its filled rows newest first. <see cref="Total"/> is the number of pages the
-    /// game prints beside it ("3/12"), 0 when it prints none: then a page with fewer rows than a page holds is the last.
-    /// </summary>
+    // Pages use game numbering, newest rows first. With no printed total, a short page marks the end.
     public sealed record PullPage(int Number, PullRow[] Rows, int Total = 0);
 
-    /// <summary>
-    /// The numbers a game's manifest gives the count. A cap is the pull on which that rank is certain, so a run of
-    /// that many rows without one cannot be real; 0 switches a check off.
-    /// </summary>
+    // A guaranteed rank cannot be absent for a full run of the cap. Zero disables that check.
     public sealed record PullRules(int PerPage, int TopRunMax, int NextRunMax, int[] GroupSizes, int SignatureTolerance);
 
     public enum PullVerdictKind
     {
-        /// <summary>No number: <see cref="PullVerdict.Why"/> and <see cref="PullVerdict.Page"/> say what is missing.</summary>
         Nothing,
         /// <summary>Every page from the first to here is read and none holds a top row yet.</summary>
         AtLeast,
         /// <summary>The same, and the game shows no older pulls.</summary>
         AtLeastEnd,
-        /// <summary>Every page from the first to the one with the top row is read and every check holds.</summary>
         Complete,
     }
 
-    /// <summary>Why there is no number. Each is "flip to that page" or "this is not a history I can vouch for".</summary>
     public enum PullGap
     {
         None,
         FirstPageNotSeen,
-        /// <summary>A page between the first and the furthest one read was never read.</summary>
         PageMissing,
-        /// <summary>The page on screen had a row that was refused.</summary>
         PageNotRead,
-        /// <summary>The page number itself was not read.</summary>
         PageNumberNotRead,
         TimesRise,
         GroupSize,
         OverTopRun,
         OverNextRun,
         RowsAfterTheEnd,
-        /// <summary>A page that is not the last by the game's own count has fewer rows than a page holds.</summary>
+        // Only the final page may have fewer rows than expected.
         ShortPage,
     }
 
-    /// <summary>
-    /// What the pages read so far prove. <see cref="Page"/> is the page the verdict is about: the one with the top
-    /// row, the next one to flip to, or the one that is missing.
-    /// </summary>
     public sealed record PullVerdict(PullVerdictKind Kind, int Count, int Page, PullGap Why, int PagesRead) : AssistDetail;
 
-    /// <summary>
-    /// Pages of a pull history in, what they prove out. The count is the rows from the newest back to the first
-    /// top-rarity row, and it is given only when every page from the first to that row was read, in the game's own
-    /// numbering, and nothing about them is impossible. Pure: no pixels, no clock, nothing kept outside this object.
-    /// A page that comes back with other rows means the history moved, and everything read before it is dropped.
-    /// </summary>
+    // Count back to the latest top rank only across consecutive verified pages.
+    // A changed page invalidates the entire history because a new pull can shift every row.
     public sealed class PullChain
     {
         private readonly PullRules _rules;
@@ -94,7 +73,6 @@ namespace GI_Subtitles.Services.Assist.Table
             _furthest = 0;
         }
 
-        /// <summary>A page whose every row was vouched for.</summary>
         public PullVerdict Observe(PullPage page)
         {
             if (page == null) throw new ArgumentNullException(nameof(page));
@@ -116,11 +94,7 @@ namespace GI_Subtitles.Services.Assist.Table
             return Evaluate();
         }
 
-        /// <summary>
-        /// The page on screen was not read (a row was refused). If that page was held, what was held may be an older
-        /// state of it (a pull shifts every row), so everything read so far goes: a count never rests on a page that
-        /// could not be read again.
-        /// </summary>
+        // A failed reread also invalidates a cached page and the count based on it.
         public PullVerdict NotRead(int number)
         {
             if (_pages.ContainsKey(number)) Reset();
@@ -138,9 +112,9 @@ namespace GI_Subtitles.Services.Assist.Table
             {
                 if (!_pages.TryGetValue(number, out PullPage page))
                 {
-                    // The rows of the top row's moment run on to a page not read yet: so far they are a size the game has.
+                    // A pull can span the next unread page.
                     if (complete != null) return complete;
-                    // The history ended: its last moment is whole, so it is one pull of a size the game has.
+                    // At the end of history the final pull must have an allowed size.
                     if (ended && group > 0 && !GroupAllowed(group)) return Nothing(PullGap.GroupSize, number - 1, number - 1);
                     if (number <= _furthest) return Nothing(PullGap.PageMissing, number, number - 1);
                     return new PullVerdict(ended ? PullVerdictKind.AtLeastEnd : PullVerdictKind.AtLeast, count, ended ? number - 1 : number, PullGap.None, number - 1);
@@ -157,7 +131,7 @@ namespace GI_Subtitles.Services.Assist.Table
                     }
                     else
                     {
-                        // The rows of one moment ended: together they were one pull, of a size the game has.
+                        // Rows sharing a timestamp form one pull of a permitted size.
                         if (group > 0 && !GroupAllowed(group)) return Nothing(PullGap.GroupSize, number, number - 1);
                         group = 1;
                     }
@@ -177,8 +151,7 @@ namespace GI_Subtitles.Services.Assist.Table
                     else if (_rules.NextRunMax > 0 && ++withoutNext >= _rules.NextRunMax) return Nothing(PullGap.OverNextRun, number, number - 1);
                 }
                 bool isShort = page.Rows.Length < _rules.PerPage;
-                // With the game's own count of pages the last page is the one it says; a short page before it is a
-                // list still being drawn. Without the count a short page is the only sign of the end.
+                // With a printed total, a short intermediate page is still loading.
                 if (page.Total > 0 && isShort && number < page.Total) return Nothing(PullGap.ShortPage, number, number - 1);
                 if (page.Total > 0 ? number == page.Total : isShort) ended = true;
             }
@@ -210,10 +183,8 @@ namespace GI_Subtitles.Services.Assist.Table
             return true;
         }
 
-        /// <summary>
-        /// How far two ink grids are apart, 0 (the same) to 255: what differs between them as a share of the ink of
-        /// the fuller one, so a short name and a long one are judged alike. Grids of two sizes are as far apart as can be.
-        /// </summary>
+        // Scale differences to 0–255 by the fuller grid's ink so name length does not bias the score.
+        // Different grid sizes always count as maximally different.
         public static int SignatureDistance(byte[] a, byte[] b)
         {
             if (a == null || b == null) return a == b ? 0 : 255;

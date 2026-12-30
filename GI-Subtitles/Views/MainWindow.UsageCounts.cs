@@ -15,10 +15,7 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views;
 
-/// <summary>
-/// What the overlay's side of the app gives the usage counts (Services/Usage/UsageCounters.cs), all of it nothing while the
-/// player has them off: the time and lines of play, the facts of the day, the start's gates.
-/// </summary>
+// Collect playtime, line counts and start outcomes only when enabled.
 public partial class MainWindow
 {
     private long _playCountedAt;
@@ -28,18 +25,16 @@ public partial class MainWindow
 
     private void InitUsageCounts() => UsageCounters.Default.SetGame(GameRegistry.Current.Find(Game)?.Id);
 
-    /// <summary>Translation runs, subtitles are shown and the game is in front.</summary>
     private bool PlayingWithSubtitles() =>
         OCRTimer.IsEnabled && ShowText && ClassifyForegroundWindow(GetForegroundWindow()) == ForegroundTarget.Game;
 
-    /// <summary>Once per new line, on the read path: a flag check and an interlocked add.</summary>
     private static void CountLineShown()
     {
         UsageCounters.Default.Add(UsageItems.LinesShown);
         UsageCounters.Default.AddFirstRun(UsageItems.FirstRunLine);
     }
 
-    /// <summary>Every ten seconds, with the subtitle time. Facts are counted once a day whatever the number of ticks.</summary>
+    // Count each fact once per day even though the timer runs every ten seconds.
     private void CountPlayAndFacts()
     {
         UsageCounters counts = UsageCounters.Default;
@@ -49,13 +44,11 @@ public partial class MainWindow
             long now = Environment.TickCount64;
             if (PlayingWithSubtitles())
             {
-                // Same rule as SubtitleUsage: a longer gap was sleep or a frozen window, not play.
+                // Same rule as SubtitleUsage: a longer gap was sleep
+                // or a frozen window, not play.
                 long since = now - _playCountedAt;
                 if (_playCountedAt > 0 && since is >= 1_000 and <= 20_000)
-                {
                     counts.Add(UsageItems.PlaySeconds, (int)(since / 1000));
-                    counts.AddDaily(UsageItems.PlayHour(DateTime.Now));
-                }
                 _playCountedAt = now;
             }
             else _playCountedAt = 0;
@@ -79,7 +72,7 @@ public partial class MainWindow
         }
         catch (Exception error)
         {
-            _usageFactsFailed = true; // counting is never worth a line every ten seconds
+            _usageFactsFailed = true;
             Logger.Log.Warn($"Usage counts: the facts of the day stopped until the next start ({error.GetType().Name}).");
         }
     }
@@ -97,13 +90,11 @@ public partial class MainWindow
             : UsageItems.ReaderCpuAfterGpu);
     }
 
-    /// <summary>
-    /// The eight checks before translation may start, in their order; each says in its own dialog why it stopped the start.
-    /// Every start by the player goes through here (.claude/rules/ocr-start-gates.md).
-    /// </summary>
+    // Every player start must pass these checks in order.
+    // Each blocked gate explains the next step.
     private bool PassStartGates(Action onceRenewed)
     {
-        // A game switch waiting for its restart is the same first check, but it says nothing about the sign-in.
+        // A pending switch blocks the same gate without implying a sign-in failure.
         bool switching = GameSwitchPending();
         if (!TryGateOcrStart(onceRenewed)) return switching ? false : Blocked(UsageItems.BlockedLicence);
         if (!TryGateInitialDictionarySync()) return Blocked(UsageItems.BlockedSync);
@@ -113,7 +104,8 @@ public partial class MainWindow
         if (!TryGateGameRunning()) return Blocked(UsageItems.BlockedNoGame);
         if (!TryGateFullscreenTip()) return Blocked(UsageItems.BlockedDisplayTip);
         if (!TryGateOverlayNotInRegion()) return Blocked(UsageItems.BlockedOverlay);
-        // The first line ends the first run, and it can come before the ten-second look at these three.
+        // The first line ends the first run,
+        // and it can come before the ten-second look at these three.
         UsageCounters.Default.AddFirstRun(UsageItems.FirstRunSignedIn);
         UsageCounters.Default.AddFirstRun(UsageItems.FirstRunPack);
         UsageCounters.Default.AddFirstRun(UsageItems.FirstRunRegion);
@@ -122,6 +114,7 @@ public partial class MainWindow
         static bool Blocked(UsageItem why)
         {
             Count(why);
+            Services.Diagnostics.RunStats.Default.GateClosed(why.Word);
             return false;
         }
     }

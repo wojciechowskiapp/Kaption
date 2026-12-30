@@ -1,7 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Light semantic palette. Same keys as Palette.Dark.xaml; ThemeService swaps one for the other at app
-         level, so views reference these keys with DynamicResource. GI-Test/PaletteContrastTests checks AA. -->
+    <!-- Keep keys in sync with Palette.Dark.xaml. Use DynamicResource for live theme changes. -->
 
     <Color x:Key="AccentColor">#4F46E5</Color>
     <Color x:Key="AccentHoverColor">#4338CA</Color>
@@ -15,7 +14,7 @@
     <Color x:Key="BorderFocusColor">#6366F1</Color>
     <Color x:Key="TextColor">#111827</Color>
     <Color x:Key="TextSecondaryColor">#4B5563</Color>
-    <!-- #6B7280 was 4.35:1 on Surface2 (title and status bars); one step darker passes everywhere. -->
+    <!-- #6B7280 gives only 4.35:1 on Surface2. Use the darker step to meet AA throughout. -->
     <Color x:Key="TextTertiaryColor">#636A78</Color>
     <!-- Red 700: Red 600 was 4.29:1 on its own tint. -->
     <Color x:Key="ErrorColor">#B91C1C</Color>
@@ -35,14 +34,11 @@
     <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource AccentPressedColor}"/>
     <SolidColorBrush x:Key="AccentLightBrush" Color="{StaticResource AccentLightColor}"/>
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#E0E7FF"/>
-    <!-- Accent as text (links, selected labels) and as a fill under white text (filled buttons). -->
     <SolidColorBrush x:Key="AccentTextBrush" Color="#4F46E5"/>
     <SolidColorBrush x:Key="AccentFillBrush" Color="#4F46E5"/>
     <SolidColorBrush x:Key="AccentFillHoverBrush" Color="#4338CA"/>
     <SolidColorBrush x:Key="AccentFillPressedBrush" Color="#3730A3"/>
-    <!-- A screen's one primary action (Start's "Uruchom", the sign-in button, setup's last step): the brand gradient of
-         Tokens.xaml under white text, 5:1 or more on every stop. A palette key rather than the token so that high contrast
-         maps it to the system highlight with the rest of the AccentFill keys. -->
+    <!-- White text has at least 5:1 contrast at each stop. High contrast replaces this brush with the system highlight. -->
     <LinearGradientBrush x:Key="AccentFillHeroBrush" StartPoint="0,0" EndPoint="1,1">
         <GradientStop Color="#2563EB" Offset="0"/>
         <GradientStop Color="#7C3AED" Offset="1"/>
@@ -54,7 +50,7 @@
     <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}"/>
     <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}"/>
     <SolidColorBrush x:Key="Surface2Brush" Color="{StaticResource Surface2Color}"/>
-    <!-- The rail's active indicator in the current game's colour (the games' accents deepened to 4:1 or more on the selected item). -->
+    <!-- Darken game accents to at least 4:1 against the selected item. -->
     <SolidColorBrush x:Key="RailIndicatorGenshinBrush" Color="#A86A05"/>
     <SolidColorBrush x:Key="RailIndicatorStarRailBrush" Color="#0B7C90"/>
     <SolidColorBrush x:Key="RailIndicatorZzzBrush" Color="#5B6272"/>
@@ -99,7 +95,6 @@
     <SolidColorBrush x:Key="ElevationBorderBrush" Color="{StaticResource CardBorderColor}"/>
     <SolidColorBrush x:Key="OverlayBorderBrush" Color="#D5DAE3"/>
     <SolidColorBrush x:Key="SkeletonBrush" Color="#E9ECF2"/>
-    <!-- Window frame and caption buttons; close turns red on hover in both themes (Windows convention). -->
     <SolidColorBrush x:Key="WindowBorderBrush" Color="#CDD3DD"/>
     <SolidColorBrush x:Key="CaptionHoverBrush" Color="#E4E7EE"/>
     <SolidColorBrush x:Key="CaptionCloseHoverBrush" Color="#C42B1C"/>

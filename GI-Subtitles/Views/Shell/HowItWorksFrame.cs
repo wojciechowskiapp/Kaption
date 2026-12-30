@@ -3,18 +3,15 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// One frame of setup's "how it works" strip, drawn rather than shipped as a picture: a game scene with its dialogue box
-    /// (1), the box framed while Kaption reads it (2), the Polish subtitle above the box (3). The scene is the game's, so it
-    /// looks the same in both palettes; only the frame's hairline follows the palette. Decorative: the captions carry the
-    /// meaning.
-    /// </summary>
+    // Keep the game scene identical across themes.
+    // Captions convey the meaning without the illustration.
     public sealed class HowItWorksFrame : FrameworkElement
     {
         public static readonly DependencyProperty StageProperty = DependencyProperty.Register(
             nameof(Stage), typeof(int), typeof(HowItWorksFrame), new FrameworkPropertyMetadata(1, FrameworkPropertyMetadataOptions.AffectsRender));
 
-        /// <summary>1: the game shows a line; 2: Kaption reads it; 3: the Polish line above it.</summary>
+        // Frames show the original dialogue,
+        // the capture area and the translated line in that order.
         public int Stage
         {
             get => (int)GetValue(StageProperty);
@@ -49,7 +46,6 @@ namespace GI_Subtitles.Views.Shell
             clip.Freeze();
 
             dc.PushClip(clip);
-            // The scene: dusk sky, a range of hills.
             var sky = new LinearGradientBrush(Token("IllustrationSkyTopColor", Color.FromRgb(0x26, 0x30, 0x4A)),
                 Token("IllustrationSkyBottomColor", Color.FromRgb(0x5C, 0x6F, 0x8F)), 90);
             sky.Freeze();
@@ -66,7 +62,6 @@ namespace GI_Subtitles.Views.Shell
             hills.Freeze();
             dc.DrawGeometry(Solid(Token("IllustrationHillColor", Color.FromRgb(0x1C, 0x23, 0x33))), null, hills);
 
-            // The game's dialogue box: a name and two lines of its own (English) text.
             var box = new Rect(10, h - 34, w - 20, 26);
             dc.DrawRoundedRectangle(Solid(Token("IllustrationDialogueColor", Color.FromArgb(0xCC, 0x0F, 0x12, 0x20))), null, box, 4, 4);
             var text = Solid(Token("IllustrationTextColor", Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)));
@@ -77,7 +72,6 @@ namespace GI_Subtitles.Views.Shell
 
             if (Stage == 2)
             {
-                // Kaption reads the box: the area it watches, outlined in the brand's light indigo, with a reading line.
                 var reading = Token("Indigo300", Color.FromRgb(0xA5, 0xB4, 0xFC));
                 var pen = new Pen(Solid(reading), 1.5) { DashStyle = new DashStyle(new double[] { 3, 2 }, 0) };
                 pen.Freeze();
@@ -87,7 +81,6 @@ namespace GI_Subtitles.Views.Shell
             }
             else if (Stage == 3)
             {
-                // The Polish subtitle above the box: Kaption's own panel and line, the overlay's tokens.
                 var panel = Token("OverlayPanelColor", Colors.Black);
                 var line = new Rect(w * 0.16, box.Y - 22, w * 0.68, 16);
                 dc.DrawRoundedRectangle(Solid(Color.FromArgb(0xC8, panel.R, panel.G, panel.B)), null, line, 5, 5);
@@ -96,7 +89,6 @@ namespace GI_Subtitles.Views.Shell
             }
             dc.Pop();
 
-            // The frame's hairline follows the palette.
             if (TryFindResource("CardBorderBrush") is Brush border)
             {
                 var edge = new Pen(border, 1);

@@ -1,7 +1,3 @@
-// The update step at the very start of the app (2026-12-02, owner: "updates are always first"). A start that something
-// later stops (a refused sign-in, a missing file key, a held settings file, a crash in a later step) must still receive
-// the release that repairs it.
-
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -12,29 +8,27 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Update
 {
-    /// <summary>What the start's update step needs from Velopack; <see cref="UpdateService"/> in the app, a fake in tests.</summary>
     public interface IAppUpdater
     {
-        /// <summary>Runs from a Velopack install; read from the install folder, never the network.</summary>
+        /// <summary>Determine installation from local files, even when offline.</summary>
         bool IsInstalled { get; }
 
         Task<UpdateCheckResult> CheckAsync(CancellationToken ct);
 
         Task<bool> DownloadAsync(UpdateCheckResult result, IProgress<double> progress, CancellationToken ct);
 
-        /// <summary>The player chose "Remind me later" on the banner for this version less than a day ago.</summary>
+        /// <summary>Deferral applies to this version for one day.</summary>
         bool IsDeferred(UpdateCheckResult result);
 
         /// <summary>Applies and restarts; in the app Velopack ends this process inside the call.</summary>
         bool VerifyAndInstall(UpdateCheckResult result, string[] restartArgs = null);
     }
 
-    /// <summary>The download as the window runs it: progress 0..1, and a token the player's "Skip" cancels.</summary>
+    /// <summary>Progress ranges from 0 to 1. Skip cancels the download.</summary>
     public delegate Task<bool> StartupDownload(IProgress<double> progress, CancellationToken skip);
 
     public enum DownloadUiResult { Completed, Failed, Skipped }
 
-    /// <summary>Shows the download to the player and returns when it ended; the window in the app, a fake in tests.</summary>
     public interface IStartupUpdateUi
     {
         DownloadUiResult Download(string version, StartupDownload download, StartupUpdateOptions options);
@@ -42,58 +36,49 @@ namespace GI_Subtitles.Services.Update
 
     public enum StartupUpdateOutcome
     {
-        /// <summary>The step never ran (an exception before it); a failed start still gets the repair.</summary>
+        /// <summary>A failure before the check still qualifies for repair.</summary>
         NotRun,
-        /// <summary>The E2E mode, a dev build or an unpackaged exe: nothing asked.</summary>
         Skipped,
         NoUpdate,
-        /// <summary>No answer within the budget; the start went on.</summary>
         TimedOut,
-        /// <summary>The feed could not be read; the start went on.</summary>
         CheckFailed,
-        /// <summary>This version was applied at the last start and the app is still the old one: no second restart in a row.</summary>
+        /// <summary>
+        /// Do not restart twice in a row if the previous update left the old version running.
+        /// </summary>
         AlreadyTried,
-        /// <summary>The player put this version off on the banner; a start that fails still installs it.</summary>
+        /// <summary>
+        /// Startup failure overrides deferral because the release may repair it.
+        /// </summary>
         Deferred,
         PlayerSkipped,
         DownloadFailed,
         ApplyFailed,
-        /// <summary>Velopack is applying the update; the process ends (in the app it already has).</summary>
         Restarting,
     }
 
-    /// <param name="CheckBudget">How long a start waits for "is there a newer version", counted from the moment the check
-    /// began (it runs alongside the start's own setup).</param>
-    /// <param name="SkipAfter">When the player is offered "Skip" in the download window.</param>
-    /// <param name="DownloadBound">The longest the download may run before the start goes on without it.</param>
-    /// <param name="StopGrace">How long a cancelled download (Skip or the bound) gets to stop before the start goes on
-    /// without waiting for it.</param>
+    /// <summary>
+    /// Count the check budget from the start of the background
+    /// probe, including time spent on other setup.
+    /// </summary>
     public sealed record StartupUpdateOptions(TimeSpan CheckBudget, TimeSpan SkipAfter, TimeSpan DownloadBound, TimeSpan StopGrace)
     {
         /// <summary>
-        /// 5 s: the feed answers in well under a second on a working connection, so a healthy start never waits for it;
-        /// a dead network costs at most this. 8 s before Skip: a delta usually lands sooner. 10 min: a full package
-        /// (~150 MB) on a slow 2 Mbit/s line, the player can skip long before. 10 s to stop: Velopack checks the token
-        /// between reads, so it stops well within that.
+        /// A healthy feed takes under 1 s. Allow 5 s and offer Skip after 8 s, when most deltas have finished.
+        /// Allow 10 min for 150 MB at 2 Mbit/s and 10 s for Velopack to notice cancellation between reads.
         /// </summary>
         public static StartupUpdateOptions Default { get; } =
             new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(8), TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(10));
     }
 
-    /// <summary>
-    /// What the step did with <see cref="Target"/> while the app ran <see cref="From"/>: asked Velopack to apply it
-    /// (<see cref="Apply"/>, the default, also for a file from before <see cref="Kind"/> existed), saw its download fail
-    /// (<see cref="Download"/>), or saw its package fail its checksum (<see cref="Broken"/>).
-    /// </summary>
+    /// <summary>Attempt files without Kind describe an apply attempt.</summary>
     public sealed record UpdateAttempt(string Target, string From, long AtUnix, string Kind = null)
     {
         public const string Apply = "apply", Download = "download", Broken = "broken";
     }
 
     /// <summary>
-    /// The loop guard's memory: one small file in the data root (not Config.json, which a held or unreadable settings file
-    /// would take with it). Written just before Velopack applies an update; cleared at the first start that runs another
-    /// version, or when the next start skips that version once. Never throws.
+    /// Keep restart protection outside Config.json so locked or
+    /// unreadable settings cannot disable it.
     /// </summary>
     public sealed class UpdateAttemptStore
     {
@@ -142,9 +127,8 @@ namespace GI_Subtitles.Services.Update
     }
 
     /// <summary>
-    /// How the window waits for the download, shared with the tests. Once the start has moved on (Skip, or the bound) the
-    /// answer is final: a download that still finishes afterwards installs nothing in this start. The grace only gives
-    /// the cancelled download time to let go of Velopack's update lock, and never stretches the bound.
+    /// Once skipped or timed out, a late download cannot install this launch. Grace only lets Velopack release
+    /// the update lock within the original time limit.
     /// </summary>
     public static class StartupUpdateWindowLogic
     {
@@ -167,7 +151,6 @@ namespace GI_Subtitles.Services.Update
             if (first == task && !skip.IsCancellationRequested)
                 return task.Status == TaskStatus.RanToCompletion && task.Result ? DownloadUiResult.Completed : DownloadUiResult.Failed;
 
-            // The start moves on: decided now, whatever the download does next.
             var moved = first == bound ? DownloadUiResult.Failed : DownloadUiResult.Skipped;
             if (moved == DownloadUiResult.Failed)
                 Logger.Log.Warn("Update at start: the download reached its time limit; the start goes on without it.");
@@ -177,12 +160,7 @@ namespace GI_Subtitles.Services.Update
         }
     }
 
-    /// <summary>
-    /// The step. <see cref="BeginCheck"/> asks the feed in the background as early as logging allows;
-    /// <see cref="RunEarly"/> waits for the answer (within the budget) before the first thing that can stop a start,
-    /// and with a newer version downloads, applies and restarts. <see cref="RepairBeforeExit"/> gives a start that is about
-    /// to end on an error one more try when the early step got no answer. Every failure is a Warn and the start goes on.
-    /// </summary>
+    /// <summary>Probe while startup runs. Feed errors must let startup continue.</summary>
     public sealed class StartupUpdate
     {
         private sealed record Answer(bool Installed, UpdateCheckResult Result, TimeSpan TookAfterBegin);
@@ -201,8 +179,9 @@ namespace GI_Subtitles.Services.Update
         private bool _repairRan, _started;
         private StartupUpdateOutcome _repairOutcome = StartupUpdateOutcome.NotRun;
 
-        /// <param name="currentVersion">This build's version as the attempt file records it.</param>
-        /// <param name="enabled">False in the E2E mode: no update manager, no network.</param>
+        /// <summary>
+        /// End-to-end mode must avoid both the update manager and network access.
+        /// </summary>
         public StartupUpdate(IAppUpdater updater, UpdateAttemptStore store, IStartupUpdateUi ui, string currentVersion,
             StartupUpdateOptions options, bool enabled)
         {
@@ -214,9 +193,10 @@ namespace GI_Subtitles.Services.Update
             _enabled = enabled;
         }
 
-        /// <summary>What the early step ended with; <see cref="StartupUpdateOutcome.NotRun"/> until it ran.</summary>
         public StartupUpdateOutcome Early { get; private set; } = StartupUpdateOutcome.NotRun;
 
+        // Check before anything can block startup.
+        // A new release may fix the failure that stops this launch.
         public void BeginCheck()
         {
             if (!_enabled)
@@ -230,8 +210,8 @@ namespace GI_Subtitles.Services.Update
                 _lastStart = _store.Load();
                 if (_lastStart != null && !string.Equals(_lastStart.From, _current, StringComparison.Ordinal))
                 {
-                    // The app runs another version than the one that asked for the update: it landed (or the player
-                    // installed something else). Nothing to guard against any more.
+                    // A different running version means the previous
+                    // restart no longer needs guarding.
                     Logger.Log.Info($"Update at start: {_lastStart.Target} was applied from {_lastStart.From}; now on {_current}.");
                     _store.Clear();
                     _lastStart = null;
@@ -255,8 +235,7 @@ namespace GI_Subtitles.Services.Update
         internal void StartSucceeded() => _started = true;
 
         /// <summary>
-        /// A gate is about to end this start: when the early step got no answer (no time, no feed, or it never ran), ask
-        /// once more with the same bounds. Once a start, whatever it ends with.
+        /// Give a failed startup one bounded retry if the first check never answered.
         /// </summary>
         public StartupUpdateOutcome RepairBeforeExit(string[] restartArgs)
         {
@@ -274,16 +253,15 @@ namespace GI_Subtitles.Services.Update
                 Stopwatch since;
                 if (_check is { IsCompletedSuccessfully: true } done && Usable(done.Result))
                 {
-                    // The early answer came after its budget (or the player had put it off): use it, no second request.
+                    // Reuse a late or deferred offer to avoid another request.
                     (check, since) = (done, Stopwatch.StartNew());
                 }
                 else
                 {
                     (check, since) = StartCheck();
-                    // A slow feed: the early request may still answer first (or have answered a moment ago).
+                    // The original feed request can still finish first.
                     if (_check != null) check = FirstUsableAsync(_check, check);
                 }
-                // A failed start overrides the player's "remind me later": this release may be the one that repairs it.
                 _repairOutcome = Run(check, since, restartArgs, "failed start", honourDeferral: false);
             }
             catch (Exception ex)
@@ -306,7 +284,7 @@ namespace GI_Subtitles.Services.Update
         private (Task<Answer>, Stopwatch) StartCheck()
         {
             var since = Stopwatch.StartNew();
-            // The whole probe off the UI thread, the update manager's construction included (it reads the install folder).
+            // Construct the manager off the UI thread because it reads the install folder.
             var task = Task.Run(async () =>
             {
                 if (!_updater.IsInstalled) return new Answer(false, null, since.Elapsed);
@@ -324,8 +302,8 @@ namespace GI_Subtitles.Services.Update
             try
             {
                 var remaining = _options.CheckBudget - since.Elapsed;
-                // Velopack's check takes no token: an abandoned one finishes in the background and is ignored; the
-                // regular check after the main window loads still runs.
+                // Velopack cannot cancel the check.
+                // Ignore late results and allow the regular check after the window loads.
                 if (!check.Wait(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero))
                 {
                     Logger.Log.Warn($"Update at {moment}: no answer from the feed within {_options.CheckBudget.TotalSeconds:0} s; the start goes on.");
@@ -384,16 +362,16 @@ namespace GI_Subtitles.Services.Update
             }
             if (downloaded != DownloadUiResult.Completed)
             {
-                // Remembered like an apply: the next start goes on without it once. A broken package (every copy fails
-                // its checksum) is skipped until a newer version is in the feed.
+                // Skip one launch after a failed download.
+                // A checksum failure blocks that package until a newer release.
                 string kind = result.PackageCorrupt ? UpdateAttempt.Broken : UpdateAttempt.Download;
                 _store.Save(target, _current, kind);
                 Logger.Log.Warn($"Update at {moment}: {target} did not download ({kind}); nothing applied, the start goes on.");
                 return StartupUpdateOutcome.DownloadFailed;
             }
 
-            // On disk before the call: Velopack ends this process inside it. Without it nothing would stop a second
-            // automatic restart into the same version, so no unattended restart then.
+            // Record the attempt first because Velopack can
+            // terminate this process inside the call.
             if (!_store.Save(target, _current))
             {
                 Logger.Log.Warn($"Update at {moment}: {target} is downloaded but not applied (no loop guard on disk).");
@@ -411,10 +389,7 @@ namespace GI_Subtitles.Services.Update
             return StartupUpdateOutcome.ApplyFailed;
         }
 
-        /// <summary>
-        /// The loop guard: no second automatic restart into the same version in a row, no download of the same version
-        /// right after it failed, and none at all of a package that failed its checksum until a newer version is out.
-        /// </summary>
+        // Prevent automatic restart loops and immediate retries of failed downloads.
         private bool AlreadyTried(string target)
         {
             if (string.Equals(_alreadyTried, target, StringComparison.Ordinal)) return true;
@@ -422,7 +397,7 @@ namespace GI_Subtitles.Services.Update
             string reason;
             if (_lastStart.Kind == UpdateAttempt.Broken)
             {
-                // Kept: the same broken package would fail again; a newer target is tried at once.
+                // Keep the checksum failure for this target only.
                 reason = "its package failed its checksum at an earlier start; waiting for a newer version";
             }
             else
@@ -430,7 +405,7 @@ namespace GI_Subtitles.Services.Update
                 reason = _lastStart.Kind == UpdateAttempt.Download
                     ? "its download failed at the last start"
                     : "it was applied at the last start and this is still " + _current;
-                // Spent: the start after this one tries again.
+                // A one-launch delay is now spent. The next launch can retry.
                 _store.Clear();
                 _lastStart = null;
             }

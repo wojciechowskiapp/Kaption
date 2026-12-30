@@ -1,12 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  GamedataPairRequestTests.cs
-//  ---------------------------------------------------------------------------
-//  GamedataSync asks for the bundle paired with the translation pack that
-//  DictionarySync installed (/api/license/gamedata?game=X&pair=<id>), so a
-//  release promoted between the two startup syncs can't hand the client a
-//  mismatched pair. Without a known pack the request must stay exactly what
-//  older builds sent.
-// ─────────────────────────────────────────────────────────────────────────────
+// A release can change between startup syncs.
+// Request the installed pack's pair ID when known and omit it otherwise.
 
 using System.Collections.Generic;
 using GI_Subtitles.Services.Network;
@@ -52,7 +45,7 @@ namespace GI_Test
         [TestMethod]
         public void InstalledPack_IsFoundForConfigTagCasing()
         {
-            // Config tags are "StarRail"/"ZZZ"; manifest keys come from lower-case server ids.
+            // Config preserves casing while manifest keys use lowercase server IDs.
             Assert.AreEqual("rel_starrail_460_r2",
                 DictionarySyncService.FindFileVersionId(Manifest(), "StarRail", "PL"));
         }

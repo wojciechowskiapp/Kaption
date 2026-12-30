@@ -11,20 +11,14 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Parity anchor for the game manifests: every public property of the games recorded in
-    /// GI-Test/Fixtures/game-profiles.golden.json (Genshin, Star Rail, ZZZ, written from the hand-coded profiles before
-    /// they moved to games/*.json), the generic fallback and the lookup results. Additive: a game added later is not
-    /// recorded and passes, as long as it comes after the recorded ones. KAPTION_UPDATE_GOLDEN=1 records what is new
-    /// (a property, a probe) and refuses to rewrite a recorded value; change one by hand, on purpose.
-    /// </summary>
+    // The golden file records the original Genshin, Star Rail and ZZZ profiles in registry order.
+    // KAPTION_UPDATE_GOLDEN adds missing fields only. Change recorded values by hand.
     [TestClass]
     [DoNotParallelize]
     public class GameProfileGoldenTests
     {
         private const string FixtureName = "game-profiles.golden.json";
 
-        // Inputs whose resolution must not move: canonical tags, casing, padding, aliases, display names and unknowns.
         private static readonly string[] ResolveProbes =
         {
             "Genshin", "genshin", "GENSHIN", " Genshin ", "Genshin Impact",
@@ -74,7 +68,7 @@ namespace GI_Test
             JsonObject golden = ReadGolden(GoldenPath());
 
             var later = Fixture();
-            later.Order = ShippedGames.Manifests().Max(m => m.Order) + 1; // where the next real game goes
+            later.Order = ShippedGames.Manifests().Max(m => m.Order) + 1;
             using (GameRegistry.Use(GameRegistry.FromManifests(ShippedGames.Manifests().Append(later))))
             {
                 Assert.AreEqual("FixtureGame", GameRegionProfile.RegisteredGameIds.Last());
@@ -124,11 +118,9 @@ namespace GI_Test
         private static void Write(string path, JsonNode node) =>
             File.WriteAllText(path, node.ToJsonString(Indented).Replace("\r\n", "\n") + "\n");
 
-        /// <summary>The games the golden records, in its order.</summary>
         private static string[] RecordedGameIds(JsonObject golden) =>
             golden["registeredGameIds"].AsArray().Select(n => (string)n).ToArray();
 
-        /// <summary>The first difference between the golden and the registry now, or null.</summary>
         private static string Difference(JsonObject golden) =>
             FirstDifference(golden, Capture(RecordedGameIds(golden)), "$");
 
@@ -139,10 +131,7 @@ namespace GI_Test
             return GameManifestLoader.Parse(File.ReadAllText(Path.Combine(root, "GI-Test", "Fixtures", "games", "fixturegame.json")));
         }
 
-        /// <summary>
-        /// The recorded games' profiles (by GameId, in the golden's order), the registry's first ids, the fallbacks and
-        /// the probes. Games registered after the recorded ones are not captured.
-        /// </summary>
+        // Only games after the recorded entries may be added without affecting the snapshot.
         internal static JsonObject Capture(IReadOnlyList<string> gameIds)
         {
             var registered = GameRegionProfile.RegisteredProfiles.ToList();
@@ -188,10 +177,6 @@ namespace GI_Test
             return o;
         }
 
-        /// <summary>
-        /// <paramref name="expected"/> plus what only <paramref name="actual"/> has, in actual's order; a value both have
-        /// but that differs is listed in <paramref name="changed"/> and kept as recorded.
-        /// </summary>
         internal static JsonNode AddNew(JsonNode expected, JsonNode actual, string path, List<string> changed)
         {
             if (expected is JsonObject eo && actual is JsonObject ao)

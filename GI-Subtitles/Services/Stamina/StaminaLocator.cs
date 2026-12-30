@@ -12,19 +12,13 @@ namespace GI_Subtitles.Services.Stamina
     /// <summary>The stamina icon found in a strip: its box in the strip's own pixels and how well it matched.</summary>
     public readonly record struct StaminaAnchor(CvRect Icon, double Score, double Scale);
 
-    /// <summary>
-    /// Finds the game's stamina icon in the top band of the game picture and cuts out the number beside it. Plain
-    /// OpenCV on a small strip: a colour template at a few sizes (one game draws the icon larger on its map than in
-    /// its dialogs), then the bright glyphs to the right of it up to the first wide gap, which is the "+" button.
-    /// The strip is first brought to the size a 1920x1080 client would give, so the cost is the same at 4K.
-    /// Not thread-safe; one sample at a time uses it.
-    /// </summary>
+    // Normalize to a 1920×1080 client to bound work at 4K. Menus can draw the same icon at different scales.
+    // Process only one sample at a time.
     public sealed class StaminaLocator : IDisposable
     {
-        /// <summary>The client size the icon templates are drawn for.</summary>
         public const int ReferenceWidth = 1920, ReferenceHeight = 1080;
 
-        /// <summary>LogicalName prefix of the embedded icon templates (Assets/Stamina/&lt;icon&gt;.png).</summary>
+        // Embedded templates come from Assets/Stamina/<icon>.png.
         public const string ResourcePrefix = "Kaption.Stamina.";
 
         /// <summary>The number is far brighter than its pill; a strip flatter than this (0-255) holds no text.</summary>
@@ -36,12 +30,9 @@ namespace GI_Subtitles.Services.Stamina
         /// <summary>How much taller than the icon the strip read for the number is, on each side.</summary>
         private const double VerticalSlack = 0.15;
 
-        /// <summary>
-        /// The first pass runs on a picture this much smaller. Measured on real frames: at half size the real icons
-        /// still score 0.93 or more and nothing else passes 0.81, for about a quarter of the work.
-        /// </summary>
+        // On game frames, half-size icons scored at least 0.93 and other
+        // matches at most 0.81 for a quarter of the work.
         private const double CoarseFactor = 0.5;
-        /// <summary>How far under the spec's score a half-size match may be and still get the full-size check.</summary>
         private const double CoarseSlack = 0.06;
         /// <summary>The full-size check looks this many pixels around where the half-size pass pointed.</summary>
         private const int RefineMargin = 3;
@@ -50,7 +41,7 @@ namespace GI_Subtitles.Services.Stamina
         private readonly Mat[] _templates, _coarse;
         private readonly double[] _scales;
 
-        /// <param name="template">The icon as a 1920x1080 client shows it, BGR; copied.</param>
+        // Copy the BGR template at its 1920×1080 reference size.
         public StaminaLocator(GameStaminaScreen spec, Mat template)
         {
             _spec = spec ?? throw new ArgumentNullException(nameof(spec));
@@ -75,7 +66,6 @@ namespace GI_Subtitles.Services.Stamina
             return dst;
         }
 
-        /// <summary>The locator for a game's spec with its embedded icon; null when the build carries no such icon.</summary>
         public static StaminaLocator ForSpec(GameStaminaScreen spec)
         {
             if (spec == null || string.IsNullOrEmpty(spec.Icon)) return null;
@@ -98,14 +88,11 @@ namespace GI_Subtitles.Services.Stamina
             return w > 0 && h > 0 ? new System.Drawing.Rectangle(x, y, w, h) : System.Drawing.Rectangle.Empty;
         }
 
-        /// <summary>How much larger than at 1920x1080 a client of this size draws its interface.</summary>
         public static double InterfaceScale(System.Drawing.Size client) =>
             Math.Min(client.Width / (double)ReferenceWidth, client.Height / (double)ReferenceHeight);
 
-        /// <summary>
-        /// The icons in <paramref name="strip"/> (the search area's pixels, BGR or BGRA), best first, at most
-        /// <paramref name="max"/>. A game can draw a look-alike beside the real one, so the caller reads each in turn.
-        /// </summary>
+        // Try candidates in score order because a look-alike can sit beside the real icon.
+        // Accept BGR or BGRA strips.
         public IReadOnlyList<StaminaAnchor> FindIcons(Mat strip, System.Drawing.Size client, int max = 3)
         {
             var found = new List<StaminaAnchor>();
@@ -115,8 +102,7 @@ namespace GI_Subtitles.Services.Stamina
 
             using Mat bgr = ToBgr(strip);
             Mat norm = bgr;
-            // Within 2 % of the reference the strip is searched as it is (the sizes tried cover that); what is found is
-            // then already in the strip's own pixels.
+            // Within 2% of reference size the tested scales already cover the difference.
             bool scaled = Math.Abs(ui - 1) > 0.02;
             double back = scaled ? ui : 1;
             try
@@ -149,7 +135,6 @@ namespace GI_Subtitles.Services.Stamina
                             hole.SetTo(new Scalar(-1));
                         }
 
-                        // The full-size check, only around where the small picture pointed.
                         var near = new CvRect((int)Math.Round(at.X / CoarseFactor) - RefineMargin, (int)Math.Round(at.Y / CoarseFactor) - RefineMargin,
                             t.Width + RefineMargin * 2, t.Height + RefineMargin * 2) & frame;
                         if (near.Width < t.Width || near.Height < t.Height) continue;
@@ -180,11 +165,7 @@ namespace GI_Subtitles.Services.Stamina
             return best;
         }
 
-        /// <summary>
-        /// The icon at a place it was found before, without the search: only the strip around the remembered box is
-        /// looked at, at the remembered size. False sends the caller back to <see cref="FindIcons"/>, so a place
-        /// that stopped matching costs one small comparison and changes nothing.
-        /// </summary>
+        // Verify remembered coordinates locally before falling back to a full search.
         public bool TryConfirmAt(Mat strip, System.Drawing.Size client, StaminaAnchor remembered, out StaminaAnchor anchor)
         {
             anchor = default;
@@ -226,10 +207,7 @@ namespace GI_Subtitles.Services.Stamina
             }
         }
 
-        /// <summary>
-        /// The box of the number to the right of <paramref name="anchor"/>, in the strip's pixels: the run of bright
-        /// glyphs that starts beside the icon and ends at the first gap wider than the spec allows.
-        /// </summary>
+        // Use strip pixels and stop at the wide gap before the plus button.
         public bool TryCutNumber(Mat strip, StaminaAnchor anchor, out CvRect line)
         {
             line = default;
@@ -258,8 +236,8 @@ namespace GI_Subtitles.Services.Stamina
             for (int i = 1; i < count; i++)
             {
                 var box = new CvRect(stats.At<int>(i, 0), stats.At<int>(i, 1), stats.At<int>(i, 2), stats.At<int>(i, 3));
-                // Tall enough to be a digit. No upper limit on purpose: two digits that touch are one wide blob, and
-                // dropping it would leave the rest of the number to be read as a smaller one.
+                // Touching digits can form one wide blob.
+                // Rejecting it could turn a valid number into a smaller one.
                 if (box.Height >= iconH * MinGlyphHeight) glyphs.Add(box);
             }
             if (glyphs.Count == 0) return false;
@@ -277,7 +255,6 @@ namespace GI_Subtitles.Services.Stamina
                 if (glyphs[i].X - run.Right > maxGap) break;
                 run |= glyphs[i];
             }
-            // "0/200" is the shortest number there is: about three digit heights wide.
             if (run.Width < textH * MinRunWidth) return false;
 
             int padX = (int)Math.Ceiling(textH * 0.5), padY = (int)Math.Ceiling(textH * 0.4);

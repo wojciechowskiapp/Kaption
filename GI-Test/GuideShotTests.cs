@@ -15,11 +15,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The 2.5.0 guide and release-announcement screenshots at 1280×720: the six rail pages of Settings (Postacie with
-    /// a real character) and the five setup steps, in Polish and English, dark and light. The setup window is a fixed
-    /// 1000×720, so its steps are centred on a 1280×720 frame. Written to %TEMP%\kaption-w15\guides\720p\.
-    /// </summary>
+    // Setup has a fixed 1000×720 window. Center it on the guide's 1280×720 frame.
     [TestClass]
     public class GuideShotTests
     {
@@ -35,8 +31,7 @@ namespace GI_Test
             var written = new List<string>();
             RunSta(() =>
             {
-                foreach (string palette in WindowRenderTests.Palettes)
-                foreach (string lang in new[] { "pl-PL", "en-US" })
+                foreach (var (palette, lang) in ShellRenderTests.Looks)
                 {
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var window, palette);
                     ShellRenderTests.Fill(host, window, ShellRenderTests.Scene.Stopped, lang);
@@ -81,7 +76,6 @@ namespace GI_Test
                     string name = $"setup-{(int)step + 1}-{step.ToString().ToLowerInvariant()}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
                     written.Add(Write(framed, name));
                     if (step != OnboardingStep.Done) continue;
-                    // The player went on while the pack still downloads: the row says it finishes in the background.
                     host = LoadLooseWindow("Views/OnboardingWindow.xaml", lang, out window, palette);
                     OnboardingTests.Fill(host, window, step, lang, packStillDownloading: true);
                     Layout(host, 1000, 720);
@@ -91,7 +85,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>Where the guide renders for the site go (KAPTION_GUIDES_DIR); the site's build turns them into app-*.webp.</summary>
+        // The site converts these screenshots to app-*.webp.
         public static string PublishDir =>
             Environment.GetEnvironmentVariable("KAPTION_GUIDES_DIR") is { Length: > 0 } dir
                 ? dir
@@ -99,12 +93,7 @@ namespace GI_Test
 
         public static bool PublishRequested => Environment.GetEnvironmentVariable("KAPTION_RENDER_GUIDES") == "1";
 
-        /// <summary>
-        /// The setup and Settings pictures the site's guides use once the switch for the automatic dialogue frame is on
-        /// (1280×720, dark, Polish and English), drawn from the app's own windows with the
-        /// live games and the version the next build carries (RenderFixtures). A publishing render, not a check:
-        /// KAPTION_RENDER_GUIDES=1. The names carry the "-area" suffix the site's pictures for that switch have.
-        /// </summary>
+        // The site's guide expects the -area suffix for automatic dialogue frame screenshots.
         [TestMethod]
         public void RendersTheGuideShotsForTheAutomaticFrame()
         {
@@ -130,7 +119,6 @@ namespace GI_Test
                     Layout(start, Width, Height);
                     written.Add(WriteTo(PublishDir, Snapshot(start), $"app-start-waiting-area-{tag}.png"));
 
-                    // The Game and subtitles page scrolled to its dialogue area card.
                     var game = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var gameWindow, "Dark");
                     ShellRenderTests.Fill(game, gameWindow, ShellRenderTests.Scene.Translating, lang);
                     Select(gameWindow, SettingsNavigation.Game);
@@ -143,16 +131,11 @@ namespace GI_Test
 
                     var look = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var lookWindow, "Light");
                     ShellRenderTests.Fill(look, lookWindow, ShellRenderTests.Scene.Stopped, lang);
-                    Select(lookWindow, SettingsNavigation.Look);
+                    Select(lookWindow, SettingsNavigation.More);
                     Layout(look, Width, Height);
-                    // Scrolled to the card that offers the themes: Match Windows, Dark and Light.
                     var themeRadio = (RadioButton)lookWindow.FindName("ThemeAutoRadio");
                     themeRadio.IsChecked = true; // a fresh install follows Windows
                     ((ComboBox)lookWindow.FindName("UILangCombo")).SelectedIndex = lang == "pl-PL" ? 0 : 1;
-                    DependencyObject up = themeRadio;
-                    while (up != null && up is not ScrollViewer) up = VisualTreeHelper.GetParent(up);
-                    var lookScroller = (ScrollViewer)up ?? throw new AssertFailedException("the theme card sits in a scroller");
-                    lookScroller.ScrollToVerticalOffset(themeRadio.TransformToAncestor(lookScroller).Transform(new Point(0, lookScroller.VerticalOffset)).Y - 160);
                     Layout(look, Width, Height);
                     written.Add(WriteTo(PublishDir, Snapshot(look), $"app-theme-light-area-{tag}.png"));
 
@@ -160,7 +143,7 @@ namespace GI_Test
                     ShellRenderTests.Fill(help, helpWindow, ShellRenderTests.Scene.Stopped, lang);
                     Select(helpWindow, SettingsNavigation.Help);
                     ((CheckBox)helpWindow.FindName("AdvancedModeToggle")).IsChecked = true;
-                    ((ComboBox)helpWindow.FindName("OcrModelComboBox")).SelectedIndex = 0; // the recommended model, as a started app shows it
+                    ((ComboBox)helpWindow.FindName("OcrModelComboBox")).SelectedIndex = 0;
                     ((CheckBox)helpWindow.FindName("UseGpuOcrCheckBox")).IsChecked = true;
                     ((Expander)helpWindow.FindName("HelpAdvancedExpander")).IsExpanded = true;
                     Layout(help, Width, Height);
@@ -208,7 +191,6 @@ namespace GI_Test
             CharacterOverviewRenderTests.Pump(() => (overview.Content as FrameworkElement)?.DataContext is CharacterOverviewViewModel vm && vm.Name == name);
         }
 
-        // The setup window does not resize: centred on a 1280×720 frame, a hairline at its sides.
         private static BitmapSource Frame(BitmapSource window, bool dark)
         {
             var visual = new DrawingVisual();

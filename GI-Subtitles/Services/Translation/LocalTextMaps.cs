@@ -15,15 +15,15 @@ namespace GI_Subtitles.Services.Translation
         public MapFailure Reason { get; } = reason;
     }
 
-    /// <summary>Reads only named, player-selected TextMaps. Other games use minted IDs, not this ID space.</summary>
+    // Read only the maps the player selected.
+    // Games with generated IDs use a different key space.
     internal static class LocalTextMaps
     {
         internal const int MaxEntries = 1_000_000;
         internal const int MaxLineLength = 4096;
         private const long MaxBytes = 256L << 20; // per language, including Medium and split files
 
-        // The game can provide more translated tables than the recognizers can safely read.
-        // Never allow a source just because it is a valid target for some other game.
+        // A valid translation target can still be unsupported by the OCR model as a source.
         private static string[] Languages(string game)
         {
             if (string.IsNullOrEmpty(game)) return [];
@@ -69,8 +69,8 @@ namespace GI_Subtitles.Services.Translation
                 sourceFiles.Add(installed);
             }
 
-            // Avoid building two large ID maps and the normalized OCR index beside a running
-            // game if only a few hundred MB are free. The matcher has a separate reload guard.
+            // Avoid building two ID maps and the OCR index alongside
+            // a running game under memory pressure.
             long bytes = 0;
             foreach (var paths in new[] { sourceFiles, targetFiles })
             {
@@ -83,12 +83,11 @@ namespace GI_Subtitles.Services.Translation
                 throw new LocalMapException(MapFailure.Memory);
             var inputs = Read(sourceFiles, genshin);
             var outputs = Read(targetFiles, genshin);
-            // The OCR matcher sees normalized text, never an upstream numeric ID. Leave ambiguous
-            // lines out entirely instead of arbitrarily showing one speaker's translation for another.
+            // OCR provides text without an ID.
+            // Omit ambiguous lines to avoid showing another speaker's translation.
             var unique = new Dictionary<string, (string Key, string Text)>(StringComparer.Ordinal);
-            // Exact indexes keep all spellings, including a veto (empty value)
-            // where one spelling had conflicting translations. A nickname can
-            // collide with those spellings only after expansion on this PC.
+            // Keep conflicting spellings as empty vetoes.
+            // A local nickname can create a collision only after expansion.
             var literals = new Dictionary<string, string>(StringComparer.Ordinal);
             bool exact = LocalSourceText.NeedsExactMatch(source);
             int shared = 0;
@@ -101,8 +100,8 @@ namespace GI_Subtitles.Services.Translation
                 string text = PackKeyText.Clean(value);
                 if (key.Length == 0 || text.Length == 0) continue;
                 bool unchanged = text == key;
-                // The selected name belongs in memory only. Persist a reversible
-                // template so changing the name never requires importing the files again.
+                // Keep the player's name in memory only.
+                // Save a reversible template so name changes need no reimport.
                 string template = exact && key.Contains("{NICKNAME}", StringComparison.Ordinal) ? key : null;
                 if (exact)
                 {

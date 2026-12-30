@@ -1,6 +1,3 @@
-// The Start page's codes card (Services/Codes): the /api/app/codes contract, "never checked" and offline, the cap,
-// the links per game and interface language (real manifests), the refresh and backoff schedule, and the poller.
-
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -26,7 +23,7 @@ namespace GI_Test
     {
         public static readonly DateTimeOffset Now = new(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
 
-        /// <summary>The live answer's shape (2026-11-09), trimmed.</summary>
+        // Trimmed response from /api/app/codes.
         public const string Genshin = """
         {"game":"genshin","checkedAt":"2026-11-09T11:45:29Z","listedSince":"2026-11-03T07:00:42Z","active":[
           {"code":"CDOF4X83H7X2","rewards":[{"name":"Mora","count":10000},{"name":"Adventurer's Experience","count":10}],"source":"secondary","sourceUrl":null,"firstSeen":"2026-11-04T07:00:42Z","expiresAt":null},
@@ -35,7 +32,7 @@ namespace GI_Test
          "program":null}
         """;
 
-        /// <summary>A game the server has never checked: no list yet, which is not "no codes".</summary>
+        // An unchecked game has unknown availability, distinct from an empty list.
         public const string NeverChecked = """{"game":"zzz","checkedAt":null,"listedSince":null,"active":[],"expired":[],"program":null}""";
 
         public static RedeemCodeList List(string game, int active, DateTimeOffset? checkedAt = null, DateTimeOffset? expiresAt = null) =>
@@ -481,11 +478,11 @@ namespace GI_Test
             Assert.AreEqual(1, handed, "the cached list is handed over at once");
 
             fake.Now += TimeSpan.FromMinutes(31);
-            await poller.PollOnceAsync(CancellationToken.None); // fails: 5 min backoff
+            await poller.PollOnceAsync(CancellationToken.None);
             Assert.IsFalse(poller.RequestRefresh(), "inside the backoff: no read");
             fake.Now += TimeSpan.FromMinutes(6);
             fake.Game = "zzz";
-            fake.Answers.Enqueue(() => CodesSamples.List("zzz", 1)); // the read RequestRefresh starts
+            fake.Answers.Enqueue(() => CodesSamples.List("zzz", 1));
             Assert.IsTrue(poller.RequestRefresh(), "another game with no list, backoff over: read now");
             poller.Stop();
         }

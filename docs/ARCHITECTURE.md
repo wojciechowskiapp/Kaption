@@ -2,7 +2,7 @@
 
 This page is for developers who want to read or change the code. It follows one line of dialogue from the game's
 window to the Polish subtitle, then covers the timing, the per-game data, the threads and where to start reading.
-For building and running the tests, see the [README](../README.md#build-from-source).
+For building and running the tests, see the [README](../README.md#build-and-test).
 
 Read [what deserves an automated test](#what-deserves-an-automated-test) before adding coverage.
 The website can publish guides and tools for any game. The Windows app has its own list of supported games and verified subtitle packs.
@@ -75,13 +75,15 @@ flowchart TB
    game's dialogue inside a safe zone, shrinks long lines to fit and keeps the panel within the screen's bounds at
    its DPI. The overlay is a transparent WPF window with outlined text and fades.
 
-After the first load, Kaption saves the matcher's index to disk and memory-maps it on later starts, so the Polish text
-stays on disk until a line needs it.
+The index is built in memory at every start, in one to two seconds for half a million lines, and nothing of it is saved to
+disk. All lines sit in one block of letters (`LineLetters`), and the index holds only numbers that point into it
+(`GramIndex`, `SymSpellIndex`). The subtitles on disk load first; a newer pack from the server takes their place while the
+game runs.
 
 ## Two timers
 
-- **`OCRTimer`** drives steps 1 to 6. Its interval comes from the game's manifest: every 60 ms for Honkai: Star Rail
-  and Zenless Zone Zero, every 100 ms for Genshin Impact, Wuthering Waves and Arknights: Endfield
+- **`OCRTimer`** drives steps 1 to 6. Its interval comes from the game's manifest: every 60 ms, and every 100 ms
+  for Arknights: Endfield
   (`desktop.pacing.ocrIntervalMs` in `games/*.json`).
 - **`UITimer`** refreshes the subtitle text and its animations on its own rhythm, every 150 ms by default
   (`SubtitleOverlayDefaults.UiRefreshIntervalMs`), so a slow read never stalls the overlay.
@@ -128,7 +130,7 @@ If the reader saw Kaption's Polish panel, it would try to match it and could loo
 
 It never reads or changes the game's files or memory, never injects anything into the game's process, and never
 sends input to the game. It finds the game by its process and window name and reads only the pixels Windows shows on
-screen. Screen images stay on your PC; [PRIVACY](./PRIVACY.md) lists everything the app sends and when.
+screen. Screen images leave your PC only when you attach them to a report; [PRIVACY](./PRIVACY.md) lists everything the app sends and when.
 
 ## Subtitle packs and settings
 

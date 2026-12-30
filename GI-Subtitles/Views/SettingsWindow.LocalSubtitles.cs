@@ -47,7 +47,7 @@ namespace GI_Subtitles.Views
         {
             if (LocalFiles == null || _refreshingLanguages) return;
             var selected = LocalSubtitlePair.Selected(Game, InputLanguage);
-            PackInputLabel.Visibility = PackInputPills.Visibility = PackInputHint.Visibility =
+            PackInputLabel.Visibility = PackInputPills.Visibility =
                 selected == null ? Visibility.Visible : Visibility.Collapsed;
             string[] sources = LocalTextMaps.Sources(Game);
             LocalFiles.Visibility = sources.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -90,7 +90,7 @@ namespace GI_Subtitles.Views
             LocalUse.Visibility = onDisk && saved != selected ? Visibility.Visible : Visibility.Collapsed;
             LocalDisable.Visibility = selected != null ? Visibility.Visible : Visibility.Collapsed;
             LocalDisable.SetResourceReference(ContentControl.ContentProperty,
-                TranslationStackBuilder.FilesPresent(GameDataPaths.GameDir(Game), InputLanguage, OutputLanguage, OutputLanguage2)
+                TranslationStackBuilder.FilesPresent(GameDataPaths.GameDir(Game), InputLanguage, OutputLanguage)
                     ? "LocalMap_Disable" : "LocalMap_Stop");
             bool installedSource = File.Exists(GameDataPaths.TextMapJson(Game, source));
             bool installedTarget = !installedSource && code == "EN" && File.Exists(GameDataPaths.TextMapJson(Game, code));
@@ -118,7 +118,7 @@ namespace GI_Subtitles.Views
             if (failedHere && _lastLocalFailure == MapFailure.Reimport)
                 note = LocalError(MapFailure.Reimport, source, code);
             else if (failedHere || (saved != null && !onDisk))
-                note = L("LocalMap_Unavailable", "Open Game and subtitles and import the files again or return to a Kaption pack.");
+                note = L("LocalMap_Unavailable", "Open Subtitles and import the files again or return to a Kaption pack.");
             else if (_translationRestartPending && selected != null && saved == selected)
                 note = L("Dash_Status_RestartRequired", "Selected, restart required");
             LocalStatus.Text = _localFeedback ?? note;
@@ -162,8 +162,8 @@ namespace GI_Subtitles.Views
                     var pair = folder == null ? LocalSubtitlePair.Registered(game, source, code)
                         : await Task.Run(() => LocalSubtitlePair.Import(game, source, code, folder));
                     if (pair == null) throw new LocalMapException(MapFailure.Storage);
-                    // Select persists immediately. Even a live switch must be safe
-                    // to reopen if the player quits halfway through building the matcher.
+                    // Save selection immediately so quitting mid-build
+                    // still leaves a usable choice on disk.
                     try
                     {
                         while (!Dispatcher.HasShutdownStarted && game == Game && input == InputLanguage && choice == _pendingPackChoice)
@@ -173,7 +173,8 @@ namespace GI_Subtitles.Views
                             try { await Task.Run(() => pair.VerifyForRestart(name, packName)); }
                             catch (LocalMapException error) when (error.Reason == MapFailure.NoMatches && NamesChanged())
                             {
-                                // A template without a name may now resolve. Retry the same import.
+                                // A template without a name may now resolve.
+                                // Retry the same import.
                                 continue;
                             }
                             if (!NamesChanged()) break;
@@ -189,8 +190,8 @@ namespace GI_Subtitles.Views
                         if (folder != null) pair.DiscardIfUnused();
                         return;
                     }
-                    // A live rebuild can still fail after verification. Keep the
-                    // previous revision until its replacement has actually loaded.
+                    // Keep the previous revision until its replacement loads.
+                    // Verification alone cannot guarantee a successful rebuild.
                     candidate = pair;
                     pair.Select(input, retainPrevious: true);
                 }
@@ -204,11 +205,12 @@ namespace GI_Subtitles.Views
                 }
                 if (disable && !FileExists())
                 {
-                    // There may never have been a regular pack. Do not keep painting the imported one.
+                    // There may never have been a regular pack.
+                    // Do not keep painting the imported one.
                     if (IsOcrRunning?.Invoke() == true) OnToggleOCR?.Invoke();
                     ApplyStack(new BuiltStack { Dictionary = new() }, Interlocked.Increment(ref _stackGeneration),
                         CreateStackRequest(false, false, null, null));
-                    _localFeedback = L("LocalMap_MissingPack", "Choose a Kaption pack below or restart to download it.");
+                    _localFeedback = L("LocalMap_MissingPack", "Choose a Kaption pack above or restart to download it.");
                     if (ReaderMustRestart(engine?.ModelName, input))
                         PromptRestartForTranslationChange(TranslationRestartTag);
                     UpdateDashboardStatus();

@@ -8,12 +8,10 @@
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <ResourceDictionary>
-            <!-- The Ctrl+Q popup's palette, so the two read as one family; Char_Accent is set per game in code. -->
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="../Resources/CharacterPaletteDark.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- A shortcut as the player has it ("Ctrl+Shift+H"). -->
             <Style x:Key="HintKeycap" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource Char_ChipBg}"/>
                 <Setter Property="BorderBrush" Value="{DynamicResource Char_OverlayRing}"/>
@@ -33,7 +31,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <!-- The panel. Its opacity carries the fades and the pinned sheet's rest; the window itself never changes. -->
+    <!-- Fade the panel so window opacity stays constant. -->
     <Border x:Name="RootBorder" Background="{DynamicResource Char_Overlay}" CornerRadius="12"
             BorderBrush="{DynamicResource Char_OverlayRing}" BorderThickness="1" MinWidth="220" MaxWidth="420">
         <Grid>
@@ -42,8 +40,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Kaption's band (kaption.one .k-band): the game's accent on the left edge. -->
-            <Border Margin="12,11,14,11" Padding="11,0,0,0" BorderThickness="3,0,0,0" BorderBrush="{DynamicResource Char_Accent}">
+            <Border Margin="14,11">
                 <StackPanel>
                     <StackPanel x:Name="HeaderRow" Orientation="Horizontal" Margin="0,0,0,8">
                         <Image Source="{DynamicResource KaptionMarkOnFill}" Width="12" Height="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
@@ -51,7 +48,6 @@
                                    VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <!-- The keycaps share one column, so the labels line up. -->
                     <ItemsControl x:Name="RowList" Focusable="False" Grid.IsSharedSizeScope="True">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -78,13 +74,11 @@
                     <TextBlock x:Name="FooterText" FontSize="11.5" Foreground="{DynamicResource Char_FgMuted}" Margin="0,10,0,0"
                                TextWrapping="Wrap"/>
 
-                    <!-- An echo or a tip: one or two lines, the shortcut as a keycap in the sentence. -->
                     <TextBlock x:Name="MessageText" FontSize="13.5" Foreground="{DynamicResource Char_Fg}" TextWrapping="Wrap"
                                MaxWidth="352" LineHeight="24" LineStackingStrategy="BlockLineHeight" Margin="0,-1,0,-1"/>
                 </StackPanel>
             </Border>
 
-            <!-- The clock: how long the card stays. None on an echo or a pinned sheet. -->
             <Border x:Name="ClockTrack" Grid.Row="1" Height="2" Margin="12,-4,12,6" CornerRadius="1">
                 <Border x:Name="ClockBar" HorizontalAlignment="Left" CornerRadius="1"
                         Background="{DynamicResource Char_Accent}" Opacity="0.8"/>

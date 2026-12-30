@@ -17,7 +17,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test;
 
-/// <summary>Start's guide for the quest being played: a wrong one is a spoiler, so anything unsure shows no card.</summary>
+// A wrong quest guide can spoil the story. Hide the card when the match is uncertain.
 [TestClass]
 [DoNotParallelize] // the game and the language are Config keys, the list's download is one per process
 public class QuestGuideTests
@@ -30,7 +30,7 @@ public class QuestGuideTests
 
     private NormalizedDialogueContext Graph()
     {
-        // One conversation per row; dialogue 701 is part of two quests' conversations.
+        // Dialogue 701 belongs to conversations from two quests.
         (int Quest, int[] Nodes)[] talks =
         [
             (WithYou, [101, 102, 103, 104, 701]), (Twin, [201, 202, 203]), (NoGuide, [301, 302, 303, 701]), (SameNameOnSite, [401, 402]), (0, [501, 502]),
@@ -55,7 +55,6 @@ public class QuestGuideTests
 
     private static string Site(string url)
     {
-        // The other games have no quest pages.
         if (!url.EndsWith("/data/quests/genshin.json", StringComparison.Ordinal)) throw new HttpRequestException("", null, HttpStatusCode.NotFound);
         object Guide(string title, string slug, bool polish = true) => new
         {

@@ -20,11 +20,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Settings shell with realistic data, filled through the same static code the window runs (state card,
-    /// state chip, region preview). Writes review PNGs to %TEMP%\kaption-render\shell-*.png and the screenshots the
-    /// website guides use to %TEMP%\kaption-w15\guides\ (1280×800, 100 %).
-    /// </summary>
+    // Website guide screenshots use a 1280×800 window at 100% scale.
     [TestClass]
     public class ShellRenderTests
     {
@@ -34,15 +30,16 @@ namespace GI_Test
         public enum Scene
         {
             Stopped, Translating, WaitingForGame, Downloading, Updated25, OnHold, AreaAutoSet, AreaAutoFailed, AreaAdjusted, AreaTooBig, AreaHeld, GameSwitch,
-            // The first-session check: why no line shows, and the first line a new install shows.
             CheckFullScreen, CheckNoMatch, CheckNoDialogue, FirstLine,
-            // The first pack did not arrive: no Polish subtitles for the game.
             PackMissing,
-            // Another supported game runs than the chosen one; and subtitles set to words only.
             OtherGame, WordsOnly,
-            // The server ended the sign-in, or this PC's date keeps it from answering.
             SignedOut, WrongClock,
         }
+
+        /// <summary>Both languages and both palettes, each once. KAPTION_RENDER_GUIDES=1 draws every pair.</summary>
+        internal static (string Palette, string Lang)[] Looks => GuideShotTests.PublishRequested
+            ? [("Dark", "pl-PL"), ("Light", "en-US"), ("Dark", "en-US"), ("Light", "pl-PL")]
+            : [("Dark", "pl-PL"), ("Light", "en-US")];
 
         [TestMethod]
         public void RendersTheStartPageInEveryState()
@@ -50,27 +47,23 @@ namespace GI_Test
             var written = new List<string>();
             RunSta(() =>
             {
-                foreach (string palette in WindowRenderTests.Palettes)
-                foreach (string lang in new[] { "pl-PL", "en-US" })
-                foreach (Scene scene in Enum.GetValues(typeof(Scene)))
+                foreach (Scene scene in Enum.GetValues<Scene>())
+                foreach (var (palette, lang) in GuideShotTests.PublishRequested ? Looks : [Looks[(int)scene % 2]])
                 {
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var window, palette);
                     Fill(host, window, scene, lang);
                     Select(window, SettingsNavigation.Home);
                     Layout(host, GuideWidth, GuideHeight);
                     string name = $"start-{SceneSlug(scene)}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
-                    written.Add(SaveTo(GuidesDir, Snapshot(host), name));
-                    written.Add(Save(Snapshot(host), "shell-" + name));
-                    written.Add(SaveReview(Snapshot(host), "start/" + name));
+                    var picture = Snapshot(host);
+                    written.Add(SaveTo(GuidesDir, picture, name));
+                    written.Add(SaveReview(picture, "start/" + name));
                 }
             });
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// The status bar speaks to players: the reader chip is GPU or CPU and the subtitles chip says ready or loading,
-        /// never a model name ("PP-OCRv6") or an entry count ("Słownik 536 737"). The new Start states carry their text.
-        /// </summary>
+        // Keep model names and entry counts out of the player-facing status chips.
         [TestMethod]
         public void StatusChips_AndNewStartStates_SpeakToPlayers()
         {
@@ -159,17 +152,16 @@ namespace GI_Test
             {
                 foreach (string palette in WindowRenderTests.Palettes)
                 foreach (var (game, name, accentKey) in new[] { ("Genshin", "Genshin Impact", "GameGenshinBrush"),
-                             ("StarRail", "Honkai: Star Rail", "GameStarRailBrush"), ("ZZZ", "Zenless Zone Zero", "GameZzzBrush") })
+                             ("StarRail", "Honkai: Star Rail", "GameStarRailBrush"), ("ZZZ", "Zenless Zone Zero", "GameZzzBrush"),
+                             ("WuWa", "Wuthering Waves", "GameWuWaBrush"), ("Endfield", "Arknights: Endfield", "GameEndfieldBrush") })
                 {
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", "pl-PL", out var window, palette);
                     Fill(host, window, Scene.Stopped, "pl-PL");
-                    ((ImageBrush)window.FindName("StateCardArt")).ImageSource = Art(game);
+                    ((ImageBrush)window.FindName("StateCardArt")).ImageSource = GamePicture(AmbienceArt.ForGame(game) + (palette == "Dark" ? "/hero1" : "/hero2"));
                     ((TextBlock)window.FindName("StateCardSpeaker")).Text = name;
                     var accent = host.TryFindResource(accentKey) as Brush;
                     ((TextBlock)window.FindName("StateCardSpeaker")).Foreground = accent;
-                    ((Border)window.FindName("StateCardAccent")).Background = accent;
-                    SettingsWindow.ApplyAtmosphereTo(window.FindName, game, k => host.TryFindResource(k));
-                    Assert.IsNotNull(((Border)window.FindName("StateCardGlow")).Background, $"{game} has its glow");
+                    SettingsWindow.ApplyAtmosphereTo(window.FindName, game);
                     NavRail.UseGameAccent((TabControl)window.FindName("NavTabs"), game);
                     Select(window, SettingsNavigation.Home);
                     Layout(host, GuideWidth, GuideHeight);
@@ -179,11 +171,8 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// The hero's text against the game's art as drawn: the band is rendered with the text hidden, and the brightest
-        /// 5 % of the backdrop behind each text decides its contrast (WCAG ratio). Every text on the band keeps 4.5:1, the
-        /// state line included, on every game's art, with and without the detail line.
-        /// </summary>
+        // Hide the text and measure the brightest 5% of its backdrop on each game's art.
+        // Even the status line needs 4.5:1 contrast.
         [TestMethod]
         public void StartHero_TextKeepsItsContrast_OnEveryGamesArt()
         {
@@ -191,14 +180,17 @@ namespace GI_Test
             RunSta(() =>
             {
                 foreach (Scene scene in new[] { Scene.Stopped, Scene.WaitingForGame })
-                foreach (var (game, accentKey) in new[] { ("Genshin", "GameGenshinBrush"), ("StarRail", "GameStarRailBrush"), ("ZZZ", "GameZzzBrush") })
+                foreach (var (game, accentKey) in new[] { ("Genshin", "GameGenshinBrush"), ("StarRail", "GameStarRailBrush"), ("ZZZ", "GameZzzBrush"),
+                             ("WuWa", "GameWuWaBrush"), ("Endfield", "GameEndfieldBrush") })
+                for (int day = 1; day <= 3; day++)
                 {
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", "pl-PL", out var window, "Dark");
                     Fill(host, window, scene, "pl-PL");
-                    ((ImageBrush)window.FindName("StateCardArt")).ImageSource = Art(game);
+                    ((ImageBrush)window.FindName("StateCardArt")).ImageSource = GamePicture($"{AmbienceArt.ForGame(game)}/hero{day}");
                     var speaker = (TextBlock)window.FindName("StateCardSpeaker");
+                    speaker.Text = GI_Subtitles.Services.Detection.GameRegionProfile.DisplayNameOf(game);
                     speaker.Foreground = host.TryFindResource(accentKey) as Brush;
-                    SettingsWindow.ApplyAtmosphereTo(window.FindName, game, k => host.TryFindResource(k));
+                    SettingsWindow.ApplyAtmosphereTo(window.FindName, game);
                     Select(window, SettingsNavigation.Home);
 
                     var change = (Button)window.FindName("DashChangeTranslationButton");
@@ -221,46 +213,40 @@ namespace GI_Test
                         Rect box = InkBox(t.Box, host);
                         double bg = BrightestLuminance(backdrop, box, 0.95);
                         double ratio = ContrastRatio(RelativeLuminance(t.Fg), bg);
-                        report.Add($"{game,-8} {scene,-14} {t.Name,-10} {ratio,5:0.0}:1");
-                        Assert.IsTrue(ratio >= 4.5, $"{game} {scene}: \"{t.Name}\" has {ratio:0.0}:1 against the art (needs 4.5:1)");
+                        report.Add($"{game,-8} {day} {scene,-14} {t.Name,-10} {ratio,5:0.0}:1");
+                        Assert.IsTrue(ratio >= 4.5, $"{game} picture {day} {scene}: \"{t.Name}\" has {ratio:0.0}:1 against the art (needs 4.5:1)");
                     }
                 }
             });
             foreach (string line in report) Console.WriteLine(line);
         }
 
-        /// <summary>
-        /// Start fills the window in every state: when the content is shorter than the page, the tiles stretch and
-        /// "Zaawansowane" ends at the bottom margin; when it is taller, the page scrolls and nothing is squeezed.
-        /// </summary>
+        // Short pages stretch the tiles to fill the window. Tall pages scroll without compressing controls.
         [TestMethod]
         public void StartPage_FillsTheWindow_InEveryState()
         {
             var written = new List<string>();
             RunSta(() =>
             {
-                foreach (string palette in WindowRenderTests.Palettes)
-                foreach (Scene scene in Enum.GetValues(typeof(Scene)))
-                foreach (double height in new[] { GuideHeight, 1000.0, 640.0 })
+                foreach (Scene scene in Enum.GetValues<Scene>())
                 {
-                    var host = LoadLooseWindow("Views/SettingsWindow.xaml", "pl-PL", out var window, palette);
+                    var host = LoadLooseWindow("Views/SettingsWindow.xaml", "pl-PL", out var window, "Dark");
                     Fill(host, window, scene, "pl-PL");
                     Select(window, SettingsNavigation.Home);
-                    Layout(host, GuideWidth, height);
-                    var scroller = (ScrollViewer)window.FindName("StartScroller");
-                    var layout = (Grid)window.FindName("StartLayout");
-                    var advanced = (Expander)window.FindName("HomeAdvancedExpander");
-                    var packs = (Border)window.FindName("PacksTile");
-                    var keys = (Border)window.FindName("HotkeysTile");
-                    double bottom = advanced.TransformToAncestor(scroller).Transform(new Point(0, advanced.ActualHeight)).Y;
-                    string what = $"{scene} at {height:0} ({palette})";
-                    if (scroller.ExtentHeight <= scroller.ViewportHeight + 0.5)
-                        Assert.AreEqual(scroller.ViewportHeight - layout.Margin.Bottom, bottom, 1.0, $"{what}: Zaawansowane sits on the bottom edge");
-                    else
-                        Assert.IsTrue(packs.ActualHeight >= packs.DesiredSize.Height - 0.5, $"{what}: a taller page scrolls instead of squeezing the tiles");
-                    Assert.AreEqual(packs.ActualHeight, keys.ActualHeight, 0.5, $"{what}: both tiles share the row's height");
-                    if (palette == "Dark" && scene is Scene.Stopped or Scene.WaitingForGame || height == GuideHeight)
-                        written.Add(SaveReview(Snapshot(host), $"start/fill-{SceneSlug(scene)}-{height:0}-{palette.ToLowerInvariant()}.png"));
+                    foreach (double height in new[] { GuideHeight, 1000.0, 640.0 })
+                    {
+                        Layout(host, GuideWidth, height);
+                        var scroller = (ScrollViewer)window.FindName("StartScroller");
+                        var layout = (Grid)window.FindName("StartLayout");
+                        var card = (Border)window.FindName("StateCard");
+                        string what = $"{scene} at {height:0}";
+                        if (scroller.ExtentHeight > scroller.ViewportHeight + 0.5)
+                            Assert.IsTrue(card.ActualHeight >= card.DesiredSize.Height - 0.5, $"{what}: a taller page scrolls instead of squeezing the card");
+                        Assert.AreEqual(scroller.ViewportWidth >= 960 + 2 * layout.Margin.Left ? 960 : scroller.ViewportWidth - 2 * layout.Margin.Left,
+                            card.ActualWidth, 1.0, $"{what}: the card takes the page's width");
+                        if (scene is Scene.Stopped or Scene.WaitingForGame)
+                            written.Add(SaveReview(Snapshot(host), $"start/fill-{SceneSlug(scene)}-{height:0}.png"));
+                    }
                 }
             });
             foreach (string p in written) Console.WriteLine(p);
@@ -272,14 +258,14 @@ namespace GI_Test
             var written = new List<string>();
             RunSta(() =>
             {
-                foreach (string palette in WindowRenderTests.Palettes)
-                foreach (string lang in new[] { "pl-PL", "en-US" })
+                foreach (var (palette, lang) in Looks)
                 {
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var window, palette);
                     Fill(host, window, Scene.Stopped, lang);
+                    FillCodes(host, window, lang);
                     foreach (string page in SettingsNavigation.Pages)
                     {
-                        if (page == SettingsNavigation.Characters) continue; // W8's page; its own tests render it
+                        if (page == SettingsNavigation.Characters) continue;
                         Select(window, page);
                         Layout(host, GuideWidth, GuideHeight);
                         string name = $"page-{page.ToLowerInvariant()}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
@@ -287,13 +273,12 @@ namespace GI_Test
                         written.Add(SaveReview(Snapshot(host), "pages/" + name));
                         if (lang == "pl-PL") written.Add(Save(Snapshot(host, 1.25), "shell-" + name.Replace(".png", "@125.png")));
                     }
-                    // Advanced mode: every disclosure open (what power users see).
-                    foreach (string n in new[] { "HomeAdvancedExpander", "GameAdvancedExpander", "LookAdvancedExpander", "HotkeysAdvancedExpander", "HelpAdvancedExpander" })
-                        ((Expander)window.FindName(n)).IsExpanded = true;
+                    foreach (TabItem tab in ((TabControl)window.FindName("NavTabs")).Items)
+                        foreach (var section in Logical<Expander>(tab)) section.IsExpanded = true;
                     foreach (string page in new[] { SettingsNavigation.Game, SettingsNavigation.Look, SettingsNavigation.Help })
                     {
                         Select(window, page);
-                        Layout(host, GuideWidth, 1900);
+                        Layout(host, GuideWidth, 2300);
                         string advanced = $"advanced-{page.ToLowerInvariant()}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
                         written.Add(Save(Snapshot(host), "shell-" + advanced));
                         written.Add(SaveReview(Snapshot(host), "pages/" + advanced));
@@ -334,8 +319,9 @@ namespace GI_Test
                     if (lang != "pl-PL") continue;
 
                     // To scale: a 22 px subtitle on a 2560 px monitor is small in the frame, where the app puts it.
-                    ApplyLook(window, OverlayStyle.Default, "Genshin", LookFixture, L);
+                    ApplyLook(window, OverlayStyle.Default with { OnDialogue = false }, "Genshin", LookFixture, L);
                     Layout(host, GuideWidth, GuideHeight + 200);
+                    written.Add(SaveReview(Snapshot(host), $"look/look-own-place-pl-{palette.ToLowerInvariant()}.png"));
                     double s = preview.FrameScale;
                     Assert.AreEqual(SubtitlePreview.FrameWidth / 2048, s, 0.001, "the frame is the monitor, 640 px wide");
                     Assert.AreEqual(360, preview.Height, 1, "with the monitor's aspect");
@@ -345,29 +331,37 @@ namespace GI_Test
                     Assert.AreEqual(rect.Width * s, preview.PanelInFrame.Width, 0.5, "the panel is its real size times the frame's scale");
                     Assert.AreEqual((rect.Y - LookFixture.Frame.Y) * s, preview.PanelInFrame.Y, 0.5, "and where the app places it");
 
+                    // The arrow keys lead off the dialogue, where the subtitles stand by default.
+                    ApplyLook(window, OverlayStyle.Default, "Genshin", LookFixture, L);
+                    Layout(host, GuideWidth, GuideHeight + 200);
+                    Assert.IsTrue(preview.Card.CoversGameText);
+                    bool? stays = null;
+                    void Told(int v, int h, bool onDialogue) => stays = onDialogue;
+                    preview.PositionChanged += Told;
+                    preview.Step(-2, 0);
+                    preview.PositionChanged -= Told;
+                    Assert.AreEqual(false, stays, "one press is enough");
+
                     foreach (string game in new[] { "StarRail", "ZZZ" })
                     {
                         ApplyLook(window, OverlayStyle.Default, game, LookFixture, L);
                         Layout(host, GuideWidth, GuideHeight + 200);
                         written.Add(SaveReview(Snapshot(host), $"look/look-game-{game.ToLowerInvariant()}-pl-{palette.ToLowerInvariant()}.png"));
                     }
-                    // The owner's own setup: dialogue area 341,1062 1842×368 on 2560×1440 at 125 %, size 20, offsets -187 / -318,
-                    // and the old "Segoe UI" read as the new default face.
+                    // Recorded setup at 2560×1440 and 125% scaling, with a 1842×368 region at (341, 1062).
+                    // Size 20, offsets -187 / -318 and saved Segoe UI mapped to the default face.
                     var owner = OverlayStyle.Default with { Size = 20, PadVertical = -187, PadHorizontal = -318 };
                     ApplyLook(window, owner, "Genshin", OwnerFixture, L);
                     Layout(host, GuideWidth, GuideHeight + 200);
                     written.Add(SaveReview(Snapshot(host), $"look/look-owner-setup-pl-{palette.ToLowerInvariant()}.png"));
-                    // The game open in a 1600×900 window: the frame is that window.
                     ApplyLook(window, OverlayStyle.Default, "Genshin", GameWindowFixture, L);
                     Layout(host, GuideWidth, GuideHeight + 200);
                     written.Add(SaveReview(Snapshot(host), $"look/look-game-window-pl-{palette.ToLowerInvariant()}.png"));
                     Assert.AreEqual(SubtitlePreview.FrameWidth / GameWindowFixture.Frame.Width, preview.FrameScale, 0.001, "the frame is the game window");
-                    // An ultrawide monitor: the frame keeps its aspect.
                     ApplyLook(window, OverlayStyle.Default, "Genshin", UltrawideFixture, L);
                     Layout(host, GuideWidth, GuideHeight + 200);
                     written.Add(SaveReview(Snapshot(host), $"look/look-ultrawide-pl-{palette.ToLowerInvariant()}.png"));
                     Assert.AreEqual(Math.Round(640 * 1440.0 / 3440), preview.Height, 1);
-                    // The narrow window: the looks in a row under the miniature.
                     ApplyLook(window, OverlayStyle.Default, "Genshin", LookFixture, L);
                     Layout(host, 980, 1300);
                     written.Add(SaveReview(Snapshot(host), $"look/look-narrow-pl-{palette.ToLowerInvariant()}.png"));
@@ -378,10 +372,6 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// The recordings card on the look page: the switch and its honest line for each state the app can be in, and
-        /// the mark switch with the mark in the preview. Both languages, both palettes, at the page's two widths.
-        /// </summary>
         [TestMethod]
         public void RendersTheRecordingsCard_InEveryState()
         {
@@ -394,6 +384,7 @@ namespace GI_Test
                     var host = LoadLooseWindow("Views/SettingsWindow.xaml", lang, out var window, palette);
                     Fill(host, window, Scene.Stopped, lang);
                     Select(window, SettingsNavigation.Look);
+                    ((Expander)window.FindName("RecordingSection")).IsExpanded = true;
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
                     var toggle = (CheckBox)window.FindName("ShowInRecordingsToggle");
                     var status = (TextBlock)window.FindName("RecordingStatusText");
@@ -426,7 +417,6 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The frame card on Game and subtitles for every way the frame is kept: who keeps it is said in a sentence.</summary>
         [TestMethod]
         public void RendersTheFrameCard_ForEveryWayTheFrameIsKept()
         {
@@ -469,7 +459,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The page as the app fills it, plus the sliders (code-behind keeps them in step in the app).</summary>
+        // Code-behind normally keeps these sliders in sync.
         private static void ApplyLook(Window window, OverlayStyle look, string game, LookScene scene, Func<string, string, string> L)
         {
             SettingsWindow.ApplyLookTo(window.FindName, look, game, scene, -140, 900, Art(game), L);
@@ -488,17 +478,13 @@ namespace GI_Test
         internal static readonly LookScene UltrawideFixture = new(new Rect(0, 0, 3440, 1440), new Rect(0, 0, 3440, 1440),
             new Rect(860, 1150, 1720, 190), "Monitor 1 · 3440×1440", false);
 
-        internal static ImageSource Art(string game)
-        {
-            string path = Path.Combine(RepoRoot(), "GI-Subtitles", "Assets", "Ambience", AmbienceArt.ForGame(game) + ".jpg");
-            return File.Exists(path) ? AmbienceArt.LoadFile(path) : null;
-        }
+
+        internal static ImageSource Art(string game) => GamePicture(AmbienceArt.World(game));
 
         [TestMethod]
         public void RendersTheDialogsWithContent()
         {
             var written = new List<string>();
-            string art = Path.Combine(RepoRoot(), "GI-Subtitles", "Assets", "Ambience", AmbienceArt.Welcome + ".jpg");
             RunSta(() =>
             {
                 foreach (string palette in WindowRenderTests.Palettes)
@@ -507,10 +493,9 @@ namespace GI_Test
                     foreach (var (view, w, h) in new[] { ("Views/LoginWindow.xaml", 480.0, 560.0), ("Views/EulaAcceptanceWindow.xaml", 560.0, 620.0) })
                     {
                         var host = LoadLooseWindow(view, lang, out var window, palette);
-                        if (File.Exists(art)) ((Image)window.FindName("Backdrop")).Source = AmbienceArt.LoadFile(art);
+                        ((Image)window.FindName("Backdrop")).Source = GamePicture(view.Contains("Eula") ? AmbienceArt.Dots : AmbienceArt.Welcome);
                         if (view.Contains("Eula"))
                         {
-                            // The constructor's inline texts, as the app sets them.
                             EulaAcceptanceWindow.ApplyInlineText(window.FindName, (k, f) => host.TryFindResource(k) as string ?? f);
                             string consent = string.Concat(new[] { "RunLegalPrefix", "RunLegalAction", "RunLegalSuffix" }
                                 .Select(n => ((System.Windows.Documents.Run)window.FindName(n)).Text));
@@ -550,11 +535,6 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// "Karta buildu" as a player meets it, in both palettes and languages: the tile in Start's Skróty, the same tile
-        /// with the quiet line after a read that found no UID, Start › Zaawansowane with a remembered UID and "Zapomnij UID",
-        /// and the Characters tab with the header button and its line. Review renders under build-card/.
-        /// </summary>
         [TestMethod]
         public void RendersTheBuildCardEntries()
         {
@@ -570,13 +550,11 @@ namespace GI_Test
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
                     Fill(host, window, Scene.Stopped, lang);
                     Select(window, SettingsNavigation.Home);
-                    var tile = (Button)window.FindName("BuildCardTile");
+                    var tile = ((StartShortcuts)window.FindName("GameShortcuts")).BuildCard;
                     var note = (TextBlock)window.FindName("BuildCardNote");
                     Layout(host, GuideWidth, GuideHeight);
                     Assert.IsTrue(tile.ActualHeight >= 44, $"the tile is a 44 px target ({tile.ActualHeight:0})");
                     Assert.AreEqual(Visibility.Collapsed, note.Visibility, "no line before a click");
-                    var keys = (Border)window.FindName("HotkeysTile");
-                    Assert.IsTrue(tile.TransformToAncestor(keys).Transform(new Point(0, 0)).Y > 0, "inside the Skróty tile");
                     written.Add(SaveReview(Snapshot(host), $"build-card/start-{tag}.png"));
 
                     // No UID on the game screen: one quiet line under the tile, no dialog.
@@ -585,24 +563,17 @@ namespace GI_Test
                     Layout(host, GuideWidth, GuideHeight);
                     written.Add(SaveReview(Snapshot(host), $"build-card/start-not-read-{tag}.png"));
 
-                    // Start › Zaawansowane with a UID kept for Genshin and the small action that forgets it, filled the way the
-                    // app fills it on expanding (the technical details, then the build card's row). The page is laid out at its
-                    // final size first: a resize in the same pass as the expansion leaves this harness's grid row stale.
-                    Layout(host, GuideWidth, 1240);
-                    var advanced = (Expander)window.FindName("HomeAdvancedExpander");
-                    advanced.IsExpanded = true;
-                    ((TextBlock)window.FindName("HomeAdvancedDetails")).Text =
-                        "Reader: DmlExecutionProvider · PP-OCRv6 Small · GPU on · NVIDIA GeForce RTX 5070 Ti\n" +
-                        "Index: 536,737 entries · dictionary 536,737\nPack genshin/pl: 7.1.0-r8 (fv_01a19a16439b)";
+                    Select(window, SettingsNavigation.Help);
+                    var privacy = (Expander)window.FindName("PrivacySection");
+                    privacy.IsExpanded = true;
                     SettingsWindow.ApplyBuildCardMemoryTo(window.FindName, new[] { ("Genshin", "735366201") }, L, culture);
                     Layout(host, GuideWidth, 1240);
                     var forget = (Button)window.FindName("BuildCardForgetButton");
                     Assert.IsTrue(forget.IsEnabled, "something to forget");
-                    Assert.IsTrue(forget.ActualHeight >= 36 && advanced.ActualHeight > 100, $"the row shows ({advanced.ActualHeight:0} px)");
+                    Assert.IsTrue(forget.ActualHeight >= 36 && privacy.ActualHeight > 100, $"the row shows ({privacy.ActualHeight:0} px)");
                     StringAssert.Contains(((TextBlock)window.FindName("BuildCardMemoryText")).Text, "Genshin Impact 735366201");
-                    written.Add(SaveReview(Snapshot(host), $"build-card/start-advanced-{tag}.png"));
+                    written.Add(SaveReview(Snapshot(host), $"build-card/privacy-{tag}.png"));
 
-                    // The Characters tab: the header's button next to the kaption.one one, and its line.
                     var page = CharactersTabWithBuildCard(palette, lang, out var pageHost);
                     Layout(pageHost, GuideWidth - 120, GuideHeight - 120);
                     var overview = (ContentControl)page.FindName("OverviewHost");
@@ -620,7 +591,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The Characters tab as Settings hosts it, on a two-character fixture, with a build card that does nothing.</summary>
+        // Use a two-character fixture with an inert build card.
         private static CharactersPage CharactersTabWithBuildCard(string palette, string lang, out Border host)
         {
             var catalog = GI_Subtitles.Services.Characters.CharacterCatalog.Load(
@@ -645,8 +616,6 @@ namespace GI_Test
             CharacterOverviewRenderTests.Pump(() => overview.Content is CharacterOverviewView);
             return page;
         }
-
-        // ── fixture ─────────────────────────────────────────────────────────
 
         internal static string SceneSlug(Scene s) => s switch
         {
@@ -673,13 +642,30 @@ namespace GI_Test
             _ => "zatrzymano",
         };
 
+        internal static IEnumerable<T> Logical<T>(DependencyObject root) where T : DependencyObject
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            {
+                if (child is T match) yield return match;
+                foreach (T deeper in Logical<T>(child)) yield return deeper;
+            }
+        }
+
         private static void Select(Window window, string page)
         {
             var tabs = (TabControl)window.FindName("NavTabs");
             tabs.SelectedItem = tabs.Items.OfType<TabItem>().First(t => (string)t.Tag == page);
         }
 
-        /// <summary>Fills the loose Settings XAML like the running app would on a Genshin PC.</summary>
+        internal static void FillCodes(Border host, Window window, string lang)
+        {
+            string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
+            var culture = new CultureInfo(lang);
+            ((GameCodesCard)window.FindName("CodesCard")).Apply(GI_Subtitles.Services.Codes.CodesCardModel.Build(CodesSamples.Game("genshin"),
+                GI_Subtitles.Services.Codes.RedeemCodeList.Parse(CodesSamples.Genshin, "genshin"), CodesSamples.Now, CodesSamples.Now, TimeSpan.FromDays(1),
+                lang, culture, words: GameCodesCard.DateWords(L)), false, L, culture);
+        }
+
         internal static void Fill(Border host, Window window, Scene scene, string lang)
         {
             string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
@@ -691,22 +677,19 @@ namespace GI_Test
             ((TitleBar)Find("WindowTitleBar")).Subtitle = version;
             ((Button)Find("VersionChip")).Content = version;
 
-            // State card: Genshin, its hub art, the scene's state.
-            var art = Path.Combine(repo, "GI-Subtitles", "Assets", "Ambience", "genshin.jpg");
-            if (File.Exists(art)) ((ImageBrush)Find("StateCardArt")).ImageSource = AmbienceArt.LoadFile(art);
+            ((ImageBrush)Find("StateCardArt")).ImageSource = GamePicture("genshin/hero1");
             ((TextBlock)Find("StateCardSpeaker")).Text = "Genshin Impact";
-            SettingsWindow.ApplyAtmosphereTo(Find, "Genshin", k => host.TryFindResource(k));
-            NavRail.UseGameAccent((TabControl)Find("NavTabs"), "Genshin"); // the rail's indicator in the game's colour, as the app does
+            SettingsWindow.ApplyAtmosphereTo(Find, "Genshin");
+            NavRail.UseGameAccent((TabControl)Find("NavTabs"), "Genshin");
             ((TextBlock)Find("DashActiveTranslationText")).Text = "English → Polski";
             var inputs = scene switch
             {
                 Scene.Translating => new StartCardInputs { Translating = true, LinesThisSession = 37, Reader = ReaderState.Ready, PackOnDisk = true },
                 Scene.WaitingForGame or Scene.Updated25 => new StartCardInputs { WaitingForGame = true, Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Genshin Impact" },
-                // A 2.4 upgrader with auto-start on who never saw the display-mode tip.
+                // Model an existing auto-start user who has never seen the display-mode tip.
                 Scene.OnHold => new StartCardInputs { WaitingForGame = true, Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Genshin Impact",
                     AutoStartBlockedBy = GI_Subtitles.Services.Automation.StartGate.DisplayModeTip },
                 Scene.Downloading => new StartCardInputs { Downloading = true, DownloadFraction = 0.42, DownloadBytesTotal = 100_663_296, Reader = ReaderState.Loading },
-                // Set up before the game was launched: the area filled by itself, or the try did not work.
                 Scene.AreaAutoSet => new StartCardInputs { Translating = true, LinesThisSession = 3, Reader = ReaderState.Ready, PackOnDisk = true,
                     RegionAutoFill = RegionAutoFillNote.Set },
                 Scene.AreaAutoFailed => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Genshin Impact",
@@ -714,15 +697,13 @@ namespace GI_Test
                 // A drawing that cut the dialogue, widened by Kaption: the note and the way back to the drawing.
                 Scene.AreaAdjusted => new StartCardInputs { Translating = true, LinesThisSession = 3, Reader = ReaderState.Ready, PackOnDisk = true,
                     RegionAutoFill = RegionAutoFillNote.Adjusted },
-                // A drawing far bigger than the dialogue: the warning and its two answers.
                 Scene.AreaTooBig => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, RegionAutoFill = RegionAutoFillNote.TooBig },
-                // Translating in a game window too small for its dialogue: reads wait, and the card says so.
+                // The reader waits if the game window cannot hold the dialogue area.
                 Scene.AreaHeld => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, AreaAutomatic = true,
                     AreaHold = GI_Subtitles.Services.Detection.AreaHold.TooSmall },
                 // Star Rail picked, "Later" chosen: Genshin's data stays loaded until the restart.
                 Scene.GameSwitch => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Honkai: Star Rail", GameSwitchPending = true,
                     LoadedGameName = "Genshin Impact" },
-                // Translating with no line on screen: the session check's three sentences, then a new install's first line.
                 Scene.CheckFullScreen => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = SessionCheckKind.FullScreen },
                 Scene.CheckNoMatch => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = SessionCheckKind.NoMatch },
                 Scene.CheckNoDialogue => new StartCardInputs { Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = SessionCheckKind.NoDialogue },
@@ -732,7 +713,6 @@ namespace GI_Test
                 Scene.OtherGame => new StartCardInputs { WaitingForGame = true, Reader = ReaderState.Ready, PackOnDisk = true, GameName = "Genshin Impact",
                     OtherRunningGame = "Honkai: Star Rail" },
                 Scene.WordsOnly => new StartCardInputs { Translating = true, LinesThisSession = 37, Reader = ReaderState.Ready, PackOnDisk = true, WordsOnly = true },
-                // Signed out goes before the other running game, and the words-only line stays away with it.
                 Scene.SignedOut => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, Session = SessionProblem.SignedOut, GameName = "Genshin Impact",
                     OtherRunningGame = "Honkai: Star Rail", WordsOnly = true },
                 Scene.WrongClock => new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true, Session = SessionProblem.WrongClock },
@@ -742,19 +722,17 @@ namespace GI_Test
             SettingsWindow.ApplyStartCardTo(Find, state, inputs, L, culture);
             SettingsWindow.ApplyStateChipTo(Find, state, L);
             if (scene == Scene.Downloading) ((TextBlock)Find("DashEngineStatus")).Text = L("shell_Chip_ReaderStarting", "");
-            // The subtitles chip says ready or loading; the line count lives in the Advanced-mode tooltip only.
+            // Keep line counts in the advanced tooltip.
             ((TextBlock)Find("DashDictStatus")).Text = EngineLabels.SubtitlesChip(loaded: scene is not (Scene.Downloading or Scene.PackMissing),
                 packMissing: scene == Scene.PackMissing, packComing: false, L);
 
-            // The Ctrl+Q card on Subtitle style, through its view model as the app binds it: a fresh install's values.
             ((FrameworkElement)Find("QuickTranslateCard")).DataContext = new QuickTranslateCardViewModel(new MemorySettingsStore());
 
-            // Packs, reader, shortcuts: one row per live game (RenderFixtures), the reader and keys from a real install.
+            // Use the reader and shortcuts from a real installation.
             Brush B(string key) => host.TryFindResource(key) as Brush;
-            ((ItemsControl)Find("PacksCardList")).ItemsSource = RenderFixtures.PackRows(host, culture, downloadingLast: scene == Scene.Downloading);
-            ((UIElement)Find("PacksCardList")).Visibility = Visibility.Visible;
-            ((UIElement)Find("PacksCardSkeleton")).Visibility = Visibility.Collapsed;
-            // The reader is a status-bar chip: "GPU", the card's product name in its tooltip, the model in Zaawansowane.
+            var gameTiles = new[] { "StartGameTiles", "GamePicker" }.SelectMany(p => ((Panel)Find(p)).Children.OfType<Button>()).ToList();
+            GameTiles.Choose(gameTiles, "Genshin");
+            GameTiles.ShowPacks(gameTiles, RenderFixtures.PackRows(host, culture, downloadingLast: scene == Scene.Downloading), L);
             if (scene != Scene.Downloading)
             {
                 ((TextBlock)Find("DashEngineStatus")).Text = EngineLabels.Chip(true, L);
@@ -765,21 +743,20 @@ namespace GI_Test
             adapterLine.Text = string.Format(culture, L("start_Diag_Adapter_Format", "{0}"),
                 "NVIDIA GeForce RTX 5070 Ti (vendor 0x10DE, device 0x2C05, 15997 MB dedicated)");
             adapterLine.Visibility = Visibility.Visible;
-            // The Start tile: the same four as the hint card and setup, with the default keys.
+            // Match the four default shortcuts in setup and the hint card.
             var defaultKeys = GI_Subtitles.Core.Input.HotkeySettingsManager.GetDefaultSettings().Hotkeys;
             ((ItemsControl)Find("HotkeysCardList")).ItemsSource = SettingsWindow.CardHotkeyIds.Select(id => new SettingsWindow.HotkeyCardRow
             {
                 Label = L($"shell_Hotkey_Short_{id}", ""),
                 Keys = GI_Subtitles.Core.Input.HotkeySettingsManager.Describe(defaultKeys.First(k => k.Id == id)).Split('+'),
             }).ToArray();
-            // A returning user's first start of 2.5: what changed, with the switch.
             ((UIElement)Find("Intro25Card")).Visibility = scene == Scene.Updated25 ? Visibility.Visible : Visibility.Collapsed;
-            Assert.IsTrue(SettingsWindow.ApplyWhatsNewTo(Find, LatestNote, seenReleaseId: null, now: LatestNote.PublishedAt.AddDays(1), L, culture, B),
+            Assert.IsTrue(SettingsWindow.ApplyWhatsNewTo(Find, LatestNote, seenReleaseId: null, now: LatestNote.PublishedAt.AddDays(1), L, culture),
                     "a release note from yesterday shows the card");
 
-            // Game page: pills, packs list, the dialogue area on a real Genshin frame.
-            var genshinPill = GamePicker<Button>(Find, "GamePills", "Genshin");
-            genshinPill.Style = host.TryFindResource("ModernButton") as Style ?? genshinPill.Style;
+            ((StartShortcuts)Find("GameShortcuts")).Apply(CodesSamples.Game("genshin"), lang, L);
+
+            // The preview uses a real Genshin frame.
             ((Button)Find("InputPillEN")).Style = host.TryFindResource("ModernButton") as Style ?? ((Button)Find("InputPillEN")).Style;
             TranslationPackInfo.Lookup = key => host.TryFindResource(key);
             var packs = RenderFixtures.PackList();
@@ -799,14 +776,13 @@ namespace GI_Test
                 ((UIElement)Find("RegionPreviewEmpty")).Visibility = Visibility.Collapsed;
             }
             ((TextBlock)Find("RegionMonitorText")).Text = string.Format(culture, L("shell_Region_Monitor_Format", ""), 1, 2560, 1440);
-            ((TextBlock)Find("DashRegionInfo")).Text = string.Format(culture, L("shell_Region_Set_Format", ""), 1650, 255, 160, 955);
+            ((TextBlock)Find("RegionModeText")).Text = L("shell_Region_Mode_Auto", "");
+            ((TextBlock)Find("DashRegionInfo")).Visibility = Visibility.Collapsed;
 
-            // Wygląd napisów: the saved look (defaults here), the game's art and its dialogue area.
             SettingsWindow.ApplyLookTo(Find, OverlayStyle.Default, "Genshin", LookFixture, -140, 900, Art("Genshin"), L);
             // Recordings: the switch off on a Windows that cannot hide the overlay (Windows 10 22H2).
             SettingsWindow.ApplyRecordingTo(Find, false, GI_Subtitles.Services.Capture.CaptureStatus.ShownWindowsRefused, L);
 
-            // Shortcuts page: the real defaults and descriptions.
             var hotkeys = new List<HotkeyViewModel>();
             foreach (var h in GI_Subtitles.Core.Input.HotkeySettingsManager.GetDefaultSettings().Hotkeys)
                 hotkeys.Add(new HotkeyViewModel { Id = h.Id, IsCtrl = h.IsCtrl, IsShift = h.IsShift, SelectedKey = h.SelectedKey,
@@ -828,7 +804,7 @@ namespace GI_Test
             };
         }
 
-        /// <summary>The newest note on api.kaption.one/api/app/release-notes when the screenshots were made (2026-11-19): Star Rail 4.7.0-r3.</summary>
+        // Star Rail 4.7.0-r3 from api.kaption.one/api/app/release-notes, captured 19 November 2026.
         internal static readonly ReleaseNote LatestNote = new()
         {
             ReleaseId = "rel_01a1caea00ca31ae31bdae", Slug = "starrail-4-7-r3", Game = "starrail", GameVersion = "4.7", Kind = "revision", NewLines = 3,

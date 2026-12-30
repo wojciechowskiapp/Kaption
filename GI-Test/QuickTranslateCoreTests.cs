@@ -72,7 +72,7 @@ namespace GI_Test
             var sel = new Rect(800, 200, 400, 100);
             var r = PopupPlacement.Compute(sel, new Size(300, 200), WorkArea);
             Assert.AreEqual(308, r.Top, 0.01);
-            Assert.AreEqual(850, r.Left, 0.01); // centred on the selection
+            Assert.AreEqual(850, r.Left, 0.01);
         }
 
         [TestMethod]

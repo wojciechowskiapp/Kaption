@@ -7,31 +7,24 @@ using GI_Subtitles.Services.Stamina;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>One reader on the Settings card: its switch, and one sentence saying exactly what is read.</summary>
+    // Explain what each switch allows the reader to see.
     public sealed record AssistReaderRow(string ReaderId, string Title, string Sentence, bool On);
 
-    /// <summary>
-    /// Settings, "In-game helper": every reader the selected game has, each with its own switch, and what Kaption
-    /// has read so far. Pure: the texts come through <c>l(key, fallback)</c>, the readings from the store.
-    /// </summary>
     public sealed class AssistCardModel
     {
         public IReadOnlyList<AssistReaderRow> Readers { get; private set; } = Array.Empty<AssistReaderRow>();
-        /// <summary>Shown instead of the switches when the game has nothing to read yet.</summary>
         public string NothingToRead { get; private set; }
         public IReadOnlyList<string> ReadLines { get; private set; } = Array.Empty<string>();
-        /// <summary>Whether there is anything the delete button would forget.</summary>
         public bool HasReadings => ReadLines.Count > 0;
 
         public static AssistCardModel Build(GameManifest game, Func<string, bool> isOn, IReadOnlyList<AssistStoredReading> stored,
             Func<string, string, string> l, CultureInfo culture)
         {
             var model = new AssistCardModel();
-            // An experiment has its switch elsewhere: this card lists what it listed before any experiment existed.
+            // Experimental readers have separate switches.
             var readers = game?.Desktop?.Assist?.Readers?.Where(r => r.Value?.Experimental != true).ToDictionary(r => r.Key, r => r.Value);
             bool any = readers != null && readers.Count > 0;
-            // Everything that is stored is listed, also what a reader that has since left the manifest read: the
-            // delete button must be able to forget it, so the player must be able to see it.
+            // List stored readings even for removed readers so players can see what they can delete.
             model.ReadLines = (stored ?? Array.Empty<AssistStoredReading>())
                 .Select(r => string.Format(culture, l("Assist_Read_Line", "{0}: {1}, read {2}"),
                     any && readers.ContainsKey(r.ReaderId) ? Label(game, r.ReaderId, l, culture) : r.ReaderId, r.Value,
@@ -65,10 +58,9 @@ namespace GI_Subtitles.Services.Assist
             id == AssistSettings.StaminaReader && game.Stamina != null ? game.Stamina.Name : Title(game, id, l, culture);
     }
 
-    /// <summary>"Delete what was read": one place that forgets everything read off a game's screen.</summary>
     public static class AssistData
     {
-        /// <returns>False when a file could not be removed (something has it open): the caller says so and offers another try.</returns>
+        // Report incomplete deletion so the player can retry.
         public static bool DeleteEverything(GameManifest game, AssistStore store = null)
         {
             if (game == null) return true;

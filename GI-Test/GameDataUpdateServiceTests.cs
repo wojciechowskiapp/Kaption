@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -12,10 +13,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The game's English text comes in two files, and the second holds dialogue. If only the first one lands,
-    /// dialogue lines get no subtitles until something else repairs the text.
-    /// </summary>
+    // The second English text file contains dialogue.
+    // Downloading only the first leaves players without subtitles.
     [TestClass]
     public class GameDataUpdateServiceTests
     {
@@ -33,7 +32,7 @@ namespace GI_Test
         [TestCleanup]
         public void Clean() => Directory.Delete(_root, recursive: true);
 
-        /// <summary>The dialogue file unchanged, or gone from both hosts; unmarked text is from a version that wrote no "merged" mark.</summary>
+        // Files without a merge marker may still contain dialogue.
         [TestMethod]
         [DataRow(false, true)]
         [DataRow(true, true)]
@@ -41,7 +40,7 @@ namespace GI_Test
         public async Task APatchThatChangesOnlyTheFirstFile_KeepsTheDialogue(bool dialogueGone, bool merged)
         {
             SaveOldText(merged: merged);
-            // As large as the real first file is today: size says nothing about whether the dialogue is in.
+            // The first file alone is about 59 MB, so size cannot prove completeness.
             var upstream = new Upstream
             {
                 First = JsonSerializer.Serialize(new Dictionary<string, string> { ["1"] = "new item", ["3"] = new string('x', 31 << 20) }),
@@ -52,7 +51,6 @@ namespace GI_Test
             AssertText("new item", "dialogue");
 
             if (!dialogueGone) return;
-            // Later checks do not download the 59 MB file again, and find the dialogue once it is back.
             await Check(upstream);
             upstream.DialogueGoneFrom = _ => false;
             upstream.Dialogue = """{"2":"new dialogue"}""";
@@ -61,7 +59,7 @@ namespace GI_Test
             Assert.AreEqual(1, upstream.FirstFilesSent);
         }
 
-        /// <summary>Second case: GitLab has no dialogue file, its GitHub copy does.</summary>
+        // The GitHub mirror can have the dialogue file even when GitLab lacks it.
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
@@ -78,21 +76,23 @@ namespace GI_Test
         [TestMethod]
         public async Task APageThatIsNotTheText_LeavesTheOldTextAndItsCachesInPlace()
         {
-            _game = "StarRail"; // one file, so nothing is merged
+            _game = "StarRail";
             SaveOldText();
-            string cache = Path.Combine(_root, _game, "TextMapEN_TextMapPL.gsmx.gisub");
-            File.WriteAllText(cache, "");
+            string cache = Path.Combine(_root, _game, "TextMapEN_TextMapPL.v2.gisub"), joined = Path.Combine(_root, _game, "TextMapEN_TextMapDE.v2.json");
+            string[] players = [.. new[] { "TextMapEN_TextMapDE.backup.json", "TextMapEN_TextMapDE.v2.notes.json", "TextMapEN_TextMapDEbackup.json", "TextMapEN_TextMapDE.v20261229.json", "TextMapEN_mine.gisub" }.Select(name => Path.Combine(_root, _game, name))];
+            foreach (string file in players.Append(cache).Append(joined)) File.WriteAllText(file, "");
 
             foreach (string page in new[] { "<html>Sign in</html>", """{"message":"Too many requests"}""", """{"1":"new item","2":"cut o""" })
             {
                 await Check(new Upstream { First = page });
                 AssertText("old item", "dialogue");
-                Assert.IsTrue(File.Exists(cache), "the matcher built from the old text");
+                Assert.IsTrue(File.Exists(cache), "what was built from the old text");
             }
 
             await Check(new Upstream());
             AssertText("new item", null);
-            Assert.IsFalse(File.Exists(cache), "a good file replaces both");
+            Assert.IsFalse(File.Exists(cache) || File.Exists(joined), "a good file replaces both");
+            foreach (string file in players) Assert.IsTrue(File.Exists(file), $"{Path.GetFileName(file)} is the player's own");
         }
 
         [TestMethod]
@@ -112,7 +112,6 @@ namespace GI_Test
         private Task Check(Upstream upstream) => new GameDataUpdateService(upstream, _root)
             .CheckAndUpdateAsync(_game, "EN", null, CancellationToken.None);
 
-        /// <summary>A whole older text, last checked long ago, whose dialogue file is still the current one.</summary>
         private void SaveOldText(string etag = "old", bool merged = true)
         {
             Directory.CreateDirectory(Path.Combine(_root, _game));

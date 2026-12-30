@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -15,17 +15,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.OCR
 {
-    /// <summary>
-    /// Image processing utilities for OCR
-    /// </summary>
     public class ImageProcessor
     {
+        // By default OpenCV wakes every core for each small picture, and they spin waiting for the next one while the game needs them.
+        private const int OpenCvThreads = 2;
+
+        static ImageProcessor() => Cv2.SetNumThreads(OpenCvThreads);
+
         /// <summary>
-        /// Binarise a BGR frame so pixel-difference comparisons key on lit text
-        /// only. The 220 threshold is the app's capture contract: it is what
-        /// <see cref="BinaryFrameMetrics"/> ratios and every stability decision
-        /// are computed against, so the benchmark harness must use this exact
-        /// function rather than its own threshold.
+        /// Benchmarks and live capture must share the 220 threshold
+        /// because every stability ratio depends on it.
         /// </summary>
         public static Mat PreprocessToBinary(Mat src)
         {
@@ -34,17 +33,17 @@ namespace GI_Subtitles.Services.OCR
                 return null;
             }
 
-            Mat gray = MatPool.Default.Rent(src.Rows, src.Cols, MatType.CV_8UC1);
-            Mat binary = new Mat();
+            Mat gray = MatPool.Default.Rent(src.Rows, src.Cols, MatType.CV_8UC1), binary = null;
             try
             {
+                binary = MatPool.Default.Rent(src.Rows, src.Cols, MatType.CV_8UC1);
                 Cv2.CvtColor(src, gray, ColorConversionCodes.BGR2GRAY);
                 Cv2.Threshold(gray, binary, 220, 255, ThresholdTypes.Binary);
                 return binary;
             }
             catch (Exception ex) when (OcrMemoryBackoff.IsAllocationFailure(ex))
             {
-                binary.Dispose();
+                binary?.Dispose();
                 throw; // the caller waits for memory instead of reading on without a baseline
             }
             catch (Exception ex)
@@ -63,45 +62,38 @@ namespace GI_Subtitles.Services.OCR
         {
             if (srcMat == null) return string.Empty;
 
-            // 1. Convert to grayscale
             using var gray = new OpenCvSharp.Mat();
             if (srcMat.Channels() == 3 || srcMat.Channels() == 4)
                 Cv2.CvtColor(srcMat, gray, ColorConversionCodes.BGR2GRAY);
             else
                 srcMat.CopyTo(gray);
 
-            // 2. Key step: binarization (thresholding)
             using var bin = new OpenCvSharp.Mat();
             Cv2.Threshold(gray, bin, 220, 255, ThresholdTypes.Binary);
+            return HashOfBinary(bin);
+        }
 
-            using var points = new OpenCvSharp.Mat();
-            Cv2.FindNonZero(bin, points);
+        /// <summary>Empty when nothing is lit: every dark picture would share one hash, and with it one cached line.</summary>
+        public static string HashOfBinary(OpenCvSharp.Mat bin)
+        {
+            // OpenCV can bound the mask directly, without allocating a point for every lit pixel.
+            Rect roi = Cv2.BoundingRect(bin);
+            if (roi.Width == 0 || roi.Height == 0)
+                return string.Empty;
 
-            Rect roi;
-            if (points.Total() > 0)
-            {
-                roi = Cv2.BoundingRect(points);
+            const int padding = 2;
+            roi.X = Math.Max(0, roi.X - padding);
+            roi.Y = Math.Max(0, roi.Y - padding);
+            roi.Width = Math.Min(bin.Width - roi.X, roi.Width + padding * 2);
+            roi.Height = Math.Min(bin.Height - roi.Y, roi.Height + padding * 2);
 
-                int padding = 2;
-                roi.X = Math.Max(0, roi.X - padding);
-                roi.Y = Math.Max(0, roi.Y - padding);
-                roi.Width = Math.Min(bin.Width - roi.X, roi.Width + padding * 2);
-                roi.Height = Math.Min(bin.Height - roi.Y, roi.Height + padding * 2);
-            }
-            else
-            {
-                // All-black image: directly return an all-zero hash, or treat as empty
-                return new string('0', 64);
-            }
-
-            // Crop out the region that only contains text
             using var cropped = new OpenCvSharp.Mat(bin, roi);
             using var resized = new OpenCvSharp.Mat();
             Cv2.Resize(cropped, resized, new OpenCvSharp.Size(9, 8), 0, 0, InterpolationFlags.Area);
             using var fingerprint = new OpenCvSharp.Mat();
             Cv2.Resize(cropped, fingerprint, new OpenCvSharp.Size(32, 16), 0, 0, InterpolationFlags.Area);
 
-            // 4. Compute hash (resized is derived from a binary image but becomes grayscale due to Area interpolation)
+            // Area interpolation introduces grey levels even when the input is binary.
             var hash = new StringBuilder(64);
 
             unsafe
@@ -114,16 +106,13 @@ namespace GI_Subtitles.Services.OCR
                     byte* row = ptr + (y * step);
                     for (int x = 0; x < 8; x++)
                     {
-                        // Compare "text density" of adjacent blocks
                         hash.Append(row[x] > row[x + 1] ? '1' : '0');
                     }
                 }
             }
 
-            // The legacy 64-bit dHash above deliberately ignores a lot of
-            // detail and produced exact collisions between different long
-            // subtitle lines. Keep it for coarse robustness, but append a
-            // second content signature over a denser normalized crop.
+            // Different long lines can share a 64-bit dHash.
+            // Keep its noise tolerance and add a denser signature.
             ulong contentSignature = 14695981039346656037UL; // FNV-1a offset
             unsafe
             {
@@ -148,79 +137,5 @@ namespace GI_Subtitles.Services.OCR
             return $"{hash}-{contentSignature:X16}-{roi.Width:X4}{roi.Height:X4}";
         }
 
-        /// <summary>
-        /// Classify OCR text blocks into NPC name (colored/golden) vs dialogue (white) using HSV saturation.
-        /// Genshin NPC names are rendered in warm gold (#FFD893-ish), while dialogue text is white.
-        /// In HSV space, white text has very low saturation (~0-15), while golden text has high saturation (>45).
-        /// </summary>
-        /// <param name="colorFrame">BGR color Mat of the captured region</param>
-        /// <param name="textBlocks">Text blocks from PaddleOCR with BoxPoints in image coordinates</param>
-        /// <param name="npcName">Output: detected NPC name/title text, or empty if none</param>
-        /// <param name="dialogueText">Output: dialogue text lines joined by newline</param>
-        public static void ClassifyTextBlocks(OpenCvSharp.Mat colorFrame, List<TextBlock> textBlocks,
-            out string npcName, out string dialogueText)
-        {
-            npcName = "";
-            dialogueText = "";
-
-            if (colorFrame == null || colorFrame.Empty() || textBlocks == null || textBlocks.Count == 0)
-            {
-                // Fallback: join all text
-                if (textBlocks != null && textBlocks.Count > 0)
-                    dialogueText = string.Join("\n", textBlocks.Select(b => b.Text));
-                return;
-            }
-
-            using var hsvFrame = new OpenCvSharp.Mat();
-            Cv2.CvtColor(colorFrame, hsvFrame, ColorConversionCodes.BGR2HSV);
-
-            var npcParts = new List<string>();
-            var dialogueParts = new List<string>();
-
-            foreach (var block in textBlocks)
-            {
-                if (block.BoxPoints == null || block.BoxPoints.Length < 4 || string.IsNullOrWhiteSpace(block.Text))
-                    continue;
-
-                bool isColored = Classification.AccentColorTextBlockClassifier
-                    .IsColoredTextBlock(hsvFrame, block.BoxPoints);
-
-                if (isColored)
-                    npcParts.Add(block.Text);
-                else
-                    dialogueParts.Add(block.Text);
-            }
-
-            // Safety fallback: if ALL blocks were classified as colored (NPC), treat them all as dialogue
-            // This prevents losing all text when color detection is wrong (e.g. special lighting)
-            if (dialogueParts.Count == 0 && npcParts.Count > 0)
-            {
-                dialogueText = string.Join("\n", npcParts);
-                npcName = "";
-                return;
-            }
-
-            npcName = string.Join(" ", npcParts);
-            dialogueText = string.Join("\n", dialogueParts);
-        }
-
-        /// <summary>
-        /// Classify text blocks into NPC name vs dialogue with position data preserved.
-        ///
-        /// <para><b>Compatibility shim.</b> The implementation moved to
-        /// <see cref="AccentColorTextBlockClassifier"/> when the
-        /// <see cref="ITextBlockClassifier"/> seam was introduced, so that Zenless
-        /// Zone Zero — which prints speaker names in the same white as the body —
-        /// could be split by geometry instead of by hue. This entry point keeps
-        /// the accent behaviour verbatim for every existing caller and test.</para>
-        ///
-        /// <para>New code that knows which game it is running against should
-        /// resolve a classifier through
-        /// <see cref="TextBlockClassifierFactory.Create(string)"/> rather than
-        /// calling this.</para>
-        /// </summary>
-        public static DetectedTextResult ClassifyTextBlocksWithPositions(
-            OpenCvSharp.Mat colorFrame, List<TextBlock> textBlocks)
-            => AccentColorTextBlockClassifier.Instance.Classify(colorFrame, textBlocks);
     }
 }

@@ -9,12 +9,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Arknights: Endfield painted „Job Rusher” for 0.45 s while a new line typed in (endfield-169-npc-job-rusher,
-    /// 30.10 s and 39.90 s). The boxes are the recorded OCR reads of those frames. The geometry classifier keeps the
-    /// name row in the body until the body outgrows it, and the pack holds the quoted name as a key of its own, which
-    /// the matcher accepts as the read's first line.
-    /// </summary>
+    // Recorded OCR boxes from endfield-169-npc-job-rusher at 30.10 s and 39.90 s.
+    // The quoted name is also a pack key and appeared as dialogue for 0.45 s while the body was typing.
     [TestClass]
     public class SpeakerRowGhostTests
     {
@@ -33,7 +29,7 @@ namespace GI_Test
             foreach (string dir in _tempDirs)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-                catch { /* best-effort */ }
+                catch { }
             }
         }
 
@@ -52,7 +48,7 @@ namespace GI_Test
 
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [Name] = NamePl, [OurLady] = OurLadyPl };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             var shown = new SubtitleResolver().Resolve(read.DialogueText, read.NpcName, engine, matcher, corpus);
 
@@ -75,7 +71,7 @@ namespace GI_Test
 
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [line] = linePl, [Name] = NamePl, [OurLady] = OurLadyPl };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             Assert.AreEqual(linePl, new SubtitleResolver().Resolve(split.DialogueText, split.NpcName, engine, matcher, corpus).Content);
         }
@@ -86,7 +82,7 @@ namespace GI_Test
             // The dialogue above a choice list: its first row is a whole line, not a name.
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [Sample] = SamplePl, [Name] = NamePl };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             var shown = new SubtitleResolver().Resolve(Sample + "\nWhat brings you here?\nLet's go.", "", engine, matcher, corpus);
 
@@ -99,7 +95,7 @@ namespace GI_Test
             const string shout = "Perlica!";
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [shout] = "Perlico!" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             Assert.AreEqual("Perlico!", new SubtitleResolver().Resolve(shout, "", engine, matcher, corpus).Content);
         }
@@ -107,12 +103,11 @@ namespace GI_Test
         [TestMethod]
         public void NameSaidAboveAChoiceList_WithTheSpeakerSplitOff_IsStillPainted()
         {
-            // The classifier already took the speaker's row out, so the body's first row is speech. A longer row under so
-            // short a one reads as the line, with an answer above it (OptimizedMatcher.FirstRows).
+            // Once the classifier removes the speaker, a short first row may still be speech above an answer.
             const string shout = "Perlica!";
             var engine = LoadEngine();
             var corpus = new Dictionary<string, string> { [shout] = "Perlico!" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             var shown = new SubtitleResolver().Resolve(shout + "\nYes?", "Job Rusher", engine, matcher, corpus);
 
@@ -125,7 +120,7 @@ namespace GI_Test
             const string read = Name + "\nOur Lady keeps s";
             var engine = new NormalizedDialogueContext();
             var corpus = new Dictionary<string, string> { [Name] = NamePl, [OurLady] = OurLadyPl };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var resolver = new SubtitleResolver();
             resolver.Resolve(read, "", engine, matcher, corpus);
 
@@ -156,8 +151,7 @@ namespace GI_Test
             BoxPoints = new[] { new PointF(x, y), new PointF(x + w, y), new PointF(x + w, y + h), new PointF(x, y + h) },
         };
 
-        /// <summary>A graph of two lines and the bundle's speaker table, names resolved through TextMapEN as the
-        /// Endfield builder writes them (the quoted name is the game's own text).</summary>
+        // Use the Endfield builder's TextMapEN speaker format. The quoted name comes from the game.
         private NormalizedDialogueContext LoadEngine()
         {
             string dir = WriteBundle();

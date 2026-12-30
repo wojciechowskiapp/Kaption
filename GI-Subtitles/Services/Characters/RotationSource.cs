@@ -3,11 +3,8 @@ using System.Collections.Generic;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// The guide page a rotation was transcribed from: an absolute https URL of at most <see cref="MaxLength"/> characters
-    /// without user info, shown as the site's known name ("KQM"), never as the URL. Same host table as the site
-    /// (the site's rotations); keep the two in step. Pure; safe on any thread.
-    /// </summary>
+    // Only accept absolute HTTPS guide URLs without user info.
+    // Keep host labels in sync with the website.
     public static class RotationSource
     {
         public const int MaxLength = 512;
@@ -26,7 +23,7 @@ namespace GI_Subtitles.Services.Characters
             ["genshin-builds.com"] = "Genshin Builds",
         };
 
-        /// <summary>The URL when it qualifies, else "" (no source; the rotation itself still loads).</summary>
+        // An invalid source removes the link without dropping the rotation.
         public static string Normalize(string url)
         {
             url = (url ?? "").Trim();
@@ -36,11 +33,9 @@ namespace GI_Subtitles.Services.Characters
             return url;
         }
 
-        /// <summary>The URL's host, lower case ("www.keqingmains.com"); "" when the URL does not qualify.</summary>
         public static string Host(string url) =>
             Normalize(url) is string u && u.Length > 0 ? new Uri(u).Host.ToLowerInvariant() : "";
 
-        /// <summary>"KQM" for keqingmains.com (also www. / old.), the bare host for a site the table does not know; "" for no source.</summary>
         public static string SiteName(string url)
         {
             string host = Host(url);

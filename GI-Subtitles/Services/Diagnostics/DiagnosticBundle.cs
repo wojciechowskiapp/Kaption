@@ -1,33 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DiagnosticBundle.cs
-//  ---------------------------------------------------------------------------
-//  Builds a single .zip holding everything needed to diagnose a user's problem,
-//  so a support conversation can start with the answer instead of five rounds
-//  of "what version are you on / did you pick a region / what GPU".
-//
-//  Design notes:
-//
-//  * Every artifact is produced by its own collector and each one is caught
-//    individually. A bundle missing one section is still useful; a bundle that
-//    failed to build because one probe threw is not.
-//
-//  * Everything textual goes through LogRedactor before it is written. There is
-//    no path into the zip that skips it.
-//
-//  * The zip is written to disk and the path returned. Uploading is a separate
-//    concern — saving first means the user always ends up with a file they can
-//    send by hand, which is what they need when the network or their licence is
-//    the thing that is broken.
-//
-//  * Screenshots are never included. The OCR frame dumps written when
-//    Config["Debug"] is on are pictures of the user's screen, and the whole
-//    point of the "what's included" list is that it stays honest.
-//
-//  * The game's dialogue stays out unless the player ticks it for this one
-//    file, and the player's name in the game stays out always. The Help page
-//    lists what goes in before the file is made (Logs_ReportProblem_Contents):
-//    a new kind of content goes on that list too.
-// ─────────────────────────────────────────────────────────────────────────────
+// Scrub every text file and exclude screenshots and player names. List any new content in Logs_ReportProblem_Contents.
+// Save locally before upload so players can share the file manually when the network or licence fails.
 
 using System;
 using System.Collections.Generic;
@@ -44,11 +16,11 @@ using System.Threading.Tasks;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Logging;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Data;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    /// <summary>Outcome of a bundle build.</summary>
     public sealed class DiagnosticBundleResult
     {
         public string FilePath { get; set; }
@@ -59,18 +31,10 @@ namespace GI_Subtitles.Services.Diagnostics
 
     public static partial class DiagnosticBundle
     {
-        /// <summary>
-        /// Bump when the layout of the zip changes, so a future reader can tell
-        /// what it is looking at.
-        /// </summary>
-        private const int BundleFormatVersion = 2;
+        // Bump when the archive layout changes.
+        private const int BundleFormatVersion = 3;
 
-        /// <summary>
-        /// Cap for any single log file. Enough to cover a long session while
-        /// keeping the bundle small enough to paste into a chat window.
-        /// Oversized files are tail-read: the end holds whatever just went
-        /// wrong, which is what we are looking for.
-        /// </summary>
+        // Keep the tail of large logs because it contains the most recent failure.
         private const long MaxSingleFileBytes = 4L * 1024 * 1024;
 
         /// <summary>The dialogue history the player may add: the last two days of it.</summary>
@@ -81,43 +45,30 @@ namespace GI_Subtitles.Services.Diagnostics
 
         private static readonly object ProvidersGate = new object();
 
-        /// <summary>
-        /// Lets a subsystem contribute a line of runtime state without this
-        /// class having to know it exists. MainWindow registers engine status,
-        /// the OCR region and so on at startup.
-        /// </summary>
         public static void RegisterStateProvider(string label, Func<string> provider)
         {
             if (string.IsNullOrWhiteSpace(label) || provider == null) return;
             lock (ProvidersGate) StateProviders[label] = provider;
         }
 
-        /// <summary>
-        /// Overrides where logs are read from and bundles are written. Null in
-        /// production, where everything lives under %APPDATA%\Kaption.
-        ///
-        /// This exists so tests can run against a temp directory they own
-        /// instead of whatever happens to be on the machine — the collector's
-        /// output otherwise depends on whether Kaption has ever run here, which
-        /// makes it pass locally and prove nothing on a clean CI runner.
-        /// </summary>
+        // Isolate test logs and output from the player's profile.
         public static string RootOverride { get; set; }
 
         private static string DataRoot => RootOverride ?? GameDataPaths.Root;
 
-        /// <summary>Where finished bundles are written.</summary>
+        private const int KeptBundles = 5;
         public static string OutputDirectory => Path.Combine(DataRoot, "diagnostics");
 
-        /// <summary>
-        /// Builds a bundle and returns where it landed. Runs off the UI thread;
-        /// the caller is expected to show progress and keep the window alive.
-        /// </summary>
-        /// <param name="includeDialogue">The player's choice for this file only; never a saved setting.</param>
+        // Build off the UI thread. Dialogue consent applies only to this archive.
         public static Task<DiagnosticBundleResult> CreateAsync(
             string userNote, bool includeDialogue = false, CancellationToken ct = default)
         {
             return Task.Run(() => Create(userNote, includeDialogue, ct), ct);
         }
+
+        // A player may keep a renamed or hand-made archive in the same folder.
+        [GeneratedRegex(@"^Kaption-diagnostics-\d{8}-\d{4}-KAP-[0-9A-F]{4}-[0-9A-F]{4}\.zip$", RegexOptions.CultureInvariant)]
+        private static partial Regex OwnName();
 
         private static DiagnosticBundleResult Create(string userNote, bool includeDialogue, CancellationToken ct)
         {
@@ -142,6 +93,15 @@ namespace GI_Subtitles.Services.Diagnostics
                 if (File.Exists(zipPath)) File.Delete(zipPath);
                 ZipFile.CreateFromDirectory(staging, zipPath, CompressionLevel.Optimal, false);
 
+                try
+                {
+                    foreach (var old in new DirectoryInfo(OutputDirectory).GetFiles("Kaption-diagnostics-*.zip")
+                        .Where(file => file.FullName != zipPath && OwnName().IsMatch(file.Name)).OrderByDescending(file => file.LastWriteTimeUtc).Skip(KeptBundles - 1))
+                        try { old.Delete(); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // open in another program: next time
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
                 result.FilePath = zipPath;
                 result.SizeBytes = new FileInfo(zipPath).Length;
                 Logger.Log.Info(
@@ -157,7 +117,6 @@ namespace GI_Subtitles.Services.Diagnostics
         private static void CollectAll(
             string staging, string userNote, bool includeDialogue, DiagnosticBundleResult result, CancellationToken ct)
         {
-            // Ordered roughly by how useful each part is when opening the zip.
             Collect(result, "manifest", () => WriteText(
                 Path.Combine(staging, "manifest.txt"), BuildManifest(result, includeDialogue)));
 
@@ -170,6 +129,10 @@ namespace GI_Subtitles.Services.Diagnostics
 
             Collect(result, "state", () => WriteText(
                 Path.Combine(staging, "state.txt"), BuildRuntimeState()));
+
+            // The lines Kaption could not translate are game dialogue: only when the player added it.
+            Collect(result, "report", () => WriteText(
+                Path.Combine(staging, ReportFile), PlayerReport.Build(includeDialogue ? ReportFor.Note : ReportFor.Run)));
 
             Collect(result, "debug-history", () => WriteText(
                 Path.Combine(staging, "logs", "debug-recent.log"), BuildRingBufferDump(includeDialogue)));
@@ -193,8 +156,6 @@ namespace GI_Subtitles.Services.Diagnostics
                 Logger.Log.Warn($"Diagnostics: collector '{label}' failed.", ex);
             }
         }
-
-        // ── artifacts ────────────────────────────────────────────────────────
 
         private static string BuildManifest(DiagnosticBundleResult result, bool includeDialogue)
         {
@@ -236,7 +197,7 @@ namespace GI_Subtitles.Services.Diagnostics
             sb.AppendLine("--------");
             try
             {
-                foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+                foreach (var screen in Screen.AllScreens)
                 {
                     sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                         "  {0}{1}: bounds {2}x{3} at ({4},{5}), working area {6}x{7}",
@@ -300,9 +261,8 @@ namespace GI_Subtitles.Services.Diagnostics
 
         private static void CopyConfigFiles(string staging, DiagnosticBundleResult result)
         {
-            // Two config sources are overlaid at runtime (app directory first,
-            // then %APPDATA%). Shipping both makes a stale app-directory copy
-            // silently overriding the real one visible instead of baffling.
+            // Include both configuration sources to diagnose conflicts
+            // between app and profile settings.
             string[] sources = ConfigSources();
             bool any = false;
             for (int i = 0; i < sources.Length; i++)
@@ -325,9 +285,6 @@ namespace GI_Subtitles.Services.Diagnostics
                 Path.Combine(root, "app.log"),
                 Path.Combine(root, "app.log.1"),
                 Path.Combine(root, "crash.log"),
-                // Unbounded and unrotated, so it is tail-read like everything
-                // else rather than trusted to be a sensible size.
-                Path.Combine(root, "screenshot_log.txt"),
             };
 
             if (includeDialogue) wanted.AddRange(RecentDialogueLogs(root));
@@ -349,7 +306,7 @@ namespace GI_Subtitles.Services.Diagnostics
                     }
                     if (size > MaxSingleFileBytes)
                     {
-                        // Say so rather than letting the reader chase a gap we created.
+                        // Mark gaps introduced by truncation.
                         text = $"[trimmed: kept the last {MaxSingleFileBytes / 1024} KB of {size / 1024} KB]"
                                + Environment.NewLine + text;
                         result.Notes.Add(
@@ -367,8 +324,8 @@ namespace GI_Subtitles.Services.Diagnostics
 
             if (copied == 0)
             {
-                // A fresh install with no logs is itself a finding, so record it
-                // instead of shipping an empty folder that looks like a bug.
+                // Record a fresh install with no logs so an empty folder
+                // is not mistaken for a collection failure.
                 result.Notes.Add("logs: no log files found on disk");
                 WriteText(Path.Combine(staging, "logs", "README.txt"),
                     "No log files were present when this bundle was built.");
@@ -396,31 +353,16 @@ namespace GI_Subtitles.Services.Diagnostics
         [GeneratedRegex(@"(?<key>""PlayerName""\s*:\s*)(?<value>""(?:\\.|[^""\\])*"")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex PlayerNameSetting();
 
-        /// <summary>
-        /// Takes the name the player typed for themselves out of every collected file: its setting, and the name as a word
-        /// anywhere else (from two characters on: a single letter would eat the text around it).
-        /// </summary>
+        // Always mask the name setting. Elsewhere match names of at least two
+        // characters to avoid removing individual letters.
         private static void MaskPlayerName(string staging)
         {
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Config.Get("PlayerName", "") ?? "" };
-            foreach (string source in ConfigSources())
-            {
-                if (!File.Exists(source)) continue;
-                foreach (Match saved in PlayerNameSetting().Matches(ReadTextShared(source, MaxSingleFileBytes)))
-                    try { names.Add(JsonSerializer.Deserialize<string>(saved.Groups["value"].Value)); }
-                    catch (JsonException) { /* the setting's own rule below still masks it */ }
-            }
-
-            string[] words = names.Select(n => n.Trim()).Where(n => n.Length > 1).OrderByDescending(n => n.Length).ToArray();
-            // Chinese and Japanese put no space between words, so a name in those scripts goes wherever it stands.
-            Regex word = words.Length == 0 ? null : new Regex(
-                string.Join("|", words.Select(n => n.Any(c => c >= '\u2E80')
-                    ? Regex.Escape(n)
-                    : @"(?<![\p{L}\p{N}])" + Regex.Escape(n) + @"(?![\p{L}\p{N}])")),
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            Regex word = PlayerNamePattern(PlayerNames());
 
             foreach (string file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
             {
+                // Every text in it lost the name before it was written; a name such as "True" would break the JSON here.
+                if (Path.GetFileName(file) == ReportFile) continue;
                 string text = File.ReadAllText(file, Encoding.UTF8);
                 string masked = PlayerNameSetting().Replace(text, "${key}\"" + PlayerMarker + "\"");
                 if (word != null) masked = word.Replace(masked, PlayerMarker);
@@ -428,15 +370,37 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        private const string PlayerMarker = "<player>";
+        internal const string PlayerMarker = "<player>";
+        private const string ReportFile = "report.json";
 
-        // ── helpers ──────────────────────────────────────────────────────────
+        // Check every included settings file for character names.
+        internal static string[] PlayerNames()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Config.Get("PlayerName", "") ?? "" };
+            foreach (string source in ConfigSources())
+            {
+                if (!File.Exists(source)) continue;
+                foreach (Match saved in PlayerNameSetting().Matches(ReadTextShared(source, MaxSingleFileBytes)))
+                    try { names.Add(JsonSerializer.Deserialize<string>(saved.Groups["value"].Value)); }
+                    catch (JsonException) { /* the setting's own rule still masks it */ }
+            }
+            return names.ToArray();
+        }
 
-        /// <summary>
-        /// Reads a file that another part of the process may be writing to, so
-        /// the share mode is permissive. Files over <paramref name="maxBytes"/>
-        /// are tail-read.
-        /// </summary>
+        internal static Regex PlayerNamePattern(params string[] names)
+        {
+            string[] words = names.Select(n => (n ?? "").Trim()).Where(n => n.Length > 1).OrderByDescending(n => n.Length).ToArray();
+            // CJK names need no word boundaries. Also mask names next
+            // to CJK text, such as Alex in Alexさん.
+            const string InWord = @"[\p{L}\p{N}-[\u2E80-\uFFEF]]";
+            return words.Length == 0 ? null : new Regex(
+                string.Join("|", words.Select(n => n.Any(c => c >= '\u2E80')
+                    ? Regex.Escape(n)
+                    : $"(?<!{InWord}){Regex.Escape(n)}(?!{InWord})")),
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        // Allow concurrent log writes while reading the most recent bytes.
         private static string ReadTextShared(string path, long maxBytes)
         {
             using (var stream = new FileStream(
@@ -460,11 +424,7 @@ namespace GI_Subtitles.Services.Diagnostics
             File.WriteAllText(path, LogRedactor.Scrub(content) ?? string.Empty, Encoding.UTF8);
         }
 
-        /// <summary>
-        /// Short, unambiguous when read aloud or typed into a chat window.
-        /// Generated locally so it exists even when an upload fails and the
-        /// user ends up sending the file by hand.
-        /// </summary>
+        // Generate an easy-to-dictate ID locally so a failed upload still has a reference.
         private static string NewSupportId()
         {
             string hex = Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();

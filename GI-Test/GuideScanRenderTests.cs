@@ -66,7 +66,8 @@ namespace GI_Test
                 Assert.IsNotNull(before);
                 var model = ((CharacterOverviewViewModel)((CharacterOverviewView)before).DataContext).Model;
                 var images = new System.Threading.Tasks.TaskCompletionSource<bool>();
-                var redraw = page.RefreshMountedImagesAsync(model, images.Task);
+                async System.Threading.Tasks.Task WhenHere(CharacterOverviewModel shown) { await images.Task; await page.RedrawAsync(shown, shown); }
+                var redraw = WhenHere(model);
                 int first = page.CharacterList.SelectedIndex;
                 page.CharacterList.SelectedIndex = first == 0 ? 1 : 0;
                 var pending = page.PendingSelection;
@@ -92,9 +93,114 @@ namespace GI_Test
                 Assert.IsTrue(redraw.IsCompletedSuccessfully);
                 Assert.AreNotSame(before, page.OverviewHost.Content);
                 var refreshed = page.OverviewHost.Content;
-                var obsolete = page.RefreshMountedImagesAsync(TeamFinderTests.Example(), images.Task);
+                var obsolete = WhenHere(TeamFinderTests.Example());
                 Assert.IsTrue(obsolete.IsCompletedSuccessfully);
                 Assert.AreSame(refreshed, page.OverviewHost.Content);
+            });
+        }
+
+        // A keyboard user presses Enter in the list and stands on the page's first button when the guide arrives. Two redraws in a row
+        // keep the place the player scrolled to.
+        [TestMethod]
+        public void ANewGuide_DoesNotWaitForTheKeyboard_AndRedrawsKeepTheFocusAndThePlace()
+        {
+            RunSta(() =>
+            {
+                var page = new CharactersPage { GameSource = () => "Genshin", FetchImages = false };
+                foreach (var d in Strings("en-US")) page.Resources.MergedDictionaries.Add(d);
+                var window = new Window { Content = page, Width = 900, Height = 500, Left = -4000, Top = 0, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+                window.Show();
+                try
+                {
+                    void Until(Func<bool> done)
+                    {
+                        var timer = System.Diagnostics.Stopwatch.StartNew();
+                        while (!done() && timer.Elapsed < TimeSpan.FromSeconds(5)) { DoEvents(); System.Threading.Thread.Sleep(5); }
+                    }
+                    var loading = page.LoadAsync("Genshin", _ => System.Threading.Tasks.Task.FromResult(CharacterTeamIndexTests.Roster()));
+                    Until(() => loading.IsCompleted && page.OverviewHost.Content != null);
+                    CharacterOverviewView Shown() => (CharacterOverviewView)page.OverviewHost.Content;
+                    var model = ((CharacterOverviewViewModel)Shown().DataContext).Model;
+
+                    var before = Shown();
+                    before.ScrollTo(120);
+                    Until(() => before.VerticalOffset > 0);
+                    double place = before.VerticalOffset;
+                    Assert.IsTrue(place > 0);
+                    // What the player would see at each frame: never the new page from its top.
+                    var frames = new System.Collections.Generic.List<double>();
+                    void Look(object sender, EventArgs e) { if (Shown() != before) frames.Add(Shown().VerticalOffset); }
+                    CompositionTarget.Rendering += Look;
+                    var both = System.Threading.Tasks.Task.WhenAll(page.RedrawAsync(model, model), page.RedrawAsync(model, model));
+                    Until(() => both.IsCompleted);
+                    Assert.IsTrue(both.IsCompletedSuccessfully);
+                    Until(() => frames.Count > 2);
+                    CompositionTarget.Rendering -= Look;
+                    Assert.AreNotSame(before, Shown());
+                    CollectionAssert.AreEqual(new[] { place }, frames.Distinct().ToArray());
+                    Assert.AreEqual(place, Shown().VerticalOffset);
+
+                    before = Shown();
+                    var button = (FrameworkElement)before.FindName("SitePageButton");
+                    if (!button.Focus() || !before.IsKeyboardFocusWithin) Assert.Inconclusive("This session gives the window no keyboard focus.");
+                    var images = page.RedrawAsync(model, model);
+                    var guide = page.RedrawAsync(model, model, newText: true);
+                    Until(() => guide.IsCompleted);
+                    Assert.IsTrue(guide.IsCompletedSuccessfully);
+                    Assert.AreNotSame(before, Shown());
+                    Until(() => ((FrameworkElement)Shown().FindName("SitePageButton")).IsKeyboardFocused);
+                    Assert.IsTrue(((FrameworkElement)Shown().FindName("SitePageButton")).IsKeyboardFocused);
+                    Until(() => images.IsCompleted);
+                    Assert.IsTrue(images.IsCompletedSuccessfully);
+
+                    // The text above grows: what the player reads stays where it is on the screen, and the button they are on keeps the keyboard.
+                    double Top(string section) => ((FrameworkElement)Shown().FindName("Section_" + section)).TransformToAncestor(Shown()).Transform(new Point()).Y;
+                    before = Shown();
+                    before.ScrollToSection("Teams");
+                    ((UIElement)before.FindName("MoreOnSiteLink")).Focus();
+                    before.ScrollToSection("Teams");
+                    before.UpdateLayout();
+                    double top = Top("Teams"), offset = before.VerticalOffset;
+                    var line = new AiLocalized { En = string.Join(" ", Enumerable.Repeat("A longer verdict.", 60)) };
+                    model.BuildGuide = new OverviewBuildGuide { Lead = line, BuildIf = line };
+                    guide = page.RedrawAsync(model, model, newText: true);
+                    Until(() => guide.IsCompleted && Shown() != before && Shown().VerticalOffset > 0);
+                    DoEvents();
+                    Assert.IsTrue(Shown().VerticalOffset > offset + 20, "the page above grew");
+                    Assert.AreEqual(top, Top("Teams"), 1.5);
+                    Assert.IsTrue(((FrameworkElement)Shown().FindName("MoreOnSiteLink")).IsKeyboardFocused);
+
+                    // The same inside one section: the first team's card grows above the line on the screen. The guide waits while the
+                    // keyboard is on a button without a twin, and comes as soon as it moves to one that has it.
+                    before = Shown();
+                    before.ScrollTo(before.VerticalOffset + 250);
+                    before.UpdateLayout();
+                    var tab = Descendants<ButtonBase>(before).First(b => b.Name.Length == 0 && b.IsVisible && b.Focusable);
+                    tab.Focus();
+                    model.BuildGuide = new OverviewBuildGuide { Lead = line, BuildIf = line, Ways = new System.Collections.Generic.Dictionary<int, OverviewGuideWay> { [0] = new() { When = line, How = line, Watch = line } } };
+                    guide = page.RedrawAsync(model, model, newText: true);
+                    for (int i = 0; i < 20; i++) { DoEvents(); System.Threading.Thread.Sleep(5); }
+                    Assert.AreSame(before, Shown());
+                    before.ScrollTo(offset + 830);
+                    before.UpdateLayout();
+                    var read = before.Place.Lines[0];
+                    top = Top("Teams");
+                    ((UIElement)before.FindName("SitePageButton")).Focus();
+                    before.ScrollTo(offset + 830);
+                    Until(() => guide.IsCompleted && Shown() != before && Shown().VerticalOffset > 0);
+                    DoEvents();
+                    Assert.AreEqual(read.Top, Shown().Place.Lines.Single(l => l.Text == read.Text).Top, 1.5);
+                    Assert.IsTrue(Top("Teams") < top - 20, "the section grew above that line");
+
+                    window.Hide();
+                    var seen = page.SeenAsync();
+                    DoEvents();
+                    Assert.IsFalse(seen.IsCompleted, "a page nobody sees asks for no guide");
+                    window.Show();
+                    Until(() => seen.IsCompleted);
+                    Assert.IsTrue(seen.IsCompletedSuccessfully);
+                }
+                finally { window.Close(); }
             });
         }
 
@@ -121,7 +227,6 @@ namespace GI_Test
                         foreach (var item in items)
                             item.IconPath = cache.CachedPathOrNull("https://enka.network/ui/" + Path.GetFileNameWithoutExtension(images[item.Id]) + ".png");
                     }
-                    // The scan as a player who switched its experiment on sees it.
                     var scan = new GuideScanView { ReadingAllowed = () => true };
                     var host = new Border { Child = scan, Padding = new Thickness(12) };
                     host.SetResourceReference(Border.BackgroundProperty, "BgBrush");
@@ -142,7 +247,7 @@ namespace GI_Test
                     Assert.IsTrue(((Button)scan.FindName("Confirm")).IsEnabled);
                     Layout(host, width, 560);
                     Save(Snapshot(host, scale), $"scan-{tone}-names.png");
-                    var guides = QuestGuides.Parse(GuideScanTests.Feed);
+                    var guides = GuideScanTests.Guides(GuideScanTests.Feed);
                     guides[0] = guides[0] with { MatchedStep = 2 };
                     scan.ShowQuests(guides);
                     Layout(host, width, 560);
@@ -154,7 +259,7 @@ namespace GI_Test
                     Assert.IsFalse(System.Windows.Automation.AutomationProperties.GetName(links[1]).Contains("2"));
                     Assert.IsTrue(links.All(c => c.ToolTip.ToString().StartsWith("https://kaption.one/", StringComparison.Ordinal)));
                     Save(Snapshot(host, scale), $"scan-{tone}-quests.png");
-                    scan.ShowWatchResults(QuestGuides.Parse(GuideScanTests.Feed), interrupted: true);
+                    scan.ShowWatchResults(GuideScanTests.Guides(GuideScanTests.Feed), interrupted: true);
                     Layout(host, width, 560);
                     Assert.AreEqual(2, scan.Guides.Items.Count);
                     StringAssert.StartsWith(scan.Status.Text, (string)host.FindResource("Scan_WatchInterrupted"));
@@ -165,7 +270,7 @@ namespace GI_Test
                     string feed = Environment.GetEnvironmentVariable("KAPTION_TEST_QUEST_FEED");
                     if (!string.IsNullOrEmpty(feed))
                     {
-                        var all = QuestGuides.Parse(File.ReadAllText(feed));
+                        var all = GuideScanTests.Guides(File.ReadAllText(feed));
                         var titles = all.GroupBy(q => q.Primogems.HasValue)
                             .Select(g => g.FirstOrDefault(q => q.TitlePl != null)?.TitlePl ?? g.First().Title);
                         var matches = GuideScan.Quests(all, titles);
@@ -195,7 +300,7 @@ namespace GI_Test
             using var reader = StaminaTestKit.ProcessorEngine();
             var lines = reader.DetectTextFromMat(frame).TextBlocks.Where(b => b.Score >= .65f).Select(b => b.Text).ToArray();
             Assert.AreEqual(2, GuideScan.Characters(CharacterTeamIndexTests.Roster().Characters, lines).Count);
-            Assert.AreEqual(1, GuideScan.Quests(QuestGuides.Parse(GuideScanTests.Feed), lines).Count);
+            Assert.AreEqual(1, GuideScan.Quests(GuideScanTests.Guides(GuideScanTests.Feed), lines).Count);
         }
     }
 }

@@ -1,20 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DialogueHotCachePrefixTests.cs
-//  ---------------------------------------------------------------------------
-//  Tier-1 (chain cache) prefix matching in DialogueContextBase.TryHotCacheMatch.
-//
-//  A mid-typewriter OCR line is a prefix of every branch the dialogue graph can
-//  take next. When two or more cached branches share that prefix there is no
-//  evidence yet for picking either, so the tier must decline and let the full
-//  matcher decide — the same rule Tier 2 (_npcCache) already enforces.
-//
-//  Synthetic graph, four nodes:
-//      1 → root (the line currently on screen)
-//      2 / 3 → branches sharing the leading "The wind is picking up"
-//      4 → unrelated branch, shares nothing
-//  Edge order on node 1 is the knob: it decides _chainCache insertion order,
-//  which is what a first-hit-wins loop is really keyed on.
-// ─────────────────────────────────────────────────────────────────────────────
+// A partial typewriter line can match multiple branches. Defer ambiguous prefixes to the full matcher.
+// The root's edge order controls insertion order in the synthetic chain cache.
 
 using System;
 using System.Collections.Generic;
@@ -35,11 +20,10 @@ namespace GI_Test
         private const string BranchB = "The wind is picking up but I would rather stay here";
         private const string Unrelated = "Paimon fell asleep at the inn again";
 
-        /// <summary>Normalizes to 16 chars — a strict prefix of both BranchA and BranchB,
-        /// and long enough to clear <c>ChainPrefixThresholdMulti</c> (12).</summary>
+        // Both branches share these 16 normalized characters, above the 12-character threshold.
         private const string SharedPrefixOcr = "The wind is picking";
 
-        /// <summary>Normalizes to 29 chars — long enough to have left BranchB behind.</summary>
+        // By 29 normalized characters only one branch matches.
         private const string DivergedOcr = "The wind is picking up and the ships";
 
         private readonly List<string> _tempDirs = new List<string>();
@@ -50,12 +34,11 @@ namespace GI_Test
             foreach (string dir in _tempDirs)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-                catch { /* best-effort */ }
+                catch { }
             }
             _tempDirs.Clear();
         }
 
-        /// <summary>An unambiguous prefix must still resolve, flagged as partial.</summary>
         [TestMethod]
         public void ChainPrefix_UnambiguousCandidate_StillMatches()
         {
@@ -71,7 +54,6 @@ namespace GI_Test
             Assert.AreEqual(1, engine.HotCacheHits);
         }
 
-        /// <summary>Two cached branches share the prefix: no evidence, so no answer.</summary>
         [TestMethod]
         public void ChainPrefix_AmbiguousCandidates_AreRejected()
         {
@@ -89,10 +71,6 @@ namespace GI_Test
                 "Rejection must fall through to the caller's full matcher, counted as a miss");
         }
 
-        /// <summary>
-        /// The rejection is a property of the data, not of which branch happened to be
-        /// cached first. Both edge orders must behave identically.
-        /// </summary>
         [TestMethod]
         public void ChainPrefix_AmbiguousCandidates_RejectedInEitherInsertionOrder()
         {
@@ -109,7 +87,6 @@ namespace GI_Test
             Assert.AreEqual(forwardKey, reversedKey);
         }
 
-        /// <summary>The accepting path is order-independent too.</summary>
         [TestMethod]
         public void ChainPrefix_UnambiguousCandidate_MatchesInEitherInsertionOrder()
         {
@@ -125,10 +102,6 @@ namespace GI_Test
             Assert.AreEqual("PL_A", reversedResult);
         }
 
-        /// <summary>
-        /// Rejection defers the match, it does not lose it: once the typewriter has
-        /// typed past the shared opening, the same ambiguous graph resolves.
-        /// </summary>
         [TestMethod]
         public void ChainPrefix_AmbiguityResolves_OnceInputDiverges()
         {
@@ -144,11 +117,7 @@ namespace GI_Test
             Assert.IsTrue(isPartial);
         }
 
-        /// <summary>
-        /// A speaker says goodbye to everybody by name. What is on screen is a whole line of the pack, so its nearest
-        /// neighbour from the speaker's lines ("Bye, Thoma!") must not be painted. A longer line that starts with the
-        /// read may still be typing: it keeps its preview, even when the words so far are somebody's whole line.
-        /// </summary>
+        // A complete pack line must beat a similar farewell to someone else. Longer prefixes may still be typing.
         [TestMethod]
         public void Resolver_ShowsTheLineItself_NotItsNeighbourWithAnotherName()
         {
@@ -162,7 +131,7 @@ namespace GI_Test
                 ["Is it done yet?"] = "Gotowe?",
                 ["Is it done yet? It smells good!"] = "Gotowe? Ale pachnie!",
             };
-            using var matcher = new OptimizedMatcher(pack, "EN");
+            var matcher = new OptimizedMatcher(pack, "EN");
             var resolver = new SubtitleResolver();
             string Shown(string read) => resolver.Resolve(read, "Paimon", engine, matcher, pack).Content;
 
@@ -175,10 +144,8 @@ namespace GI_Test
             Assert.AreEqual("Gotowe? Ale pachnie!", Shown("Is it done yet?"));
         }
 
-        /// <summary>
-        /// The conversation says which line comes next. While it types, its first sentence may be a whole line this
-        /// speaker says elsewhere; taking that one shows the wrong line and moves the conversation there.
-        /// </summary>
+        // A prediction can start with a complete line from elsewhere.
+        // Choosing that line also moves the conversation.
         [TestMethod]
         public void Conversation_KeepsItsPredictedLine_WhenTheFirstSentenceIsALineElsewhere()
         {
@@ -192,7 +159,7 @@ namespace GI_Test
             };
             var engine = LoadConversation(lines);
             var pack = lines.Values.ToDictionary(l => l.En, l => l.Pl);
-            using var matcher = new OptimizedMatcher(pack, "EN");
+            var matcher = new OptimizedMatcher(pack, "EN");
             var resolver = new SubtitleResolver();
             SubtitleResolution Read(string text) => resolver.Resolve(text, "Paimon", engine, matcher, pack);
 

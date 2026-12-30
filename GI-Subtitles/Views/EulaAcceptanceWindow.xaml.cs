@@ -7,44 +7,17 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// First-run legal acceptance window.
-    ///
-    /// Why a dialog instead of prompting inside the installer: Velopack's
-    /// <c>Setup.exe</c> is intentionally silent because it's the same binary
-    /// that runs on delta updates — prompting there would make every auto-
-    /// update re-ask for EULA, which is worse UX than showing the dialog
-    /// once in-app when legal text genuinely changes.
-    ///
-    /// Gate semantics:
-    ///   - Stored version (<c>EulaAcceptedVersion</c>) ≥ <see cref="CurrentEulaVersion"/>
-    ///     → acceptance recorded on this or newer copy of the legal text,
-    ///       skip the dialog.
-    ///   - Anything else (missing, zero, older) → show the dialog.
-    ///
-    /// Bump <see cref="CurrentEulaVersion"/> whenever the EULA or Privacy
-    /// Policy is updated in a way that affects users' rights. Cosmetic
-    /// edits (typos, rewordings) do NOT bump the version — re-prompting
-    /// for that annoys users and trains them to click through dialogs.
-    /// </summary>
+    // Velopack also runs Setup.exe for updates.
+    // Asking in-app avoids repeating consent on every update.
     public partial class EulaAcceptanceWindow : Window
     {
-        /// <summary>
-        /// Bump this integer when the EULA or Privacy Policy change in a
-        /// way that affects users' rights. Kept deliberately trivial — an
-        /// int, not a semver or date — so comparisons are unambiguous and
-        /// a later change can't accidentally regress a user's acceptance.
-        /// </summary>
+        // Increment only when the EULA or privacy policy changes players' rights.
+        // Newer acceptance covers earlier versions.
         public const int CurrentEulaVersion = 1;
 
         private const string ConfigKeyVersion = "EulaAcceptedVersion";
         private const string ConfigKeyAcceptedAt = "EulaAcceptedAtUnix";
 
-        /// <summary>
-        /// True when the app may proceed past the acceptance gate (either
-        /// the user accepted, or a prior launch already did). False means
-        /// App.xaml.cs should terminate — the user declined.
-        /// </summary>
         public bool Accepted { get; private set; }
 
         private bool _explicitQuit;
@@ -53,15 +26,11 @@ namespace GI_Subtitles.Views
         {
             InitializeComponent();
             ApplyLocalizedInlineText();
-            Loaded += async (_, __) => Backdrop.Source = await Shell.AmbienceArt.LoadAsync(Shell.AmbienceArt.Welcome);
+            Loaded += async (_, __) => Backdrop.Source = await Shell.AmbienceArt.LoadAsync(Shell.AmbienceArt.Dots);
         }
 
-        /// <summary>
-        /// Hyperlink / mixed-inline Runs can't bind DynamicResource cleanly in
-        /// the XAML parser for WPF on .NET Framework 4.8, so we set their
-        /// Text from the resource dictionary at construction. Fallbacks keep
-        /// the dialog functional if a key is missing.
-        /// </summary>
+        // Resolve inline link text at construction
+        // because WPF handles DynamicResource inconsistently in mixed runs.
         private void ApplyLocalizedInlineText()
         {
             try
@@ -74,7 +43,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The licence and privacy pages in the UI language (the Polish ones exist; both carry the same dates).</summary>
         internal static void ApplyLegalLinks(Func<string, object> find, string eulaLink, string privacyLink, Func<string, string, string> L)
         {
             if (find(eulaLink) is System.Windows.Documents.Hyperlink eula)
@@ -85,11 +53,8 @@ namespace GI_Subtitles.Views
 
         private const string LegalFormatFallback = "By clicking {0}, you agree to the End-User License Agreement and Privacy Policy linked above.";
 
-        /// <summary>
-        /// The link labels and the consent line in the UI language. The line is one sentence per language with {0}
-        /// for the button name: XAML string resources trim the spaces that separate pieces would need. Static so the
-        /// render tests show what the app shows.
-        /// </summary>
+        // Use one sentence with {0} for the button name.
+        // XAML trims spaces between separate strings.
         internal static void ApplyInlineText(Func<string, object> find, Func<string, string, string> L)
         {
             if (find("RunLinkEula") is System.Windows.Documents.Run eula) eula.Text = L("Eula_LinkEula", "EULA");
@@ -103,11 +68,6 @@ namespace GI_Subtitles.Views
             if (find("RunLegalSuffix") is System.Windows.Documents.Run suffix) suffix.Text = format.Substring(at + 3);
         }
 
-        /// <summary>
-        /// Returns true when the current stored acceptance covers
-        /// <see cref="CurrentEulaVersion"/>. Called from App.xaml.cs to
-        /// decide whether to even show the dialog.
-        /// </summary>
         public static bool IsAcceptanceCurrent()
         {
             try
@@ -124,19 +84,17 @@ namespace GI_Subtitles.Views
 
         private void Continue_Click(object sender, RoutedEventArgs e)
         {
-            // Clicking "Accept & continue" IS the acceptance — no separate
-            // required checkbox anymore. The legal microcopy under the button
-            // makes that explicit ("By clicking Accept & continue, you agree
-            // to the EULA and Privacy Policy"). Simpler flow, same legal weight.
+            // Clicking Accept records consent to the EULA and privacy policy.
             try
             {
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 Config.Set(ConfigKeyVersion, CurrentEulaVersion);
                 Config.Set(ConfigKeyAcceptedAt, now);
 
-                // The crash answer is recorded here too, so the privacy question is not asked again.
+                // The crash answer is recorded here too,
+                // so the privacy question is not asked again.
                 bool crashOptIn = CbCrashReports.IsChecked == true;
-                // Stamped with the consent text this window shows; takes effect in this session too.
+                // Record the displayed consent version and apply it immediately.
                 GI_Subtitles.Services.Observability.CrashConsent.Default.Answer(crashOptIn, "licence window");
 
                 Logger.Log.Info(
@@ -145,9 +103,8 @@ namespace GI_Subtitles.Views
             catch (Exception ex)
             {
                 Logger.Log.Warn($"EULA acceptance persist failed: {ex.Message}");
-                // Fall through: we still mark Accepted so the session can
-                // proceed. Next launch will re-prompt because Config didn't
-                // update — annoying but safe.
+                // Acceptance applies to this session.
+                // A failed save means asking again next launch.
             }
 
             Accepted = true;
@@ -165,7 +122,7 @@ namespace GI_Subtitles.Views
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
-            // Closing via the title-bar X without an accept → treat as declined.
+            // Closing without accepting counts as declining.
             if (!Accepted && !_explicitQuit)
             {
                 Accepted = false;
@@ -173,12 +130,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Open EULA / Privacy Policy in the user's default browser. Using
-        /// a shell execute with a quoted URI rather than Process.Start(string)
-        /// — on .NET Framework 4.8 that still works, but the explicit form
-        /// guarantees the shell handles the http(s) scheme.
-        /// </summary>
         private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
         {
             try
@@ -198,7 +149,7 @@ namespace GI_Subtitles.Views
                                ?? "We couldn't launch your browser. You can read the documents at:\nhttps://kaption.one/legal/eula/\nhttps://kaption.one/privacy/",
                         technicalDetails: ex.ToString());
                 }
-                catch { /* last-ditch */ }
+                catch { }
             }
             e.Handled = true;
         }

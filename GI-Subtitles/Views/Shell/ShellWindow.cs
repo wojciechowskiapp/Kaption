@@ -5,14 +5,12 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
 using Microsoft.Win32;
+using GI_Subtitles.Core.Monitors;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Kaption window chrome as an attached behaviour: a WindowChrome with our own title bar (the TitleBar control in the
-    /// window's content), the DWM shadow kept, content inset while maximized, and Windows "Make text bigger" honoured by
-    /// scaling the content uniformly (text never outgrows a fixed-height container that way).
-    /// </summary>
+    // Scale the entire window content with Windows text size
+    // so fixed-height controls cannot clip larger text.
     public static class ShellWindow
     {
         public const double CaptionHeight = 40;
@@ -30,7 +28,7 @@ namespace GI_Subtitles.Views.Shell
             {
                 CaptionHeight = CaptionHeight,
                 ResizeBorderThickness = new Thickness(6),
-                // A one-pixel glass edge is what keeps the DWM drop shadow; the content paints over it.
+                // A single glass pixel beneath the content preserves the DWM shadow.
                 GlassFrameThickness = new Thickness(0, 0, 0, 1),
                 CornerRadius = new CornerRadius(0),
                 UseAeroCaptionButtons = false,
@@ -53,12 +51,12 @@ namespace GI_Subtitles.Views.Shell
             };
         }
 
-        /// <summary>A 1366×768 laptop at 125 % has about 1090×610 to offer: never open (or require) more than that.</summary>
+        // A 1366×768 laptop at 125% scaling has only about 1090×610 logical pixels available.
         private static void FitToWorkArea(Window w)
         {
             IntPtr hwnd = new WindowInteropHelper(w).Handle;
             if (hwnd == IntPtr.Zero) return;
-            var area = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+            var area = Screen.FromHandle(hwnd).WorkingArea;
             DpiScale dpi = VisualTreeHelper.GetDpi(w);
             double maxW = area.Width / dpi.DpiScaleX, maxH = area.Height / dpi.DpiScaleY;
             if (w.MinWidth > maxW) w.MinWidth = maxW;
@@ -71,7 +69,7 @@ namespace GI_Subtitles.Views.Shell
         private static readonly DependencyProperty RestBorderProperty = DependencyProperty.RegisterAttached(
             "RestBorder", typeof(Thickness?), typeof(ShellWindow), new PropertyMetadata(null));
 
-        // Maximized windows hang their resize frame off-screen; inset by that frame so nothing is cut.
+        // Inset maximized content because Windows places the resize frame off screen.
         private static void ApplyMaximizedInset(Window w)
         {
             if (w.WindowState == WindowState.Maximized)
@@ -88,7 +86,7 @@ namespace GI_Subtitles.Views.Shell
             }
         }
 
-        /// <summary>Windows text size (Settings › Accessibility › Text size) as a factor; 1 when unset.</summary>
+        // Windows text scale defaults to 1 when unset.
         public static double ReadTextScaleFactor()
         {
             try
@@ -107,6 +105,8 @@ namespace GI_Subtitles.Views.Shell
         private static readonly DependencyProperty AppliedScaleProperty = DependencyProperty.RegisterAttached(
             "AppliedScale", typeof(double), typeof(ShellWindow), new PropertyMetadata(1.0));
 
+        internal static double TextScaleOf(Window w) => (double)w.GetValue(AppliedScaleProperty);
+
         private static void ApplyTextScale(Window w)
         {
             if (w.Content is not FrameworkElement root) return;
@@ -115,7 +115,6 @@ namespace GI_Subtitles.Views.Shell
             if (Math.Abs(next - prev) < 0.01) return;
             w.SetValue(AppliedScaleProperty, next);
             root.LayoutTransform = next > 1.0 ? new ScaleTransform(next, next) : Transform.Identity;
-            // Grow the window and its minimum with the content, within the work area.
             double ratio = next / prev;
             Rect area = SystemParameters.WorkArea;
             if (!double.IsNaN(w.MinWidth) && w.MinWidth > 0) w.MinWidth = Math.Min(area.Width, w.MinWidth * ratio);

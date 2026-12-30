@@ -6,26 +6,20 @@ using System.Runtime.CompilerServices;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>A character whose team includes another: one row of "Gra też w drużynach" on the member's page.</summary>
     public sealed class TeamHost
     {
         public CharacterRecord Host { get; init; }
-        /// <summary>The host's first shown team that includes the member.</summary>
         public AiTeam Team { get; init; }
         /// <summary>That team's place among the host's shown teams (0 is the first).</summary>
         public int TeamIndex { get; init; }
     }
 
-    /// <summary>
-    /// The reverse team index: for each character, the other characters whose teams include it, one entry per host
-    /// (its first shown team with the character), the newest host first. Built once per loaded catalog and kept for
-    /// as long as that catalog lives, so a bundle update brings a fresh index with the fresh catalog.
-    /// </summary>
+    // Keep the first visible team per host. Tie the index lifetime
+    // to the catalog so updates invalidate it.
     public static class CharacterTeamIndex
     {
         private static readonly ConditionalWeakTable<CharacterCatalog, Dictionary<string, IReadOnlyList<TeamHost>>> Indexes = new();
 
-        /// <summary>Hosts whose teams include <paramref name="characterId"/>, newest first; empty when there are none.</summary>
         public static IReadOnlyList<TeamHost> HostsOf(CharacterCatalog catalog, string characterId)
         {
             if (catalog == null || string.IsNullOrEmpty(characterId)) return Array.Empty<TeamHost>();
@@ -33,10 +27,8 @@ namespace GI_Subtitles.Services.Characters
             return index.TryGetValue(characterId, out var hosts) ? hosts : Array.Empty<TeamHost>();
         }
 
-        /// <summary>
-        /// The teams a character's page shows, in its order: official first, then AI, then other sources (data order
-        /// within one); members missing from the roster are dropped and a team needs two left.
-        /// </summary>
+        // Match card order with official teams first, then AI and other sources.
+        // Require two known members.
         public static IReadOnlyList<AiTeam> ShownTeams(CharacterAi ai, CharacterCatalog catalog)
         {
             if (ai == null || ai.Teams.Count == 0 || catalog == null) return Array.Empty<AiTeam>();
@@ -76,10 +68,7 @@ namespace GI_Subtitles.Services.Characters
             return index;
         }
 
-        /// <summary>
-        /// Newest release first: by release day, then version, then id (a game's ids grow with its roster). Characters
-        /// without a day or version sort after those with one. The same order as the site's list.
-        /// </summary>
+        // Match site order by release day, version and ID, with missing dates last.
         public static int NewerFirst(CharacterRecord a, CharacterRecord b)
         {
             string dayA = a.ReleaseDate ?? "", dayB = b.ReleaseDate ?? "";

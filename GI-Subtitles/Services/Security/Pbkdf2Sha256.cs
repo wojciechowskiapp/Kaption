@@ -4,22 +4,14 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Security
 {
-    /// <summary>
-    /// PBKDF2-HMAC-SHA256 for the machine-bound file keys. Asks Windows first
-    /// (<see cref="Rfc2898DeriveBytes.Pbkdf2(byte[], byte[], int, HashAlgorithmName, int)"/>,
-    /// CNG's PBKDF2 key-derivation call) and, when that call throws a
-    /// <see cref="CryptographicException"/>, derives the same bytes in managed code on top of HMAC-SHA256.
-    /// On one Windows 10 machine (KAPTION-DESKTOP-3) the OS call failed every time with
-    /// "Unknown error (0xc1000008)" while HMAC-SHA256 and AES worked, which left the player without a pack.
-    /// </summary>
+    // On Windows 10, CNG returned 0xc1000008 even though HMAC-SHA256 worked (KAPTION-DESKTOP-3).
+    // Use the managed fallback for subsequent calls in this process.
     internal sealed class Pbkdf2Sha256
     {
-        /// <summary>The OS call: password, salt, iterations, output length.</summary>
         internal delegate byte[] Derivation(byte[] password, byte[] salt, int iterations, int outputLength);
 
         private const int HashSizeBytes = 32; // SHA-256
 
-        /// <summary>The process-wide instance: once Windows' call has failed, every later derivation goes managed.</summary>
         public static Pbkdf2Sha256 Shared { get; } = new(NativeDerive);
 
         private readonly Derivation _native;
@@ -30,7 +22,6 @@ namespace GI_Subtitles.Services.Security
             _native = native ?? throw new ArgumentNullException(nameof(native));
         }
 
-        /// <summary>True once the OS call has failed and this instance derives in managed code.</summary>
         public bool UsesManagedFallback => _nativeFailed;
 
         public byte[] Derive(byte[] password, byte[] salt, int iterations, int outputLength)
@@ -43,8 +34,7 @@ namespace GI_Subtitles.Services.Security
                 }
                 catch (CryptographicException ex)
                 {
-                    // Expected on a machine whose CNG key derivation is broken and self-healing here,
-                    // so Warn (stays out of Sentry), once per instance.
+                    // Warn once because the fallback recovers without intervention.
                     _nativeFailed = true;
                     Logger.Log.Warn(
                         $"PBKDF2: Windows key derivation failed (0x{ex.HResult:x8}: {ex.Message}); "
@@ -57,10 +47,8 @@ namespace GI_Subtitles.Services.Security
         private static byte[] NativeDerive(byte[] password, byte[] salt, int iterations, int outputLength) =>
             Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, outputLength);
 
-        /// <summary>
-        /// PBKDF2 (RFC 8018 section 5.2) with HMAC-SHA256 as the PRF. Byte-identical to the OS call, so files
-        /// written under either stay readable under the other.
-        /// </summary>
+        // RFC 8018 §5.2 must produce the same bytes as Windows so
+        // either path can reopen existing files.
         internal static byte[] DeriveManaged(byte[] password, byte[] salt, int iterations, int outputLength)
         {
             ArgumentNullException.ThrowIfNull(password);
@@ -73,7 +61,7 @@ namespace GI_Subtitles.Services.Security
             Span<byte> t = stackalloc byte[HashSizeBytes];
             Span<byte> blockIndex = stackalloc byte[4];
 
-            // One keyed HMAC reused for every iteration: CNG keeps the key schedule, each round is append + reset.
+            // Reusing the keyed HMAC lets CNG retain the key schedule.
             using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, password);
             try
             {

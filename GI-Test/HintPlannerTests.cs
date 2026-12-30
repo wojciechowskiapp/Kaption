@@ -9,11 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Which hint the in-game card shows and when (Services/Hints/HintPlanner): the answer to a key first, nothing
-    /// unasked over a subtitle or one of Kaption's windows, the lifetime budget of the two teaching tips, the welcome
-    /// sheet's days, and what "off" still lets through.
-    /// </summary>
     [TestClass]
     public class HintPlannerTests
     {
@@ -24,16 +19,14 @@ namespace GI_Test
         private static HintBindings Without(params int[] unbound) =>
             HintBindings.From(id => unbound.Contains(id) ? null : "Ctrl+" + id);
 
-        /// <summary>Translating in the game, hints on, nothing up, every shortcut bound.</summary>
         private static HintSignals InGame => new() { Enabled = true, Translating = true, GameInFront = true, TeachingOn = true, Bindings = AllBound };
 
         private static string Day(DateTimeOffset at) => NoticeGate.DayOf(at);
 
-        /// <summary>An install whose welcome days are behind it and whose memory began a week ago; the two tips are still owed.</summary>
+        // Model an install past its welcome days with both lessons still due.
         private static HintState Untaught =>
             HintState.Create(Day(Noon.AddDays(-7)), newInstall: false).WithWelcomeOn(Day(Noon.AddDays(-7)));
 
-        /// <summary>The same install once the player uses both taught shortcuts: nothing is left to say unasked.</summary>
         private static HintState Settled => Untaught.WithKeyUsed(HintCatalog.KeyQuickTranslate).WithKeyUsed(HintCatalog.KeyFixLine);
 
         private static HintDecision Next(HintSignals s, HintState state, HintRun run, DateTimeOffset now) => HintPlanner.Next(s, state, run, now);
@@ -58,8 +51,6 @@ namespace GI_Test
             foreach (var (request, echo) in echoes)
                 foreach (HintShowing up in Enum.GetValues<HintShowing>())
                 {
-                    // Over a tip, a sheet or another echo, during a subtitle, with one of Kaption's windows open,
-                    // and with a state tip due at the same moment.
                     var s = InGame with
                     {
                         Request = request, Showing = up, LineUp = true, OwnWindowUp = true, Pinned = true,
@@ -71,7 +62,7 @@ namespace GI_Test
                     Assert.IsTrue(d.Seconds is > 0 and <= 4, "an echo is short");
                 }
 
-            // An echo answers a key pressed in the game: with another window in front there is nothing to say it over.
+            // An echo only answers a key pressed over the game.
             Assert.AreEqual(HintAction.Keep, Next(InGame with { Request = HintRequest.SubtitlesHidden, GameInFront = false }, Settled, run, Noon).Action);
         }
 
@@ -112,8 +103,7 @@ namespace GI_Test
         public void ATeachingTip_AtMostOnceADay_TwiceEver_AndNeverAfterItsKeyWasUsed()
         {
             HintState state = Untaught;
-            // Three minutes into a run with no subtitle: the moment for the Ctrl+Q tip. Thirty lines read and the
-            // last one just gone: the moment for the fix tip.
+            // Ctrl+Q needs three minutes without subtitles. The fix tip needs 30 lines and a recent gap.
             HintSignals quiet = InGame;
             HintSignals afterLines = InGame with { LinesShown = 40, SecondsSinceLine = 5 };
 
@@ -136,10 +126,10 @@ namespace GI_Test
                 "not while lines keep coming");
 
             state = ShowOn(Noon, quiet, HintCatalog.TipQuickTranslate);
-            state = ShowOn(Noon.AddHours(2), quiet, null);                               // once a day
+            state = ShowOn(Noon.AddHours(2), quiet, null);
             state = ShowOn(Noon.AddHours(2), afterLines, null);                          // and that day is spent for the other tip too
-            state = ShowOn(Noon.AddDays(1), quiet, HintCatalog.TipQuickTranslate);       // the second and last time
-            state = ShowOn(Noon.AddDays(2), quiet, null);                                // twice ever
+            state = ShowOn(Noon.AddDays(1), quiet, HintCatalog.TipQuickTranslate);
+            state = ShowOn(Noon.AddDays(2), quiet, null);
             state = ShowOn(Noon.AddDays(2), afterLines, HintCatalog.TipFixLine);
             state = ShowOn(Noon.AddDays(3), afterLines, HintCatalog.TipFixLine);
             state = ShowOn(Noon.AddDays(4), afterLines, null);
@@ -149,7 +139,7 @@ namespace GI_Test
             Assert.AreEqual(HintAction.Keep, Next(quiet, Settled, HintRun.Start(Noon), Noon.AddSeconds(200)).Action);
             Assert.AreEqual(HintAction.Keep, Next(afterLines, Settled, HintRun.Start(Noon), Noon.AddSeconds(200)).Action);
 
-            // The fix tip waits for a day after the first, for thirty lines, and for the moment a line has just gone.
+            // Wait until after day one, 30 lines and a gap in dialogue before suggesting a fix.
             var firstDay = HintState.Create(Day(Noon), newInstall: false).WithWelcomeOn(Day(Noon)).WithKeyUsed(HintCatalog.KeyQuickTranslate);
             Assert.AreEqual(HintAction.Keep, Next(afterLines, firstDay, HintRun.Start(Noon), Noon.AddSeconds(200)).Action, "the first day");
             var later = Untaught.WithKeyUsed(HintCatalog.KeyQuickTranslate);
@@ -160,18 +150,17 @@ namespace GI_Test
             var welcomed = HintRun.Start(Noon) with { WelcomeShown = true };
             Assert.AreEqual(HintAction.Keep, Next(quiet, Untaught, welcomed, Noon.AddSeconds(200)).Action);
 
-            // Never while lines are read and not found: the game is not in English, and Ctrl+Q would find nothing either.
+            // Repeated misses can mean a language mismatch. Ctrl+Q would fail for the same reason.
             var toldAlready = HintRun.Start(Noon) with { NoMatchShown = true };
             Assert.AreEqual(HintAction.Keep, Next(quiet with { Check = SessionCheckKind.NoMatch }, Untaught, toldAlready, Noon.AddSeconds(200)).Action);
             AssertShows(Next(quiet with { Check = SessionCheckKind.NoDialogue }, Untaught, toldAlready with { NoDialogueShown = true }, Noon.AddSeconds(200)),
                 HintShowing.Tip, HintCatalog.TipQuickTranslate, "no dialogue yet is the open world: the moment for Ctrl+Q");
         }
 
-        /// <summary>Reads wait for a window that cannot carry the frame: the card says why, once per run, before any other "why no line".</summary>
+        // Explain a window too small for capture before other reasons for missing subtitles.
         [TestMethod]
         public void ATeachingTipClosedByThePlayer_NeverReturns_ButWhyNoLineShowsDoes()
         {
-            // Closed on day one; asked again days later, after a restart that read the memory back.
             HintDecision AfterARestart(HintEntry tip, HintSignals s)
             {
                 HintRun run = HintRun.Start(Noon);
@@ -179,7 +168,6 @@ namespace GI_Test
                 AssertShows(Next(s, Untaught, run, at), HintShowing.Tip, tip);
                 HintState kept = HintPlanner.Closed(HintShowing.Tip, tip, Untaught, run, at).State;
                 kept = HintState.FromJson(System.Text.Json.Nodes.JsonNode.Parse(kept.ToJson().ToJsonString()));
-                // The other tip is not in question here.
                 foreach (HintEntry other in HintCatalog.TeachingTips)
                     if (!ReferenceEquals(other, tip)) kept = kept.WithKeyUsed(other.KeyId);
                 return Next(s, kept, HintRun.Start(Noon.AddDays(5)), Noon.AddDays(5).AddSeconds(200));
@@ -248,7 +236,6 @@ namespace GI_Test
             };
             foreach (var (what, s, state, at, expected) in rows)
             {
-                // The same moment in a window: the sheet or tip is due, or the card that is up stays.
                 HintAction inAWindow = Next(s with { Check = SessionCheckKind.None }, state, run, at).Action;
                 Assert.AreEqual(s.Showing == HintShowing.None ? HintAction.Show : HintAction.Keep, inAWindow, $"{what}, in a window");
                 Assert.AreEqual(expected, Next(s, state, run, at).Action, what);
@@ -262,7 +249,7 @@ namespace GI_Test
         public void SubtitlesHidden_IsSaidOnce_AndAgainOnlyToAPlayerWhoAnsweredTheFirst()
         {
             var run = HintRun.Start(Noon);
-            // The line is up all the while: this tip is said because someone is talking, not once they stop.
+            // Explain hidden subtitles while the speaker is talking.
             HintSignals Hidden(double forSeconds, double? matchedAgo = 1) =>
                 InGame with { HiddenByKeySeconds = forSeconds, SecondsSinceLineMatched = matchedAgo, LineUp = true };
 
@@ -278,9 +265,7 @@ namespace GI_Test
             AssertShows(d, HintShowing.Tip, HintCatalog.TipSubtitlesHidden);
             run = HintPlanner.Shown(d, run, first);
 
-            // Still hidden since before the tip: the player saw it and left the subtitles off.
             Assert.AreEqual(HintAction.Keep, Next(Hidden(90 + 900), Settled, run, first.AddSeconds(900)).Action);
-            // Shown again and hidden again, but too soon after the tip.
             Assert.AreEqual(HintAction.Keep, Next(Hidden(70), Settled, run, first.AddSeconds(300)).Action);
             // Hidden again after the tip, ten minutes on: once more, and then never in this run.
             var second = first.AddSeconds(700);
@@ -310,7 +295,6 @@ namespace GI_Test
                     Assert.AreEqual(day == 0 ? HintPlanner.FirstWelcomeSeconds : HintPlanner.WelcomeSeconds, d.Seconds, "longer the very first time");
                     (state, run) = HintPlanner.Stayed(d.What, d.Entry, state, run, start.AddSeconds(1 + HintPlanner.CountsAfterSeconds));
 
-                    // Stopping and starting again on the same day does not bring it back.
                     Assert.AreEqual(HintAction.Keep, Next(InGame, state, HintRun.Start(start.AddHours(1)), start.AddHours(1).AddSeconds(1)).Action);
                 }
             }
@@ -330,7 +314,7 @@ namespace GI_Test
             Assert.AreEqual(HintAction.Keep, Next(InGame with { LineUp = true }, state, run, Noon.AddSeconds(5)).Action);
             AssertShows(Next(InGame with { SecondsSinceLine = 2.5 }, state, run, Noon.AddSeconds(40)), HintShowing.WelcomeSheet);
 
-            // A minute of dialogue: dropped for this run, and nothing was written, so the next start tries again.
+            // A minute of continuous dialogue defers the welcome to the next run without spending a day.
             Assert.AreEqual(HintAction.Keep, Next(InGame, state, run, Noon.AddSeconds(61)).Action);
             Assert.AreEqual(0, state.WelcomeDays.Count);
             AssertShows(Next(InGame, state, HintRun.Start(Noon.AddMinutes(30)), Noon.AddMinutes(30).AddSeconds(1)), HintShowing.WelcomeSheet);
@@ -342,18 +326,16 @@ namespace GI_Test
             var state = HintState.Create(Day(Noon), newInstall: true);
             var run = HintRun.Start(Noon);
 
-            // It appears, and a line arrives a second later: nobody read it. Appearing alone spends nothing.
+            // A sheet interrupted before three seconds does not count as read.
             HintDecision welcome = Next(InGame, state, run, Noon.AddSeconds(1));
             AssertShows(welcome, HintShowing.WelcomeSheet);
             Assert.AreEqual(run, HintPlanner.Shown(welcome, run, Noon.AddSeconds(1)), "a sheet that only appeared costs nothing");
             Assert.AreEqual(HintAction.Hide, Next(InGame with { Showing = HintShowing.WelcomeSheet, LineUp = true }, state, run, Noon.AddSeconds(2)).Action);
 
-            // The line is gone: the same sheet again, still as the first one.
             HintDecision again = Next(InGame with { SecondsSinceLine = 3 }, state, run, Noon.AddSeconds(20));
             AssertShows(again, HintShowing.WelcomeSheet);
             Assert.AreEqual(HintPlanner.FirstWelcomeSeconds, again.Seconds);
 
-            // This time it stays its three seconds: the day is counted and no second sheet follows in this run.
             (HintState after, HintRun stayed) = HintPlanner.Stayed(again.What, again.Entry, state, run, Noon.AddSeconds(20 + HintPlanner.CountsAfterSeconds));
             CollectionAssert.AreEqual(new[] { Day(Noon) }, after.WelcomeDays.ToArray());
             Assert.AreEqual(HintAction.Keep, Next(InGame, after, stayed, Noon.AddSeconds(40)).Action);
@@ -362,7 +344,6 @@ namespace GI_Test
         [TestMethod]
         public void WhyNoLineShows_IsSaidInTheGameOrByTheTray_NeverByBoth()
         {
-            // The player is in the game, not in Kaption's window: what the Start card's balloon does with the card's answer.
             static SettingsWindow.CheckBalloon Tray(HintCheckAnswer card) =>
                 SettingsWindow.BalloonDecision(windowActive: false, startPageInView: false, card);
             DateTimeOffset at = Noon.AddSeconds(70);
@@ -374,14 +355,12 @@ namespace GI_Test
                 HintCheckAnswer Answer(HintSignals signals, HintRun r, bool noPlace = false, double waited = 1) =>
                     HintPlanner.CheckAnswer(kind, signals, r, noPlace, waited);
 
-                // The card showed it long enough to be read: no balloon, while the line is up and after it has gone.
                 HintDecision d = Next(s, Settled, run, at);
                 AssertShows(d, HintShowing.Tip, tip);
                 HintRun said = HintPlanner.Stayed(d.What, d.Entry, Settled, run, at.AddSeconds(HintPlanner.CountsAfterSeconds)).Run;
                 Assert.AreEqual(SettingsWindow.CheckBalloon.SaidInGame, Tray(Answer(s with { Showing = HintShowing.Tip, ShowingEntry = tip }, said)), $"{kind}: the card is saying it");
                 Assert.AreEqual(SettingsWindow.CheckBalloon.SaidInGame, Tray(Answer(s, said)), $"{kind}: the card said it in this run");
 
-                // The card cannot: the balloon goes out, as it did before there was a card.
                 var cannot = new (string Why, HintCheckAnswer Answer)[]
                 {
                     ("hints are off", Answer(s with { Enabled = false }, run)),
@@ -392,7 +371,6 @@ namespace GI_Test
                 foreach (var (why, answer) in cannot)
                     Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(answer), $"{kind}: {why}");
 
-                // The card will, in a moment: the balloon waits for it.
                 var soon = new (string Why, HintSignals Signals)[]
                 {
                     ("asked in the same second the check came up", s),
@@ -404,7 +382,7 @@ namespace GI_Test
                 foreach (var (why, signals) in soon)
                     Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, Tray(Answer(signals, run)), $"{kind}: {why}");
 
-                // Once the balloon has it, the card keeps quiet about it for the rest of the run, though it is still due.
+                // A tray notice suppresses the matching hint for the rest of the run.
                 HintRun left = HintPlanner.CheckLeftToTray(run, kind);
                 Assert.AreEqual(HintAction.Keep, Next(s, Settled, left, at).Action, $"{kind}: left to the tray");
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(Answer(s, left)), $"{kind}: and the answer does not change back");
@@ -416,8 +394,7 @@ namespace GI_Test
             Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(HintPlanner.CheckAnswer(SessionCheckKind.FullScreen, black, HintRun.Start(Noon), false, 0)));
             Assert.AreEqual(0, HintPlanner.CheckLeftToTray(HintRun.Start(Noon), SessionCheckKind.FullScreen).ChecksLeftToTray, "nothing of the card's to leave");
 
-            // The wait runs only while the player is out of Kaption's window. A visit ends it, however short, so a
-            // player back in the game two seconds later is not met by the balloon when the card can speak again.
+            // Even a brief visit to Kaption resets the balloon delay so the card can speak first on return.
             SettingsWindow.CheckWait? wait = SettingsWindow.NextCheckWait(null, SessionCheckKind.NoMatch, windowActive: false, nowMs: 1_000);
             wait = SettingsWindow.NextCheckWait(wait, SessionCheckKind.NoMatch, windowActive: false, nowMs: 29_000);
             Assert.AreEqual(1_000, wait.Value.SinceMs, "the same check keeps its first question's time");
@@ -428,7 +405,6 @@ namespace GI_Test
             Assert.AreEqual(31_800, SettingsWindow.NextCheckWait(wait, SessionCheckKind.NoDialogue, windowActive: false, nowMs: 31_800).Value.SinceMs, "another check waits for itself");
             Assert.IsNull(SettingsWindow.NextCheckWait(wait, SessionCheckKind.None, windowActive: false, nowMs: 32_000), "no check on the Start card, no wait");
 
-            // In Kaption's own window the Start card decides as before, whatever the hint card would say.
             Assert.AreEqual(SettingsWindow.CheckBalloon.SeenOnCard, SettingsWindow.BalloonDecision(windowActive: true, startPageInView: true, HintCheckAnswer.Later));
             Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, SettingsWindow.BalloonDecision(windowActive: true, startPageInView: false, HintCheckAnswer.Shown));
         }
@@ -452,8 +428,7 @@ namespace GI_Test
                 HintDecision d = Next(s, Settled, run, at);
                 AssertShows(d, HintShowing.Tip, tip);
 
-                // On screen, not read yet. A balloon now would say it twice; "said" now would keep the balloon
-                // silent until Kaption starts again. So it waits, however long the check has been asking.
+                // Wait while the card is visible but unread to avoid duplicate notices.
                 foreach (double waited in new[] { 0, 2, HintPlanner.CheckWaitSeconds, 10 * HintPlanner.CheckWaitSeconds })
                 {
                     Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, Tray(Answer(up, run, waited: waited)), $"{kind}: up, asked for {waited} s");
@@ -463,40 +438,33 @@ namespace GI_Test
                         $"{kind}: up, the game has just left the front, asked for {waited} s");
                 }
                 Assert.AreEqual(run, HintPlanner.Shown(d, run, at), $"{kind}: appearing alone says nothing");
-                // A card that failed counts nothing any more: what it left up must not hold the balloon back for good.
+                // A failed card must release the pending balloon.
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(Answer(up with { Blocked = true }, run)), $"{kind}: the card failed with the sentence unread");
 
-                // The player leaves the game a second later: the sentence goes, and it was not said.
                 Assert.AreEqual(HintAction.Hide, Next(up with { GameInFront = false }, Settled, run, at.AddSeconds(1)).Action);
 
-                // It counts at a look that keeps it, three seconds up. Not sooner, and never at a look that takes it
-                // down, however late that look comes: Windows was locked at two seconds and the next look is at four.
+                // Count three seconds only on a check that keeps the card visible. Windows may have locked between checks.
                 HintDecision kept = Next(up, Settled, run, at.AddSeconds(3));
                 Assert.IsFalse(HintPlanner.CountsNow(kept, HintPlanner.CountsAfterSeconds - 0.2), $"{kind}: not read yet");
                 Assert.IsTrue(HintPlanner.CountsNow(kept, HintPlanner.CountsAfterSeconds), $"{kind}: read");
                 Assert.IsFalse(HintPlanner.CountsNow(Next(up with { GameInFront = false }, Settled, run, at.AddSeconds(4)), 4), $"{kind}: gone before anyone could read it");
-                // Nor at a look that puts something else in its place: the player asked for the sheet.
                 HintDecision replaced = Next(up with { Request = HintRequest.Sheet }, Settled, run, at.AddSeconds(4));
                 AssertShows(replaced, HintShowing.AskedSheet);
                 Assert.IsFalse(HintPlanner.CountsNow(replaced, 4), $"{kind}: replaced before anyone could read it");
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, Tray(Answer(away, run, waited: 10)), $"{kind}: gone unread, the card still has its turn");
                 AssertShows(Next(s, Settled, run, at.AddSeconds(12)), HintShowing.Tip, tip, $"{kind}: back in the game, the card says it again");
 
-                // Taken down, the card fades for a moment and the sentence is still on screen: the balloon waits for
-                // that too, with the wait run out and with the card's place lost. Another line's fade holds nothing back.
+                // A fading copy of the same sentence still blocks the balloon.
                 HintSignals fading = away with { LeavingEntry = tip };
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, Tray(Answer(fading, run, waited: HintPlanner.CheckWaitSeconds)), $"{kind}: fading, the wait ran out");
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Wait, Tray(Answer(fading, run, noPlace: true, waited: 10 * HintPlanner.CheckWaitSeconds)), $"{kind}: fading, its place lost");
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Send,
                     Tray(Answer(away with { LeavingEntry = HintCatalog.TipFixLine }, run, waited: HintPlanner.CheckWaitSeconds)), $"{kind}: something else is fading");
-                // A card that failed in an earlier run has said nothing in this one: the balloon, as before the card.
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(Answer(s with { Blocked = true }, null)), $"{kind}: the card failed before this run");
 
-                // The player stays away: the balloon says it after all, and the card leaves it alone from then on.
                 Assert.AreEqual(SettingsWindow.CheckBalloon.Send, Tray(Answer(away, run, waited: HintPlanner.CheckWaitSeconds)), $"{kind}: gone unread and the wait ran out");
                 Assert.AreEqual(HintAction.Keep, Next(s, Settled, HintPlanner.CheckLeftToTray(run, kind), at.AddSeconds(40)).Action);
 
-                // Up for three seconds: read. Said for this run, whatever happens to the card afterwards.
                 HintRun said = HintPlanner.Stayed(d.What, d.Entry, Settled, run, at.AddSeconds(HintPlanner.CountsAfterSeconds)).Run;
                 var after = new (string Why, HintSignals Signals)[]
                 {
@@ -516,7 +484,7 @@ namespace GI_Test
         [TestMethod]
         public void ATeachingTipALineTookDownAtOnce_KeepsItsLifetimeShowings_AndIsTriedTwiceARun()
         {
-            // The fix tip comes three to ten seconds after a line, in the middle of a conversation: the next line takes it down.
+            // The fix tip appears 3–10 seconds after dialogue and disappears when the next line arrives.
             HintState state = Untaught.WithKeyUsed(HintCatalog.KeyQuickTranslate);
             HintSignals afterLines = InGame with { LinesShown = 40, SecondsSinceLine = 5 };
             HintSignals up = afterLines with { Showing = HintShowing.Tip, ShowingEntry = HintCatalog.TipFixLine };
@@ -533,10 +501,9 @@ namespace GI_Test
                 Assert.IsFalse(HintPlanner.CountsNow(taken, HintPlanner.CountsAfterSeconds + 1), "and a look that takes it down never counts it, however late it comes");
                 at = at.AddSeconds(40);
             }
-            // Nobody could read either one: no third flash in this conversation.
+            // Two interrupted tips are enough for one conversation even if neither counted as read.
             Assert.AreEqual(HintAction.Keep, Next(afterLines, state, run, at).Action, "tried twice in this run");
 
-            // The next run tries again, and this time it stays its three seconds: the first of its two showings, not the third.
             var next = HintRun.Start(Noon.AddHours(1));
             DateTimeOffset later = Noon.AddHours(1).AddSeconds(200);
             HintDecision again = Next(afterLines, state, next, later);
@@ -561,7 +528,6 @@ namespace GI_Test
             Assert.AreEqual(HintAction.Hide, Next(off with { Pinned = true, Showing = HintShowing.PinnedSheet }, fresh, run, Noon.AddSeconds(70)).Action,
                 "a pinned sheet that is up goes");
 
-            // The sheet on request: with hints off, without the game in front, without translation.
             var asked = Next(new HintSignals { Request = HintRequest.Sheet, Bindings = AllBound }, fresh, null, Noon);
             AssertShows(asked, HintShowing.AskedSheet);
             Assert.AreEqual(HintPlanner.AskedSeconds, asked.Seconds);
@@ -584,7 +550,6 @@ namespace GI_Test
             Assert.AreEqual("Ctrl+9005", noHide.Of(HintCatalog.KeyQuickTranslate), "a row carries the player's own binding");
             Assert.IsFalse(Without(HintCatalog.KeyShowDialogueFrame).Allows(HintCatalog.SheetFooter), "the footer falls back to its line without a shortcut");
 
-            // No shortcut bound at all: there is no sheet, asked for or not.
             var none = HintBindings.From(_ => null);
             var fresh = HintState.Create(Day(Noon), newInstall: true);
             var run = HintRun.Start(Noon);
@@ -594,13 +559,11 @@ namespace GI_Test
 
             // A tip or an echo that would name a shortcut the player cannot press is not shown.
             AssertShows(Next(InGame, Untaught, run, Noon.AddSeconds(200)), HintShowing.Tip, HintCatalog.TipQuickTranslate);
-            // Without the teaching tips' moments from the window, none is due.
             Assert.AreEqual(HintAction.Keep, Next(InGame with { TeachingOn = false }, Untaught, run, Noon.AddSeconds(200)).Action);
             Assert.AreEqual(HintAction.Keep,
                 Next(InGame with { Bindings = Without(HintCatalog.KeyQuickTranslate) }, Untaught, run, Noon.AddSeconds(200)).Action);
             Assert.AreEqual(HintAction.Keep,
                 Next(InGame with { Bindings = noHide, Request = HintRequest.SubtitlesHidden }, Settled, run, Noon.AddSeconds(200)).Action);
-            // A line without a shortcut in it does not depend on any.
             AssertShows(Next(InGame with { Bindings = none, Check = SessionCheckKind.NoDialogue }, Settled, run, Noon.AddSeconds(70)),
                 HintShowing.Tip, HintCatalog.TipNoDialogue);
         }
@@ -628,7 +591,6 @@ namespace GI_Test
             })
                 Assert.AreEqual(HintAction.Hide, Next(s, Settled, run, at).Action, why);
 
-            // Something new to say replaces it, and the sheet comes back when that is gone.
             AssertShows(Next(up with { Check = SessionCheckKind.NoMatch }, Settled, run, at), HintShowing.Tip, HintCatalog.TipNoMatch);
             AssertShows(Next(up with { Request = HintRequest.SubtitlesHidden }, Settled, run, at), HintShowing.Echo, HintCatalog.EchoSubtitlesHidden);
             Assert.AreEqual(HintAction.Keep, Next(pinned with { Showing = HintShowing.Echo }, Settled, run, at).Action);
@@ -641,18 +603,16 @@ namespace GI_Test
         [TestMethod]
         public void ASheetThePlayerHid_DoesNotComeBackAsTheWelcomeSheet()
         {
-            // A new install starts a run with the sheet pinned; the pinned sheet is the welcome, so none was counted.
             var fresh = HintState.Create(Day(Noon), newInstall: true);
             var run = HintRun.Start(Noon);
             DateTimeOffset at = Noon.AddSeconds(10);
             AssertShows(Next(InGame with { Pinned = true }, fresh, run, at), HintShowing.PinnedSheet);
 
-            // "x" unpins it. Without more, the next look would put the welcome sheet where the player just closed one.
+            // Closing a pinned sheet must not immediately replace it with a welcome sheet.
             AssertShows(Next(InGame, fresh, run, at), HintShowing.WelcomeSheet);
             HintRun dismissed = HintPlanner.SheetDismissed(run);
             Assert.AreEqual(HintAction.Keep, Next(InGame, fresh, dismissed, at).Action, "hidden by the player: nothing comes back in this run");
 
-            // The day was not spent: the next run still welcomes, and a request still shows the sheet in this one.
             AssertShows(Next(InGame, fresh, HintRun.Start(Noon.AddHours(1)), Noon.AddHours(1).AddSeconds(5)), HintShowing.WelcomeSheet);
             AssertShows(Next(InGame with { Request = HintRequest.Sheet }, fresh, dismissed, at), HintShowing.AskedSheet);
             Assert.IsNull(HintPlanner.SheetDismissed(null));

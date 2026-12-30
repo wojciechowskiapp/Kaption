@@ -23,11 +23,25 @@ namespace GI_Subtitles.Views
     internal enum SetupSource { Pack, Downloading, Preparing, Local }
     internal readonly record struct SetupReadiness(SetupIndex Index, SettingsWindow.EngineStatus? Reader, bool OnGpu, SetupSource Source = SetupSource.Pack);
 
-    /// <summary>
-    /// The setup window. First run: Witaj (language, licence) → Gra (the running game, its dialogue area, display
-    /// mode) → Zaloguj → Przygotowanie → Podsumowanie. The download can outlive setup. The index builds afterwards.
-    /// A rerun from Help follows the live app through the host hooks below. Flow rules live in <see cref="OnboardingFlow"/>.
-    /// </summary>
+    // ShellWindow scales the entire window content.
+    // Keep room for the step before the decorative rail.
+    public sealed class SetupLayout : Grid
+    {
+        public static readonly DependencyProperty CompactProperty =
+            DependencyProperty.Register(nameof(Compact), typeof(bool), typeof(SetupLayout));
+
+        public bool Compact => (bool)GetValue(CompactProperty);
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            // 300 for the rail, 660 for a step.
+            // Below 400 high the rail itself cuts off the last step.
+            SetValue(CompactProperty, constraint.Width < 960 || constraint.Height < 400);
+            return base.MeasureOverride(constraint);
+        }
+    }
+
+    // The download can outlive setup. Rerunning from Help uses the running app's state.
     public partial class OnboardingWindow : Window
     {
         public enum Outcome { None, Start, Characters }
@@ -60,27 +74,23 @@ namespace GI_Subtitles.Views
         private Task<SetupPackState> _packCheck;
         private (string Game, string Language, SetupReadiness State, bool Auto, OnboardingStep Step)? _shown;
         private bool _explainingAutoStart;
+        private bool _crashEdited, _usageEdited, _privacyErrorTold;
+        private int _gameRevision;
+        internal Action PrivacySaved;
 
         public Outcome Result { get; private set; }
-        /// <summary>First run: what closing meant (0 start the app, 1 not signed in, 2 terms declined, 3 no file key).</summary>
+        // First-run exit codes are 0 for ready, 1 for no sign-in,
+        // 2 for declined terms and 3 for a missing key.
         public int ExitCode { get; private set; }
         public OnboardingMode Mode => _flow.Mode;
         internal OnboardingFlow Flow => _flow;
 
-        // ── Host hooks ──
-        /// <summary>First run: wipe legacy caches and start the initial pack sync (App).</summary>
         public Action StartSync;
-        /// <summary>First run: the sync StartSync started (App.InitialSyncTask).</summary>
         public Func<Task> InitialSync;
-        /// <summary>Rerun: the tray's region picker with its overlap check; returns true when a region was saved.</summary>
         public Func<bool> ChooseRegion;
-        /// <summary>Rerun: tell the overlay and Start about a new region.</summary>
         public Action RegionChanged;
-        /// <summary>Rerun: switch game the way the Settings page does (restart prompt).</summary>
         public Action<string> SwitchGame;
-        /// <summary>Rerun: the auto-start setting changed in the game step (MainWindow tells the controller and the page).</summary>
         public Action<bool> AutoStartChanged;
-        /// <summary>Rerun: the live subtitle and reader state for the game chosen in setup.</summary>
         internal Func<string, string, SetupReadiness> ReadyState;
 
         public OnboardingWindow(LicenseService license, OnboardingMode mode)
@@ -88,8 +98,6 @@ namespace GI_Subtitles.Views
             _license = license;
             _flow = new OnboardingFlow(mode);
             InitializeComponent();
-            // Text scaling shrinks the space inside the window. The step number remains above the heading.
-            StepLayout.SizeChanged += (_, e) => StepRail.Visibility = Vis(e.NewSize.Width >= 800);
             StepScroller.ScrollChanged += (_, _) => MarkStartAdviceIfVisible();
             StateChanged += (_, _) => MarkStartAdviceIfVisible();
             Activated += (_, _) => MarkStartAdviceIfVisible();
@@ -102,6 +110,11 @@ namespace GI_Subtitles.Views
             _syncingRadios = false;
             CrashCheck.IsChecked = GI_Subtitles.Services.Observability.CrashConsent.Default.SetupBoxTicked(mode == OnboardingMode.Rerun);
             UsageCheck.IsChecked = GI_Subtitles.Services.Usage.UsageConsent.Default.Enabled;
+            // Not Click: Minus and screen readers change a box without one.
+            CrashCheck.Checked += (_, _) => _crashEdited = true;
+            CrashCheck.Unchecked += (_, _) => _crashEdited = true;
+            UsageCheck.Checked += (_, _) => _usageEdited = true;
+            UsageCheck.Unchecked += (_, _) => _usageEdited = true;
             if (mode == OnboardingMode.Rerun || EulaAcceptanceWindow.IsAcceptanceCurrent())
             {
                 _flow.EulaAccepted = true;
@@ -123,13 +136,13 @@ namespace GI_Subtitles.Views
             Loaded += async (_, __) =>
             {
                 ShowStep();
-                RailArt.ImageSource = await AmbienceArt.LoadAsync(AmbienceArt.Welcome);
+                RailArt.ImageSource = await AmbienceArt.LoadAsync(AmbienceArt.SetupRail);
             };
         }
 
         private static string L(string key, string fallback) => Application.Current?.TryFindResource(key) as string ?? fallback;
 
-        /// <summary>The first run is modal: App.OnStartup waits for it before the main window exists.</summary>
+        // App startup waits for modal setup before creating the main window.
         public void ShowFirstRun()
         {
             _modal = true;
@@ -149,10 +162,8 @@ namespace GI_Subtitles.Views
             EulaAcceptanceWindow.ApplyLegalLinks(FindName, "EulaLink", "PrivacyLink", L);
         }
 
-        /// <summary>
-        /// "Akceptuję {0} i {1}." → the text around the two links. One sentence per language keeps the spaces, which
-        /// XAML string resources would trim from separate pieces.
-        /// </summary>
+        // Keep both links in one sentence because XAML trims
+        // spaces around separate string resources.
         internal static (string Prefix, string Mid, string Suffix) SplitAroundLinks(string format)
         {
             int a = format?.IndexOf("{0}", StringComparison.Ordinal) ?? -1;
@@ -168,13 +179,12 @@ namespace GI_Subtitles.Views
             RefreshStepTexts();
             if (Mode == OnboardingMode.Rerun) RefreshRerun(force: true);
             else if (_flow.Step == OnboardingStep.Done) ShowDonePack();
-            if (_gameEntered) ApplyRegionPane(); // the sample's chip
+            if (_gameEntered) ApplyRegionPane();
         }
-
-        // ── Steps ───────────────────────────────────────────────────────────
 
         private void ShowStep()
         {
+            _gameRevision++;
             var step = _flow.Step;
             WelcomePanel.Visibility = Vis(step == OnboardingStep.Welcome);
             GamePanel.Visibility = Vis(step == OnboardingStep.Game);
@@ -203,7 +213,8 @@ namespace GI_Subtitles.Views
             StepLead.Visibility = Vis(_flow.Step != OnboardingStep.Done);
             if (_flow.Step == OnboardingStep.Done) return; // the current subtitle state supplies the heading
             StepHeading.SetResourceReference(TextBlock.TextProperty, $"onb_{StepKeys[_flow.Index]}_Heading");
-            // Step 4 says "click Dalej, it finishes in the background" only once that is true; a rerun downloads nothing.
+            // Offer to finish in the background only once the
+            // download can continue without setup.
             string lead = _flow.Step switch
             {
                 OnboardingStep.Prepare when Mode == OnboardingMode.Rerun => "onb_Prepare_Rerun",
@@ -232,62 +243,74 @@ namespace GI_Subtitles.Views
         private void GoNext()
         {
             if (!_flow.CanAdvance) return;
-            LeaveStep(_flow.Step);
-            if (_flow.Advance()) ShowStep();
+            if (LeaveStep(_flow.Step) && _flow.Advance()) ShowStep();
         }
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            // A sign-in left behind is over: its waiting state and its link must not greet the player on the way back.
+            // Clear abandoned sign-in links before the player returns to this step.
             if (_signInCts != null && SignInWaiting.Visibility == Visibility.Visible) ShowSignIn(SignInIdle);
             SignInManualLink.Visibility = Visibility.Collapsed;
             _signInCts?.Cancel();
             if (_flow.Back()) ShowStep();
         }
 
-        /// <summary>What a step commits when the user moves on.</summary>
-        private void LeaveStep(OnboardingStep step)
+        private bool LeaveStep(OnboardingStep step)
         {
             switch (step)
             {
                 case OnboardingStep.Welcome:
-                    bool crash = CrashCheck.IsChecked == true;
                     long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     if (!EulaAcceptanceWindow.IsAcceptanceCurrent())
                     {
-                        // The same record the licence window writes.
                         Config.Set("EulaAcceptedVersion", EulaAcceptanceWindow.CurrentEulaVersion);
                         Config.Set("EulaAcceptedAtUnix", now);
-                        Logger.Log.Info($"EULA accepted in the setup window (version={EulaAcceptanceWindow.CurrentEulaVersion}, crash_opt_in={crash}).");
+                        Logger.Log.Info($"EULA accepted in the setup window (version={EulaAcceptanceWindow.CurrentEulaVersion}, crash_opt_in={CrashCheck.IsChecked == true}).");
                     }
-                    // A rerun that left the box as it was answers nothing: a yes to the old text stays what it was.
-                    var consent = GI_Subtitles.Services.Observability.CrashConsent.Default;
-                    try { if (Mode == OnboardingMode.FirstRun || crash != consent.Enabled) consent.Answer(crash, "setup"); }
-                    catch (Exception ex) { Logger.Log.Warn($"Crash consent refresh failed: {ex.Message}"); }
-                    bool counts = UsageCheck.IsChecked == true;
-                    var usage = GI_Subtitles.Services.Usage.UsageConsent.Default;
-                    try
-                    {
-                        if (Mode == OnboardingMode.FirstRun || counts != usage.Enabled) usage.Answer(counts, "setup");
-                        else usage.QuestionClosed(); // left as it was: they have seen it, so nobody asks again
-                        if (Mode == OnboardingMode.FirstRun) GI_Subtitles.Services.Usage.UsageCounters.Default.BeginFirstRun();
-                    }
-                    catch (Exception ex) { Logger.Log.Warn($"Usage counts: saving the answer failed: {ex.Message}"); }
-                    break;
+                    return SavePrivacy();
                 case OnboardingStep.Game:
-                    // The same setting as the switch on Gra i napisy; MainWindow's auto-start reads it.
                     bool autoBefore = Config.Get(SettingsWindow.AutoStartTranslationKey, true);
                     bool auto = SkipAutoStartCheck.IsChecked != true;
                     Config.Set(SettingsWindow.AutoStartTranslationKey, auto);
                     if (auto != autoBefore) AutoStartChanged?.Invoke(auto);
-                    // They read the display-mode notice here; the start gate's one-time tip is done.
+                    // Acknowledging the tip here satisfies the display-mode gate.
                     if (GI_Subtitles.Services.Games.GameRegistry.ShowsDisplayModeTip(_flow.Game))
                         Config.Set("FullscreenTipAcknowledged", true);
                     break;
             }
+            return true;
         }
 
-        // ── 1 · Witaj ───────────────────────────────────────────────────────
+        // False keeps the player on the step: an answer that did not reach the disk is gone after a restart.
+        private bool SavePrivacy()
+        {
+            bool firstRun = Mode == OnboardingMode.FirstRun, saved = true;
+            // A rerun that left the box as it was answers nothing: a yes
+            // to the old text stays what it was.
+            try
+            {
+                if (firstRun || _crashEdited)
+                    GI_Subtitles.Services.Observability.CrashConsent.Default.Answer(CrashCheck.IsChecked == true, "setup");
+            }
+            catch (Exception ex) { saved = false; Logger.Log.Warn($"Crash consent refresh failed: {ex.Message}"); }
+            var usage = GI_Subtitles.Services.Usage.UsageConsent.Default;
+            try
+            {
+                if (firstRun || _usageEdited) usage.AnswerInSetup(UsageCheck.IsChecked == true, firstRun);
+                else usage.QuestionClosed(); // left as it was: they have seen it, so nobody asks again
+                if (firstRun) GI_Subtitles.Services.Usage.UsageCounters.Default.BeginFirstRun();
+            }
+            catch (Exception ex) { saved = false; Logger.Log.Warn($"Usage counts: saving the answer failed: {ex.Message}"); }
+            saved = !(firstRun || _crashEdited || _usageEdited) || saved && Config.FlushPending();
+            if (saved) _crashEdited = _usageEdited = false;
+            PrivacyError.Visibility = Vis(!saved);
+            if (!saved) PrivacyError.BringIntoView();
+            PrivacySaved?.Invoke();
+            // Told once, the first setup goes on: a folder that cannot be written must not lock a new player out.
+            bool told = _privacyErrorTold;
+            _privacyErrorTold = !saved;
+            return saved || firstRun && told;
+        }
 
         private void Language_Checked(object sender, RoutedEventArgs e)
         {
@@ -314,41 +337,63 @@ namespace GI_Subtitles.Views
             catch (Exception ex) { Logger.Log.Warn($"Setup: opening a link failed: {ex.GetType().Name}"); }
         }
 
-        // ── 2 · Gra ─────────────────────────────────────────────────────────
-
         private async Task EnterGameAsync()
         {
             if (_gameEntered) { UpdateRegionUi(); return; }
             _gameEntered = true;
             _regionSaved = SavedRegionValid();
             SelectGame(Config.Get("Game", "Genshin"), persist: false);
+            UpdateRegionUi();
             await DetectAsync();
+        }
+
+        // A closed game is valid during setup. Keep manual retry available.
+        internal static void ShowDetection(Func<string, object> find, MarkState state)
+        {
+            ((StatusMark)find("DetectMark")).State = state;
+            ((UIElement)find("DetectBanner")).Visibility = Vis(state != MarkState.Pending);
+            ((UIElement)find("ManualRetry")).Visibility = Vis(state == MarkState.Pending);
+        }
+
+        private bool DetectionCurrent(int revision)
+        {
+            if (_closed) return false;
+            CheckAgainButton.IsEnabled = true;
+            if (revision == _gameRevision && _flow.Step == OnboardingStep.Game) return true;
+            ShowDetection(FindName, MarkState.Pending);
+            return false;
         }
 
         private async Task DetectAsync()
         {
-            DetectMark.State = MarkState.Working;
+            int revision = ++_gameRevision;
+            bool keyboard = ManualRetry.IsKeyboardFocused || CheckAgainButton.IsKeyboardFocused; // both go while it looks
+            ShowDetection(FindName, MarkState.Working);
             DetectText.Text = L("onb_Game_Detecting", "Looking for the game…");
             CheckAgainButton.IsEnabled = false;
             string running = await Task.Run(GameDetection.FindRunningGame);
-            CheckAgainButton.IsEnabled = true;
+            if (!DetectionCurrent(revision)) return;
             _runningGame = running == null ? null : GameRegionProfile.Get(running).GameId;
             if (running == null)
             {
-                DetectMark.State = MarkState.Pending;
-                DetectText.Text = L("onb_Game_NotRunning", "No game is running yet. Start it and click Check again, or pick the game below.");
+                ShowDetection(FindName, MarkState.Pending);
                 UpdateRegionUi();
+                if (keyboard && Shell.KeyboardPlace.IsLost(GamePanel)) (ManualRetry.IsVisible ? (Control)ManualRetry : ManualExpander).Focus();
                 return;
             }
             string id = GameRegionProfile.Get(running).GameId;
             SelectGame(id, persist: true);
-            // A drawing kept from before stays (it is checked against the game's text once the app runs); "Wykryj
-            // automatycznie" replaces it on request. An automatic area is placed again on the window as it is now.
+            revision = _gameRevision;
+            CheckAgainButton.IsEnabled = false;
+            // Preserve player drawings unless automatic detection is requested.
+            // Reposition automatic areas on the current window.
             bool kept = DialogueAreaStore.Mode != DialogueAreaMode.Auto
                         && !OnboardingFlow.ShouldAutoDetectRegion(SavedRegionValid(), userAsked: false);
             bool regionFound = !kept && await AutoDetectRegionAsync(id);
+            if (!DetectionCurrent(revision)) return;
             if (kept) UpdateRegionUi();
-            DetectMark.State = MarkState.Done;
+            ShowDetection(FindName, MarkState.Done);
+            if (keyboard && Shell.KeyboardPlace.IsLost(GamePanel)) CheckAgainButton.Focus();
             string key = kept ? "onb_Game_DetectedKept_Format" : regionFound ? "onb_Game_Detected_Format" : "onb_Game_DetectedNoRegion_Format";
             DetectText.Text = string.Format(CultureInfo.CurrentUICulture, L(key, "{0} is running."), GameRegionProfile.DisplayNameOf(id));
         }
@@ -357,19 +402,16 @@ namespace GI_Subtitles.Views
 
         private IReadOnlyList<RadioButton> _gameRadios = Array.Empty<RadioButton>();
 
-        /// <summary>The game step's radios, one per registered game. Static so the render tests build the same row.</summary>
         internal static List<RadioButton> BuildGameRadios(Panel host, IEnumerable<GameRegionProfile> games, RoutedEventHandler onChecked)
         {
-            host.Children.Clear();
-            var radios = new List<RadioButton>();
-            foreach (GameRegionProfile game in games)
+            var radios = GameTiles.Build<RadioButton>(host, games);
+            foreach (RadioButton radio in radios)
             {
-                var radio = new RadioButton { GroupName = "OnbGame", Tag = game.GameId };
-                GamePickerContent.Apply(radio, game);   // a beta game carries a Beta badge
-                radio.SetResourceReference(StyleProperty, "SegmentRadio");
+                radio.GroupName = "OnbGame";
+                radio.MinHeight = 96;
+                radio.Checked += (_, _) => Tile.SetIsChosen(radio, true);
+                radio.Unchecked += (_, _) => Tile.SetIsChosen(radio, false);
                 if (onChecked != null) radio.Checked += onChecked;
-                host.Children.Add(radio);
-                radios.Add(radio);
             }
             return radios;
         }
@@ -400,9 +442,10 @@ namespace GI_Subtitles.Views
 
         private void OnGameChosen(string id, bool persist)
         {
+            _gameRevision++;
             _flow.Game = id;
             DisplayModeNotice.Visibility = Vis(GI_Subtitles.Services.Games.GameRegistry.ShowsDisplayModeTip(id));
-            ApplyRegionPane(); // the sample follows the game buttons
+            ApplyRegionPane();
             if (persist && !string.Equals(GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, id, StringComparison.OrdinalIgnoreCase))
             {
                 if (Mode == OnboardingMode.FirstRun) Config.Set("Game", id); // nothing is loaded yet: no restart needed
@@ -413,18 +456,20 @@ namespace GI_Subtitles.Views
 
         private async Task<bool> AutoDetectRegionAsync(string gameId)
         {
+            int revision = _gameRevision;
             DetectRegionButton.IsEnabled = false;
             try
             {
-                // The player may draw, or pick another game, while the lookup runs: then this result is stale.
+                // The player may draw, or pick another game,
+                // while the lookup runs: then this result is stale.
                 string regionBefore = Config.Get<string>("Region", "");
                 DialogueAreaMode modeBefore = DialogueAreaStore.Mode;
                 var result = await Task.Run(() => AutoRegionService.Detect(gameId));
+                if (_closed || revision != _gameRevision || _flow.Step != OnboardingStep.Game) return false;
                 if (result?.Success != true || string.IsNullOrEmpty(result.DialogueRegion)) return false;
                 if (Config.Get<string>("Region", "") != regionBefore || DialogueAreaStore.Mode != modeBefore
                     || !string.Equals(_flow.Game, gameId, StringComparison.OrdinalIgnoreCase))
                     return false;
-                // The game's measured frame, automatic: it follows the window once the app runs. No scan, no drawing.
                 DialogueAreaStore.Commit(result.DialogueRegion, DialogueAreaMode.Auto, AreaOrigin.Placed, quiet: false, result.Client);
                 _regionSaved = false;
                 RegionChanged?.Invoke();
@@ -438,8 +483,11 @@ namespace GI_Subtitles.Views
             }
             finally
             {
-                DetectRegionButton.IsEnabled = true;
-                UpdateRegionUi();
+                if (!_closed)
+                {
+                    DetectRegionButton.IsEnabled = true;
+                    if (revision == _gameRevision) UpdateRegionUi();
+                }
             }
         }
 
@@ -465,7 +513,6 @@ namespace GI_Subtitles.Views
                     DialogueAreaStore.CommitDrawing(picked);
                 }
                 _regionSaved = false;
-                // Drawn over the screen as it is: that frame may be shown for this game, found running or not.
                 (_drawnGame, _drawnRegion) = (_flow.Game, Config.Get<string>("Region", ""));
                 RegionChanged?.Invoke();
             }
@@ -486,8 +533,6 @@ namespace GI_Subtitles.Views
                 : auto ? L("onb_Region_Auto", "Set automatically")
                 : _regionSaved ? L("onb_Region_Saved", "Saved, set by hand")
                 : L("onb_Region_Manual", "Drawn by hand");
-            // Automatic: nothing to mark, said once the frame is on the preview. By hand: what a frame should hold, and
-            // the button that hands the area back to Kaption.
             RegionHint.SetResourceReference(TextBlock.TextProperty, auto ? "onb_Region_AutoHint" : "onb_Region_Hint");
             RegionHint.Visibility = Vis(set);
             DetectRegionButton.Visibility = Vis(set && !auto);
@@ -498,7 +543,8 @@ namespace GI_Subtitles.Views
             if (!set || !IsVisible) return;
             int version = ++_captureVersion;
             string game = _flow.Game;
-            // The game may have started or closed since the last look (on another step, or by itself).
+            // The game may have started or closed since the last
+            // look (on another step, or by itself).
             string running;
             try { running = await Task.Run(GameDetection.FindRunningGame); }
             catch (Exception ex)
@@ -511,7 +557,6 @@ namespace GI_Subtitles.Views
             ApplyRegionPane();
             if (!OnboardingFlow.ShouldCapture(set, PickedGameRunning, DrawnHere(region), CapturedHere(region))) return;
             var shot = await RegionPreview.CaptureAsync(this, region, TryFindResource(AccentKey(game)) as Brush);
-            // A newer refresh, another frame or another game may have come in meanwhile: that one decides.
             if (version != _captureVersion || shot?.Image == null || !string.Equals(_flow.Game, game, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(Config.Get<string>("Region", ""), region, StringComparison.Ordinal))
                 return;
@@ -520,7 +565,7 @@ namespace GI_Subtitles.Views
             ApplyRegionPane();
         }
 
-        // The preview image belongs to one game and one frame; a frame drawn by hand lets that same pair be shown once.
+        // A manual drawing permits one preview for that game and frame only.
         private string _runningGame, _capturedGame, _capturedRegion, _drawnGame, _drawnRegion;
         private int _captureVersion;
 
@@ -528,10 +573,8 @@ namespace GI_Subtitles.Views
         private bool DrawnHere(string region) => SameGame(_drawnGame) && string.Equals(_drawnRegion, region, StringComparison.Ordinal);
         private bool SameGame(string game) => game != null && string.Equals(game, _flow.Game, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>The game picked on the buttons is the one found running.</summary>
         private bool PickedGameRunning => SameGame(_runningGame);
 
-        /// <summary>Live frame, sample line or empty text, by <see cref="OnboardingFlow.PreviewPane"/>.</summary>
         private void ApplyRegionPane()
         {
             string region = Config.Get<string>("Region", "");
@@ -540,11 +583,10 @@ namespace GI_Subtitles.Views
                 captured: set && CapturedHere(region),
                 hasSample: GI_Subtitles.Services.Games.GameRegistry.SampleLine(_flow.Game) != null);
             ShowRegionPane(FindName, pane, _flow.Game, Services.Rendering.OverlayStyle.FromConfig(), L);
-            // "Kaption reads the dialogue here" points at the live frame; beside the sample it would point at an example.
+            // Only point to the live frame. A sample may be unrelated to the player's screen.
             RegionHint.Visibility = Vis(set && (pane == RegionPane.Live || DialogueAreaStore.Mode != DialogueAreaMode.Auto));
         }
 
-        /// <summary>Shows one of the pane's three states. Static so the render tests run the window's own code.</summary>
         internal static void ShowRegionPane(Func<string, object> find, RegionPane pane, string game,
                                             Services.Rendering.OverlayStyle look, Func<string, string, string> L)
         {
@@ -557,6 +599,8 @@ namespace GI_Subtitles.Views
             }
             if (find("RegionPreviewImage") is UIElement image) image.Visibility = Vis(pane == RegionPane.Live);
             if (find("RegionPreviewEmpty") is UIElement empty) empty.Visibility = Vis(pane == RegionPane.Empty);
+            if (find("AdjustPreview") is UIElement adjust) adjust.Visibility = Vis(pane == RegionPane.Live);
+            if (find("AdjustManually") is UIElement manual) manual.Visibility = Vis(pane != RegionPane.Live);
         }
 
         private static bool SavedRegionValid() =>
@@ -566,8 +610,6 @@ namespace GI_Subtitles.Views
 
         private void Borderless_Click(object sender, RoutedEventArgs e) =>
             OpenUrl(L("shell_Url_Guide_Borderless", "https://kaption.one/borderless-mode/"));
-
-        // ── 3 · Zaloguj ─────────────────────────────────────────────────────
 
         private void EnterSignIn()
         {
@@ -611,7 +653,7 @@ namespace GI_Subtitles.Views
                 result = ActivationResult.Fail(ActivationFailureReason.Unknown, ex.Message);
             }
             if (ct.IsCancellationRequested && result?.Success != true) return;
-            Activate(); // back in front after the browser
+            Activate();
             if (result?.Success == true)
             {
                 SessionNotices.DeviceLimitReached = false;
@@ -641,7 +683,7 @@ namespace GI_Subtitles.Views
                 _ => ("Login_Error_Title_Generic", "Login_Error_Generic"),
             };
             SignInErrorTitle.Text = L(titleKey, "Sign-in didn't finish");
-            // Always the UI language: the service's sentences are English (the link to paste comes while it waits).
+            // Localize sign-in errors because the service returns English text.
             SignInErrorText.Text = L(bodyKey, "Please try again.");
             bool deviceLimit = reason == ActivationFailureReason.MaxDevicesReached;
             SessionNotices.DeviceLimitReached = deviceLimit;
@@ -649,7 +691,6 @@ namespace GI_Subtitles.Views
             ShowSignIn(SignInError);
         }
 
-        /// <summary>The browser did not open: the link to paste by hand, while the sign-in keeps waiting for it.</summary>
         private void ShowManualLink(string url)
         {
             if (!Dispatcher.CheckAccess())
@@ -673,8 +714,6 @@ namespace GI_Subtitles.Views
 
         private void OpenAccount_Click(object sender, RoutedEventArgs e) =>
             OpenUrl(L("shell_Url_Account", "https://kaption.one/dashboard/"));
-
-        // ── 4 · Przygotowuję ────────────────────────────────────────────────
 
         private async Task EnterPrepareAsync()
         {
@@ -701,7 +740,6 @@ namespace GI_Subtitles.Views
                 {
                     StartSync?.Invoke();
                     Task sync = InitialSync?.Invoke();
-                    // Dalej from here: the download goes on in the background, and the main window waits for it.
                     _flow.PackStarted = sync != null;
                     UpdateFooter();
                     RefreshStepTexts();
@@ -723,7 +761,7 @@ namespace GI_Subtitles.Views
                 UpdateFooter();
                 if (_flow.Step == OnboardingStep.Done)
                 {
-                    ShowDonePack(); // the player went on while it downloaded
+                    ShowDonePack();
                     return;
                 }
                 await Task.Delay(900).ConfigureAwait(true);
@@ -735,7 +773,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The file key, silently; only a failure shows (with Try again).</summary>
         private async Task<bool> EnsureKeyAsync()
         {
             var activation = _license?.CurrentActivation;
@@ -757,7 +794,8 @@ namespace GI_Subtitles.Views
             }
             if (result.SessionRefused)
             {
-                // The refused sign-in is forgotten; Try again could only repeat the refusal, signing in again helps.
+                // A refused session needs a new sign-in.
+                // Retrying with the same token would repeat the refusal.
                 PackMark.State = MarkState.Pending;
                 _flow.BackToSignIn();
                 ShowStep();
@@ -818,7 +856,7 @@ namespace GI_Subtitles.Views
             else
             {
                 PackMark.State = MarkState.Warning;
-                PackText.Text = L("onb_Prepare_Pack_Failed", "Couldn't download the subtitles. Kaption tries again after start.");
+                PackText.Text = L("onb_Prepare_Pack_Failed", "Couldn't download the subtitles. Get them under Subtitles, or wait: Kaption tries again the next time it starts.");
             }
         }
 
@@ -844,7 +882,8 @@ namespace GI_Subtitles.Views
             if (!force && _shown == current) return;
             var previous = _shown;
             _shown = current;
-            // Neither a new download nor the player's own subtitles can use an earlier pack check.
+            // Neither a new download nor the player's own
+            // subtitles can use an earlier pack check.
             if (state.Source != SetupSource.Pack)
             {
                 _packCheck = null;
@@ -912,17 +951,13 @@ namespace GI_Subtitles.Views
             _ => (MarkState.Pending, "onb_Index_Unknown"),
         };
 
-        // ── 5 · Gotowe ──────────────────────────────────────────────────────
-
-        /// <summary>"Start Kaption with Windows": saved and written to the Run key at once, so it holds however the window closes.</summary>
+        // Update the Run key immediately so the setting survives any way of closing setup.
         private void StartWithWindows_Click(object sender, RoutedEventArgs e)
         {
             bool on = StartWithWindowsCheck.IsChecked == true;
-            // The one door the tray, the news card and Settings use too (it logs which one).
             Services.Startup.StartWithWindowsSwitch.Default.Set(on, "setup");
         }
 
-        /// <summary>Switched elsewhere (the tray, the news card) while setup is open: the box shows what is true.</summary>
         private void OnStartWithWindowsChanged(bool on)
         {
             if (Dispatcher.HasShutdownStarted) return;
@@ -936,31 +971,31 @@ namespace GI_Subtitles.Views
             string game = _flow.Game ?? Config.Get("Game", "Genshin");
             DoneGameText.Text = string.Format(culture, L("onb_Done_Game_Format", "Game: {0}"), GameRegionProfile.DisplayNameOf(game));
             bool regionSet = CaptureRegionValidator.TryParse(Config.Get<string>("Region", ""), out _, out _, out _, out _);
-            // Automatic with the game closed is not a missing step: Kaption places the frame when the game starts.
+            // Automatic with the game closed is not a missing step:
+            // Kaption places the frame when the game starts.
             bool placedLater = !regionSet && DialogueAreaStore.Mode == DialogueAreaMode.Auto;
             DoneRegionMark.State = regionSet || placedLater ? MarkState.Done : MarkState.Warning;
             DoneRegionText.Text = regionSet ? L("onb_Done_Region_Set", "Dialogue area: set")
                 : placedLater ? L("onb_Done_Region_Auto", "Dialogue area: Kaption sets it when the game starts")
-                : L("onb_Done_Region_None", "Dialogue area: not set");
+                : L("onb_Done_Region_None", "Dialogue frame: not set yet. You can set it under Subtitles.");
             if (Mode == OnboardingMode.Rerun) RefreshRerun();
             else ShowDonePack();
-            // Shows the saved value: on for a profile that never chose (ConfigMigrations v6), else the player's choice.
+            // Profiles without a previous choice start with Windows by default.
             StartWithWindowsCheck.IsChecked = Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
             DoneHotkeys.ItemsSource = HotkeyRows();
             if (Mode == OnboardingMode.FirstRun)
             {
                 Config.Set("SetupCompleted", true);
                 Config.Set("SetupDismissed", false);
-                IntroMemory.NewPlayer(); // the first-visit cards; the early close below does the same
+                IntroMemory.NewPlayer();
                 Config.Set(SettingsWindow.FirstLinePendingKey, true); // the Start card confirms this install's first line, once
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true); // area.json's first-run report, once
-                Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // a new player just picked from a list that has WuWa
-                Config.Set(Shell.SpotlightRules.SeenEndfieldKey, true); // and from a list that has Endfield
+                Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // Setup already showed these games, so skip their introductory notices.
+                Config.Set(Shell.SpotlightRules.SeenEndfieldKey, true);
             }
             FinishButton.Focus();
         }
 
-        /// <summary>The pack row of Gotowe: ready, still downloading in the background, on the way, or missing.</summary>
         private void ShowDonePack(SetupReadiness readiness = default)
         {
             if (Mode == OnboardingMode.FirstRun && _flow.PackStarted && !_flow.PackSettled)
@@ -990,7 +1025,8 @@ namespace GI_Subtitles.Views
 
         private void MarkStartAdviceIfVisible()
         {
-            // At large text sizes the explanation can be below the scroll area even though IsVisible is true.
+            // At large text sizes the explanation can be below the scroll area
+            // even though IsVisible is true.
             if (!_explainingAutoStart || _closed || !IsActive || WindowState == WindowState.Minimized ||
                 !DoneStartText.IsVisible || DoneStartText.ActualHeight <= 0) return;
             double top = DoneStartText.TransformToAncestor(StepScroller).Transform(new Point()).Y;
@@ -999,7 +1035,8 @@ namespace GI_Subtitles.Views
             Config.Set(SettingsWindow.Intro25SeenKey, true);
         }
 
-        // The player can finish before the download does. Refresh the heading and start advice with the pack row.
+        // The player can finish before the download does.
+        // Refresh the heading and start advice with the pack row.
         internal static bool ShowStartAdvice(Func<string, object> find, bool show, OnboardingMode mode, bool auto)
         {
             ((TextBlock)find("StepHeading")).SetResourceReference(TextBlock.TextProperty, show && mode == OnboardingMode.Rerun ? "onb_Done_Heading" : "onb_Done_Saved");
@@ -1013,7 +1050,6 @@ namespace GI_Subtitles.Views
             return auto && mode == OnboardingMode.FirstRun && start.Visibility == Visibility.Visible;
         }
 
-        /// <summary>The four most used shortcuts with the user's own bindings.</summary>
         internal static IReadOnlyList<SettingsWindow.HotkeyCardRow> HotkeyRows()
         {
             var rows = new List<SettingsWindow.HotkeyCardRow>();
@@ -1023,12 +1059,12 @@ namespace GI_Subtitles.Views
             foreach (int id in SettingsWindow.CardHotkeyIds)
             {
                 var h = settings?.Hotkeys?.FirstOrDefault(k => k.Id == id);
-                if (h == null) continue;
+                if (h == null || h.SelectedKey == '\0') continue;
                 var keys = new List<string>();
                 if (h.IsCtrl) keys.Add("Ctrl");
                 if (h.IsShift) keys.Add("Shift");
                 if (h.IsAlt) keys.Add("Alt");
-                keys.Add(h.SelectedKey == '`' ? "`" : char.ToUpperInvariant(h.SelectedKey).ToString());
+                keys.Add(HotkeyScope.KeyName(h.SelectedKey));
                 rows.Add(new SettingsWindow.HotkeyCardRow
                 {
                     Label = L($"shell_Hotkey_Short_{id}", h.Description),
@@ -1051,8 +1087,6 @@ namespace GI_Subtitles.Views
             if (_modal) DialogResult = true;
             else Close();
         }
-
-        // ── Leaving early ───────────────────────────────────────────────────
 
         private void Quit_Click(object sender, RoutedEventArgs e) => Close();
 
@@ -1091,8 +1125,8 @@ namespace GI_Subtitles.Views
                 IntroMemory.NewPlayer();
                 Config.Set(SettingsWindow.FirstLinePendingKey, true);
                 Config.Set(DialogueAreaCounters.FirstRunPendingKey, true);
-                Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // a new player just picked from a list that has WuWa
-                Config.Set(Shell.SpotlightRules.SeenEndfieldKey, true); // and from a list that has Endfield
+                Config.Set(Shell.SpotlightRules.SeenWuWaKey, true); // Even an early exit can follow a game selection.
+                Config.Set(Shell.SpotlightRules.SeenEndfieldKey, true);
             }
             _signInCts?.Cancel();
             base.OnClosing(e);

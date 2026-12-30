@@ -11,18 +11,13 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// detect.requireTitle: a game whose executable is generic (Wuthering Waves runs as Unreal's Client-Win64-Shipping)
-    /// is that game only while one of its windows carries the game's title. Every detection path asks GameProcessMatch;
-    /// these tests feed it made-up process and window lists, then check the real window enumeration once.
-    /// </summary>
+    // WuWa uses Unreal's generic Client-Win64-Shipping executable. Confirm the game by its window title.
     [TestClass]
     [DoNotParallelize]
     public class GameProcessMatchTests
     {
         private const string Unreal = "Client-Win64-Shipping";
 
-        /// <summary>Process <paramref name="pid"/> shows a visible window titled <paramref name="title"/>.</summary>
         private static GameProcessMatch.TopWindow Shows(uint pid, string title) => new GameProcessMatch.TopWindow(pid, title);
         private static GameDetection.RunningProcess Running(string name, uint pid) => new GameDetection.RunningProcess(name, pid);
 
@@ -61,7 +56,7 @@ namespace GI_Test
                 Shows(11, "Fixture Game"),
                 Shows(12, ""),
                 Shows(13, "UnrealSplash"), Shows(13, "Fixture Game"),
-                Shows(99, "Fixture Game"), // not a process the name lookup found
+                Shows(99, "Fixture Game"),
             };
             CollectionAssert.AreEquivalent(new uint[] { 11, 13 },
                 GameProcessMatch.GameProcesses(UnrealProfile(), new uint[] { 10, 11, 12, 13 }, windows).ToArray());
@@ -117,7 +112,6 @@ namespace GI_Test
             RunSta(() =>
             {
                 string title = "Kaption detection test " + Guid.NewGuid().ToString("N");
-                // Opacity 0 and never activated, so nothing shows on the screen of whoever runs the tests.
                 var window = new Window
                 {
                     Title = title, WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0, ShowInTaskbar = false,

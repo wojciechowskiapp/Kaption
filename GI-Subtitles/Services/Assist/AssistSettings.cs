@@ -6,11 +6,7 @@ using GI_Subtitles.Services.Stamina;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>
-    /// The in-game helper's Config keys (docs/CONFIG.md, "In-game helper"). Every reader has its own switch and is
-    /// off until the player turns it on. The stamina reader keeps the key it shipped with (<c>Stamina.Enabled</c>),
-    /// so a switch flipped before this page existed stays flipped.
-    /// </summary>
+    // Each reader requires separate opt-in. Preserve Stamina.Enabled so existing choices survive.
     public static class AssistSettings
     {
         public const string StaminaReader = "stamina";
@@ -30,7 +26,6 @@ namespace GI_Subtitles.Services.Assist
             StaminaSettings.Changed += () => Changed?.Invoke();
         }
 
-        /// <summary>The player's consent to this reader. Off until they switch it on.</summary>
         public static bool IsOn(string readerId)
         {
             if (string.IsNullOrEmpty(readerId)) return false;
@@ -49,25 +44,17 @@ namespace GI_Subtitles.Services.Assist
             Changed?.Invoke();
         }
 
-        /// <summary>Whether any reader of any listed game is on: off means the capture tick pays one comparison.</summary>
         public static bool AnyOn(GameRegistry games) =>
             games != null && games.Listed.Any(g => g.Desktop?.Assist?.Readers != null && g.Desktop.Assist.Readers.Keys.Any(IsOn));
 
-        /// <summary>
-        /// Diagnostics: keep the small picture of every read, every refusal and every near miss of a screen anchor
-        /// (<see cref="AssistSampleSaver"/>). Never a whole frame.
-        /// </summary>
-        /// <remarks>
-        /// <c>Stamina.SaveSamples</c>, the key the stamina reader shipped with, counts as on too, and switching this
-        /// off clears it: the checkbox always shows what is really happening.
-        /// </remarks>
+        // Samples include refusals and near misses, never full frames.
+        // Honor Stamina.SaveSamples and clear it when switching off so the checkbox reflects actual capture.
         public static bool SaveSamples
         {
             get => Config.Get(SaveSamplesKey, false) || Config.Get(StaminaSettings.SaveSamplesKey, false);
             set
             {
                 if (SaveSamples == value) return;
-                // One key from here on: the old one is taken out either way.
                 Config.SetMany(new System.Collections.Generic.KeyValuePair<string, object>[]
                 {
                     new(SaveSamplesKey, value), new(StaminaSettings.SaveSamplesKey, null),
@@ -76,7 +63,7 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>The most sample pictures kept per folder; the oldest go first.</summary>
+        // Evict the oldest samples first.
         public static int SampleLimit => Math.Clamp(Config.Get(SampleLimitKey, DefaultSampleLimit), MinSampleLimit, MaxSampleLimit);
 
         /// <summary>The most a sample folder may hold, in bytes.</summary>

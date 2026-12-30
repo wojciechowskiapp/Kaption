@@ -8,10 +8,8 @@ namespace GI_Subtitles.Services.OCR
         private const int ForegroundScale = 5;
 
         /// <summary>
-        /// Normalises a binary-frame difference to the amount of visible text,
-        /// not to the full crop. Large 4K/ultrawide padding therefore cannot
-        /// dilute the same changed glyphs below the trigger threshold. The 5x
-        /// scale and absolute floor keep tiny antialias/noise changes stable.
+        /// Scale by visible text so padding on 4K and ultrawide displays cannot hide glyph changes.
+        /// The 5× factor and absolute floor suppress antialiasing noise.
         /// </summary>
         public static double NormalizedChangeRatio(
             int changedPixels,

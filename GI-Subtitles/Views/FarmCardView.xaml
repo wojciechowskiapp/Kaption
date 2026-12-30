@@ -3,11 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:GI_Subtitles.Views"
              Width="404" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
-    <!-- The Today card. Every game: the day, then sections that are there only when they have something to say
-         (stamina by the timer, this week's resets, what ends soon, what was seen on this PC; TodayCardViewModel).
-         Genshin adds "what to farm today": its open book series as the game's own item tiles, and the player's
-         characters with the talent levels worth taking. Colours: the Char_* palette (dark or light, UsePalette) plus
-         Char_Accent per game; tier frames are the game's 2/3/4-star item colours (FarmCardViewModel.TierBrush). -->
+    <!-- Omit empty sections. Only Genshin adds talent books and character recommendations. -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -18,7 +14,7 @@
             <local:MissingIconConverter x:Key="FcMissingIcon"/>
             <BooleanToVisibilityConverter x:Key="FcBoolVis"/>
 
-            <!-- Our own line shapes on a 16 grid; no game artwork. -->
+            <!-- Original line icons on a 16-unit grid. -->
             <Geometry x:Key="FcBookGlyph">M3,3.5 C5,2.6 6.8,2.8 8,3.8 C9.2,2.8 11,2.6 13,3.5 V12.6 C11,11.8 9.2,12 8,13 C6.8,12 5,11.8 3,12.6 Z M8,3.8 V13</Geometry>
             <Geometry x:Key="FcClockGlyph">M8,2.5 A5.5,5.5 0 1 1 7.99,2.5 Z M8,5 V8.2 L10.2,9.6</Geometry>
             <Geometry x:Key="FcCloseGlyph">M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5</Geometry>
@@ -27,7 +23,6 @@
             <Geometry x:Key="FcCrownGlyph">M2.8,11.8 L3.6,5.4 L6.2,8 L8,4 L9.8,8 L12.4,5.4 L13.2,11.8 Z</Geometry>
             <Geometry x:Key="FcPersonGlyph">M8,2.8 A2.6,2.6 0 1 1 7.99,2.8 Z M3.2,13.4 C3.6,10.6 5.6,9.2 8,9.2 C10.4,9.2 12.4,10.6 12.8,13.4</Geometry>
 
-            <!-- A flat text action in the header and footer. -->
             <Style x:Key="FcTextButton" TargetType="Button">
                 <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
                 <Setter Property="FontSize" Value="12.5"/>
@@ -56,7 +51,7 @@
                 </Setter>
             </Style>
 
-            <!-- The week strip: today filled in the accent, the days with the same books ringed. -->
+            <!-- Ring days that offer the same books as today. -->
             <DataTemplate x:Key="FcWeekCell">
                 <Border x:Name="Cell" Width="28" Height="24" Margin="0,0,3,0" CornerRadius="7" BorderThickness="1"
                         BorderBrush="Transparent" Background="{DynamicResource Char_ChipBg}">
@@ -76,8 +71,6 @@
                 </DataTemplate.Triggers>
             </DataTemplate>
 
-            <!-- A book series: the Philosophies tile in its 4-star frame, the series, the region; a badge counts the
-                 player's characters that take it today. -->
             <DataTemplate x:Key="FcBookTile">
                 <StackPanel Margin="0,0,0,10" ToolTip="{Binding Tooltip}" Background="Transparent">
                     <Grid Width="52" Height="52" HorizontalAlignment="Center">
@@ -103,8 +96,7 @@
                 </StackPanel>
             </DataTemplate>
 
-            <!-- One talent level: kind, base level now → next, the book tile and how many. The first in the
-                 character's leveling order gets the accent ring. -->
+            <!-- The ring marks the first talent in the character's leveling order. -->
             <DataTemplate x:Key="FcStep">
                 <Border x:Name="Pill" Height="30" Margin="6,0,0,0" Padding="8,0,8,0" CornerRadius="9" BorderThickness="1"
                         Background="{DynamicResource Char_ChipBg}" BorderBrush="{DynamicResource Char_Ring}"
@@ -139,9 +131,6 @@
                 </DataTemplate.Triggers>
             </DataTemplate>
 
-            <!-- A line of a section: an optional big lead (the stamina number), the text, a note on the right
-                 ("in 5 h"), and under it a small line with when it was read and a link. A line that is itself a link
-                 (an article) is one row, trimmed, with the hand cursor. -->
             <DataTemplate x:Key="FcLine">
                 <Border x:Name="Row" Margin="-8,0,-8,0" Padding="8,4,8,4" CornerRadius="8" Background="Transparent"
                         MouseLeftButtonUp="Line_Click" SnapsToDevicePixels="True">
@@ -203,7 +192,6 @@
                 </DataTemplate.Triggers>
             </DataTemplate>
 
-            <!-- A section: its small label and its lines. -->
             <DataTemplate x:Key="FcSection">
                 <StackPanel Margin="0,14,0,0">
                     <TextBlock Text="{Binding Title}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Char_FgSubtle}"
@@ -212,7 +200,6 @@
                 </StackPanel>
             </DataTemplate>
 
-            <!-- A character: portrait in its element ring, name and level, its steps under the name. -->
             <DataTemplate x:Key="FcRow">
                 <Grid Margin="0,0,0,10" Background="Transparent">
                     <Grid.ColumnDefinitions>
@@ -256,12 +243,10 @@
     <Border x:Name="Shell" Background="{DynamicResource Char_Overlay}" CornerRadius="14" BorderThickness="1"
             BorderBrush="{DynamicResource Char_OverlayRing}" ClipToBounds="True">
         <Grid>
-            <!-- The game's accent as a low glow behind the day: the one flourish. -->
             <Ellipse x:Name="Glow" Width="300" Height="200" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-120,-110,0"
                      IsHitTestVisible="False" Opacity="0.22"/>
 
             <StackPanel x:Name="Body">
-                <!-- Header: what this is, the reset, close. -->
                 <Grid x:Name="Header" Margin="18,12,8,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -292,7 +277,6 @@
                     </Button>
                 </Grid>
 
-                <!-- The day, big, with the week beside it: the ringed days bring the same books back. -->
                 <Grid Margin="18,0,18,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -312,11 +296,9 @@
                 <TextBlock x:Name="WeekBlock" Text="{Binding TwinText}" Margin="18,2,18,0" FontSize="12" TextWrapping="Wrap"
                            Foreground="{DynamicResource Char_FgMuted}"/>
 
-                <!-- The sections every game can have; nothing here when none has anything to say. -->
                 <ItemsControl x:Name="SectionList" Margin="18,0,18,0" ItemsSource="{Binding Sections}" ItemTemplate="{StaticResource FcSection}"
                               Focusable="False" Visibility="{Binding HasSections, Converter={StaticResource FcBoolVis}}"/>
 
-                <!-- Today's books. -->
                 <StackPanel x:Name="BooksBlock" Margin="18,16,18,0" Visibility="{Binding HasBooks, Converter={StaticResource FcBoolVis}}">
                     <TextBlock Text="{Binding BooksLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Char_FgSubtle}"
                                Margin="0,0,0,10"/>
@@ -329,7 +311,6 @@
                     </ItemsControl>
                 </StackPanel>
 
-                <!-- The player's characters. -->
                 <StackPanel x:Name="RowsBlock" Margin="18,10,18,0" Visibility="{Binding HasRows, Converter={StaticResource FcBoolVis}}">
                     <Border Height="1" Background="{DynamicResource Char_Divider}" Margin="0,0,0,14"/>
                     <TextBlock Text="{DynamicResource FarmCard_Characters}" FontSize="11.5" FontWeight="SemiBold"
@@ -339,7 +320,6 @@
                                Visibility="{Binding HasMore, Converter={StaticResource FcBoolVis}}"/>
                 </StackPanel>
 
-                <!-- No UID, nothing today, or the showcase can't be read: one line, one action. -->
                 <Border x:Name="PlayerNote" Margin="18,10,18,0" Padding="12,10,10,10" CornerRadius="10"
                         Background="{DynamicResource Char_ChipBg}" BorderBrush="{DynamicResource Char_Ring}" BorderThickness="1"
                         Visibility="{Binding HasPlayerMessage, Converter={StaticResource FcBoolVis}}">
@@ -359,7 +339,6 @@
                     </Grid>
                 </Border>
 
-                <!-- A tip for players still learning the loop. -->
                 <Grid x:Name="TipLine" Margin="18,12,18,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -370,7 +349,6 @@
                     <TextBlock Grid.Column="1" Text="{Binding Tip}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Char_FgMuted}"/>
                 </Grid>
 
-                <!-- Footer: the full page, turn the card off. -->
                 <Grid Margin="10,10,10,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>

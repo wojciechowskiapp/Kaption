@@ -85,7 +85,8 @@ namespace GI_Subtitles.Views
             nameof(Icon), typeof(BitmapImage), typeof(PlayerChatGame));
         public BitmapImage Icon => (BitmapImage)GetValue(IconProperty);
 
-        // Only a known manifest ID can select an embedded resource. A new game may have no art yet.
+        // Only a known manifest ID can select an embedded resource.
+        // A new game may have no art yet.
         private static BitmapImage LoadIcon(string id)
         {
             using var stream = typeof(PlayerChatGame).Assembly.GetManifestResourceStream($"Kaption.GameIcons.{id}.png");
@@ -122,8 +123,7 @@ namespace GI_Subtitles.Views
         public bool TouchControls { get; } = Tablet.TabletDevices.Cast<TabletDevice>().Any(d => d.Type == TabletDeviceType.Touch);
         internal ScrollViewer History => Transcript.Template?.FindName("History", Transcript) as ScrollViewer;
 
-        // WPF hosts a tooltip in its own HWND: it shows in screenshots like the chat, and its area is masked from
-        // Kaption's own reads while it is open (PrivatePopupBounds), including the part outside chat.
+        // WPF tooltips have their own HWND. Mask even the part outside chat in Kaption's reads.
         private ToolTip _openTip;
         private volatile IntPtr _tipHandle;
         internal bool HasPrivatePopup => _tipHandle != IntPtr.Zero;
@@ -140,7 +140,7 @@ namespace GI_Subtitles.Views
             if (_openTip != null && _openTip != tip) _openTip.IsOpen = false;
             _openTip = tip;
             _tipHandle = source.Handle;
-            // The listing style opens transparent; it paints once its handle is tracked for the mask.
+            // Keep the listing transparent until its window handle participates in masking.
             if (ReferenceEquals(tip.Style, Resources["PrivateTip"])) Reveal(tip, true);
         }
 
@@ -158,15 +158,14 @@ namespace GI_Subtitles.Views
 
         private void PrivateTip_Closed(object sender, RoutedEventArgs e)
         {
-            // The next open starts transparent again, whatever Windows answers then.
             if (sender is ToolTip tip) Reveal(tip, false);
             if (sender != _openTip) return;
             _tipHandle = IntPtr.Zero;
             _openTip = null;
         }
 
-        // The tab and the floating window share this view, its drafts, the current game and a single poll timer.
-        // Reparenting raises visibility and load events in either order. Only an actual hide ends the session.
+        // Reparenting can raise load and visibility events in either order.
+        // Only an actual hide ends the shared session.
         private bool _moving;
         private volatile bool _floating;
         internal bool IsFloating => _floating;
@@ -182,8 +181,8 @@ namespace GI_Subtitles.Views
         internal bool BehindGame(IntPtr game) =>
             !_floating && BelowGame(_hostHandle, game, static w => GetWindow(w, 3 /* GW_HWNDPREV */));
 
-        // Focus alone says nothing about a pinned window. Only subtract the game if it is
-        // actually above the host. A missing window or churn in the Z order keeps the full mask.
+        // Only subtract a game known to be above the host.
+        // Uncertain Z order requires the full mask.
         internal static bool BelowGame(IntPtr host, IntPtr game, Func<IntPtr, IntPtr> above)
         {
             if (game == IntPtr.Zero || host == game) return false;
@@ -195,8 +194,8 @@ namespace GI_Subtitles.Views
             return false;
         }
 
-        // Screen pixels, including negative origins on secondary monitors. The floating window is
-        // topmost. The docked host sits behind the foreground game, so mask only exposed strips.
+        // Screen pixels can have negative origins.
+        // Mask the floating window and exposed strips of docked chat.
         internal static void AddReadMask(System.Collections.Generic.List<System.Drawing.Rectangle> areas,
             System.Drawing.Rectangle host, System.Drawing.Rectangle game, bool floating)
         {
@@ -233,8 +232,8 @@ namespace GI_Subtitles.Views
             });
         }
 
-        // A TabControl unloads inactive content. Keep watching its window so hiding the shell on
-        // another page still clears chat, and minimizing (which leaves IsVisible true) pauses reads.
+        // Inactive tabs unload and minimized windows can stay IsVisible.
+        // Watch the host to pause reads and clear hidden chat.
         private void TrackWindow(Window window)
         {
             if (_hostWindow == window) return;
@@ -303,7 +302,8 @@ namespace GI_Subtitles.Views
             UpdateReading();
         }
 
-        // Following future messages is an intent. Only a viewport at the last line can mark them read.
+        // Following future messages is an intent.
+        // Only a viewport at the last line can mark them read.
         private void UpdateReading() => UpdateReading(HasVisibleHost &&
             _hostWindow is { IsActive: true, WindowState: not WindowState.Minimized });
 
@@ -382,7 +382,6 @@ namespace GI_Subtitles.Views
 
         private void UpdateLabels()
         {
-            // Resource references follow the app's live language switch even if the status hasn't changed.
             EmptyState.Visibility = _model?.StateKey == null || _model.RosterOpen ? Visibility.Collapsed : Visibility.Visible;
             if (_model?.StateKey != null) State.SetResourceReference(TextBlock.TextProperty, _model.StateKey);
             Notice.Visibility = _model?.NoticeKey == null ? Visibility.Collapsed : Visibility.Visible;
@@ -393,15 +392,15 @@ namespace GI_Subtitles.Views
         private void History_ScrollChanged(object sender, ScrollChangedEventArgs e)
         {
             if (e.OriginalSource is not ScrollViewer scroll || scroll != History) return;
-            // Measuring newly visible, wrapped rows can change the extent during the same upward scroll.
+            // Measuring newly visible, wrapped rows can change
+            // the extent during the same upward scroll.
             double gap = scroll.ScrollableHeight - scroll.VerticalOffset;
             bool resized = e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0;
-            // Only the reader's own scroll decides whether the view follows the newest line, never a resize.
-            // A resize can only pull the offset down to a smaller end (gap 0), so a gap here is the reader's.
-            if (!resized) { if (e.VerticalChange != 0) _followTail = gap < 16; } // A width change alone keeps it too.
+            // Only scrolling can opt into following new messages.
+            // Resizing can move the offset to the end.
+            if (!resized) { if (e.VerticalChange != 0) _followTail = gap < 16; }
             else if (e.VerticalChange < 0 && gap >= 16) _followTail = false;
             else if (e.VerticalChange > 0 && gap < 16) _followTail = true;
-            // Following the tail: any gap a resize or a new message leaves would clip the newest line.
             if (_followTail && resized && gap > 0 && e.VerticalChange >= 0) scroll.ScrollToEnd();
             UpdateReading();
             UpdateLatest();
@@ -421,11 +420,11 @@ namespace GI_Subtitles.Views
             Composer.Focus();
         }
 
-        // The site's Tavern (landing/src/data/tavern.ts). The app opens it only on a click and never hands it a session.
+        // Only open the site on a click and never pass the app session.
         internal static string TavernUrl(string culture) => culture == UiLanguage.Polish
             ? "https://kaption.one/pl/spolecznosc/salon/" : "https://kaption.one/community/lounge/";
         internal static string LoungeUrl(string culture) => TavernUrl(culture) + "#watch";
-        // #play opens the site's room picker once (duels.ts); a room page takes its id in the fragment.
+        // #play opens the room picker once. Room links carry the ID in the fragment.
         internal static string ArenaUrl(string culture) => TavernUrl(culture) + "#play";
         internal static string RoomUrl(string culture, ChatMessage message) =>
             message is { InvitationOpen: true } && ChatAction.Checked(message.Action) is { } room
@@ -469,7 +468,8 @@ namespace GI_Subtitles.Views
         }
 
         private void Actions_Click(object sender, RoutedEventArgs e) => ShowMenu(true);
-        private void Preferences_Click(object sender, RoutedEventArgs e) => ShowMenu(false);
+        internal void OpenPreferences() => ShowMenu(false);
+        private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();
         private void DismissMenu(object sender, MouseButtonEventArgs e) { e.Handled = true; CloseMenu(); }
         private void Menu_KeyDown(object sender, KeyEventArgs e)
         {
@@ -556,7 +556,8 @@ namespace GI_Subtitles.Views
 
         private void UpdateProfile()
         {
-            // Instantiate the portrait grid only on demand. No profile details stay in the visual tree on close.
+            // Instantiate the portrait grid only on demand.
+            // No profile details stay in the visual tree on close.
             bool editing = _model?.Editing == true;
             ProfileHost.Content = editing ? new PlayerChatProfileView() : null;
             ProfileHost.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
@@ -572,7 +573,6 @@ namespace GI_Subtitles.Views
 
         private void Options_Opened(object sender, RoutedEventArgs e)
         {
-            // Left click, native right click and the keyboard all take the same snapshot.
             var menu = (ContextMenu)sender;
             menu.DataContext = (menu.PlacementTarget as Button)?.DataContext as ChatMessage;
             if (menu.DataContext is not ChatMessage { Mine: false }) menu.IsOpen = false;
@@ -580,7 +580,8 @@ namespace GI_Subtitles.Views
 
         private static void ClearOptions(object sender)
         {
-            // A recycled button must never transfer an open Block or Report action to its new row.
+            // A recycled button must never transfer an open Block
+            // or Report action to its new row.
             if (sender is not Button { ContextMenu: { } menu }) return;
             menu.DataContext = null;
             menu.IsOpen = false;

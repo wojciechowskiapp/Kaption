@@ -13,15 +13,12 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Wygląd napisów: the miniature of the user's real screen (and the 1:1 strip), the three looks, size and place, and
-    /// "Przywróć domyślne". Every change goes to Config through <see cref="OverlayStyle"/> and straight to the running
-    /// overlay; nothing is written while the window is built.
-    /// </summary>
+    // Apply player changes to the running overlay immediately.
+    // Never write settings during construction.
     public partial class SettingsWindow
     {
         private bool _syncingLook;
-        /// <summary>The open game's window (physical pixels) when the page last looked; null: the monitor is the frame.</summary>
+        // Game bounds use physical pixels. Without a game window, preview the monitor.
         private Rect? _lookGameWindow;
         private bool _lookGameWindowBusy;
 
@@ -31,11 +28,13 @@ namespace GI_Subtitles.Views
             LookPreview.PositionChanged += LookPreview_PositionChanged;
             SyncLookPage();
             _ = LoadLookArtAsync();
-            // The frame follows the game window when it is open: look again whenever the page shows.
+            // The frame follows the game window
+            // when it is open: look again whenever the page shows.
             NavTabs.SelectionChanged += (s, e) =>
             {
-                if (ReferenceEquals(e.OriginalSource, NavTabs) && (NavTabs.SelectedItem as TabItem)?.Tag as string == SettingsNavigation.Look)
-                    _ = RefreshLookGameWindowAsync();
+                if (!ReferenceEquals(e.OriginalSource, NavTabs) || (NavTabs.SelectedItem as TabItem)?.Tag as string != SettingsNavigation.Look) return;
+                SyncPlaceNote();
+                _ = RefreshLookGameWindowAsync();
             };
         }
 
@@ -63,7 +62,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Miniature, 1:1 strip, looks and switches from the saved style (never writes).</summary>
         private void SyncLookPage()
         {
             if (LookPreview == null) return;
@@ -72,10 +70,11 @@ namespace GI_Subtitles.Views
             {
                 string game = Config.Get("Game", "Genshin");
                 var look = OverlayStyle.FromConfig();
-                var scene = LookGeometry.Compute(Config.Get<string>("Region", ""), Scale, game, _lookGameWindow, L);
+                var scene = LookGeometry.Compute(Config.Get<string>("Region", ""), game, _lookGameWindow, L);
                 ApplyLookTo(FindName, look, game, scene, GameRegionProfile.ForCurrentGame().SubtitlePadVertical,
                     Config.Get("MaxOverlayWidth", SubtitleOverlayDefaults.MaxOverlayWidth), art: null, L);
                 SyncRecordingCard();
+                SyncPlaceNote();
             }
             finally
             {
@@ -87,7 +86,7 @@ namespace GI_Subtitles.Views
         {
             try
             {
-                var art = await AmbienceArt.LoadAsync(AmbienceArt.ForGame(Config.Get("Game", "Genshin"))).ConfigureAwait(true);
+                var art = await AmbienceArt.LoadAsync(AmbienceArt.World(Config.Get("Game", "Genshin"))).ConfigureAwait(true);
                 if (art == null) return;
                 if (LookPreview != null) LookPreview.Art = art;
                 if (LookTrueSize != null) LookTrueSize.Art = art;
@@ -98,7 +97,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The game's own sample line (look_Sample_&lt;GameId&gt;_Speaker / _Line) when its strings exist, else the default.</summary>
         internal static (string Speaker, string Line) LookSample(string game, Func<string, string, string> L)
         {
             var registry = GI_Subtitles.Services.Games.GameRegistry.Current;
@@ -107,11 +105,6 @@ namespace GI_Subtitles.Views
                     L($"look_Sample_{id}_Line", null) ?? L("look_Sample_Line", "Ej, poczekaj!"));
         }
 
-        /// <summary>
-        /// Fills the page's named elements for a style and a scene: the miniature (the screen, the dialogue area, the
-        /// panel where the app puts it), the 1:1 strip, the game's sample line and art, which look card is chosen, the
-        /// darkening switch. Static so the render tests run the app's code on the loose XAML.
-        /// </summary>
         internal static void ApplyLookTo(Func<string, object> find, OverlayStyle look, string game, LookScene scene, int defaultPad,
                                          int maxOverlayWidth, ImageSource art, Func<string, string, string> L)
         {
@@ -141,14 +134,12 @@ namespace GI_Subtitles.Views
                 if (find(name) is RadioButton card) card.IsChecked = match == preset;
             foreach (string swatch in new[] { "SwatchClassic", "SwatchContrast", "SwatchCinema" })
                 if (find(swatch) is PresetSwatch s) s.Face = look.FontFamily;
+            if (find("PlaceOnDialogue") is RadioButton onDialogue) onDialogue.IsChecked = look.OnDialogue;
+            if (find("PlaceOwn") is RadioButton own) own.IsChecked = !look.OnDialogue;
             if (find("AutoDarkenToggle") is CheckBox darken) darken.IsChecked = look.AutoDarken;
             if (find("KaptionMarkToggle") is CheckBox mark) mark.IsChecked = look.Mark;
         }
 
-        /// <summary>
-        /// A look's card: its size, panel, outline and spacing. Kino also moves the subtitle low and centred, and the
-        /// position from before Kino comes back when another look is picked.
-        /// </summary>
         private void LookPreset_Checked(object sender, RoutedEventArgs e)
         {
             if (_syncingLook || !IsInitialized || !(sender is RadioButton rb) || !Enum.TryParse(rb.Tag as string, out OverlayPreset preset)) return;
@@ -182,7 +173,6 @@ namespace GI_Subtitles.Views
             OverlayLookChanged();
         }
 
-        /// <summary>The position Kino replaced, so picking another look puts the subtitle back.</summary>
         internal const string PadBeforeCinemaKey = "Overlay.PadBeforeCinema";
 
         private void LookReset_Click(object sender, RoutedEventArgs e)
@@ -193,10 +183,42 @@ namespace GI_Subtitles.Views
             OverlayLookChanged();
         }
 
-        private void LookPreview_PositionChanged(int padVertical, int padHorizontal)
+        private void LookPreview_PositionChanged(int padVertical, int padHorizontal, bool onDialogue)
         {
-            Config.Set(OverlayStyle.PadKey, new[] { padVertical, padHorizontal });
+            if (!onDialogue) Config.SetDeferred(OverlayStyle.PadKey, new[] { padVertical, padHorizontal });
+            KeepOnDialogue(onDialogue);
             OverlayLookChanged();
+        }
+
+        // In recordings the subtitles are in the player's own place anyway, so moving them there gives nothing up.
+        private static void KeepOnDialogue(bool on)
+        {
+            if (!on && CaptureVisibility.ShowInRecordings) return;
+            if (Config.Get(OverlayStyle.OnDialogueKey, true) != on) Config.Set(OverlayStyle.OnDialogueKey, on);
+        }
+
+        private void LookPlace_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_syncingLook || !IsInitialized) return;
+            bool on = ReferenceEquals(sender, PlaceOnDialogue);
+            Config.Set(OverlayStyle.OnDialogueKey, on);
+            var look = OverlayStyle.FromConfig();
+            double reference = SubtitleCard.ReferenceHeight(look) + OverlayStyle.WindowMargin * 2;
+            // A place saved on the dialogue is no way off it, so the game's usual place above it comes back.
+            if (!on && look.PadVertical is int pad && pad > -reference && pad < LookPreview.Scene.Area.Height) Config.Remove(OverlayStyle.PadKey);
+            Logger.Log.Info($"Subtitle place: {(on ? "on the dialogue" : "the player's own")}.");
+            OverlayLookChanged();
+        }
+
+        // Only a running translation knows why this PC cannot do it.
+        internal void SyncPlaceNote()
+        {
+            if (PlaceNote == null) return;
+            string why = !OverlayStyle.FromConfig().OnDialogue ? null
+                : CaptureVisibility.ShowInRecordings ? L("look_Place_Recordings", "Subtitles are shown in recordings and streams now, so they stay in your own place.")
+                : (System.Windows.Application.Current?.MainWindow as MainWindow)?.WhyNotOnTextLine();
+            PlaceNote.Text = why ?? string.Empty;
+            PlaceNote.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void AutoDarkenToggle_Changed(object sender, RoutedEventArgs e)
@@ -206,10 +228,8 @@ namespace GI_Subtitles.Views
             OverlayLookChanged();
         }
 
-        /// <summary>
-        /// The recordings switch and the line under it: what a screen recording shows on this PC right now, as the
-        /// running overlay knows it (the setting alone while the overlay is not up). Never writes.
-        /// </summary>
+        // Show the actual capture result when the overlay is running.
+        // The preference alone cannot predict it.
         private void SyncRecordingCard()
         {
             if (ShowInRecordingsToggle == null) return;
@@ -220,7 +240,6 @@ namespace GI_Subtitles.Views
             ApplyRecordingTo(FindName, show, status, L);
         }
 
-        /// <summary>Fills the recordings switch and its line (static, so the render tests run the app's code on the loose XAML).</summary>
         internal static void ApplyRecordingTo(Func<string, object> find, bool show, CaptureStatus status, Func<string, string, string> L)
         {
             string line = RecordingStatusLine(status, L);
@@ -232,22 +251,18 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The sentence under the recordings switch for a status; a neutral one while nothing is known yet.</summary>
         internal static string RecordingStatusLine(CaptureStatus status, Func<string, string, string> L) =>
             CaptureVisibility.StatusKey(status) is string key
                 ? L(key, CaptureVisibility.StatusFallback(status))
                 : L("look_Recording_Status_Unknown", "When this is off, Kaption asks Windows to keep the subtitles out of screen capture.");
 
-        /// <summary>Applies at once: the overlay stops (or starts) asking Windows to hide it, no restart.</summary>
         private void ShowInRecordingsToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (_syncingLook || !IsInitialized) return;
             bool show = ShowInRecordingsToggle.IsChecked == true;
             Config.Set(CaptureVisibility.ShowInRecordingsKey, show);
             if (System.Windows.Application.Current?.MainWindow is MainWindow overlay) overlay.ApplyCaptureVisibility();
-            _syncingLook = true;
-            try { SyncRecordingCard(); }
-            finally { _syncingLook = false; }
+            SyncLookPage();
         }
 
         private void KaptionMarkToggle_Changed(object sender, RoutedEventArgs e)
@@ -257,21 +272,19 @@ namespace GI_Subtitles.Views
             OverlayLookChanged();
         }
 
-        /// <summary>
-        /// After any change on the page: the running overlay, the previews and the looks follow; the sliders and number
-        /// boxes too unless the change came from them (<paramref name="syncControls"/> false while a slider moves).
-        /// </summary>
+        // Avoid updating controls during a slider drag
+        // so the preview cannot overwrite the player's input.
         private void OverlayLookChanged(bool syncControls = true)
         {
             if (System.Windows.Application.Current?.MainWindow is MainWindow overlay) overlay.ApplyOverlayStyle();
             if (syncControls) SyncLookControls(OverlayStyle.FromConfig());
             SyncLookPage();
-            // Only on the open page: the start comes here too. Once a day: a dragged slider comes here on every step.
+            // Count only on the visible page and once a day.
+            // Slider changes can fire on every step.
             if (IsVisible && (NavTabs.SelectedItem as TabItem)?.Tag as string == Shell.SettingsNavigation.Look)
                 UsageCounters.Default.AddDaily(UsageItems.StyleChange);
         }
 
-        /// <summary>Sliders and number boxes show the saved values (no handler writes while they move).</summary>
         private void SyncLookControls(OverlayStyle look)
         {
             if (FontSizeSlider == null) return;

@@ -10,22 +10,19 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Detection
 {
-    /// <summary>What the first session after setup came to, written once into <c>area.json</c>.</summary>
     public sealed record FirstRunReport(
         string Area, string Mode, string Shape, bool MeasuredShape, bool PickerOpened, int Placements, int MatchedLines,
         string FirstLine, bool SessionCheckRaised);
 
     /// <summary>
-    /// Local numbers about the dialogue area, per game: <c>%APPDATA%\Kaption\&lt;Game&gt;\area.json</c> (design 2.8 and
-    /// 2.9). Counts and buckets only: no text, no coordinates, no window title, and nothing leaves the PC. The owner
-    /// reads it in a diagnostic bundle a player sends, or on a clean profile. Writes are debounced and atomic;
-    /// thread-safe.
+    /// Local per-game area.json stores counts and buckets only. No text, coordinates or titles leave the PC.
+    /// Writes are thread-safe, debounced and atomic.
     /// </summary>
     public sealed class DialogueAreaCounters
     {
         public const string FileName = "area.json";
 
-        /// <summary>Config flag set when setup finishes the first time: the next translation run is the first run.</summary>
+        /// <summary>The first translation after setup counts as the first run.</summary>
         public const string FirstRunPendingKey = "Area.FirstRunPending";
 
         private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -33,13 +30,9 @@ namespace GI_Subtitles.Services.Detection
         private sealed class GameFile
         {
             public int Version { get; set; } = 1;
-            /// <summary>How the area came to be: placed, followed, widened, drawn, typed, chosen, undone; and the answers kept/keptMine.</summary>
             public Dictionary<string, int> Areas { get; set; } = new();
-            /// <summary>Window shape at each placement: 16:9, 16:10, 21:9, 4:3, other.</summary>
             public Dictionary<string, int> Shapes { get; set; } = new();
-            /// <summary>What the check of a drawing found: fits, cutsText, tooBig, elsewhere, outsideGame.</summary>
             public Dictionary<string, int> Drawings { get; set; } = new();
-            /// <summary>Why the area was placed again: moved, resized, corrected (the manifest changed).</summary>
             public Dictionary<string, int> PlacedAgain { get; set; } = new();
             public FirstRunReport FirstRun { get; set; }
         }
@@ -60,7 +53,6 @@ namespace GI_Subtitles.Services.Detection
             _debounce = debounce < TimeSpan.Zero ? TimeSpan.Zero : debounce;
         }
 
-        /// <summary>The shape bucket of a client area.</summary>
         public static string ShapeOf(int width, int height)
         {
             if (width <= 0 || height <= 0) return "other";
@@ -72,7 +64,7 @@ namespace GI_Subtitles.Services.Detection
             return "other";
         }
 
-        /// <summary>16:9 and wider: where the centred band and the games agree (measured for WuWa and Endfield at 21:9).</summary>
+        /// <summary>The centred band matches WuWa and Endfield at 21:9.</summary>
         public static bool IsMeasuredShape(int width, int height) => height > 0 && (double)width / height >= 16.0 / 9.0 - 0.01;
 
         public static string NameOf(AreaOrigin origin) => origin switch
@@ -86,15 +78,12 @@ namespace GI_Subtitles.Services.Detection
             _ => "placed",
         };
 
-        /// <summary>An answer to a note on the Start card that saves no area: <see cref="KeptWidened"/> or <see cref="KeptMine"/>.</summary>
         public void CountChoice(string gameId, string choice) => Change(gameId, f => Add(f.Areas, choice));
 
-        /// <summary>"Keep it" on the widened frame's note.</summary>
         public const string KeptWidened = "keptWidened";
-        /// <summary>"Keep mine" on the too-big or outside-the-game warning.</summary>
         public const string KeptMine = "keptMine";
 
-        /// <summary>An area was saved; <paramref name="clientWidth"/> 0 when no game window was known.</summary>
+        /// <summary>A client width of zero means the game window was unknown.</summary>
         public void CountArea(string gameId, AreaOrigin origin, int clientWidth, int clientHeight) => Change(gameId, f =>
         {
             Add(f.Areas, NameOf(origin));
@@ -115,10 +104,9 @@ namespace GI_Subtitles.Services.Detection
             if (key != null) Change(gameId, f => Add(f.Drawings, key));
         }
 
-        /// <summary>Placed again: "moved", "resized" or "corrected".</summary>
         public void CountPlacedAgain(string gameId, string reason) => Change(gameId, f => Add(f.PlacedAgain, reason));
 
-        /// <summary>The first run's report; written once per game, a later one is ignored.</summary>
+        /// <summary>Record the first run only once per game.</summary>
         public bool RecordFirstRun(string gameId, FirstRunReport report)
         {
             bool written = false;
@@ -131,7 +119,6 @@ namespace GI_Subtitles.Services.Detection
             return written;
         }
 
-        /// <summary>One short line for the "Translation stopped" log line.</summary>
         public string Describe(string gameId)
         {
             if (string.IsNullOrEmpty(gameId)) return "";
@@ -164,7 +151,6 @@ namespace GI_Subtitles.Services.Detection
             lock (_lock) return Load(gameId).FirstRun;
         }
 
-        /// <summary>Writes what is waiting, now (the app is closing, a test reads the file).</summary>
         public void Flush()
         {
             lock (_lock)
@@ -207,7 +193,7 @@ namespace GI_Subtitles.Services.Detection
             }
         }
 
-        /// <summary>Tolerant: a missing, cut-off, held or later-version file starts the counts again. They are only counts.</summary>
+        // These counts are expendable. Start over if the file is unavailable or unreadable.
         private GameFile Load(string gameId)
         {
             if (_games.TryGetValue(gameId, out GameFile loaded)) return loaded;

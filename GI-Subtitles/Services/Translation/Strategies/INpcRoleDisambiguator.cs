@@ -4,36 +4,24 @@ using System.Collections.Generic;
 namespace GI_Subtitles.Services.Translation.Strategies
 {
     /// <summary>
-    /// Strategy: given several dialog nodes that all share a ContentHash
-    /// (the same English line spoken by different NPCs in different talks),
-    /// pick the one that best fits the current conversation context.
-    /// Critical when chain prediction loses lock and needs to re-sync.
+    /// Different speakers can share a line's content hash.
+    /// Use conversation context to recover the right chain.
     /// </summary>
     public interface INpcRoleDisambiguator
     {
         /// <summary>
-        /// Return the best candidate id from <paramref name="candidateIds"/>.
-        /// Callers treat the list as non-empty; implementations should always
-        /// return one of the inputs (fallback to the first when nothing
-        /// clearly wins).
+        /// Return one of the supplied candidates.
+        /// Use the first if neither context nor name resolves the tie.
         /// </summary>
-        long Disambiguate(List<long> candidateIds, string detectedNpcName, IDialogueGraphAccessor graph);
+        long Disambiguate(IReadOnlyList<long> candidateIds, string detectedNpcName, IDialogueGraphAccessor graph);
     }
 
-    /// <summary>
-    /// Default: prefer candidates reachable from the current active node
-    /// within 5 levels of forward traversal, falling back to the first
-    /// candidate whose role name contains (or is contained in) the detected
-    /// NPC name.
-    /// Identical to the pre-refactor <c>DisambiguateDialog</c> method body.
-    /// </summary>
     public sealed class NpcNameDisambiguator : INpcRoleDisambiguator
     {
-        /// <summary>Matches the original 5-level lookahead used in the
-        /// monolithic engine, which in turn mirrors the chain-cache depth.</summary>
+        // Match the chain cache's five-level lookahead.
         private const int LookaheadLevels = 5;
 
-        public long Disambiguate(List<long> candidateIds, string detectedNpcName, IDialogueGraphAccessor graph)
+        public long Disambiguate(IReadOnlyList<long> candidateIds, string detectedNpcName, IDialogueGraphAccessor graph)
         {
             if (candidateIds == null || candidateIds.Count == 0)
                 return 0;
@@ -42,8 +30,6 @@ namespace GI_Subtitles.Services.Translation.Strategies
             if (graph == null)
                 return candidateIds[0];
 
-            // Priority 1: prefer candidates reachable from the active dialog.
-            // Walk up to LookaheadLevels deep to match chain-cache depth.
             long activeId = graph.ActiveDialogId;
             if (activeId != 0 && graph.TryGetNode(activeId, out var activeNode))
             {
@@ -70,7 +56,6 @@ namespace GI_Subtitles.Services.Translation.Strategies
                 }
             }
 
-            // Priority 2: match by NPC display name (case-insensitive contains).
             if (!string.IsNullOrEmpty(detectedNpcName))
             {
                 string normNpc = detectedNpcName.Trim().ToLowerInvariant();

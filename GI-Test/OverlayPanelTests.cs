@@ -10,10 +10,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A subtitle left on the game after translation stopped, or a name tag left after the hide key, covers the game
-    /// until the player closes Kaption. The overlay window itself, painted by its own tick and stopped the app's way.
-    /// </summary>
+    // A stale subtitle or name tag can cover the game indefinitely after translation stops.
     [TestClass]
     public class OverlayPanelTests
     {
@@ -28,7 +25,7 @@ namespace GI_Test
         private static void Call(MainWindow w, string method) =>
             typeof(MainWindow).GetMethod(method, Private).Invoke(w, null);
 
-        /// <summary>The panel or anything it sits in is hidden. Read from the tree: the window is never shown here.</summary>
+        // Inspect ancestor visibility because the test never shows the window.
         private static bool OnScreen(MainWindow w)
         {
             for (FrameworkElement e = w.SubtitleText; e != null && e is not Window; e = (FrameworkElement)e.Parent)
@@ -54,7 +51,7 @@ namespace GI_Test
                     w.UpdateText(null, null); // a read that was under way when the player stopped
                     Assert.IsFalse(OnScreen(w), "and does not come back");
 
-                    // The next start: the box that shows where subtitles go outlives the empty reads before any dialogue.
+                    // The placement preview must survive empty reads before the first dialogue.
                     w.OCRTimer.Start();
                     Call(w, "ShowReadyPlaceholderIfEmpty");
                     string ready = w.SubtitleText.Text;
@@ -86,10 +83,7 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// Half of the lines have no word to teach. A panel that goes away on them, or keeps the last line's word, tells
-        /// the player that Kaption stopped or teaches a word nobody said.
-        /// </summary>
+        // About half the lines lack a study word. Keep the subtitle visible and clear the previous word.
         [TestMethod]
         public void WithWordsOn_EveryLineShowsItsOwnWordOrTheTag()
         {

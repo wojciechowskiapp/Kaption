@@ -6,10 +6,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The matcher hands the resolver pack keys, which merge-textmap cleaned (gender branch, colour tags,
-    /// placeholders); the dialogue graph holds raw TextMap text. Dialogue evidence has to recognise both.
-    /// </summary>
+    // The graph stores raw TextMap lines. Evidence must also match pack keys after
+    // removing gender branches, tags and placeholders.
     [TestClass]
     public class DialogueEvidencePackKeyTests
     {
@@ -21,7 +19,7 @@ namespace GI_Test
             foreach (string dir in _tempDirs)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-                catch { /* best-effort */ }
+                catch { }
             }
         }
 
@@ -75,7 +73,7 @@ namespace GI_Test
             const string key = "Give my sister back!";
             var engine = LoadEngine("Give my {M#sister}{F#brother} back!");
             var corpus = new Dictionary<string, string> { [key] = "Oddaj mi siostrę!", ["Max HP"] = "Maks. HP" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
             Assert.AreEqual("Oddaj mi siostrę!", resolver.Resolve(key, "Aether", engine, matcher, corpus).Content);

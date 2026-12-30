@@ -6,10 +6,8 @@ using GI_Subtitles.Models;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>
-    /// A translated TextMap has no English dialogue graph to confirm guesses. Compare complete
-    /// normalized utterances only. A single kana, time or negation can reverse the meaning.
-    /// </summary>
+    // Translated maps lack English graph evidence.
+    // Require whole utterances because one kana, time or negation can change meaning.
     internal static class LocalSourceText
     {
         public static bool RequiresV6(string source) => source is "FR" or "IT" or "PT" or "TR" or "CHS" or "CHT";
@@ -26,7 +24,8 @@ namespace GI_Subtitles.Services.Translation
             return true;
         }
 
-        public static string Key(string raw, string source)
+        /// <param name="anyLength">Also text too short to look up on its own, such as a "No" on a row by itself.</param>
+        public static string Key(string raw, string source, bool anyLength = false)
         {
             if (string.IsNullOrWhiteSpace(raw) || raw.Length > LocalTextMaps.MaxLineLength) return "";
             string text = raw.Normalize(NormalizationForm.FormKC);
@@ -58,6 +57,7 @@ namespace GI_Subtitles.Services.Translation
             }
             // Suppress short OCR fragments and HUD labels. Keep digits and Latin word boundaries.
             if (buffer.Length > LocalTextMaps.MaxLineLength) return "";
+            if (anyLength) return buffer.ToString();
             return source switch
             {
                 "JP" when letters >= 5 && kana != 0 => buffer.ToString(),
@@ -67,8 +67,8 @@ namespace GI_Subtitles.Services.Translation
             };
         }
 
-        // Decide on the complete group before dropping any member. A veto or
-        // a second translation invalidates every spelling, regardless of order.
+        // Evaluate the whole group first.
+        // Any veto or competing translation disqualifies every spelling.
         internal static void RemoveAmbiguous(Dictionary<string, string> entries, string source)
         {
             var groups = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -89,8 +89,7 @@ namespace GI_Subtitles.Services.Translation
             foreach (string key in rejected) entries.Remove(key);
         }
 
-        // An accent lost by OCR must not silently change "sí" into "si". Only the ambiguity
-        // check folds these marks. Reads still have to match the accented spelling exactly.
+        // Fold accents only to detect ambiguity. Otherwise an OCR error could change sí to si.
         public static string CollisionKey(string key, string source, bool doubleS = false)
         {
             if (source is "JP" or "CHS" or "CHT" || key.AsSpan().IndexOfAnyExceptInRange((char)0, (char)127) < 0) return key;

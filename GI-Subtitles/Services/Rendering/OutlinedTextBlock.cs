@@ -6,12 +6,7 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// The overlay's text: outline geometry with a soft stroke and an optional drop shadow, so it stays readable on any
-    /// scene. Layout comes from <see cref="OverlayTextLayout"/> (WPF shaping plus letter spacing and balanced lines), and
-    /// the bundled faces resolve through <see cref="OverlayFonts"/>, so <c>new FontFamily("Source Sans 3")</c> works
-    /// wherever this control is used (the overlay, the Settings preview, the promo renderer).
-    /// </summary>
+    // Use the same bundled fonts and shaped outlines in the overlay, settings preview and renderer.
     public class OutlinedTextBlock : FrameworkElement
     {
         #region Dependency Properties
@@ -92,14 +87,12 @@ namespace GI_Subtitles.Services.Rendering
                 FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsRender,
                 OnLayoutInvalidated));
 
-        /// <summary>Wrapped lines of near equal length instead of a full line and a stub.</summary>
         public static readonly DependencyProperty BalanceLinesProperty = DependencyProperty.Register(
             nameof(BalanceLines), typeof(bool), typeof(OutlinedTextBlock),
             new FrameworkPropertyMetadata(false,
                 FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsRender,
                 OnLayoutInvalidated));
 
-        /// <summary>The drop under the outline (null = none).</summary>
         public static readonly DependencyProperty ShadowBrushProperty = DependencyProperty.Register(
             nameof(ShadowBrush), typeof(Brush), typeof(OutlinedTextBlock),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnPenInvalidated));
@@ -130,7 +123,6 @@ namespace GI_Subtitles.Services.Rendering
         public Brush ShadowBrush { get => (Brush)GetValue(ShadowBrushProperty); set => SetValue(ShadowBrushProperty, value); }
         public double ShadowOffset { get => (double)GetValue(ShadowOffsetProperty); set => SetValue(ShadowOffsetProperty, value); }
 
-        /// <summary>Lines in the last layout (0 for empty text).</summary>
         public int LineCount => _layout?.Lines ?? 0;
 
         #endregion
@@ -247,16 +239,12 @@ namespace GI_Subtitles.Services.Rendering
             drawingContext.Pop();
         }
 
-        /// <summary>
-        /// Measures the text at a specific font size without changing the control's state.
-        /// Used by SubtitleLayoutEngine for auto-scaling calculations.
-        /// </summary>
+        // Measure without changing the displayed text during auto-shrink.
         public static System.Windows.Size MeasureText(
             string text, double fontSize, FontFamily fontFamily, FontWeight fontWeight,
             FontStyle fontStyle, double maxWidth, double strokeThickness, double pixelsPerDip)
             => MeasureText(text, fontSize, fontFamily, fontWeight, fontStyle, maxWidth, strokeThickness, pixelsPerDip, 0, false, out _);
 
-        /// <summary>The same measurement with letter spacing and balanced lines; also reports the line count.</summary>
         public static System.Windows.Size MeasureText(
             string text, double fontSize, FontFamily fontFamily, FontWeight fontWeight,
             FontStyle fontStyle, double maxWidth, double strokeThickness, double pixelsPerDip,

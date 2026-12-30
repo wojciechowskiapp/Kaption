@@ -14,11 +14,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Team rotations (the updater's teams[].rotations): tolerant loading, the builder (roster check,
-    /// E and Q as the member's skill and icon, combo footnotes), the notation shared with the site, the chip rows and the
-    /// icon fill. Ids, names and skills are the game's own (7.1 data).
-    /// </summary>
+    // IDs, names and skills come from game data 7.1. Input notation matches the site.
     [TestClass]
     public class CharacterRotationTests
     {
@@ -27,10 +23,7 @@ namespace GI_Test
 
         internal const string VarkaCombo = "Skill > N5 > Skill / Charged Attack > N5 > Skill / Charged Attack";
 
-        /// <summary>
-        /// The owner's example, KQM's "Sample Rotation (Prune): Durin 2[E]Q > Prune EQ > Nicole EQ > Varka E combo", then a
-        /// second rotation without a variant that uses every text chip (N2, CA twice, D, P).
-        /// </summary>
+        // The first sequence is KQM's Sample Rotation (Prune). The second exercises every text chip.
         internal const string VarkaRotations = """
             [
               { "variant": "Prune",
@@ -49,7 +42,7 @@ namespace GI_Test
             ]
             """;
 
-        /// <summary>Chiori's Geo team, whose four members' skill icons the app's cache usually holds (the render's icon sample).</summary>
+        // Chiori's Geo team supplies the cached icons for renders.
         internal const string GeoRotations = """
             [
               { "steps": [ { "member": "10000038", "actions": [ { "a": "E" } ] },
@@ -87,7 +80,6 @@ namespace GI_Test
             return team;
         }
 
-        /// <summary>Varka's team with <paramref name="varkaRotations"/>, Chiori's Geo team with <paramref name="geoRotations"/>.</summary>
         internal static string GenshinJson(string varkaRotations = VarkaRotations, string geoRotations = GeoRotations)
         {
             var varka = Character(Varka, "Varka", "Varka", "Anemo", "Claymore", 5,
@@ -148,8 +140,6 @@ namespace GI_Test
 
         private const string EQ = "[ { \"a\": \"E\" }, { \"a\": \"Q\" } ]";
 
-        // ── loading ─────────────────────────────────────────────────────────
-
         [TestMethod]
         public void Load_ReadsTheRotation_AsTheContractWritesIt()
         {
@@ -183,8 +173,8 @@ namespace GI_Test
                 "{ \"steps\": {} }",
                 "{ \"steps\": [ \"Durin\" ] }",
                 "{ \"steps\": [ " + Step("10000999", EQ) + " ] }",                                    // not a member of the team
-                "{ \"steps\": [ { \"actions\": " + EQ + " } ] }",                                        // no member
-                "{ \"steps\": [ " + Step(Durin, "[]") + " ] }",                                          // no actions
+                "{ \"steps\": [ { \"actions\": " + EQ + " } ] }",
+                "{ \"steps\": [ " + Step(Durin, "[]") + " ] }",
                 "{ \"steps\": [ " + Step(Durin, "[ { \"a\": \"e\" } ]") + " ] }",                       // tokens are exact
                 "{ \"steps\": [ " + Step(Durin, "[ { \"a\": \"Hold E\" } ]") + " ] }",                  // outside the grammar
                 "{ \"steps\": [ " + Step(Durin, "[ { \"a\": \"Combo\" } ]") + " ] }",
@@ -275,8 +265,6 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { 1, 1 }, VarkaTeamRotations(rotation).Single().Steps.Single().Actions.Select(a => a.Count).ToArray());
         }
 
-        // ── builder ─────────────────────────────────────────────────────────
-
         [TestMethod]
         public void Builder_StepsCarryNamesPortraitsAndTheMembersSkills()
         {
@@ -348,7 +336,7 @@ namespace GI_Test
         [TestMethod]
         public void Builder_AMemberOffTheRoster_LeavesTheRotationOut()
         {
-            // The team lists a member the bundle has no record of: its card drops the member, the strip drops the rotation.
+            // A missing team member drops just that member from the card but invalidates the entire rotation.
             var root = JsonNode.Parse(GenshinJson()).AsObject();
             var team = root["characters"][0]["ai"]["teams"][0].AsObject();
             team["members"].AsArray().Add("10000999");
@@ -435,8 +423,6 @@ namespace GI_Test
             string rotation = "[ { \"variant\": \"<color=#FFD780FF>Prune</color>\", \"steps\": [ " + Step(Prune, EQ) + " ] } ]";
             Assert.AreEqual("Prune", VarkaPage(rotation).Teams.Single().Rotations.Single().Variant);
         }
-
-        // ── notation (identical on the site) and chips ──────────────────────
 
         [TestMethod]
         public void Notation_IconChipsBadgeTheirCount_TextChipsKeepIt()
@@ -606,8 +592,6 @@ namespace GI_Test
             Assert.IsFalse(card.HasRotations);
             Assert.IsFalse(new TeamCardRow(new OverviewTeam { Name = "Team", Rotations = null }).HasRotations);
         }
-
-        // ── icons ───────────────────────────────────────────────────────────
 
         internal static readonly byte[] Png = Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");

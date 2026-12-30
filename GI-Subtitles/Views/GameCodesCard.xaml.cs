@@ -18,34 +18,24 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The Start page's codes card. It only draws a <see cref="CodesCardView"/>; reading the list is CodesPoller's job
-    /// (SettingsWindow.Codes.cs). The host handles the links (<see cref="OpenUrl"/>) and remembers the fold
-    /// (<see cref="FoldChanged"/>). Copying puts the code on the clipboard and nothing else: no notice, no sound.
-    /// </summary>
+    // Confirm copying on the button alone, without a sound or notification.
     public partial class GameCodesCard : UserControl
     {
-        /// <summary>How long a Copy button says "Copied".</summary>
         public static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(2);
-        /// <summary>Clipboard tries when another app holds it (CLIPBRD_E_CANT_OPEN), and the pause between them.</summary>
+        // Another application can hold the clipboard lock (CLIPBRD_E_CANT_OPEN).
         public const int ClipboardAttempts = 4;
         public static readonly TimeSpan ClipboardRetryDelay = TimeSpan.FromMilliseconds(60);
         private const string CopiedTag = "copied";
 
         private string _allCodesUrl;
 
-        /// <summary>A link was clicked: the codes page or a redeem page.</summary>
         public event Action<string> OpenUrl;
-        /// <summary>The player folded (true) or opened (false) the list.</summary>
         public event Action<bool> FoldChanged;
 
-        /// <summary>The names of a row's two buttons in the row template (GameCodesCard.xaml).</summary>
         public const string CopyPart = "copy", RedeemPart = "redeem";
 
-        // Which button of which code has the keyboard, as the rows' own focus events say it.
         private Button _focusButton;
         private string _focusCode, _focusPart;
-        /// <summary>Gives the keyboard to a control. A seam: a test watches what the card asks for.</summary>
         public Func<UIElement, bool> FocusControl { get; set; } = control => control.Focus();
 
         public GameCodesCard()
@@ -65,8 +55,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // The player moved on to a control outside the rows: nothing to give back. A button that only vanished (its row
-        // moved) reports no such move while the rows are being changed, so it stays remembered.
+        // Forget focus only when the player moves away. WPF also drops focus when rows move.
         private void Rows_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             if (e.NewFocus != null && !(e.NewFocus is System.Windows.Media.Visual to && Rows.IsAncestorOf(to))) ForgetFocus();
@@ -80,7 +69,6 @@ namespace GI_Subtitles.Views
 
         public CodesCardView Current { get; private set; }
 
-        /// <summary>The words of a code's dates from the interface's resources, for <see cref="CodesCardModel.Build"/>.</summary>
         public static CodeDateWords DateWords(Func<string, string, string> L)
         {
             CodeDateWords en = CodeDateWords.English;
@@ -90,20 +78,6 @@ namespace GI_Subtitles.Views
 
         public bool IsFolded => FoldToggle.IsChecked != true;
 
-        internal void Reveal()
-        {
-            if (Current?.Visible != true) return;
-            if (IsFolded)
-            {
-                SetFolded(false, Text);
-                FoldChanged?.Invoke(false);
-            }
-            UpdateLayout();
-            FocusControl(FoldToggle);
-            BringIntoView();
-        }
-
-        /// <summary>Shows <paramref name="view"/>, or hides the card when there is nothing to redeem.</summary>
         public void Apply(CodesCardView view, bool folded, Func<string, string, string> L, CultureInfo culture)
         {
             Current = view;
@@ -140,11 +114,8 @@ namespace GI_Subtitles.Views
             Visibility = Visibility.Visible;
         }
 
-        /// <summary>
-        /// Puts <paramref name="rows"/> on screen. The same codes in the same order are updated in place (a countdown that
-        /// dropped an hour, a "New" mark that ran out), so a focused button keeps focus and a "Copied" button stays so; only a
-        /// changed list of codes replaces the rows.
-        /// </summary>
+        // Update countdowns in place to preserve keyboard focus
+        // and the temporary copy confirmation.
         private void ShowRows(IReadOnlyList<CodesCardRow> rows)
         {
             if (Rows.ItemsSource is not ObservableCollection<CodeRowView> shown)
@@ -153,8 +124,6 @@ namespace GI_Subtitles.Views
                 Rows.ItemsSource = new ObservableCollection<CodeRowView>(rows.Select(r => new CodeRowView(r)));
                 return;
             }
-            // Row by row, matched by code: a code already shown keeps its row object (moved when its place changed), a new
-            // one is put in, one no longer listed goes. Only a row that moves or goes loses its controls.
             string focusCode = _focusCode, focusPart = _focusPart;
             bool reshaped = false;
             for (int i = 0; i < rows.Count; i++)
@@ -169,10 +138,8 @@ namespace GI_Subtitles.Views
             if (reshaped && focusCode != null) RestoreFocus(shown, focusCode, focusPart);
         }
 
-        /// <summary>
-        /// After the rows changed shape: the keyboard goes back to the same button of the same code, wherever its row is
-        /// now. When that code is gone it goes to the first row's Copy, and with no rows left to "All codes".
-        /// </summary>
+        // Restore focus by code and action.
+        // If the code expired, prefer the first Copy button, then All codes.
         private void RestoreFocus(ObservableCollection<CodeRowView> shown, string code, string part)
         {
             if (_focusButton is { IsKeyboardFocused: true } && Rows.IsAncestorOf(_focusButton)) return;
@@ -186,7 +153,6 @@ namespace GI_Subtitles.Views
             else ForgetFocus();
         }
 
-        /// <summary>A row's Copy or Redeem button as the row template made it; null while it is not on screen.</summary>
         public Button RowButton(CodeRowView row, string part)
         {
             if (Rows.ItemContainerGenerator.ContainerFromItem(row) is not ContentPresenter host) return null;
@@ -244,7 +210,6 @@ namespace GI_Subtitles.Views
             timer.Start();
         }
 
-        /// <summary>One row as the template binds it: a <see cref="CodesCardRow"/> whose changing parts notify.</summary>
         public sealed class CodeRowView : INotifyPropertyChanged
         {
             private CodesCardRow _row;
@@ -257,7 +222,6 @@ namespace GI_Subtitles.Views
             public bool IsNew => _row.IsNew;
             public string EndsIn => _row.EndsIn;
 
-            /// <summary>Takes the same code's newer row; only what differs is announced.</summary>
             public void Update(CodesCardRow row)
             {
                 CodesCardRow old = _row;
@@ -272,7 +236,6 @@ namespace GI_Subtitles.Views
             private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
 
-        /// <summary>Puts the code on the clipboard, retrying while another app holds it; false (logged at Info) when it never frees.</summary>
         private static async Task<bool> TryCopyAsync(string code)
         {
             for (int attempt = 1; ; attempt++)

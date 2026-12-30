@@ -5,7 +5,6 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
         SizeToContent="WidthAndHeight" Opacity="0" UseLayoutRounding="True">
-    <!-- The farm card over the game: never takes focus, top-right of the game's monitor, clear of the dialogue region. -->
     <!-- A screen shorter than the card (1080p at 125 %) gets it scaled down, never cut. -->
     <Viewbox x:Name="Fit" StretchDirection="DownOnly" Stretch="Uniform">
         <local:FarmCardView x:Name="Card"/>

@@ -1,9 +1,7 @@
 namespace GI_Subtitles.Services.Capture
 {
-    /// <summary>
-    /// One DXGI adapter, at its position in <c>IDXGIFactory1::EnumAdapters1</c>. That position is what ONNX Runtime's
-    /// DirectML device id means (dml_provider_factory.cc, v1.24.4).
-    /// </summary>
+    // ONNX Runtime uses the EnumAdapters1 position as the
+    // DirectML device ID (dml_provider_factory.cc).
     internal sealed record GpuAdapterInfo(
         int Index, string Description, uint VendorId, uint DeviceId, ulong DedicatedMb, long Luid, bool IsSoftware)
     {
@@ -16,7 +14,6 @@ namespace GI_Subtitles.Services.Capture
             (IsSoftware ? ", software)" : ")");
     }
 
-    /// <summary><c>DXGI_GPU_PREFERENCE</c>, the ranking <c>IDXGIFactory6::EnumAdapterByGpuPreference</c> returns.</summary>
     internal enum DxgiGpuPreference
     {
         Unspecified = 0,

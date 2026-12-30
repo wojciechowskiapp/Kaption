@@ -6,35 +6,22 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Services.Codes
 {
-    /// <summary>
-    /// The words of a code's dates, as format strings from the interface's resources (<c>codes_Added</c> …):
-    /// <c>{0}</c> is the date or the time left. <see cref="Days"/> is a "one|few|many" plural (see <see cref="Plural"/>).
-    /// </summary>
+    // Date templates use {0} for the date or countdown. Days uses the one/few/many plural forms.
     public sealed record CodeDateWords(string Added, string Listed, string Until, string NoEnd, string EndsIn, string Days)
     {
-        /// <summary>The English words, for callers without resources (tests, a missing dictionary).</summary>
         public static readonly CodeDateWords English = new("Added {0}", "On the list since {0}", "valid until {0}",
             "no end date announced", "Ends in {0}", "{0} day|{0} days|{0} days");
     }
 
-    /// <summary>
-    /// When a code came onto the list and until when it works, as the card says it. The rules are the site's
-    /// own: new for two days unless the list's first check found it, ending soon inside two
-    /// days of a known end, ending-soon codes first and then the newest. Pure: the clock, the zone and the words come in.
-    /// </summary>
+    // Match the site's two-day windows for new and expiring codes.
+    // The initial list never counts as new.
     public static class CodeDates
     {
-        /// <summary>A code first seen this recently is new.</summary>
         public static readonly TimeSpan FreshFor = TimeSpan.FromHours(48);
-        /// <summary>A code whose end is this close is ending soon.</summary>
         public static readonly TimeSpan EndsSoonWithin = TimeSpan.FromHours(48);
-        /// <summary>Codes first seen this close to the list's start came with its first check.</summary>
         public static readonly TimeSpan FirstCheckWindow = TimeSpan.FromHours(1);
 
-        /// <summary>
-        /// When the game's list began: the server's <c>listedSince</c>, else (an older server) the oldest first-seen time
-        /// among the codes at hand. Null when neither is known.
-        /// </summary>
+        // Fall back to the earliest observed code when the server omits listedSince.
         public static DateTimeOffset? ListStart(RedeemCodeList list)
         {
             if (list == null) return null;
@@ -43,7 +30,7 @@ namespace GI_Subtitles.Services.Codes
             return seen.Count > 0 ? seen.Min() : null;
         }
 
-        /// <summary>A code the list's first check found: it was out before the list, so its first-seen day is not its release day.</summary>
+        // Codes present at the first check may predate the list.
         public static bool FromFirstCheck(RedeemCode code, DateTimeOffset? since) =>
             since.HasValue && code?.FirstSeen is DateTimeOffset seen && seen - since.Value < FirstCheckWindow;
 
@@ -61,7 +48,6 @@ namespace GI_Subtitles.Services.Codes
                 .ThenBy(c => c.Code, StringComparer.Ordinal)
                 .ToList();
 
-        /// <summary>"7 November" / "7 listopada" in <paramref name="zone"/>; the year only when it is not <paramref name="now"/>'s.</summary>
         public static string Day(DateTimeOffset at, DateTimeOffset now, CultureInfo culture, TimeZoneInfo zone)
         {
             DateTimeOffset local = TimeZoneInfo.ConvertTime(at, zone ?? TimeZoneInfo.Local);
@@ -69,15 +55,10 @@ namespace GI_Subtitles.Services.Codes
             return local.ToString(sameYear ? "d MMMM" : "d MMMM yyyy", culture);
         }
 
-        /// <summary>"12 November, 5:00 PM" / "12 listopada, 17:00": the day and the culture's own short time.</summary>
         public static string DayTime(DateTimeOffset at, DateTimeOffset now, CultureInfo culture, TimeZoneInfo zone) =>
             $"{Day(at, now, culture, zone)}, {TimeZoneInfo.ConvertTime(at, zone ?? TimeZoneInfo.Local).ToString("t", culture)}";
 
-        /// <summary>
-        /// A time left: "2 days 4 h", "7 h", "8 min". Whole hours (rounded down: never more time than there is) until the
-        /// last hour, then minutes rounded up, so it never reads 0 before the end. The card redraws only when this
-        /// text changes: hourly, then every minute of the last hour.
-        /// </summary>
+        // Round hours down to avoid overstating time, then minutes up so a live code never shows zero.
         public static string Countdown(TimeSpan left, CodeDateWords words, CultureInfo culture)
         {
             if (left < TimeSpan.FromHours(1)) return $"{Math.Max(1, (long)Math.Ceiling(left.TotalMinutes))} min";
@@ -88,16 +69,12 @@ namespace GI_Subtitles.Services.Codes
             return h > 0 ? $"{days} {h} h" : days;
         }
 
-        /// <summary>The mark of a code ending soon ("Ends in 7 h 14 min"); null when it is not.</summary>
         public static string EndsIn(RedeemCode code, DateTimeOffset now, CodeDateWords words, CultureInfo culture) =>
             EndsSoon(code, now)
                 ? string.Format(culture, (words ?? CodeDateWords.English).EndsIn, Countdown(code.ExpiresAt.Value - now, words, culture))
                 : null;
 
-        /// <summary>
-        /// One line of dates: "Added 7 November · valid until 12 November, 5:00 PM", or with no end announced
-        /// "On the list since 4 November · no end date announced". Never a made-up end date.
-        /// </summary>
+        // Never infer an unannounced expiry date.
         public static string Line(RedeemCode code, DateTimeOffset now, DateTimeOffset? since, CodeDateWords words, CultureInfo culture,
                                   TimeZoneInfo zone = null)
         {
@@ -113,11 +90,6 @@ namespace GI_Subtitles.Services.Codes
             return string.Join(CodesCardModel.RewardSeparator, parts);
         }
 
-        /// <summary>
-        /// When what the card says about <paramref name="code"/> next changes with the clock alone: it stops being new,
-        /// starts ending soon, or (while ending soon) its time left reads differently: at the next whole hour, and each
-        /// minute of the last hour. Null when nothing will.
-        /// </summary>
         public static DateTimeOffset? NextChange(RedeemCode code, DateTimeOffset now, DateTimeOffset? since)
         {
             if (code == null) return null;
@@ -130,9 +102,8 @@ namespace GI_Subtitles.Services.Codes
             {
                 if (EndsSoon(code, now))
                 {
-                    // The moment Countdown reads differently. Hours are rounded down, so "5 h" turns to "4 h" just past
-                    // the whole hour (one tick: with exactly 5 h left the change is due at once, not in an hour). Minutes are
-                    // rounded up, so "20 min" holds until exactly 19 are left.
+                    // The hour changes one tick past the boundary.
+                    // Rounded-up minutes change exactly at the boundary.
                     TimeSpan left = end - now;
                     long wait;
                     if (left >= TimeSpan.FromHours(1)) wait = left.Ticks % TimeSpan.TicksPerHour + 1;

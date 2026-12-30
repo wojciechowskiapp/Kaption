@@ -10,12 +10,11 @@
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <ResourceDictionary>
-        <!-- Dark palette; CharacterOverviewView reads the Char_* keys from its host. -->
+        <!-- CharacterOverviewView gets its Char_* resources from the popup's dark palette. -->
         <ResourceDictionary.MergedDictionaries>
             <ResourceDictionary Source="../Resources/CharacterPaletteDark.xaml"/>
             <ResourceDictionary Source="../Resources/CharacterLayoutPopup.xaml"/>
             <ResourceDictionary Source="../Themes/ScrollBars.xaml"/>
-            <!-- The tooltip and the icon and text buttons, shared with the in-game hint card's strip. -->
             <ResourceDictionary Source="../Themes/OverlayChrome.xaml"/>
         </ResourceDictionary.MergedDictionaries>
         <local:IconImageConverter x:Key="QtIconImage"/>
@@ -27,8 +26,6 @@
 
     <Border x:Name="RootBorder" Background="{DynamicResource Char_Overlay}" CornerRadius="12"
             BorderBrush="{DynamicResource Char_OverlayRing}" BorderThickness="1">
-        <!-- One view, no tabs: the translation, and under it a strip when Kaption recognised the character on screen.
-             The guide opens inline and the strip then heads the page (row 1, not row 3). -->
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -38,7 +35,6 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Header: drag handle, the way back from the page, actions. -->
             <Grid x:Name="HeaderBar" Grid.Row="0" Background="Transparent" Margin="12,6,6,2"
                   KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="0"
                   MouseLeftButtonDown="HeaderBar_MouseLeftButtonDown">
@@ -82,8 +78,7 @@
 
             <ScrollViewer x:Name="BodyScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <!-- Kaption's subtitle band (kaption.one .k-band): the game's accent on the left edge.
-                     Transparent background so a click between paragraphs still counts as "close". -->
+                <!-- A transparent background makes clicks between paragraphs dismiss the popup too. -->
                 <Border x:Name="TranslationBand" Margin="14,4,14,12" Padding="12,2,2,0" BorderThickness="3,0,0,0"
                         BorderBrush="{DynamicResource Char_Accent}">
                     <StackPanel x:Name="TranslationPanel" Background="Transparent"
@@ -94,7 +89,6 @@
             <ContentControl x:Name="OverviewHost" Grid.Row="2" Visibility="Collapsed" Focusable="False"
                             KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2"/>
 
-            <!-- The recognised character: portrait, name, rarity and element, the skill on screen with its type. -->
             <Border x:Name="ContextStrip" Grid.Row="3" Visibility="Collapsed" Margin="12,0,12,10" Padding="10,8,8,8"
                     KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1"
                     CornerRadius="10" Background="{DynamicResource Char_CardBg}" BorderBrush="{DynamicResource Char_Ring}"
@@ -125,7 +119,7 @@
                         </TextBlock>
                         <WrapPanel Margin="0,3,0,0">
                             <DockPanel Margin="0,0,10,0" Visibility="{Binding HasSkill, Converter={StaticResource QtBoolVis}}">
-                                <!-- Game icons are white line art: drawn in the accent through their alpha; a glyph when absent. -->
+                                <!-- Tint the white game icons through their alpha channel. -->
                                 <Grid Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Path Data="{Binding SkillGlyph}" Width="16" Height="16" Stretch="Uniform" StrokeThickness="1.4"
                                           Stroke="{DynamicResource Char_Accent}" StrokeLineJoin="Round"

@@ -6,12 +6,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Keeps the game-only shortcuts to the game (HotkeyScope): registered while the selected game or one of Kaption's
-    /// windows is in front, let go otherwise. Windows says at once when the window in front changes (a WinEvent hook,
-    /// so the first key pressed in the game works); a cheap look every half second covers an event that never came.
-    /// The auto-start probe is too slow for this (1.5 s), so the window is classified the way the reading loop does it.
-    /// </summary>
+    // Register on foreground change so the first game shortcut works. Poll every 500 ms for missed events.
+    // The 1.5 s auto-start probe is too slow for keyboard input.
     public partial class MainWindow
     {
         private const uint EventSystemForeground = 0x0003;
@@ -31,11 +27,11 @@ namespace GI_Subtitles.Views
         private IntPtr _foregroundHook;
         private DispatcherTimer _hotkeyScopeTimer;
 
-        /// <summary>After <see cref="SettingsWindow.InitializeKey"/>: decides once now, then on every change of the window in front.</summary>
         private void InitHotkeyScope()
         {
             if (Common.E2EMode.IsActive || data == null) return;
-            // Out of context: Windows calls back through this thread's message loop, where the reading loop's memo lives.
+            // Windows delivers out-of-context events on this message loop,
+            // which owns the process cache.
             _foregroundChanged = (_, _, _, _, _, _, _) => UpdateHotkeyScope();
             _foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, _foregroundChanged, 0, 0, WinEventOutOfContext);
             if (_foregroundHook == IntPtr.Zero)
@@ -49,13 +45,10 @@ namespace GI_Subtitles.Views
 
         private bool HotkeyInScopeNow() => HotkeyScope.InScope(ClassifyForegroundWindow(GetForegroundWindow()));
 
-        /// <summary>
-        /// A game-only key that reached us after the player left the game (pressed before the foreground event was
-        /// handled): it does nothing, and the keys are let go now.
-        /// </summary>
+        // A shortcut can arrive before the focus change event.
+        // Ignore it and release the bindings.
         private bool IsStaleScopedHotkey(int id)
         {
-            // Only while the scope is followed (the overlay is up and holds the keys); a message posted by a test is not stale.
             if (_hotkeyScopeTimer == null || HotkeyScope.IsAlwaysOn(id) || HotkeyInScopeNow()) return false;
             UpdateHotkeyScope();
             return true;
@@ -68,11 +61,8 @@ namespace GI_Subtitles.Views
             _foregroundHook = IntPtr.Zero;
         }
 
-        /// <summary>
-        /// Classifies the window in front on every look, not only when it changes: the same window can become the game
-        /// (its process confirmed by the start gate, another game selected). The process name is memoized per window,
-        /// and SetHotkeyScope does nothing when the answer has not changed.
-        /// </summary>
+        // Recheck even the same window because game selection
+        // or process confirmation can change its classification.
         private void UpdateHotkeyScope()
         {
             try

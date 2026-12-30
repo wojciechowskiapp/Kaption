@@ -14,10 +14,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The 2.6 subtitle panel (SubtitleCard, the control the overlay window uses) drawn over game frames: every look, the
-    /// two-line balance, the name tag, the bright-scene darkening, the faces. Review PNGs go to %TEMP%\kaption-w26\renders.
-    /// </summary>
     [TestClass]
     public class OverlayRenderTests
     {
@@ -27,7 +23,7 @@ namespace GI_Test
 
         private static string Repo => RepoRoot();
 
-        /// <summary>The bright plaza of a real Genshin frame (the site's en-pl-npc-dialog.jpg, above its baked-in 2.4 panel).</summary>
+        // The plaza is from the site's Genshin frame en-pl-npc-dialog.jpg, cropped above the existing panel.
         internal static BitmapSource Plaza()
         {
             string path = Path.Combine(Repo, "landing", "public", "en-pl-npc-dialog.jpg");
@@ -36,13 +32,8 @@ namespace GI_Test
             return new CroppedBitmap(shot, new Int32Rect(0, 250, shot.PixelWidth, Math.Min(520, shot.PixelHeight - 250)));
         }
 
-        internal static BitmapSource Ambience(string game)
-        {
-            string path = Path.Combine(Repo, "GI-Subtitles", "Assets", "Ambience", AmbienceArt.ForGame(game) + ".jpg");
-            return File.Exists(path) ? (BitmapSource)AmbienceArt.LoadFile(path) : null;
-        }
+        internal static BitmapSource Ambience(string game) => GamePicture(AmbienceArt.World(game));
 
-        /// <summary>A frame with the panel where the overlay puts it: centred, above the bottom edge.</summary>
         internal static Grid Scene(BitmapSource backdrop, SubtitleCard card, double width = 1280, double height = 360, double luminance = 0)
         {
             var host = new Grid { Width = width, Height = height, ClipToBounds = true, Background = new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x1C)) };
@@ -120,7 +111,7 @@ namespace GI_Test
             });
         }
 
-        /// <summary>The word arrives after the line is up: a name, a line or a panel that jumps then makes the player lose the place.</summary>
+        // A late study word must not shift the line while the player is reading.
         [TestMethod]
         public void AWordThatJoinsALine_MovesNothingThePlayerReads()
         {

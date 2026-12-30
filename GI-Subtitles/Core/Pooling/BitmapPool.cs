@@ -5,30 +5,16 @@ using System.Threading;
 
 namespace GI_Subtitles.Core.Pooling
 {
-    /// <summary>
-    /// Thread-safe pool of <see cref="Bitmap"/> instances keyed by (width, height, pixelFormat).
-    /// Designed for the OCR capture loop, which allocates a new region-sized Bitmap every 100 ms.
-    /// </summary>
-    /// <remarks>
-    /// <para>Per-key bounded capacity (<see cref="MaxPerKey"/>) — extras are disposed on return to
-    /// release native pixel data when the player changes areas.</para>
-    /// <para>Callers MUST NOT hold a reference to a returned Bitmap after calling
-    /// <see cref="Return"/> — the pool may hand the same instance to another caller.</para>
-    /// </remarks>
+    // Share bitmaps across capture threads to avoid allocating native pixels every 100 ms.
     public sealed class BitmapPool : IDisposable
     {
-        /// <summary>Process-wide default pool. Used by the OCR capture path.</summary>
         public static readonly BitmapPool Default = new BitmapPool();
 
-        /// <summary>Bounded per-key capacity. Extras on return are disposed.</summary>
         public const int MaxPerKey = 4;
 
-        private readonly IdleFrames<BitmapKey, Bitmap> _idle = new(MaxPerKey);
+        private readonly IdleFrames<BitmapKey, Bitmap> _idle = new(MaxPerKey, 32 * 1024 * 1024);
 
-        /// <summary>
-        /// Rent a Bitmap of the requested dimensions and pixel format. Returns a ready-to-use
-        /// instance — do NOT dispose; call <see cref="Return"/> when finished.
-        /// </summary>
+        // Return rented bitmaps instead of disposing them. Another thread can reuse them immediately.
         public Bitmap Rent(int width, int height, PixelFormat pixelFormat = PixelFormat.Format32bppArgb)
         {
             if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
@@ -36,10 +22,7 @@ namespace GI_Subtitles.Core.Pooling
             return _idle.Take(new BitmapKey(width, height, pixelFormat)) ?? new Bitmap(width, height, pixelFormat);
         }
 
-        /// <summary>
-        /// Return a previously rented Bitmap to the pool. Safe to pass <c>null</c>.
-        /// Disposes the instance when the bucket is full or when the pool is disposed.
-        /// </summary>
+        // Dispose surplus bitmaps to release native memory after region changes.
         public void Return(Bitmap bitmap)
         {
             if (bitmap == null)
@@ -54,15 +37,15 @@ namespace GI_Subtitles.Core.Pooling
             }
             catch
             {
-                // Instance already disposed by caller — drop it silently.
                 return;
             }
 
-            _idle.Return(key, bitmap);
+            long stride = ((long)key.Width * Image.GetPixelFormatSize(key.PixelFormat) + 31) / 32 * 4;
+            _idle.Return(key, bitmap, stride * key.Height);
         }
 
-        // A fallback or an outer catch can revisit the same rental after another reader has taken it.
-        // Relinquish this capture's ownership before making the bitmap available to anyone else.
+        // Clear ownership before returning the bitmap.
+        // A later catch could otherwise return another reader's rental.
         internal void ReturnCapture(ref Bitmap rented) => Return(Interlocked.Exchange(ref rented, null));
 
         public int Count => _idle.Count;
@@ -70,7 +53,6 @@ namespace GI_Subtitles.Core.Pooling
         internal void ReleaseIdle() => _idle.ReleaseIdle();
         public void Dispose() => _idle.Dispose();
 
-        /// <summary>Composite key so differently-sized captures don't share a bucket.</summary>
         private readonly struct BitmapKey : IEquatable<BitmapKey>
         {
             public readonly int Width;
@@ -91,7 +73,6 @@ namespace GI_Subtitles.Core.Pooling
 
             public override int GetHashCode()
             {
-                // Classic hand-rolled hash — no HashCode.Combine on net48 without System.HashCode.
                 unchecked
                 {
                     int h = 17;

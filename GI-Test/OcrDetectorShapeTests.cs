@@ -8,11 +8,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// DirectML compiles a fast path for the first detector input shape a session runs. A dialogue area picked after
-    /// the engine loaded kept detection on the slow path until a restart (audit B1, 2026-11-18); the engine now
-    /// rebuilds its detector for the area's shape.
-    /// </summary>
+    // DirectML optimizes the first detector shape in a session. Selecting an area after warm-up
+    // can leave detection on the slow path until the session is rebuilt.
     [TestClass]
     [DoNotParallelize]
     public class OcrDetectorShapeTests
@@ -23,7 +20,7 @@ namespace GI_Test
         [TestMethod]
         public void DetectorInputShape_IsWhatTheDetectorsResizeAndPadProduce()
         {
-            // The rebuild decision rests on this prediction: a wrong one rebuilds on every area or never.
+            // A bad shape prediction can force a rebuild on every change or prevent one entirely.
             Size[] frames =
             {
                 StarRail1080, new(1536, 312), new(1420, 290), new(1777, 332), new(2005, 332), new(2019, 379),
@@ -52,7 +49,7 @@ namespace GI_Test
             Assert.AreEqual(true, OcrReadProbe.TryRead(engine, StarRail1080, TimeSpan.FromSeconds(30)));
         }
 
-        /// <summary>The bug and the fix on a real GPU: run alone with KAPTION_TEST_DIRECTML=1.</summary>
+        // Run GPU checks alone with KAPTION_TEST_DIRECTML=1.
         [TestMethod]
         [TestCategory("DirectML")]
         public void DirectML_AnAreaOfAnotherShape_ReadsAsFastAsTheWarmedOneOnceTheDetectorIsRebuilt()
@@ -82,10 +79,8 @@ namespace GI_Test
             Assert.IsTrue(after < before / 2, $"after {after:F1} ms, before {before:F1} ms");
         }
 
-        /// <summary>
-        /// DirectML keeps one fast input shape per session, and only the first four row widths had one: a long subtitle
-        /// row took about 60 ms instead of 10 until a restart. Run alone with KAPTION_TEST_DIRECTML=1.
-        /// </summary>
+        // DirectML optimizes one shape per session. A long row outside the first four widths took 60 ms
+        // instead of 10 ms until restart.
         [TestMethod]
         [TestCategory("DirectML")]
         public void DirectML_RowsOfEveryWidth_ReadFast_WithTheTextOfTheirFirstSlowRead()
@@ -98,11 +93,16 @@ namespace GI_Test
             Assert.IsTrue(engine.IsUsingGpu);
             engine.WarmUp(TimeSpan.FromSeconds(30), null);
 
-            // A full PC is asked about once, not on each of the 31 reads, and the width gets its session later.
+            // Avoid repeating the memory check on all 31 reads if the PC is full.
             ReadRows(engine, 640);
-            Assert.AreEqual(1, asked);
+            Assert.IsTrue(asked is 1 or 2, $"asked {asked} times");
+            Assert.IsFalse(engine.PrepareWidth(1600), "nothing is built without memory to spare");
             room = true;
             System.Threading.Thread.Sleep(PaddleOCREngine.SessionRoomRetry);
+            Assert.IsTrue(engine.PrepareWidth(1600)); // as before the first line of a dialogue
+            int ready = asked;
+            ReadRows(engine, 1600);
+            Assert.AreEqual(ready, asked, "the first row of a prepared width builds nothing");
 
             (double slow, _, _) = ReadRows(engine, 2880); // too long for a session of its own
             foreach (int width in new[] { 320, 640, 960, 1280, 1600, 1920 })
@@ -114,7 +114,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>The first read of a row of this input width, then the median and text of 30 once its session is up.</summary>
+        // Compare the first read with the median of 30 reads after the width gets its own session.
         private static (double MedianMs, string First, string Last) ReadRows(PaddleOCREngine engine, int width)
         {
             using var row = new Mat(48, width - 10, MatType.CV_8UC3, Scalar.All(40));

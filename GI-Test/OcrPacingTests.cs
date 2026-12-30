@@ -1,25 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// Per-game OCR pacing: the precedence rule that picks a value, and the values
-// themselves.
-//
-// Two failure modes these exist to catch, both of which have happened:
-//
-//   * A profile added without pacing knobs. They are int?/double?, so an
-//     omitted knob is null and silently falls through to a global default
-//     tuned for a different game. ZZZ shipped in 2.2.0 with StarRail's numbers
-//     borrowed wholesale and that fact lived only in a comment.
-//   * A Config key suppressing the profile for EVERY game. Config.Has is
-//     presence-based, so one pinned OcrInterval overrides Genshin, Star Rail
-//     and ZZZ alike. ConfigMigrations v1 and v2 both exist to undo exactly
-//     that, which is the project's settled position: pacing defaults belong in
-//     the profile, Config carries only deliberate user pins.
-//
-// The precedence tests drive GameOcrTuning.ResolvePrecedence directly rather
-// than through static Config state — the same shape as
-// ConfigMigrations.GetUiRefreshMigrationTarget. NOTE for anyone extending this:
-// inside `namespace GI_Test`, a bare `Config` binds to GI_Test.Config, not to
-// the production one. That shadowing is why these tests touch no Config at all.
-// ─────────────────────────────────────────────────────────────────────────────
+// Missing profile values silently inherit global defaults tuned for another game.
+// Only explicit user choices belong in Config because they override every game.
 
 using System.Linq;
 using GI_Subtitles.Services.Detection;
@@ -27,16 +7,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Pacing precedence and the shipped per-game values, measured by the
-    /// benchmark harness over recorded gameplay.
-    /// </summary>
+    // The benchmark harness measures pacing on recorded gameplay.
     [TestClass]
     public class OcrPacingTests
     {
-        private static readonly string[] ShippingGames = { "Genshin", "StarRail", "ZZZ", "WuWa", "Endfield" };
-
-        // ── Precedence ────────────────────────────────────────────────────
+        private static readonly string[] ShippingGames = { "Genshin", "StarRail", "ZZZ", "WuWa", "Endfield", "SilverPalace", "NTE" };
 
         [TestMethod]
         public void Precedence_UserPin_BeatsProfileAndGlobal()
@@ -66,16 +41,12 @@ namespace GI_Test
         [TestMethod]
         public void Precedence_PinnedValueIsHonouredEvenWhenItEqualsTheGlobalDefault()
         {
-            // Config.Has is presence-based: a key holding the default value is
-            // indistinguishable from a hand-tuned one and still suppresses the
-            // profile. This is the trap ConfigMigrations v1/v2 clean up after.
+            // Config.Has treats even a stored default as a user override.
             Assert.AreEqual(GameOcrTuning.DefaultOcrIntervalMs,
                 GameOcrTuning.ResolvePrecedence(true, GameOcrTuning.DefaultOcrIntervalMs, 60,
                                                 GameOcrTuning.DefaultOcrIntervalMs),
                 "A pin equal to the global default still beats the profile — that is what makes a stale pin harmful.");
         }
-
-        // ── Profile completeness ──────────────────────────────────────────
 
         [TestMethod]
         public void EveryShippingProfile_SetsAllFivePacingKnobs()
@@ -93,9 +64,7 @@ namespace GI_Test
         [TestMethod]
         public void EveryShippingProfile_KeepsPacingInsideTheResolverClampRange()
         {
-            // A value outside the clamp is not a crash, it is worse: the resolver
-            // silently substitutes the boundary, so the profile says one thing
-            // and the OCR loop runs another.
+            // Values outside the clamp silently run at the boundary.
             foreach (GameRegionProfile p in GameRegionProfile.RegisteredProfiles)
             {
                 AssertInRange(p.GameId, "OcrIntervalMs", p.OcrIntervalMs.Value,
@@ -117,9 +86,7 @@ namespace GI_Test
         [TestMethod]
         public void StableFrameCounts_AreNotBelowTheGateFloor()
         {
-            // OcrTriggerGate floors both at MinStableFrames (2). A profile asking
-            // for 1 is not honoured, so it is a lie in the source rather than a
-            // setting — see OcrTriggerGateTests.MinStableFrames_FloorsAProfileAskingForLess.
+            // OcrTriggerGate enforces a minimum of two stable frames regardless of the profile.
             foreach (GameRegionProfile p in GameRegionProfile.RegisteredProfiles)
             {
                 Assert.IsTrue(p.StableFramesChain.Value >= GI_Subtitles.Services.OCR.OcrTriggerGate.MinStableFrames,
@@ -142,21 +109,16 @@ namespace GI_Test
                 "Likewise the force timeout — 0 s would read every single tick.");
         }
 
-        // ── The measured values ───────────────────────────────────────────
-
-        /// <summary>
-        /// The shipped pacing, as measured over 4,700 recorded frames across
-        /// eight scenes. These are assertions about a deliberate choice, not
-        /// about arithmetic: if you change a number here, re-run
-        /// <c>sweep --axis ForceOcrAfterSeconds=...</c> and update the record in
-        /// with the new evidence.
-        /// </summary>
+        // Measured over 4,700 recorded frames in eight scenes. Repeat the sweep with
+        // sweep --axis ForceOcrAfterSeconds=... before changing the timeout.
         [TestMethod]
-        [DataRow("Genshin", 100, 5, 2, 2, 0.25, "types dialogue over 1-2 s, so a shorter force timeout re-reads mid-animation")]
+        [DataRow("Genshin", 60, 5, 2, 2, 0.15, "against 100 ms and 0.25 s: first text after 236 ms instead of 400, 74 lines instead of 67, for 40% more reads")]
         [DataRow("StarRail", 60, 2, 2, 2, 0.15, "mostly whole lines, so eager reads cost nothing; 50 vs 60 ms measured identical")]
         [DataRow("ZZZ", 60, 2, 2, 2, 0.15, "paint churn is flat to 0.15 then jumps at 0.1; 50 vs 60 ms measured identical")]
-        [DataRow("WuWa", 100, 5, 2, 2, 0.15, "Genshin-like typewriter text; 0.15 beat 0.25 on p90 at 1x, 2x and 3x OCR cost with equal coverage (WUWA-STAGE-B.md)")]
+        [DataRow("WuWa", 60, 5, 2, 2, 0.15, "Genshin-like typewriter text; 60 ms gave 431 lines, 100 ms 377; 0.15 beat 0.25 on p90 at 1x, 2x and 3x OCR cost with equal coverage (WUWA-STAGE-B.md)")]
         [DataRow("Endfield", 100, 5, 2, 2, 0.15, "provisional: WuWa's row until Endfield's replay sweep (ENDFIELD-DESIGN.md sections 5.5 and 6); a short left-to-right sweep like WuWa's")]
+        [DataRow("SilverPalace", 60, 5, 2, 2, 0.15, "provisional: WuWa's row until a recording of the game is replayed (NEW-GAMES-DESKTOP.md)")]
+        [DataRow("NTE", 60, 5, 2, 2, 0.15, "provisional: WuWa's row until a recording of the game is replayed (NEW-GAMES-DESKTOP.md)")]
         public void ShippingProfiles_CarryTheMeasuredPacing(
             string game, int interval, int window, int chain, int dflt, double force, string why)
         {
@@ -172,10 +134,8 @@ namespace GI_Test
         [TestMethod]
         public void ForceTimeout_IsAtLeastOneOcrInterval_OrTheKnobDoesNothing()
         {
-            // The gate compares elapsed time with strict >, and only on a tick
-            // boundary, so a force timeout below one OCR interval is
-            // indistinguishable from one exactly at it. Shipping such a value
-            // would advertise a responsiveness the loop cannot deliver.
+            // A strict > comparison runs only at tick boundaries.
+            // Even a timeout shorter than one interval must wait for the first tick.
             foreach (string game in ShippingGames)
             {
                 GameRegionProfile p = GameRegionProfile.Get(game);
@@ -190,8 +150,7 @@ namespace GI_Test
         [TestMethod]
         public void AllShippingGames_AreCoveredByThisFile()
         {
-            // Guards the DataRow list above against a fourth game being added
-            // and quietly inheriting whatever the global defaults happen to be.
+            // Include every registered game so a missing row cannot hide a fallback to global pacing.
             var registered = GameRegionProfile.RegisteredProfiles
                 .Select(p => p.GameId)
                 .OrderBy(id => id, System.StringComparer.OrdinalIgnoreCase)
@@ -204,23 +163,10 @@ namespace GI_Test
                 "rather than letting it inherit Genshin's global defaults.");
         }
 
-        // ── The v4 pacing reset ───────────────────────────────────────────
-
         [TestMethod]
         public void PacingReset_ClearsExactlyTheKeysTheResolverConsults()
         {
-            // ConfigMigrations v4 clears pinned pacing so the measured per-game
-            // profiles apply. The migration no longer keeps its own copy of the
-            // key list — it delegates to GameOcrTuning.ConfigKeys — so this pins
-            // two things: that the list is still the five knobs we think it is,
-            // and that the migration is still reading it rather than a private
-            // duplicate that could drift.
-            //
-            // An earlier version of this test compared a literal array against
-            // ConfigMigrations.PacingKeys and claimed to catch "a sixth knob
-            // added to GameOcrTuning". It could not: it never mentioned
-            // GameOcrTuning, and it locked the very list you would edit as part
-            // of that fix.
+            // The migration must use the resolver's key list. A separate list could leave a global override in place.
             CollectionAssert.AreEquivalent(
                 new[] { "OcrInterval", "StabilityWindow", "StableFramesChain",
                         "StableFramesDefault", "ForceOcrAfterSeconds" },

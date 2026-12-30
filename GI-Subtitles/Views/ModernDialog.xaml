@@ -21,20 +21,11 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <!-- ═════════════════════════════════════════════════════════════════════
-         Outer border does three things:
-           1. Rounded corners (the Window itself can't on WPF without this).
-           2. Drop shadow for a floating-card feel against the dimmed desktop.
-           3. Hosts the colored severity accent at the top.
-         MouseLeftButtonDown on the whole border lets the user drag the dialog
-         without a separate "drag handle" strip — same pattern as Slack/Notion
-         modal titles, keeps the chrome minimal.
-         ═════════════════════════════════════════════════════════════════════ -->
+    <!-- A border supplies rounded corners and a drag surface for the frameless WPF window. -->
     <Border CornerRadius="12" Background="{DynamicResource SurfaceBrush}" Margin="16"
             BorderBrush="{DynamicResource OverlayBorderBrush}" BorderThickness="1"
             TextElement.Foreground="{DynamicResource TextBrush}" UseLayoutRounding="True"
             MouseLeftButtonDown="Border_MouseLeftButtonDown">
-        <!-- A floating window over the game or the desktop: the one place a soft shadow earns its keep. -->
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="0" Opacity="0.28"/>
         </Border.Effect>
@@ -47,13 +38,9 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- 1. Severity accent strip along the very top.
-                 Color set from code-behind based on DialogSeverity.
-                 Purely decorative — communicates "tone" before any text is read. -->
             <Border x:Name="AccentStrip" Grid.Row="0" Height="4" CornerRadius="12,12,0,0"
                     Background="{DynamicResource AccentBrush}"/>
 
-            <!-- 2. Header row — icon + title + close button. -->
             <Grid Grid.Row="1" Margin="24,20,14,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -61,9 +48,6 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Icon bubble: a solid circle tinted with the severity color,
-                     with a glyph rendered on top. Using a Viewbox lets us keep
-                     the Path crisp at any size without bitmap scaling. -->
                 <Border x:Name="IconBubble" Grid.Column="0"
                         Width="38" Height="38" CornerRadius="19"
                         Background="{DynamicResource AccentLightBrush}"
@@ -83,8 +67,7 @@
                            TextWrapping="Wrap"
                            VerticalAlignment="Center"/>
 
-                <!-- Close X — always present so the user can dismiss even when
-                     both action buttons are Yes/No. Esc also closes (KeyDown). -->
+                <!-- Keep dismissal available even for a yes-or-no choice. -->
                 <Button x:Name="CloseButton" Grid.Column="2"
                         Width="32" Height="32" AutomationProperties.Name="{DynamicResource Common_Close}"
                         Background="Transparent" BorderThickness="0"
@@ -110,7 +93,6 @@
                 </Button>
             </Grid>
 
-            <!-- 3. Body: main message + optional secondary / details. -->
             <ScrollViewer Grid.Row="2" Margin="24,6,24,16"
                           VerticalScrollBarVisibility="Auto"
                           MaxHeight="340">
@@ -122,8 +104,6 @@
                                LineHeight="19"
                                Margin="0,0,0,0"/>
 
-                    <!-- Optional sub-copy in slightly smaller type for "what
-                         will happen if I click yes" style reassurance. -->
                     <TextBlock x:Name="DetailsText"
                                FontSize="12"
                                Foreground="{DynamicResource TextTertiaryBrush}"
@@ -132,9 +112,6 @@
                                Margin="0,10,0,0"
                                Visibility="Collapsed"/>
 
-                    <!-- Collapsible technical details — used for error dialogs
-                         where we want to show exception.Message without
-                         dumping it on every visitor by default. -->
                     <Expander x:Name="DetailsExpander" Header="{DynamicResource Dialog_ShowTechnical}"
                               Margin="0,12,0,0" Visibility="Collapsed" Style="{StaticResource ModernExpander}"
                               Foreground="{DynamicResource TextTertiaryBrush}"
@@ -156,9 +133,6 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- 4. Action bar — tinted background differentiates it from the
-                 body and aligns the buttons to the right like native Windows
-                 dialogs. Kept thin (no extra chrome) for a light touch. -->
             <Border Grid.Row="3" Background="{DynamicResource Surface2Brush}"
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0"
                     CornerRadius="0,0,12,12"

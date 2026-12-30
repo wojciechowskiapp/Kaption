@@ -4,9 +4,7 @@ using System.Linq;
 
 namespace GI_Subtitles.Core.Cache
 {
-    /// <summary>
-    /// Thread-safe LRU (Least Recently Used) cache implementation
-    /// </summary>
+    // Thread-safe least recently used cache.
     public class LRUCache<TKey, TValue>
     {
         private readonly int _capacity;

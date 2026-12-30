@@ -17,8 +17,8 @@ namespace GI_Subtitles.Services.Chat;
 
 public sealed record ChatProfile(int? Avatar = null, int Accessory = 0, int Frame = 0);
 public sealed record ChatUsage(int Minutes, int Days, int Year);
-// These fields are published independently by the player. A party listing never implies a public game list.
-// Store value data, not an array reference, so unchanged rows retain keyboard focus across polls.
+// Party and game visibility require independent choices.
+// Compare values to preserve keyboard focus across polls.
 public abstract record ChatParticipant
 {
     public string MemberSince { get; init; }
@@ -53,7 +53,6 @@ public sealed record ChatSnapshot(string Room, string Me, ChatMessage[] Messages
 public sealed record ChatMessage(long Id, string Author, string Text, DateTimeOffset CreatedAt, bool Mine,
     int? Avatar = null, int Accessory = 0, int Frame = 0, long LookingUntil = 0, string PartyGame = null) : ChatParticipant
 {
-    /// <summary>A puzzle room the message invites to (the site's Tavern draws it as a card); null for plain text.</summary>
     public ChatAction Action { get; init; }
     public bool? ViewerSeated { get; init; }
     public bool IsInvitation => Action != null;
@@ -84,6 +83,7 @@ public interface IPlayerChatClient
     bool IsSignedIn { get; }
     bool Background { get; set; }
     bool Sound { get; set; }
+    Task<string> SignalAsync(CancellationToken ct) => Task.FromResult<string>(null);
     Task<ChatActivity> ActivityAsync(CancellationToken ct);
     long SessionVersion => 0;
     bool Animations { get => true; set { } }
@@ -120,8 +120,8 @@ public static partial class ChatText
         !UnsafeText().IsMatch(PublicLink().Replace(text, " "));
 }
 
-// Public messages are never buffered on disk. A request belongs to exactly one session.
-// Writes have no transport retry: the server may have accepted a message before a timeout.
+// Keep public messages off disk and requests within one session.
+// Never retry a write after a timeout because the server may already have accepted it.
 internal sealed class PlayerChatClient : IPlayerChatClient
 {
     // Maxima from backend/src/lib/chat-settings.ts. A server may raise the defaults.
@@ -131,8 +131,8 @@ internal sealed class PlayerChatClient : IPlayerChatClient
     internal const string EnabledKey = "PlayerChatEnabled";
     internal const string BackgroundKey = "PlayerChatBackground";
     internal const string SoundKey = "PlayerChatSound";
-    // Closing chat keeps network traffic off unless the player asked for a badge.
-    internal static bool BackgroundEnabled => Config.Get(BackgroundKey, false);
+    // The badge counts new messages while chat is closed. A player who switched it off keeps it off.
+    internal static bool BackgroundEnabled => Config.Get(BackgroundKey, true);
     internal static bool SoundEnabled => Config.Get(SoundKey, false);
     internal static bool SwitchedOn => Config.Get(EnabledKey, true);
     internal const string TrackUsageKey = "TrackSubtitleUsage";
@@ -222,6 +222,19 @@ internal sealed class PlayerChatClient : IPlayerChatClient
                 return false;
         }
         return true;
+    }
+
+    // A small public file that changes with every message. It carries no session, and Cloudflare's cache answers it.
+    public async Task<string> SignalAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var response = await _http.GetAsync("https://files.kaption.one/chat/signal.bin", ct).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode) return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException) { }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
+        return null;
     }
 
     public async Task<ChatActivity> ActivityAsync(CancellationToken ct)

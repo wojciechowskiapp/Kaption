@@ -7,7 +7,7 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Startup
 {
-    /// <summary>The command-line switches Kaption itself understands (Velopack's <c>--veloapp-*</c> hooks never reach these).</summary>
+    // Velopack processes installer arguments before application switches.
     public static class StartupArguments
     {
         /// <summary>Start in the tray: icon and overlay come up, the app window stays closed. Written by "Start with Windows".</summary>
@@ -16,15 +16,25 @@ namespace GI_Subtitles.Services.Startup
         /// <summary>Kaption restarted itself: the copy that started this one is still closing, wait for it.</summary>
         public const string Restarted = "--restarted";
 
-        /// <summary>
-        /// Kaption started itself again because Windows had stopped drawing the last copy's windows. The new copy carries
-        /// it, so it never does the same a second time (<see cref="DrawingRecovery"/>).
-        /// </summary>
+        public static string InTheTray => string.Join(' ', Restarted, Tray);
+
+        // Mark the replacement process to prevent repeated restarts after drawing faults.
         public const string DrawingStopped = "--drawing-stopped";
 
-        /// <param name="tray">The app window stays closed.</param>
         public static string AfterDrawingStopped(bool tray) =>
             string.Join(' ', tray ? [Restarted, DrawingStopped, Tray] : new[] { Restarted, DrawingStopped });
+
+        // Pass the requested game ID so the replacement can detect a failed settings save.
+        public const string SwitchedGame = "--switched-game=";
+
+        /// <summary>In the tray: a window would open over the game that has just started.</summary>
+        public static string AfterGameSwitch(string gameId) => string.Join(' ', Restarted, SwitchedGame + gameId, Tray);
+
+        public static string GameSwitchedTo(IEnumerable<string> args)
+        {
+            string flag = args?.FirstOrDefault(a => a?.Trim().StartsWith(SwitchedGame, StringComparison.OrdinalIgnoreCase) == true)?.Trim();
+            return flag == null || flag.Length == SwitchedGame.Length ? null : flag.Substring(SwitchedGame.Length);
+        }
 
         public static bool IsAfterDrawingStopped(IEnumerable<string> args) => Has(args, DrawingStopped);
 
@@ -36,16 +46,14 @@ namespace GI_Subtitles.Services.Startup
             args != null && args.Any(a => string.Equals(a?.Trim(), name, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>The values under the current user's Run key, behind a seam so tests never touch the real registry.</summary>
+    // Keep test hosts away from the real Run key.
     public interface IRunKeyStore
     {
-        /// <summary>Every string value of the key: name → command. Empty when the key cannot be read.</summary>
         IReadOnlyDictionary<string, string> ReadAll();
         void Set(string name, string command);
         void Delete(string name);
     }
 
-    /// <summary><c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c>.</summary>
     public sealed class RegistryRunKeyStore : IRunKeyStore
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -77,28 +85,19 @@ namespace GI_Subtitles.Services.Startup
         }
     }
 
-    /// <summary>What <see cref="WindowsStartup.Plan"/> decided: the values to remove, and the one to write (null: none).</summary>
     public sealed record RunKeyPlan(IReadOnlyList<string> Delete, string SetCommand)
     {
         public bool IsNoOp => Delete.Count == 0 && SetCommand == null;
     }
 
-    /// <summary>
-    /// "Start with Windows" (Config <see cref="SettingKey"/>; ConfigMigrations v6 writes it on once for a profile that never chose; every place that shows it changes it through <see cref="StartWithWindowsSwitch"/>). On: one Run value named
-    /// <see cref="ValueName"/> holding the quoted executable and <c>--tray</c>, repaired at every launch. Off: no value
-    /// of ours is left, the ones older builds wrote included.
-    /// </summary>
-    /// <remarks>
-    /// Older builds wrote <c>Assembly.Location</c> (the .dll on .NET 5+, which Windows cannot run), unquoted, under the
-    /// process name. Velopack keeps the installed app in <c>%LocalAppData%\Kaption\current\</c> and swaps that folder's
-    /// content on update, so the executable's own path is the stable one to register.
-    /// </remarks>
+    // Register the quoted executable with --tray. Velopack replaces the contents of current but keeps that path stable.
+    // Windows cannot launch the DLL returned by Assembly.Location. Remove stale entries when disabled.
     public static class WindowsStartup
     {
         public const string SettingKey = "AutoStart";
         public const string ValueName = "Kaption";
 
-        /// <summary>Value names older builds may have used (the process name before the rename to Kaption).</summary>
+        // Include process names used by earlier installs.
         private static readonly string[] LegacyValueNames = { "GI-Subtitles" };
 
         /// <summary>File names (no extension) of Kaption's own binaries: a Run value that starts one of these is ours.</summary>
@@ -106,10 +105,7 @@ namespace GI_Subtitles.Services.Startup
 
         public static string CommandFor(string executablePath) => $"\"{executablePath}\" {StartupArguments.Tray}";
 
-        /// <summary>
-        /// The executable to register, or null when there is none to point Windows at: under <c>dotnet Kaption.dll</c>
-        /// the process is dotnet.exe, so the app host beside the assembly is used when it exists.
-        /// </summary>
+        // Under dotnet Kaption.dll, register the adjacent app host instead of dotnet.exe.
         public static string ResolveExecutable(string processPath, string entryAssemblyPath, Func<string, bool> fileExists)
         {
             if (IsOwnBinary(processPath, ".exe")) return processPath;
@@ -140,7 +136,6 @@ namespace GI_Subtitles.Services.Startup
             return c;
         }
 
-        /// <summary>True for a Run value Kaption wrote: by name, or because it starts one of Kaption's binaries.</summary>
         public static bool IsOurs(string name, string command)
         {
             if (string.Equals(name, ValueName, StringComparison.OrdinalIgnoreCase)) return true;
@@ -159,11 +154,7 @@ namespace GI_Subtitles.Services.Startup
                 && OwnBinaryStems.Contains(Path.GetFileNameWithoutExtension(file), StringComparer.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// The changes that make the Run key match the setting. On, with an executable: our stale values go (old name,
-        /// a .dll target, no quotes) and <see cref="ValueName"/> is written unless it already holds the exact command.
-        /// On, without one: nothing changes, because there is nothing right to write. Off: every value of ours goes.
-        /// </summary>
+        // Leave existing entries untouched if enabled but no valid executable is available.
         public static RunKeyPlan Plan(bool enabled, string executablePath, IReadOnlyDictionary<string, string> values)
         {
             values ??= new Dictionary<string, string>();
@@ -180,7 +171,6 @@ namespace GI_Subtitles.Services.Startup
             return new RunKeyPlan(stale, current ? null : wanted);
         }
 
-        /// <summary>Plans against <paramref name="store"/> and carries the plan out; returns it for the log and the tests.</summary>
         public static RunKeyPlan Apply(bool enabled, string executablePath, IRunKeyStore store)
         {
             var plan = Plan(enabled, executablePath, store.ReadAll());
@@ -189,10 +179,7 @@ namespace GI_Subtitles.Services.Startup
             return plan;
         }
 
-        /// <summary>
-        /// Uninstall leaves no Run entry behind. Runs inside Velopack's uninstall hook, before the logger exists and with
-        /// 30 seconds to live: no logging, and nothing may escape.
-        /// </summary>
+        // Velopack allows 30 seconds for uninstall before logging starts. Never let cleanup abort it.
         public static void RemoveForUninstall()
         {
             try
@@ -200,27 +187,20 @@ namespace GI_Subtitles.Services.Startup
                 string exe = ResolveExecutable(Environment.ProcessPath, Environment.GetCommandLineArgs()[0], File.Exists);
                 RemoveForUninstall(E2EMode.IsActive, exe, () => new RegistryRunKeyStore());
             }
-            catch { /* the uninstall goes on */ }
+            catch { }
         }
 
-        /// <summary>
-        /// The same guard as <see cref="ApplySetting"/>: the real key is opened (<paramref name="openStore"/>) only by
-        /// Kaption's own executable outside the end-to-end test mode.
-        /// </summary>
         internal static void RemoveForUninstall(bool e2eMode, string executablePath, Func<IRunKeyStore> openStore)
         {
             if (!MayTouchRunKey(e2eMode, executablePath)) return;
             try { Apply(enabled: false, executablePath: null, openStore()); }
-            catch { /* the uninstall goes on; a leftover entry points at nothing and Windows skips it */ }
+            catch { /* Windows skips a leftover entry once the executable is gone. */ }
         }
 
         /// <summary>Only Kaption's own executable, outside the end-to-end test mode, reads or writes the Run key.</summary>
         public static bool MayTouchRunKey(bool e2eMode, string executablePath) => !e2eMode && !string.IsNullOrWhiteSpace(executablePath);
 
-        /// <summary>
-        /// Makes the real Run key match the setting, now. Called at launch (the repair) and whenever the setting changes.
-        /// Never throws: a locked-down registry costs the convenience, not the app.
-        /// </summary>
+        // Repair at launch and on changes. Registry restrictions must never prevent startup.
         public static void ApplySetting(bool enabled)
         {
             try
@@ -228,8 +208,7 @@ namespace GI_Subtitles.Services.Startup
                 string exe = ResolveExecutable(Environment.ProcessPath, Environment.GetCommandLineArgs()[0], File.Exists);
                 if (!MayTouchRunKey(E2EMode.IsActive, exe))
                 {
-                    // The Run key belongs to the player's own Kaption. The end-to-end suite has its own settings (off),
-                    // and a test host or tool that loads this assembly is not Kaption: neither may remove the entry.
+                    // Test settings must not remove the player's own startup entry.
                     Logger.Log.Info("Start with Windows: not the player's Kaption (test mode, or started through another program); the Run entry is left as it is.");
                     return;
                 }
@@ -240,7 +219,7 @@ namespace GI_Subtitles.Services.Startup
             }
             catch (Exception ex)
             {
-                // Warn, not Error: a policy that locks the Run key is the machine's state, nothing a person can fix from Sentry.
+                // A policy restriction is expected and needs no crash report.
                 Logger.Log.Warn($"Start with Windows: could not update the Run entry: {ex.Message}");
             }
         }

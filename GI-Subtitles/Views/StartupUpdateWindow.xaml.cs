@@ -9,11 +9,6 @@ using GI_Subtitles.Services.Update;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// "Updating Kaption…" at the start, before any other window (the start's update step, App.OnStartup). Runs the
-    /// download it is given with a progress bar; "Skip" shows after <see cref="StartupUpdateOptions.SkipAfter"/> and
-    /// cancels the download (<see cref="StartupUpdateWindowLogic.RunAsync"/> waits for it within a grace).
-    /// </summary>
     public partial class StartupUpdateWindow : Window
     {
         private readonly StartupDownload _download;
@@ -57,7 +52,7 @@ namespace GI_Subtitles.Views
         private void Skip_Click(object sender, RoutedEventArgs e)
         {
             BtnSkip.IsEnabled = false;
-            // Final: RunAsync returns Skipped once the download stopped (or the grace ran out), even if it then succeeds.
+            // Skip is final even if the download succeeds after the cancellation grace period.
             _skip.Cancel();
         }
 
@@ -65,7 +60,8 @@ namespace GI_Subtitles.Views
         {
             if (_allowClose) return;
             _skipTimer?.Stop();
-            // A Skip click handled while the answer travelled here still counts: nothing is installed.
+            // A Skip click handled while the answer travelled
+            // here still counts: nothing is installed.
             if (result == DownloadUiResult.Completed && _skip.IsCancellationRequested) result = DownloadUiResult.Skipped;
             Result = result;
             _allowClose = true;
@@ -76,7 +72,7 @@ namespace GI_Subtitles.Views
         private static string L(string key, string fallback)
             => Application.Current?.TryFindResource(key) as string ?? fallback;
 
-        /// <summary>Only the step itself closes the window; a Windows sign-out still may (the download is cancelled).</summary>
+        // Windows sign-out can still close the window and cancel the download.
         private void Window_Closing(object sender, CancelEventArgs e)
         {
             if (_allowClose) return;
@@ -91,7 +87,6 @@ namespace GI_Subtitles.Views
         }
     }
 
-    /// <summary>The app's <see cref="IStartupUpdateUi"/>: the window, modal, before any other window exists.</summary>
     internal sealed class StartupUpdateWindowUi : IStartupUpdateUi
     {
         public DownloadUiResult Download(string version, StartupDownload download, StartupUpdateOptions options)

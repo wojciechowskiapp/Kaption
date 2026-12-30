@@ -1,15 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  StrategyUnitTests.cs
-//  ---------------------------------------------------------------------------
-//  Pure-function unit tests for the default dialogue-engine strategies
-//  introduced in the template-method refactor.
-//
-//  Unlike DialoguePredictionTests (which loads a real graph from AppData),
-//  these run against hand-built IDialogueGraphAccessor mocks so CI executes
-//  them without user data. They verify the CONTRACT each default strategy
-//  advertises so a future subclass can depend on documented semantics when
-//  choosing whether to override vs. delegate.
-// ─────────────────────────────────────────────────────────────────────────────
+// Hand-built graphs keep strategy tests independent of player data.
 
 using System;
 using System.Collections.Generic;
@@ -24,7 +13,6 @@ namespace GI_Test
     [TestClass]
     public class StrategyUnitTests
     {
-        /// <summary>Minimal accessor with only the hooks each strategy actually reads.</summary>
         private sealed class FakeAccessor : IDialogueGraphAccessor
         {
             public Dictionary<long, DialogNode> Dialogs = new Dictionary<long, DialogNode>();
@@ -41,8 +29,6 @@ namespace GI_Test
             public bool TryGetQuestInfo(long id, out (ulong TitleHash, string QuestType) info) => Quests.TryGetValue(id, out info);
             public bool TryGetTextMapValue(string hash, out string text) => TextMap.TryGetValue(hash, out text);
         }
-
-        // ─── GraphNextResolver ──────────────────────────────────────────────
 
         [TestMethod]
         public void GraphNextResolver_UnknownNode_ReturnsEmpty()
@@ -72,14 +58,10 @@ namespace GI_Test
             Assert.AreEqual(0, result.Length);
         }
 
-        // ─── TrimNameNormalizer ─────────────────────────────────────────────
-
         [TestMethod]
         public void TrimNameNormalizer_SimpleName_TrimsAndLowercases()
         {
             var n = new TrimNameNormalizer();
-            // NormalizeFull contract: produce "casing-normalized full name for
-            // index keys" — trim + lowercase. See INpcNameNormalizer interface.
             Assert.AreEqual("paimon", n.NormalizeFull("  Paimon  "));
             Assert.AreEqual("paimon", n.ExtractFirstName("  Paimon  "));
         }
@@ -88,7 +70,6 @@ namespace GI_Test
         public void TrimNameNormalizer_NameWithRole_ExtractsFirst()
         {
             var n = new TrimNameNormalizer();
-            // "Traveler, Sir" → first token is "Traveler", lowercased for keying.
             Assert.AreEqual("traveler", n.ExtractFirstName("Traveler, Sir"));
             Assert.AreEqual("march", n.ExtractFirstName("March 7th"));
         }
@@ -101,8 +82,6 @@ namespace GI_Test
             Assert.AreEqual(string.Empty, n.ExtractFirstName(""));
             Assert.AreEqual(string.Empty, n.ExtractFirstName("   "));
         }
-
-        // ─── DefaultQuestBannerFormatter ────────────────────────────────────
 
         [TestMethod]
         public void DefaultQuestBannerFormatter_UnknownQuest_ReturnsNull()
@@ -133,8 +112,6 @@ namespace GI_Test
             var result = new DefaultQuestBannerFormatter().Format(500, acc);
             Assert.IsNull(result);
         }
-
-        // ─── NpcNameDisambiguator ───────────────────────────────────────────
 
         [TestMethod]
         public void NpcNameDisambiguator_SingleCandidate_ReturnsIt()
@@ -180,23 +157,11 @@ namespace GI_Test
             acc.Dialogs[200] = new DialogNode();
             var result = new NpcNameDisambiguator().Disambiguate(
                 new List<long> { 100, 200 }, "Someone", acc);
-            // Contract: when nothing disambiguates, return the first candidate rather than 0.
+            // Without disambiguating evidence, use the first candidate rather than ID zero.
             Assert.AreEqual(100, result);
         }
 
-        // ─── GameDialogueContextFactory ─────────────────────────────────────
-
-        /// <summary>
-        /// Read the protected <c>ExpectedBundleGame</c> off a context.
-        ///
-        /// Reflection rather than widening production visibility: the property
-        /// is deliberately protected because only DialogueContextBase.Load is
-        /// supposed to consult it, and the cross-game bundle gate is the whole
-        /// point of the factory's fail-closed default arm. Without this, the
-        /// "distinct expected game" test below could only null-check — which is
-        /// exactly what it used to do, so it passed no matter what the factory
-        /// returned.
-        /// </summary>
+        // Read the protected gate by reflection. A non-null context alone cannot prove it rejects another game's bundle.
         private static string ExpectedBundleGameOf(IGameDialogueContext ctx)
         {
             var prop = typeof(DialogueContextBase).GetProperty(
@@ -212,16 +177,12 @@ namespace GI_Test
         {
             var g = GameDialogueContextFactory.Create("Genshin");
             var s = GameDialogueContextFactory.Create("StarRail");
-            // Both should be IGameDialogueContext (interface, not concrete)
-            // and neither should be null.
             Assert.IsNotNull(g);
             Assert.IsNotNull(s);
             Assert.IsInstanceOfType(g, typeof(IGameDialogueContext));
             Assert.IsInstanceOfType(s, typeof(IGameDialogueContext));
 
-            // The actual contract the name promises: each context carries the
-            // lowercased wire id of its own game, so a Genshin bundle can never
-            // load into a Star Rail session.
+            // The expected bundle game is the lowercase wire ID, preventing cross-game loads.
             Assert.AreEqual("genshin", ExpectedBundleGameOf(g));
             Assert.AreEqual("starrail", ExpectedBundleGameOf(s));
         }
@@ -229,10 +190,7 @@ namespace GI_Test
         [TestMethod]
         public void Factory_Zzz_ReturnsContextExpectingZzzBundle()
         {
-            // Config["Game"] holds "ZZZ"; the wire id is the lowercased form.
-            // Both spellings must land on the same passthrough arm — if "ZZZ"
-            // ever falls through to the fail-closed default it still returns a
-            // context, so only the expected-game value catches the mistake.
+            // Both the Config tag ZZZ and wire ID zzz must select the same context. The fallback also returns a context.
             var upper = GameDialogueContextFactory.Create("ZZZ");
             var lower = GameDialogueContextFactory.Create("zzz");
             var padded = GameDialogueContextFactory.Create("  ZZZ  ");
@@ -244,12 +202,6 @@ namespace GI_Test
             Assert.AreEqual("zzz", ExpectedBundleGameOf(padded));
         }
 
-        /// <summary>
-        /// Read the private <c>_nameNorm</c> strategy off a context. Same
-        /// reasoning as <see cref="ExpectedBundleGameOf"/> — the field is
-        /// private by design, and the alternative to reflection is widening
-        /// production visibility purely so a test can look.
-        /// </summary>
         private static INpcNameNormalizer NameNormalizerOf(IGameDialogueContext ctx)
         {
             var field = typeof(DialogueContextBase).GetField(
@@ -263,19 +215,14 @@ namespace GI_Test
         [TestMethod]
         public void Factory_Zzz_StripsSpeakerNameDecorationToTheCleanIndexKey()
         {
-            // The whole point of wiring ZzzNameNormalizer in: PaddleOCR reads
-            // ZZZ's middot-flanked cinematic speaker "··Remielle··" as
-            // "-Remielle". If that reaches the name-to-role index un-stripped it
-            // matches nothing, and the failure is silent — no wrong name, just
-            // no hot-cache preload and no disambiguation tie-breaker.
+            // PaddleOCR reads “··Remielle··” as “-Remielle”. Leaving the decoration breaks speaker lookup
+            // and prevents cache preload and disambiguation.
             var zzz = NameNormalizerOf(GameDialogueContextFactory.Create("ZZZ"));
 
             Assert.AreEqual("remielle", zzz.NormalizeFull("-Remielle"));
             Assert.AreEqual("remielle", zzz.NormalizeFull("··Remielle··"));
             Assert.AreEqual("remielle", zzz.ExtractFirstName("-Remielle"));
 
-            // The property that actually matters: decorated and clean spellings
-            // have to land on the SAME index key.
             Assert.AreEqual(zzz.NormalizeFull("Remielle"), zzz.NormalizeFull("-Remielle"),
                 "Decorated and clean speaker names must produce the same index key.");
         }
@@ -283,10 +230,7 @@ namespace GI_Test
         [TestMethod]
         public void Factory_GenshinAndStarRail_KeepTheDefaultNameNormalizer()
         {
-            // The one way the ZZZ fix could regress the shipping games. Assert
-            // both the type and the behaviour: Genshin body/name text has always
-            // been passed through with leading punctuation intact, and changing
-            // that would move match keys for two live games.
+            // Keep leading punctuation in Genshin and Star Rail because it affects match keys.
             foreach (var game in new[] { "Genshin", "StarRail" })
             {
                 var n = NameNormalizerOf(GameDialogueContextFactory.Create(game));
@@ -301,10 +245,7 @@ namespace GI_Test
         [TestMethod]
         public void Factory_EveryRegisteredGame_HasItsOwnExpectedBundleGame()
         {
-            // Guards the registry against the failure mode that motivated the
-            // consolidation: a game registered in GameRegionProfile but never
-            // added to the factory's switch would silently take the
-            // fail-closed arm and lose dialogue prediction with no UI signal.
+            // A registered game missing from the factory silently loses dialogue prediction.
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var gameId in GameRegionProfile.RegisteredGameIds)
             {
@@ -316,8 +257,6 @@ namespace GI_Test
             }
             Assert.IsTrue(seen.Count >= 3, "Expected at least Genshin, StarRail and ZZZ to be registered.");
         }
-
-        // ─── GameRegionProfile registry ─────────────────────────────────────
 
         [TestMethod]
         public void Registry_EveryProfile_HasIdDisplayNameAndDetectionHints()
@@ -331,7 +270,6 @@ namespace GI_Test
                 Assert.IsTrue(p.ProcessNames.Length > 0, $"{p.GameId}: needs at least one process name to detect.");
                 Assert.IsNotNull(p.WindowTitles, $"{p.GameId}: WindowTitles must not be null.");
 
-                // Region ratios must describe a box that fits on screen.
                 Assert.IsTrue(p.DialogueXPct >= 0 && p.DialogueXPct + p.DialogueWPct <= 1.0,
                     $"{p.GameId}: dialogue box runs off the horizontal edge.");
                 Assert.IsTrue(p.DialogueYPct >= 0 && p.DialogueYPct + p.DialogueHPct <= 1.0,
@@ -344,9 +282,7 @@ namespace GI_Test
         [TestMethod]
         public void Registry_DisplayNames_ResolveForShippingGamesAndFallBackForUnknown()
         {
-            // The consolidation replaced three hardcoded display-name copies
-            // with this one lookup — if it regresses, the Dashboard and the
-            // Translations tab both start showing raw tags.
+            // Dashboard and Translations rely on this lookup to avoid showing raw tags.
             Assert.AreEqual("Genshin Impact", GameRegionProfile.DisplayNameOf("Genshin"));
             Assert.AreEqual("Honkai: Star Rail", GameRegionProfile.DisplayNameOf("StarRail"));
             Assert.AreEqual("Zenless Zone Zero", GameRegionProfile.DisplayNameOf("ZZZ"));
@@ -355,17 +291,13 @@ namespace GI_Test
             Assert.AreEqual("Genshin Impact", GameRegionProfile.DisplayNameOf("genshin"));
             Assert.AreEqual("Zenless Zone Zero", GameRegionProfile.DisplayNameOf("zzz"));
 
-            // Unknown tags fall back to themselves rather than to null or "".
             Assert.AreEqual("Wuthering", GameRegionProfile.DisplayNameOf("Wuthering"));
         }
 
         [TestMethod]
         public void Registry_ShippingGames_KeepTheInlinedVisionDefaults()
         {
-            // GameVisionProfile was folded into this class. Its own test asserted
-            // these same numbers; keep asserting them here so the merge can't
-            // regress Genshin/StarRail. Unknown and empty ids must degrade to the
-            // accent defaults too — that's what the property initializers buy.
+            // Unknown and empty IDs use the default accent classifier.
             foreach (string game in new[] { "Genshin", "StarRail", "", null, "Unknown" })
             {
                 var p = GameRegionProfile.Get(game);
@@ -390,10 +322,7 @@ namespace GI_Test
         [TestMethod]
         public void Registry_ZzzAliases_ResolveToTheSameProfile()
         {
-            // Tolerance inherited from the merged GameVisionProfile.IsZenless.
-            // A hand-edited Config.json is a real scenario, and silently
-            // reverting ZZZ to the Genshin accent path is a hard failure to
-            // diagnose from a bug report.
+            // A hand-edited tag must not silently switch ZZZ to accent detection.
             var canonical = GameRegionProfile.Get("ZZZ");
             foreach (var spelling in new[]
             {
@@ -408,8 +337,7 @@ namespace GI_Test
                     $"'{spelling}' should resolve to the ZZZ profile.");
             }
 
-            // Aliases must not leak into the enumeration source — the UI would
-            // render a pill per spelling.
+            // Listing aliases would show multiple buttons for the same game.
             int zzzEntries = 0;
             foreach (var id in GameRegionProfile.RegisteredGameIds)
                 if (GameRegionProfile.Get(id).GameId == "ZZZ") zzzEntries++;
@@ -419,8 +347,6 @@ namespace GI_Test
         [TestMethod]
         public void Registry_NameNormalizerFactory_TracksTheProfileFlag()
         {
-            // The normalizer factory keys off StripsSpeakerNameDecoration rather
-            // than a game-id check, so this is the seam that has to stay honest.
             Assert.IsInstanceOfType(NpcNameNormalizerFactory.Create("ZZZ"), typeof(ZzzNameNormalizer));
             Assert.IsInstanceOfType(NpcNameNormalizerFactory.Create("Zenless"), typeof(ZzzNameNormalizer));
             Assert.IsInstanceOfType(NpcNameNormalizerFactory.Create("Genshin"), typeof(TrimNameNormalizer));
@@ -431,9 +357,8 @@ namespace GI_Test
         [TestMethod]
         public void Registry_ZzzProfile_CoversBothMeasuredDialogueLayouts()
         {
-            // Pixel bounds measured off 1919x1079 captures (see the profile's
-            // comment). Style A cinematic: x 279..1622, name row at y 844.
-            // Style B comic: x 473..1443, name pill at y 781, body ends y 1001.
+            // Measured on 1919×1079 captures. Cinematic text spans x=279–1622 with the name at y=844.
+            // Comic text spans x=473–1443 with the name at y=781 and body ending at y=1001.
             const double FrameW = 1919.0, FrameH = 1079.0;
 
             var p = GameRegionProfile.Get("ZZZ");
@@ -448,13 +373,8 @@ namespace GI_Test
                 "Region must span style B's panel.");
             Assert.IsTrue(top <= 844.0 / FrameH, "Region must start above style A's speaker row.");
 
-            // Bare coverage isn't enough at the top edge. Style B's name pill is
-            // the highest text either layout draws, and clipping it costs the
-            // geometry classifier the block it keys on — a failure that reads as
-            // "ZZZ speaker detection is broken" rather than "the region is a few
-            // pixels short". So assert real headroom, not just `top <= pill`.
-            // 20 px on the measurement frame is the floor; the shipped 0.70
-            // gives ~26 px. An earlier 0.72 draft gave ~4 px and would fail here.
+            // Clipping the comic name breaks geometry classification. Allow at least 20 px of headroom.
+            // A top ratio of 0.70 leaves about 26 px on the measured frame, while 0.72 leaves only 4 px.
             const double MinTopMarginPx = 20.0;
             double topMarginPx = 781.0 - top * FrameH;
             Assert.IsTrue(topMarginPx >= MinTopMarginPx,
@@ -465,15 +385,11 @@ namespace GI_Test
             Assert.IsTrue(bottomMarginPx >= MinTopMarginPx,
                 $"Only {bottomMarginPx:F0} px below the last body line — need at least {MinTopMarginPx:F0} px.");
 
-            // The top edge was lowered by extending the height, deliberately
-            // leaving the bottom where it was. Pin that so a future ratio tweak
-            // has to be explicit about moving it.
+            // Extend upward without moving the bottom edge.
             Assert.AreEqual(0.97, bottom, 1e-6,
                 "Bottom edge moved — DialogueYPct + DialogueHPct should still be 0.97.");
 
-            // Region top doubles as the diagnostics harness crop top
-            // (ZenlessLayoutDiagnostics.BottomCropFraction = 0.30), which is what
-            // keeps harness measurements comparable to runtime captures.
+            // Match ZenlessLayoutDiagnostics.BottomCropFraction (0.30) to keep recorded and runtime crops comparable.
             Assert.AreEqual(0.70, top, 1e-6,
                 "Region top no longer matches the diagnostics harness bottom-30% crop.");
         }
@@ -481,8 +397,7 @@ namespace GI_Test
         [TestMethod]
         public void Factory_NullOrEmpty_FallsBackToGenshin()
         {
-            // Null or empty should NOT throw — preserves pre-multi-game behavior
-            // where Config["Game"] was absent.
+            // A settings file can omit Game.
             var a = GameDialogueContextFactory.Create(null);
             var b = GameDialogueContextFactory.Create("");
             var c = GameDialogueContextFactory.Create("   ");
@@ -494,7 +409,7 @@ namespace GI_Test
         [TestMethod]
         public void Factory_UnknownGame_StillReturnsInstance()
         {
-            // Fail-closed at Load time — the factory itself should never return null.
+            // Unknown games must fail closed at load time while still returning a context.
             var ctx = GameDialogueContextFactory.Create("Genshin1TypoFromConfig");
             Assert.IsNotNull(ctx);
             Assert.IsFalse(ctx.IsLoaded, "Nothing has been loaded; IsLoaded must be false.");

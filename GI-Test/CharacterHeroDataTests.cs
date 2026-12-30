@@ -12,10 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The visual layer of the characters section (plan, Phase D): splash and skill icons, the AI ambience
-    /// image and AI team comps. Every field is optional; the VPS adds `ai.image` / `ai.teams` later.
-    /// </summary>
+    // The server can add ai.image and ai.teams later, so neither field is required.
     [TestClass]
     public class CharacterHeroDataTests
     {
@@ -88,7 +85,6 @@ namespace GI_Test
             Assert.AreEqual(576, ai.Image.Height);
             Assert.AreEqual("Szron nad cichą stacją", ai.Image.Alt.Pick());
 
-            // "members" as a string and a team without members are dropped; the rest keep data order.
             Assert.AreEqual(4, ai.Teams.Count);
             var freeze = ai.Teams[0];
             Assert.AreEqual("Zamrożenie", freeze.Name.Pick());

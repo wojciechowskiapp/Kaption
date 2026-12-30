@@ -7,13 +7,10 @@ using GI_Subtitles.Services.Today;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The farm card's display text and brushes, from <see cref="FarmCardModel"/>. Strings come through
-    /// <c>L(key, fallback)</c> from the host's dictionaries, so the render tests and the app word it the same.
-    /// </summary>
     public sealed class FarmCardViewModel
     {
-        // The game's own item frames: 2★ green (Teachings), 3★ blue (Guide), 4★ purple (Philosophies).
+        // The game's own item frames: 2★ green (Teachings),
+        // 3★ blue (Guide), 4★ purple (Philosophies).
         private static readonly (Color Top, Color Bottom)[] TierFrames =
         {
             (Color.FromRgb(0x5E, 0x93, 0x7C), Color.FromRgb(0x33, 0x63, 0x53)),
@@ -42,7 +39,6 @@ namespace GI_Subtitles.Views
         public string PlayerMessage { get; }
         public bool HasPlayerMessage => PlayerMessage.Length > 0;
         public bool ShowAddUid => Model.Player is FarmPlayerState.NoUid or FarmPlayerState.UnknownUid;
-        /// <summary>"Add UID", or "Check UID" when the saved one has no player.</summary>
         public string AddUidText { get; }
         public string FullListUrl => Model.FullListUrl;
 
@@ -58,7 +54,7 @@ namespace GI_Subtitles.Views
 
             string[] letters = L("FarmCard_WeekLetters", "Mo,Tu,We,Th,Fr,Sa,Su").Split(',');
             int twin = Twin((int)model.Weekday);
-            // Monday first, as both languages' calendars: the strip shows which days open the same books.
+            // Both supported calendars start on Monday.
             Week = Enumerable.Range(0, 7).Select(i =>
             {
                 int wd = (i + 1) % 7;
@@ -89,17 +85,16 @@ namespace GI_Subtitles.Views
                 FarmPlayerState.Unavailable => L("FarmCard_Unavailable", "Your showcase can't be read right now. Today's books are above."),
                 FarmPlayerState.ShowcaseEmpty => L("FarmCard_ShowcaseEmpty", "Your showcase is empty or hidden. In the game: Profile › Character Showcase."),
                 FarmPlayerState.NothingToday => L("FarmCard_NothingToday", "None of your showcase characters needs today's books."),
-                FarmPlayerState.UnknownUid => L("FarmCard_UnknownUid", "No player has this UID. Check it in Settings › Characters."),
+                FarmPlayerState.UnknownUid => L("FarmCard_UnknownUid", "No player has this UID. Check it under Characters."),
                 FarmPlayerState.CatalogMissing => L("FarmCard_CatalogMissing", "Your characters will show once Kaption has downloaded the character data."),
                 _ => "",
             };
             AddUidText = model.Player == FarmPlayerState.UnknownUid ? L("FarmCard_CheckUid", "Check UID") : L("FarmCard_AddUid", "Add UID");
         }
 
-        /// <summary>The weekday opening the same domains (Monday and Thursday...); Sunday has none (-1).</summary>
+        // Sunday has no matching weekday for the same domains and uses -1.
         public static int Twin(int weekday) => weekday == 0 ? -1 : weekday <= 3 ? weekday + 3 : weekday - 3;
 
-        // One of the tips, turning over with the day so a regular player sees each in turn.
         private static int TipIndex(FarmCardModel m) => (int)(m.Reset.ToUnixTimeSeconds() / 86400 % 4) + 1;
 
         private static string Duration(TimeSpan t, CultureInfo culture, Func<string, string, string> L) =>

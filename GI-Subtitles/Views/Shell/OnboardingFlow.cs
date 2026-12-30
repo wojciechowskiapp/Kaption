@@ -1,23 +1,19 @@
 using System;
 using System.Collections.Generic;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Validation;
 
 namespace GI_Subtitles.Views.Shell
 {
     public enum OnboardingStep { Welcome = 0, Game = 1, SignIn = 2, Prepare = 3, Done = 4 }
 
-    /// <summary>FirstRun replaces the EULA → sign-in → key → wizard chain; Rerun is "Uruchom kreator" from Help.</summary>
     public enum OnboardingMode { FirstRun, Rerun }
 
-    /// <summary>What step 2's preview pane shows: the frame over the live game, the picked game's sample line, or the empty text.</summary>
     public enum RegionPane { Live, Sample, Empty }
 
-    /// <summary>
-    /// The setup window's steps and their rules, without UI: Witaj → Gra → Zaloguj → Przygotowuję → Gotowe. The
-    /// user sees the product read their own screen (Gra) before the sign-in wall; "Gotowe" opens as soon as the file key
-    /// is there and the pack download has started; the download and the index finish in the background.
-    /// </summary>
+    // Let players preview dialogue before signing in.
+    // The download and indexing can finish after setup.
     public sealed class OnboardingFlow
     {
         public static readonly IReadOnlyList<OnboardingStep> Steps =
@@ -32,11 +28,8 @@ namespace GI_Subtitles.Views.Shell
         public bool RegionSet { get; set; }
         public bool SignedIn { get; set; }
         public bool KeyReady { get; set; }
-        /// <summary>The pack sync finished (downloaded, already current, or not available for this plan).</summary>
         public bool PackSettled { get; set; }
-        /// <summary>The pack sync has started: the player may move on and the download finishes in the background.</summary>
         public bool PackStarted { get; set; }
-        /// <summary>The key fetch failed for good (sign-in expired, device unknown): only Quit or Retry remain.</summary>
         public bool KeyFailed { get; set; }
 
         public int Index => (int)Step;
@@ -48,12 +41,11 @@ namespace GI_Subtitles.Views.Shell
             OnboardingStep.Welcome => EulaAccepted,
             OnboardingStep.Game => !string.IsNullOrEmpty(Game),
             OnboardingStep.SignIn => SignedIn,
-            // The download goes on in the background; only the file key has to be there first.
+            // Only the file key must be ready. Downloads can continue in the background.
             OnboardingStep.Prepare => KeyReady && (PackSettled || PackStarted),
             _ => true,
         };
 
-        /// <summary>Back is offered on Gra and Zaloguj; preparing and done only move forward.</summary>
         public bool CanGoBack => Step is OnboardingStep.Game or OnboardingStep.SignIn;
 
         public bool Advance()
@@ -70,15 +62,7 @@ namespace GI_Subtitles.Views.Shell
             return true;
         }
 
-        /// <summary>Jump straight to a step that is already reachable (a click on a finished step in the rail).</summary>
-        public bool GoTo(OnboardingStep target)
-        {
-            if (target >= Step || Step > OnboardingStep.SignIn) return false;
-            Step = target;
-            return true;
-        }
-
-        /// <summary>The server refused the sign-in while the key was fetched: back to Zaloguj, the only step that helps.</summary>
+        // A server refusal during key provisioning requires a new sign-in.
         public void BackToSignIn()
         {
             SignedIn = false;
@@ -86,10 +70,8 @@ namespace GI_Subtitles.Views.Shell
             Step = OnboardingStep.SignIn;
         }
 
-        /// <summary>
-        /// What closing the window means for a first run, as the old chain's exit codes: 2 legal terms not accepted,
-        /// 1 not signed in, 3 no file key; 0 = setup is far enough to start the app.
-        /// </summary>
+        // Startup exit codes are 0 for ready, 1 for no sign-in,
+        // 2 for declined terms and 3 for a missing key.
         public int ExitCodeIfClosed
         {
             get
@@ -102,45 +84,36 @@ namespace GI_Subtitles.Views.Shell
             }
         }
 
-        /// <summary>
-        /// Finding the game in step 2 detects the dialogue area only when none is saved; a saved one (drawn by hand, or
-        /// set on an earlier run) is replaced only when the user clicks "Ustaw automatycznie".
-        /// </summary>
+        // Preserve a saved area unless the player requests automatic placement.
         public static bool ShouldAutoDetectRegion(bool savedRegionValid, bool userAsked) => userAsked || !savedRegionValid;
 
-        /// <summary>
-        /// Step 2's preview: the live frame once there is one to show, that is a frame is set, a capture of it exists for
-        /// the picked game and the game is on screen (found running, or the player drew this frame for this game).
-        /// Until then the picked game's sample line; the empty text only for a game without one.
-        /// </summary>
+        // Show only a capture matching the current game and frame.
+        // Otherwise prefer the game's sample to a blank preview.
         public static RegionPane PreviewPane(bool frameSet, bool pickedGameRunning, bool drawnJustNow, bool captured, bool hasSample) =>
             frameSet && captured && (pickedGameRunning || drawnJustNow) ? RegionPane.Live
             : hasSample ? RegionPane.Sample
             : RegionPane.Empty;
 
-        /// <summary>
-        /// Whether step 2 may capture the frame: always while the picked game runs (the picture stays current), and once
-        /// for a frame the player drew for this game; never a desktop the game is not on.
-        /// </summary>
+        // Capture while the selected game runs or once for a drawing made for that game.
+        // Never sample an unrelated desktop.
         public static bool ShouldCapture(bool frameSet, bool pickedGameRunning, bool drawnHere, bool capturedHere) =>
             frameSet && (pickedGameRunning || (drawnHere && !capturedHere));
 
-        /// <summary>A first run is due when no setup was ever completed or dismissed (2.3 and 2.4 users have one).</summary>
+        // A completed or dismissed setup satisfies first run.
         public static bool IsFirstRunNeeded(bool setupCompleted, bool setupDismissed) => !setupCompleted && !setupDismissed;
 
         public static bool IsFirstRunNeeded() =>
             IsFirstRunNeeded(Config.Get("SetupCompleted", false), Config.Get("SetupDismissed", false));
     }
 
-    /// <summary>Drawing the dialogue area by hand, before or after the main window exists.</summary>
     public static class RegionPicker
     {
-        /// <summary>"x,y,w,h" in physical pixels clamped to the desktop, or null when cancelled.</summary>
+        // Save x,y,width,height in physical pixels clamped to the desktop.
         public static string Pick(Func<System.Windows.Rect, bool> overlapPredicate = null)
         {
             var rect = Screenshot.Screenshot.GetRegion(WarnWhen(overlapPredicate));
             if (rect.IsEmpty || double.IsInfinity(rect.Width) || double.IsNaN(rect.Width) || rect.Width < 1 || rect.Height < 1) return null;
-            var desktop = System.Windows.Forms.SystemInformation.VirtualScreen;
+            var desktop = DesktopState.VirtualScreen;
             if (!CaptureRegionBounds.TryClamp((int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Width), (int)Math.Round(rect.Height),
                     desktop.Left, desktop.Top, desktop.Width, desktop.Height, out int x, out int y, out int w, out int h))
                 return null;
@@ -152,7 +125,6 @@ namespace GI_Subtitles.Views.Shell
             return $"{x},{y},{w},{h}";
         }
 
-        /// <summary>The outline is red while the frame is too small to be saved, or while <paramref name="overlap"/> says so.</summary>
         internal static Func<System.Windows.Rect, bool> WarnWhen(Func<System.Windows.Rect, bool> overlap) =>
             r => !HoldsDialogue(r) || overlap?.Invoke(r) == true;
 
@@ -166,7 +138,7 @@ namespace GI_Subtitles.Views.Shell
 
         internal static bool HoldsDialogue(System.Windows.Rect r)
         {
-            var screen = System.Windows.Forms.Screen.FromRectangle(
+            var screen = Screen.FromRectangle(
                 new System.Drawing.Rectangle((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height)).Bounds;
             return CaptureRegionBounds.HoldsDialogue(r.Width, r.Height, Math.Min(screen.Width, screen.Height));
         }

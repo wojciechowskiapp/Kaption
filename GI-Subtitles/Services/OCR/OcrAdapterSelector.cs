@@ -11,12 +11,8 @@ namespace GI_Subtitles.Services.OCR
 {
     internal readonly record struct OcrAdapterChoice(int Index, string Reason);
 
-    /// <summary>
-    /// Picks the GPU DirectML runs OCR on. ONNX Runtime's device id is an <c>EnumAdapters1</c> index, and index 0 is the
-    /// adapter driving the display: on a hybrid laptop that is the integrated GPU, so OCR ran there while the discrete
-    /// card sat idle (KAP-EF8C-C5CF: an Intel UHD read nothing next to an unused RTX 3050 Ti). Windows' own ranking
-    /// decides instead; machines with one GPU, or whose discrete card already drives the display, still get index 0.
-    /// </summary>
+    // DirectML uses EnumAdapters1 indices. On hybrid laptops index 0 often drives the display but leaves
+    // the faster discrete GPU idle, so use Windows' ranking.
     internal static class OcrAdapterSelector
     {
         private const string UserGpuPreferencesKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
@@ -27,15 +23,10 @@ namespace GI_Subtitles.Services.OCR
         private static int _inUseIndex;
         private static int _adapterListLogged;
 
-        /// <summary>The adapter the current GPU engine runs on (0 until one has loaded).</summary>
         public static int InUseIndex => Volatile.Read(ref _inUseIndex);
 
         internal static void RecordInUse(int index) => Volatile.Write(ref _inUseIndex, Math.Max(0, index));
 
-        /// <summary>
-        /// The first hardware adapter in Windows' ranking, as its <c>EnumAdapters1</c> index. Adapter 0 whenever the
-        /// ranking is missing or names nothing usable, which is what Kaption did before.
-        /// </summary>
         internal static OcrAdapterChoice Choose(
             IReadOnlyList<GpuAdapterInfo> adapters, IReadOnlyList<long> ranking, DxgiGpuPreference preference)
         {
@@ -55,7 +46,7 @@ namespace GI_Subtitles.Services.OCR
             return new OcrAdapterChoice(0, "no hardware GPU in Windows' ranking, DirectML default");
         }
 
-        /// <summary>The <c>GpuPreference=N;</c> field Windows graphics settings store per app, or null.</summary>
+        // Windows stores per-app preferences as GpuPreference=N.
         internal static int? ParseUserGpuPreference(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return null;
@@ -63,11 +54,11 @@ namespace GI_Subtitles.Services.OCR
             return match.Success && int.TryParse(match.Groups[1].Value, out int preference) ? preference : null;
         }
 
-        /// <summary>An explicit "Power saving" for Kaption is honoured; otherwise OCR gets the fast GPU.</summary>
+        // Respect an explicit power-saving choice.
         internal static DxgiGpuPreference PreferenceFor(int? userPreference) =>
             userPreference == 1 ? DxgiGpuPreference.MinimumPower : DxgiGpuPreference.HighPerformance;
 
-        /// <summary>Never throws: any failure answers adapter 0.</summary>
+        /// <summary>Fall back to adapter 0 when ranking fails.</summary>
         public static OcrAdapterChoice ChooseForThisProcess()
         {
             try

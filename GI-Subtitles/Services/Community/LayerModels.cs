@@ -3,11 +3,12 @@ using System.Globalization;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>The player's own version of one line, kept in <c>overrides.&lt;lang&gt;.json</c>.</summary>
+    // Player edits live in overrides.<lang>.json.
     public sealed class UserFix
     {
-        public UserFix(string en, string text, string was, string speaker, string note, DateTimeOffset savedAt)
+        public UserFix(string en, string text, string was, string speaker, string note, DateTimeOffset savedAt, string suggestionId = "")
         {
+            SuggestionId = suggestionId ?? "";
             En = (en ?? "").Trim();
             Text = text ?? "";
             Was = was ?? "";
@@ -24,12 +25,12 @@ namespace GI_Subtitles.Services.Community
         public string Speaker { get; }
         public string Note { get; }
         public DateTimeOffset SavedAt { get; }
+        /// <summary>The PendingSuggestion made from this fix. Empty when it stays on this PC and in files of older versions.</summary>
+        public string SuggestionId { get; }
     }
 
-    /// <summary>
-    /// One <c>GET /api/community/overlay</c> answer: <c>items</c> and <c>removed</c> (as entries with an empty target),
-    /// the server's <c>until</c> to send as the next <c>since</c>, and whether it is the full set rather than a delta.
-    /// </summary>
+    // GET /api/community/overlay returns a full set or a delta.
+    // Map removals to empty targets and pass until back as since.
     public sealed class CommunityOverlayPage
     {
         public static readonly CommunityOverlayPage Empty = new CommunityOverlayPage(Array.Empty<CommunityEntry>(), null, false);
@@ -46,7 +47,6 @@ namespace GI_Subtitles.Services.Community
         public bool Full { get; }
     }
 
-    /// <summary>One accepted community suggestion from <c>GET /api/community/overlay</c>.</summary>
     public sealed class CommunityEntry
     {
         public CommunityEntry(string en, string target, string acceptedAt)

@@ -6,31 +6,18 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Subtitles over the game's own text, the part nobody sees: with "Overlay.Placement" set to "OverText" (and
-    /// recordings off) this window is left out of Desktop Duplication, the screen read the dialogue is read with, and
-    /// the read check (Services/Capture/OverlayReadCheck.cs) proves by reading that the app no longer sees its own
-    /// panel. Only then, and only for reads through the reader it was proven for, does the panel stop being blacked
-    /// out (Services/Capture/OverlayReadProof.cs holds that). Windows saying "accepted" is never enough: the picture
-    /// Desktop Duplication hands out changes only where the screen is drawn again. The placement itself and its place
-    /// on the look page come with the next piece of work; until then the key has no control.
-    /// </summary>
+    // Desktop Duplication refreshes only redrawn pixels.
+    // Keep masking until a read proves exclusion for this reader.
     public partial class MainWindow
     {
-        /// <summary>
-        /// A check holds the capture tick while it runs, so it gives up soon. Over a picture that is drawing, a switch
-        /// reached the frames in 36 ms at most, and a whole check took 0.1 to 0.2 s in the spike, when it looked at a
-        /// plain screen copy once (it now looks once per counted frame, three small copies more). The benchmark's own,
-        /// slower limits are <see cref="OverlayReadLimits"/>'s defaults.
-        /// </summary>
+        // On a changing screen, exclusion took up to 36 ms and the single-copy check took 0.1–0.2 s.
+        // Keep the limit short because the check blocks capture.
         private static readonly OverlayReadLimits ReadCheckLimits = new() { StepMs = 400, TotalMs = 1200 };
 
         private readonly OverlayReadProof _readProof = new();
         private readonly SelfReadTripwire _selfRead = new();
         private OverlayReadHost _readCheckHost;
-        /// <summary>What Windows was last told about Desktop Duplication, and accepted.</summary>
         private bool _outOfDuplication;
-        /// <summary>The check asked Windows to show the overlay to screen capture again, and the hiding is owed back.</summary>
         private bool _windowsHidingLiftedForCheck;
 
         private void InitOverlayReadCheck()
@@ -42,68 +29,111 @@ namespace GI_Subtitles.Views
         private string DescribeOverlayReadCheck() =>
             !_readProof.Wanted ? "off" : $"read check: {_readProof.State}, checks without proof: {_readProof.ChecksWithoutProof}";
 
-        /// <summary>Which setup of a reader a proof is about: Desktop Duplication counts its restarts, a screen copy has none.</summary>
+        // A Desktop Duplication restart invalidates proof even
+        // when the backend object stays the same.
         private static long ReaderEpoch(IScreenCapture reader) => reader is DxgiScreenCapture duplication ? duplication.Restarts : 0;
 
-        /// <summary>
-        /// Whether a read through the capture backend is free of the subtitle panel right now. Asked at every such
-        /// read, after its capture: translation is running (so the check and the tripwire are watching), and the proof
-        /// is for the very reader in use, in the setup it is in.
-        /// </summary>
+        // Check proof after every capture.
+        // It applies only while translation monitors this reader configuration.
         private bool PanelProvenOutOfReads =>
             OCRTimer.IsEnabled && _readProof.Holds(_captureBackend, ReaderEpoch(_captureBackend));
 
         /// <summary>
-        /// The attribute follows the settings: on only for subtitles over the text with recordings off. A window that
-        /// never asked for it is never touched, so nothing changes for a player without the key.
+        /// The panel has touched the game's text since it was last put somewhere. Kept until it is moved,
+        /// so a line too short to reach the text does not cost a new check.
         /// </summary>
+        private bool _panelOnText;
+
+        private bool OverlapIntended => CaptureVisibility.OverlapIntended(_showInRecordings,
+            reading: OCRTimer.IsEnabled, undecided: _readProof.Undecided, proven: PanelProvenOutOfReads);
+
+        /// <summary>The picker warns of a frame under the panel only where the panel cannot stay on the text.</summary>
+        internal bool PanelMayLieOnText => !_showInRecordings && _readProof.State != OverlayReadState.InFrame;
+
+        // Another screen is read with a plain screen copy, and that shows the panel.
+        internal bool PanelMayLieOn(System.Windows.Rect pixels)
+        {
+            var main = _captureBackend switch
+            {
+                DxgiScreenCapture fast => fast.OutputBounds,
+                null => (System.Drawing.Rectangle?)GI_Subtitles.Core.Monitors.Screen.PrimaryScreen.Bounds, // nothing is read yet
+                _ => _dxgiScreenLeft,                                           // back on that screen the fast way takes over again
+            };
+            return PanelMayLieOnText && main is { } m && new System.Windows.Rect(m.X, m.Y, m.Width, m.Height).Contains(pixels);
+        }
+
+        internal OnTextRefusal WhyNotOnText => CaptureVisibility.WhyNotOnText(_showInRecordings, _readProof.State, _readProof.Undecided,
+            otherScreen: _dxgiScreenLeft != null, otherReader: _captureBackend is not DxgiScreenCapture);
+
+        internal string WhyNotOnTextLine() => WhyNotOnText switch
+        {
+            OnTextRefusal.Recordings => LocalizedString("Overlap_Why_Recordings", "To leave them here, turn off \"Show subtitles in recordings and streams\" under Subtitles › Look."),
+            OnTextRefusal.OtherScreen => LocalizedString("Overlap_Why_OtherScreen", "They can lie on the dialogue only when the game is on your main screen."),
+            OnTextRefusal.OtherReader => LocalizedString("Overlap_Why_OtherReader", "They can't stay here while Kaption's fast way of reading the screen isn't working on this PC."),
+            OnTextRefusal.SeesItself => LocalizedString("Overlap_Why_SeesItself", "They can't stay here: Kaption checked, and on this PC it reads its own translation too."),
+            OnTextRefusal.Unsure => LocalizedString("Overlap_Why_Unsure", "Kaption couldn't check whether it reads its own translation here. Drop the subtitles in this place again to repeat the check."),
+            _ => null,
+        };
+
+        private void NotePanelPlace(bool onText)
+        {
+            _panelOnText |= onText || _overlayStyle.OnDialogue;
+            if (_readProof.Wanted != CaptureVisibility.LeavesOutOfDuplication(_panelOnText, _showInRecordings)) ApplyDuplicationExclusion();
+        }
+
+        // The player moved the panel or the area: the next layout says anew whether it lies on the text, and there it is checked at once.
+        private void PanelPutDown()
+        {
+            _panelOnText = false;
+            if (_readProof.Wanted) _readProof.AskAgain(Environment.TickCount64);
+        }
+
+        // What the panel may do on the text has changed: the shade and the red warning follow.
+        private void SettlePanel()
+        {
+            if (_panelOnText) UpdateWindowHeightAndTopNow();
+            data?.SyncPlaceNote();
+        }
+
+        // Request exclusion only over game text with recordings off.
+        // Leave untouched windows alone.
         private void ApplyDuplicationExclusion()
         {
-            bool wanted = CaptureVisibility.LeavesOutOfDuplication(CaptureVisibility.Placement, _showInRecordings);
+            bool wanted = CaptureVisibility.LeavesOutOfDuplication(_panelOnText, _showInRecordings);
             long now = Environment.TickCount64;
-            // The proof goes with the wish, whether or not Windows has to be told anything.
             bool changed = _readProof.SettingsSay(wanted, now);
             if (wanted == _outOfDuplication || _mainWindowHandle == IntPtr.Zero) return;
             bool accepted = CaptureExclusion.TrySetOutOfDesktopDuplication(_mainWindowHandle, wanted);
             if (accepted) _outOfDuplication = wanted;
             Logger.Log.Info($"Subtitles over the game's text: the overlay is {(wanted ? "left out of" : "back in")} Desktop Duplication " +
                             $"(Windows {(accepted ? "accepted" : "refused")}).");
-            // The same wish told to Windows anew (it had refused before): what was proven meanwhile does not count.
+            // Reapplying a previously refused setting invalidates any intervening proof.
             if (!changed) _readProof.Forget(now);
         }
 
-        /// <summary>
-        /// Translation starts: nothing proven earlier counts, and the first capture tick runs the check before its
-        /// reads. Not here, in the start path: the check lets the window draw between its looks, which also lets a
-        /// hotkey through, and it needs the game drawing under the overlay, which a start from Settings does not have.
-        /// </summary>
+        // Check on the first foreground tick.
+        // Settings can obscure the game and the check pumps input.
         private void OnTranslationStarting()
         {
+            _panelOnText = _overlayStyle.OnDialogue || PanelTouchesReadArea();
             ApplyDuplicationExclusion();
-            _selfRead.Reset();
             _readProof.TranslationStarted(Environment.TickCount64);
         }
 
-        /// <summary>
-        /// On the capture tick, so with the game in front and before the tick's reads: the check after a start, a check
-        /// that proved nothing tried again (a still picture, something over the overlay), and a reader that was
-        /// replaced or set up again checked again. One comparison when nothing is asked for.
-        /// </summary>
-        /// <returns>
-        /// True when a check ran. It lets input through while it waits (a Stop, another window coming to the front), so
-        /// the tick that ran it must read nothing; the next tick starts from its own guards. Never throws: the caller
-        /// clears the tick's busy flag only after this returns.
-        /// </returns>
+        // Skip the tick after checking because focus or translation may have changed.
+        // Never throw past the caller's busy flag.
         private bool RunOverlayReadCheckIfDue()
         {
             if (!_readProof.Wanted) return false;
+            // With the game on another screen the next read changes to the plain screen copy, and that answers without a check.
+            if (_captureBackend is DxgiScreenCapture fast && !Covers(fast.OutputBounds, notify?.Region)) return false;
             try
             {
                 long now = Environment.TickCount64;
-                // The masks ask Holds at every read; this only gets the next check going when the proof no longer holds.
                 if (_readProof.State == OverlayReadState.OutOfFrame && !_readProof.Holds(_captureBackend, ReaderEpoch(_captureBackend)))
                     _readProof.Forget(now);
-                if (!_readProof.Due(now)) return false;
+                // Between two tries nothing is read under the panel.
+                if (_dragging || !_readProof.Due(now)) return _readProof.Undecided && PanelTouchesReadArea();
                 RunOverlayReadCheck();
             }
             catch (Exception ex)
@@ -113,7 +143,7 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>The capture backend was replaced (Desktop Duplication lost or back): nothing is known about the new one.</summary>
+        // A replacement backend must prove exclusion for itself.
         private void OnOverlayReaderReplaced()
         {
             if (_readProof.Wanted) _readProof.Forget(Environment.TickCount64);
@@ -129,8 +159,9 @@ namespace GI_Subtitles.Views
             OverlayReadResult result = null;
             try
             {
-                OverlayReadHost host = ReadCheckHost();
-                if (host != null) result = OverlayReadCheck.Run(host, ReadCheckLimits);
+                if (reader is not DxgiScreenCapture)
+                    result = new OverlayReadResult(OverlayReadState.InFrame, "a plain screen copy shows the overlay", 0, 0, 0, []);
+                else if (ReadCheckHost() is { } host) result = OverlayReadCheck.Run(host, ReadCheckLimits);
             }
             catch (Exception ex)
             {
@@ -142,28 +173,27 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // What the window is hidden from is not known now, so neither is what the check found.
                 result = null;
                 Logger.Log.Warn($"Overlay read check: the overlay could not be left as the settings say: {ex.Message}");
             }
 
             OverlayReadState state = result?.State ?? OverlayReadState.Unknown;
             string detail = result == null ? "the check could not be run to its end" : result.Reason;
-            // The reader the check looked through must still be the one in use, in the setup it had.
+            // The reader the check looked through must still be the one in use,
+            // in the setup it had.
             if (state == OverlayReadState.OutOfFrame && (!ReferenceEquals(reader, _captureBackend) || epoch != ReaderEpoch(_captureBackend)))
             {
                 state = OverlayReadState.Unknown;
                 detail = "the reader was replaced or set up again during the check";
             }
-            // False: a setting changed or a new reader came while the check ran, and the check that asked for is due.
             if (!_readProof.End(ticket, state, reader, epoch, Environment.TickCount64)) return;
+            SettlePanel();
 
-            // One line per start; after that only when the answer changed.
             if (first || state != before)
             {
                 Logger.Log.Info($"Overlay read check {(first ? "after a start" : "while translating")}: {state}" +
                                 (result != null ? $" in {result.ElapsedMs} ms" : "") +
-                                (state == OverlayReadState.OutOfFrame ? "." : $": {detail}. The panel stays blacked out of the app's reads."));
+                                (state == OverlayReadState.OutOfFrame ? "." : $": {detail}. The panel cannot stay on the dialogue."));
             }
         }
 
@@ -174,14 +204,10 @@ namespace GI_Subtitles.Views
             return _readCheckHost = new OverlayReadHost(this, root, () => _captureBackend, SetOverlayHiddenForCheck, KeepOverlayOnTop);
         }
 
-        /// <summary>The app's tick does this too: a window that was activated can go above the overlay.</summary>
         private void KeepOverlayOnTop() => SetWindowPos(_mainWindowHandle, -1, 0, 0, 0, 0, TopmostNoActivate);
 
-        /// <summary>
-        /// The check's switch. Shown (false): in every screen read, so the strip can be seen; Windows' own hiding is
-        /// lifted for the length of the check, and when Windows will not lift it nothing can be checked. Hidden (true):
-        /// out of Desktop Duplication only, so that a plain screen copy still shows the strip the reader must miss.
-        /// </summary>
+        // First verify the strip appears in both captures. Then hide it from Desktop Duplication alone
+        // so the plain screen copy still provides a visible reference.
         private bool SetOverlayHiddenForCheck(bool hidden)
         {
             if (hidden)
@@ -213,17 +239,22 @@ namespace GI_Subtitles.Views
                 _outOfDuplication = _readProof.Wanted;
         }
 
-        /// <summary>
-        /// Between checks: the text just read against the line on screen (Services/Capture/SelfRead.cs). Two own lines
-        /// in a row and the panel is blacked out of the reads again; the next start checks anew.
-        /// </summary>
-        private void WatchForOwnLine()
+        // The app's own line is never taken for dialogue. The picture and what was read from it are forgotten too:
+        // an unchanged picture is not read again, and the panel would stay on one line.
+        private void DropOwnLine()
         {
-            if (_readProof.State != OverlayReadState.OutOfFrame) return;
-            if (!_selfRead.Observe(ocrText, lastContent)) return;
-            _selfRead.Reset();
-            _readProof.Tripped();
-            Logger.Log.Warn("Overlay read check: the app read its own subtitle twice in a row. The panel is blacked out of its reads again until the next start.");
+            if (!_readProof.Wanted || !_selfRead.IsOwnLine(ocrText, lastContent)) return;
+            _readAwaitingOutcome = false;
+            bool wasProven = _readProof.State == OverlayReadState.OutOfFrame;
+            ResetOcrPipelineState(clearImageCaches: true);
+            if (!wasProven) return;
+            if (!_readProof.OwnLineRead(Environment.TickCount64))
+            {
+                Logger.Log.Warn("Overlay read check: the app read its own subtitle although the check had passed. The overlay is checked again.");
+                return;
+            }
+            Logger.Log.Error("Overlay read check: the app read its own subtitle twice in one run. The subtitles cannot stay on the dialogue until the next start.");
+            SettlePanel();
         }
     }
 }

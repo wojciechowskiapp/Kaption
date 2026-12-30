@@ -2,30 +2,27 @@ using System.Drawing;
 
 namespace GI_Subtitles.Services.Detection
 {
-    /// <summary>What a lookup of the game's own window found (process match only, never a title alone).</summary>
+    /// <summary>A title match alone cannot identify the game's own window.</summary>
     public enum GameWindowState { NotFound, Minimised, Found }
 
     public enum WatchStep { Wait, Ready, GiveUp }
 
     /// <summary>
-    /// While translation is off, the 1.5 s auto-start watch looks up the game's window. Once one usable client area has
-    /// held for <see cref="StableProbes"/> probes it is Ready: the area is decided for it, and again whenever another
-    /// client holds that long (the window moved or changed size). A minimised game waits without using up the try; a
-    /// game that never shows a usable window gives up once, so the Start card can offer the picker. UI thread only.
+    /// UI thread only. A minimised game does not use up the attempt to find a stable window.
     /// </summary>
     public sealed class DialogueAreaWatch
     {
-        /// <summary>About 3 s at the 1.5 s watch: a window still opening or switching to full screen settles first.</summary>
+        /// <summary>
+        /// At 1.5 s per probe, allow about 3 s for startup or a full-screen transition.
+        /// </summary>
         public const int StableProbes = 3;
 
-        /// <summary>Probes with the game in front and no usable, steady window before the card says it did not work.</summary>
         public const int MaxProbes = 12;
 
         private Rectangle? _last, _decidedFor;
         private int _steady, _probes;
         private bool _everDecided;
 
-        /// <summary>This session's try gave up: no usable window was ever seen.</summary>
         public bool GaveUp { get; private set; }
 
         public WatchStep Observe(GameWindowState state, Rectangle client)
@@ -54,7 +51,6 @@ namespace GI_Subtitles.Services.Detection
             return WatchStep.Wait;
         }
 
-        /// <summary>The area was decided for this client (placed, kept or widened).</summary>
         public void MarkDecided(Rectangle client)
         {
             _decidedFor = client;
@@ -62,19 +58,17 @@ namespace GI_Subtitles.Services.Detection
         }
 
         /// <summary>
-        /// The block could not be placed on this client (mostly off the screen): it is not asked again until the window
-        /// changes, and the probes still count toward giving up, so the Start card can offer the picker.
+        /// Retry placement only after the window changes.
+        /// Keep counting probes so the player can use the picker.
         /// </summary>
         public void MarkUnplaceable(Rectangle client) => _decidedFor = client;
 
-        /// <summary>The game left the front: a steady run has to start again.</summary>
         public void Interrupt()
         {
             _steady = 0;
             _last = null;
         }
 
-        /// <summary>The area changed some other way: the next steady window is decided again.</summary>
         public void Forget() => _decidedFor = null;
     }
 }

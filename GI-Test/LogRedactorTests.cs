@@ -1,13 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  LogRedactorTests.cs
-//  ---------------------------------------------------------------------------
-//  Every diagnostic bundle a user sends us and every crash report passes through
-//  LogRedactor, so these tests are the thing standing between a support request
-//  and a leaked session token. They cover the four categories it strips (tokens, secret-shaped
-//  config values, emails, Windows usernames) and — just as importantly — assert
-//  that the diagnostic payload itself survives, since a redactor that eats the
-//  logs is a redactor nobody will keep enabled.
-// ─────────────────────────────────────────────────────────────────────────────
+// Support bundles and crash reports need useful diagnostics without credentials or personal details.
 
 using System;
 using System.Linq;
@@ -21,8 +12,6 @@ namespace GI_Test
     [TestClass]
     public class LogRedactorTests
     {
-        // ── tokens ─────────────────────────────────────────────────────────
-
         [TestMethod]
         public void Scrub_JwtInProse_IsReplaced()
         {
@@ -36,9 +25,7 @@ namespace GI_Test
         [TestMethod]
         public void Scrub_JwtWithShortSignature_IsStillReplaced()
         {
-            // Regression: the first version of the pattern demanded 6+ characters
-            // in every segment, so an unsigned or truncated token walked straight
-            // through. A credential-shaped string is a credential.
+            // Unsigned and truncated tokens can have short segments and still expose credentials.
             string result = LogRedactor.Scrub("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln here");
 
             Assert.IsFalse(result.Contains("eyJhbGci"), $"Short-signature token survived: {result}");
@@ -52,8 +39,6 @@ namespace GI_Test
 
             Assert.IsFalse(result.Contains("eyJhbGci"));
         }
-
-        // ── secret-shaped config values ────────────────────────────────────
 
         [TestMethod]
         [DataRow("\"SentryDsn\": \"https://abc123@app.glitchtip.com/22273\"", "abc123")]
@@ -75,7 +60,7 @@ namespace GI_Test
             StringAssert.Contains(result, LogRedactor.RedactedValue);
         }
 
-        /// <summary>A shape of secret the services learn to hide is hidden in what a player sends us as well.</summary>
+        // Use the same secret fixtures as the services.
         [TestMethod]
         public void Scrub_HidesWhatTheServicesSharedTableHides()
         {
@@ -83,7 +68,7 @@ namespace GI_Test
             int secrets = 0;
             foreach (var c in table.RootElement.EnumerateArray())
             {
-                // The table's output says where the secrets are: what its markers stand for. [ip] is left out (LogRedactor says why).
+                // Markers identify sensitive fields. The desktop redactor excludes [ip].
                 string input = c.GetProperty("in").GetString();
                 string shape = string.Join("(.+)", Regex.Split(c.GetProperty("out").GetString(), @"(?:Bearer )?\[(?:redacted|jwt|webhook|email)\]").Select(Regex.Escape));
                 string result = LogRedactor.Scrub(input);
@@ -101,8 +86,7 @@ namespace GI_Test
         [TestMethod]
         public void Scrub_BuildCardLines_AndBuildWords_AreUntouched()
         {
-            // Only the remembered UID's value goes; the build card's own log lines never carry the digits, and a
-            // "build" key is not a "buildcard.uid" one.
+            // Redact only the saved UID value so unrelated build settings remain useful.
             foreach (string line in new[]
             {
                 "Build card opened for Genshin with the UID read from the screen.",
@@ -116,14 +100,11 @@ namespace GI_Test
         [TestMethod]
         public void Scrub_SecretRedaction_KeepsTheKeyVisible()
         {
-            // The key name is diagnostic — knowing a DSN was configured at all
-            // is often the answer. Only the value goes.
+            // The DSN key tells support whether reporting was configured. Only its value is sensitive.
             string result = LogRedactor.Scrub("\"SentryDsn\": \"https://abc@example.com/1\"");
 
             StringAssert.Contains(result, "SentryDsn");
         }
-
-        // ── emails ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void Scrub_Email_KeepsDomainMasksLocalPart()
@@ -135,8 +116,6 @@ namespace GI_Test
             StringAssert.Contains(result, "@example.com");
             StringAssert.Contains(result, "p***@example.com");
         }
-
-        // ── Windows usernames ──────────────────────────────────────────────
 
         [TestMethod]
         [DataRow(@"C:\Users\player\AppData\Roaming\Kaption\app.log", "player")]
@@ -159,14 +138,13 @@ namespace GI_Test
         [TestMethod]
         public void Scrub_UserPath_KeepsTheRestOfThePath()
         {
-            // Redacting the whole path would throw away which file we were
-            // touching, which is usually the point of the log line.
+            // Keep the file name for diagnosis while hiding the user directory.
             string result = LogRedactor.Scrub(@"C:\Users\player\AppData\Roaming\Kaption\app.log");
 
             StringAssert.Contains(result, @"AppData\Roaming\Kaption\app.log");
         }
 
-        /// <summary>A crash report keeps what failed and why, and none of the folders, also when a folder has an apostrophe.</summary>
+        // Apostrophes in folder names must not defeat crash report redaction.
         [TestMethod]
         [DataRow(@"Access to the path 'C:\Users\Jan\AppData\Local\Kaption' is denied. Retry 1/3", "Access to the path 'Kaption' is denied. Retry 1/3")]
         [DataRow(@"Access to the path 'C:\Users\Jan O'Neil\Kaption' is denied. Retry 1/3", "Access to the path 'Kaption' is denied. Retry 1/3")]
@@ -182,8 +160,6 @@ namespace GI_Test
         [DataRow("-nas")]
         public void ScrubForReport_DropsTheFoldersOfAShareNamedAfterThisPc(string suffix) =>
             Assert.AreEqual("Saving x.json failed", LogRedactor.ScrubForReport($@"Saving \\{Environment.MachineName}{suffix}\Games\Anna Nowak\x.json failed"));
-
-        // ── the payload must survive ───────────────────────────────────────
 
         [TestMethod]
         public void Scrub_OrdinaryLogLine_IsUntouched()
@@ -212,16 +188,12 @@ namespace GI_Test
             Assert.AreEqual(line, LogRedactor.Scrub(line));
         }
 
-        // ── null-safety ────────────────────────────────────────────────────
-
         [TestMethod]
         public void Scrub_NullOrEmpty_PassesThrough()
         {
             Assert.IsNull(LogRedactor.Scrub(null));
             Assert.AreEqual("", LogRedactor.Scrub(""));
         }
-
-        // ── ShortId ────────────────────────────────────────────────────────
 
         [TestMethod]
         public void ShortId_LongValue_IsTruncated()

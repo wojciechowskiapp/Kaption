@@ -7,7 +7,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>Phase C3 data for the Tips tab: materials, leveling, links, AI guide and priorities.</summary>
     [TestClass]
     public class CharacterTipsTests
     {
@@ -65,8 +64,7 @@ namespace GI_Test
             var pl = new Dictionary<string, string> { ["Hunter of Glacial Forest"] = "Łowca", ["Frigid Cold Arrow"] = "Mroźna strzała", ["Horn of Snow"] = "Róg śniegu" };
             var m = CharacterOverviewBuilder.Build(c.Find("1001"), c, new DictLookup(pl));
 
-            // Official build wins: best set/weapon/main stats come from it, not from the AI priority.
-            // Names a player looks for in the game read as the game shows them; the translation is the gloss.
+            // Official builds and leveling order take precedence over AI recommendations. Keep in-game names in English.
             var set = m.Highlights.Single(h => h.LabelKey == "Char_Tip_Set");
             Assert.AreEqual("Hunter of Glacial Forest", set.Text);
             Assert.AreEqual("Łowca", set.Gloss);
@@ -77,7 +75,6 @@ namespace GI_Test
             Assert.AreEqual("https://img.example/lc/23004.png", weapon.IconUrl);
             Assert.IsTrue(m.Highlights.Any(h => h.LabelKey == "Char_Tip_MainStats" && h.Text.Contains("CRIT Rate")));
 
-            // Official leveling order, not AI, in the English names the game shows.
             var leveling = m.Highlights.Single(h => h.LabelKey == "Char_Tip_Leveling");
             Assert.AreEqual("Frigid Cold Arrow (Basic)", leveling.Text);
             Assert.IsFalse(leveling.IsAi);
@@ -93,7 +90,6 @@ namespace GI_Test
 
             Assert.AreEqual("Prydwen", m.Links.Single().Label);
             Assert.AreEqual("Przegląd", m.Guide[0].Heading, "Polish guide preferred");
-            // The character's own page on the site, Polish or English by the interface (CharacterPageLink).
             Assert.AreEqual("https://kaption.one/pl/postacie/honkai-star-rail/march-7th/", m.PageUrlPl);
             Assert.AreEqual("https://kaption.one/characters/honkai-star-rail/march-7th/", m.PageUrlEn);
             Assert.IsTrue(m.HasTips);

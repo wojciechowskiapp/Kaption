@@ -9,11 +9,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Segmenter cost on a large dictionary. 60k synthetic entries plus 300 skill descriptions that
-    /// share the "Normal Attack" header and first sentence, the shape that made Genshin panels fail.
-    /// Loose budgets so slow CI hosts do not flake; the numbers are printed for the log.
-    /// </summary>
+    // The fixture mixes 60,000 entries with 300 Genshin-style skills sharing the Normal Attack header
+    // and first sentence. Unique text comes later.
     [TestClass]
     public class QuickTranslateSegmenterPerfTests
     {
@@ -63,8 +60,6 @@ namespace GI_Test
             Console.WriteLine($"matcher built: {dict.Count:N0} entries in {sw.ElapsedMilliseconds} ms");
         }
 
-        [ClassCleanup]
-        public static void Cleanup() => _matcher?.Dispose();
 
         [TestMethod]
         public void SkillPanel_SharedHeaders_ResolvesInBudget()
@@ -77,7 +72,7 @@ namespace GI_Test
 
             int probes = 0;
             var probe = QuickTranslateSegmenter.ProbeWith(_matcher);
-            Func<string, MatchProbe> counted = t => { probes++; return probe(t); };
+            Func<string, MatchProbe> counted = t => { probes++; return probe.Match(t); };
 
             var sw = Stopwatch.StartNew();
             var segs = QuickTranslateSegmenter.Segment(lines, counted);
@@ -94,8 +89,7 @@ namespace GI_Test
         [TestMethod]
         public void NothingMatches_FortyLines_InBudget()
         {
-            // The CI PC runs other jobs beside this one: a slow run gets two more chances, each on new text, so nothing
-            // comes from a cache.
+            // Retry twice on busy CI hosts with fresh text to avoid cached results.
             long best = long.MaxValue;
             for (int seed = 99; seed < 102 && best >= 1500; seed++)
             {

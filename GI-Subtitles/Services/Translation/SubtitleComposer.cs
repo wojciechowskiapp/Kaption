@@ -5,7 +5,6 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>One subtitle tick after the resolver: the text to paint and what "fix this line" records.</summary>
     public readonly struct ComposedSubtitle
     {
         public ComposedSubtitle(string key, string packText, string layered, string header, string content, bool isPrediction)
@@ -18,32 +17,27 @@ namespace GI_Subtitles.Services.Translation
             IsPrediction = isPrediction;
         }
 
-        /// <summary>The dictionary key that matched; "" for a prediction or no match.</summary>
+        /// <summary>Predictions and misses have no matched dictionary key.</summary>
         public string Key { get; }
-        /// <summary>The pack's own text for <see cref="Key"/>.</summary>
         public string PackText { get; }
-        /// <summary>With community and own fixes applied, before the player's name goes in.</summary>
+        /// <summary>Keep corrected text separate from the player's name substitution.</summary>
         public string Layered { get; }
         public string Header { get; }
-        /// <summary>The text to paint.</summary>
         public string Content { get; }
-        /// <summary>A chain prediction shown before the line was read.</summary>
         public bool IsPrediction { get; }
 
-        /// <summary>A line the matcher found: the last-shown record takes it, a prediction never.</summary>
+        /// <summary>
+        /// Only confirmed matches qualify for the player's last-line correction.
+        /// </summary>
         public bool Records => !IsPrediction && !string.IsNullOrEmpty(Key) && !string.IsNullOrEmpty(Layered);
     }
 
     /// <summary>
-    /// The text decisions of <c>MainWindow.UpdateText</c>, pure so they are testable: fixes over the pack, the
-    /// prediction while nothing is read, and the player's name last. No allocation unless a name is filled in.
+    /// Apply community fixes first, then personal fixes and finally the player's name.
+    /// Preview only while OCR has no text.
     /// </summary>
     public static class SubtitleComposer
     {
-        /// <param name="resolution">The resolver's answer; default when nothing was looked up.</param>
-        /// <param name="hasOcrText">The tick read text (the resolver ran, or the text was game UI).</param>
-        /// <param name="predicted">The chain prediction waiting to be shown, fixes already applied.</param>
-        /// <param name="nameTokens">The game's default player name as the text spells it (GameRegistry.PlayerNameTokens).</param>
         public static ComposedSubtitle Compose(in SubtitleResolution resolution, bool hasOcrText, string predicted,
                                                TranslationLayers layers, string playerName, IReadOnlyList<string> nameTokens = null)
         {
@@ -66,13 +60,12 @@ namespace GI_Subtitles.Services.Translation
             return new ComposedSubtitle(key, pack, content, header, WithPlayerName(content, playerName, nameTokens), prediction);
         }
 
-        /// <summary>The prediction as it would show once read: the same fixes over the pack.</summary>
+        /// <summary>Predictions must use the same corrections as confirmed lines.</summary>
         public static string Prediction(TranslationLayers layers, string enText, string translation) =>
             layers == null ? translation : layers.Resolve(enText, translation);
 
         /// <summary>
-        /// The game's default player name in the line ("Traveler", WuWa's "Rover") becomes the player's chosen name.
-        /// Without <paramref name="tokens"/> it is Genshin's "Traveler", as before manifests named it.
+        /// Use the game's default name token, falling back to Traveler when none is provided.
         /// </summary>
         public static string WithPlayerName(string content, string playerName, IReadOnlyList<string> tokens = null)
         {

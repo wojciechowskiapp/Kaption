@@ -8,10 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The browser's way back into the app. Any page or program on the PC can call the port: a call without this
-    /// sign-in's state must not end the player's sign-in, nor put its own words on the page.
-    /// </summary>
+    // Any page can call the local port. An invalid state must neither interrupt sign-in nor inject page text.
     [TestClass]
     public class LoopbackSignInTests
     {

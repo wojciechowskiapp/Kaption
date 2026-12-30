@@ -5,12 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// GI-Test's output has no DirectML.dll on purpose (the OCR goldens stay on the CPU), so Windows loads its 2021
-    /// inbox copy and DirectML fails with 887A0004. The GPU tests opt in with KAPTION_TEST_DIRECTML=1 and load the
-    /// package's copy first. Run them alone, before anything binds the inbox DLL:
-    /// <c>KAPTION_TEST_DIRECTML=1 dotnet test GI-Test/GI-Test.csproj --filter "TestCategory=DirectML"</c>.
-    /// </summary>
+    // CPU reference tests omit DirectML.dll. Windows can bind its 2021 copy and fail with 887A0004.
+    // Run GPU tests separately with KAPTION_TEST_DIRECTML=1 so the package DLL loads first.
     internal static class DirectMLTestSupport
     {
         private static readonly object Gate = new();

@@ -8,7 +8,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>"Fix this line": the last shown line, the fix layers over the pack, and the fix window (hotkey 9007, tray).</summary>
     public partial class MainWindow
     {
         private const int HOTKEY_ID_8 = HotkeySettingsManager.FixLineHotkeyId;
@@ -19,26 +18,27 @@ namespace GI_Subtitles.Views
         private SuggestFixWindow _suggestFixWindow;
         private bool _tellingNothingToFix;
 
-        /// <summary>The last line painted (tests record lines here to drive the hotkey).</summary>
         internal LastShownLineTracker LastShownLine => _lastShownLine;
 
-        /// <summary>The fix window now open, or null.</summary>
         internal SuggestFixWindow OpenFixWindow => _suggestFixWindow;
 
-        /// <summary>Shows the "nothing to fix yet" notice (title, body). Null shows the dialog; tests capture it here.</summary>
         internal Action<string, string> NothingToFixNotice { get; set; }
 
-        /// <summary>
-        /// The fixes for the game and language in use. A language or game reload replaces the matcher, so the registry
-        /// is asked again only then; every other tick is one reference compare.
-        /// </summary>
+        // A matcher change signals a new game or language.
+        // Avoid registry lookups on every tick.
         private TranslationLayers LayersFor(OptimizedMatcher matcher)
         {
-            if (data?.ActiveLocalPair != null) return null;
+            if (data?.ActiveLocalPair != null)
+            {
+                (_layers, _layersMatcher) = (null, null); // the pack's index would stay in memory for nothing
+                return null;
+            }
             if (_layers == null || !ReferenceEquals(matcher, _layersMatcher))
             {
-                var next = TranslationLayerRegistry.For(Config.Get("Game", "Genshin"), Config.Get("Output", "PL"));
-                // Another language (or a startup that was offline): fetch its community fixes, at most every 30 min.
+                var next = GameSwitchPending() ? TranslationLayerRegistry.For(Game, OutputLanguage)
+                    : TranslationLayerRegistry.For(Config.Get("Game", "Genshin"), Config.Get("Output", "PL"));
+                // Another language (or a startup that was offline): fetch
+                // its community fixes, at most every 30 min.
                 if (!ReferenceEquals(next, _layers))
                     CommunitySync.RefreshIfStale(next, () => App.LicenseService?.CurrentActivation?.DeviceSessionJwt);
                 _layers = next;
@@ -47,12 +47,26 @@ namespace GI_Subtitles.Views
             return _layers;
         }
 
-        /// <summary>Hot path: no allocation (see <see cref="LastShownLineTracker"/>).</summary>
         private void RememberShownLine(TranslationLayers layers, string enKey, string shown, string pack) =>
             _lastShownLine.Record(layers.Game, layers.Lang, enKey, shown, pack, _detectedNpcName, DateTime.UtcNow);
 
-        /// <summary>Opens the fix window for the last shown line, or says there is none yet.</summary>
-        /// <param name="fromHotkey">The game has focus: it gets it back when the window closes.</param>
+        private string _linesOf = App.LicenseService?.LastUserId;
+
+        // What was read, and a correction written about it, stay with the account that read it.
+        private void ForgetLinesOfTheLastAccount(bool sessionEnded)
+        {
+            string account = App.LicenseService?.LastUserId;
+            bool another = account != _linesOf;
+            _linesOf = account;
+            if (another || sessionEnded) _lastShownLine.Clear();
+            if (_suggestFixWindow is not { } open) return;
+            // The same player may sign in again and finish what they were writing. Until then nobody else reads it.
+            if (another || sessionEnded && open.IsUntouched) open.Close();
+            else if (sessionEnded) open.Hide();
+            else if (!open.IsVisible && App.LicenseService?.IsSignedOut == false) open.Show();
+        }
+
+        // Return focus to the game after a hotkey invocation.
         internal void OpenSuggestFix(bool fromHotkey)
         {
             try
@@ -65,9 +79,9 @@ namespace GI_Subtitles.Views
                 var lines = _lastShownLine.Snapshot();
                 var line = lines.Length == 0 ? default : lines[^1];
                 var open = _suggestFixWindow;
-                if (open != null)
+                if (open is { IsVisible: true })
                 {
-                    // A newer line replaces an untouched window; an edit in progress is never thrown away.
+                    // A new line may replace an untouched form. Preserve any edit in progress.
                     if (line.IsEmpty || line.Equals(open.Line) || !open.IsUntouched)
                     {
                         open.Activate();
@@ -83,7 +97,7 @@ namespace GI_Subtitles.Views
                     return;
                 }
                 var layers = TranslationLayerRegistry.For(line.Game, line.Lang);
-                if (!layers.IsLoaded) layers.EnsureLoaded(); // normally done in the background already
+                if (!layers.IsLoaded) layers.EnsureLoaded();
                 var window = new SuggestFixWindow(lines, layers, SuggestionSubmitter.Shared, returnTo);
                 window.Closed += (s, e) =>
                 {
@@ -100,8 +114,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // A dialog, not a balloon: Windows holds notifications back while a game runs full screen. The game gets
-        // focus back afterwards; a second press while the dialog is up does not stack another one.
+        // Fullscreen games can suppress balloons. Show one dialog and return focus to the game.
         private void TellNothingToFix(IntPtr returnTo, bool local = false)
         {
             if (_tellingNothingToFix) return;
@@ -123,7 +136,6 @@ namespace GI_Subtitles.Views
             RestoreForeground(returnTo);
         }
 
-        /// <summary>The "nothing to fix yet" message: names the shortcut when it is bound, else the tray entry.</summary>
         internal static (string Title, string Body) NothingToFixText(string combo, Func<string, string, string> localize)
         {
             string title = localize("fix_Nothing_Title", "No line to fix yet");

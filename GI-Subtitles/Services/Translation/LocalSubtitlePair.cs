@@ -10,10 +10,8 @@ using GI_Subtitles.Services.Data;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>
-    /// A local choice is scoped to the game and input. Never change Output, write to the pack
-    /// directory, store a picked folder, or reuse a matcher built for a different revision.
-    /// </summary>
+    // Scope local choices to game, input and revision.
+    // Leave Output and pack files untouched and never store the picked folder.
     internal sealed record LocalSubtitlePair
     {
         public string Game { get; }
@@ -31,8 +29,8 @@ namespace GI_Subtitles.Services.Translation
         public string FilePath(string extension = ".json") =>
             Path.Combine(DirectoryFor(Game), $"{Source}-{Target}-{Revision}{extension}");
 
-        // The regular pack retains its original Input and Output when a local source changes.
-        // Older local settings recorded just a target under the regular input language.
+        // Preserve regular pack languages.
+        // Older choices store only the target under the regular input language.
         public static LocalSubtitlePair Selected(string game, string input)
         {
             string value = Config.Get(Key(game, input), "");
@@ -66,8 +64,8 @@ namespace GI_Subtitles.Services.Translation
             DiscardIfUnused();
         }
 
-        // Retire only revisions we replaced ourselves, including a change
-        // deferred to the next start. Never sweep the player's directory.
+        // Remove only revisions we replaced, including deferred changes.
+        // Never sweep the player's directory.
         internal void RetireAfterLoad()
         {
             string key = Registration + ".Retired";
@@ -79,7 +77,7 @@ namespace GI_Subtitles.Services.Translation
                 if (hash.Length != 64 || hash == Revision || hash.AsSpan().ContainsAnyExcept("0123456789ABCDEF")) continue;
                 var old = new LocalSubtitlePair(Game, Source, Target, Count, hash);
                 old.DiscardIfUnused();
-                if (File.Exists(old.FilePath()) || File.Exists(old.FilePath(".gsmx.gisub")) || File.Exists(old.FilePath(".kmx.gisub")))
+                if (File.Exists(old.FilePath()))
                     locked.Add(hash);
             }
             if (locked.Count == 0) Config.Remove(key);
@@ -105,8 +103,6 @@ namespace GI_Subtitles.Services.Translation
         {
             if (Registered(Game, Source, Target)?.Revision == Revision) return;
             TryDelete(FilePath());
-            TryDelete(FilePath(".gsmx.gisub"));
-            TryDelete(FilePath(".kmx.gisub"));
         }
 
         private static void TryDelete(string file)
@@ -160,8 +156,8 @@ namespace GI_Subtitles.Services.Translation
             return Math.Min(512L << 20, index.Length) * 4 + Count * 256L;
         }
 
-        // A saved choice can outlive a file moved or replaced outside the app. Check it before
-        // selecting that choice, then again with the same handle the live dictionary reads.
+        // Players can replace files outside the app.
+        // Recheck using the same handle the live dictionary reads.
         public void Verify()
         {
             using var file = OpenIndex();
@@ -188,9 +184,8 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        // A restart is specifically for when two full dictionaries cannot coexist.
-        // Keep only fixed-size fingerprints on that path (32 MB at the million-row
-        // limit). They decide availability only, never which translation to show.
+        // If two dictionaries cannot fit, keep only fingerprints (32 MB for a million rows) until restart.
+        // They determine availability only and must never select a translation.
         private struct ProbeRow
         {
             public ulong Group, Alternate, Text;

@@ -10,16 +10,8 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>The three looks a skill-type marker can have, the same for every game.</summary>
     public enum SkillChipKind { Burst, Skill, Normal, Other }
 
-    /// <summary>
-    /// Text with skill-type markers ("Kamisato Art: Hyouka (E)") drawn as small chips after the name, the same way in
-    /// every list on the character page. Burst/Ultimate/Chain is filled in the element colour, Skill/Special outlined
-    /// in it, Normal/Basic attack outlined in the secondary ink, any other type outlined quietly. Screen readers keep
-    /// the plain text ("… (E)") as the automation name.
-    /// Usage: <c>&lt;TextBlock local:SkillChipText.Text="{Binding Title}"/&gt;</c> instead of <c>Text=</c>.
-    /// </summary>
     public static class SkillChipText
     {
         public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
@@ -28,8 +20,7 @@ namespace GI_Subtitles.Views
         public static string GetText(DependencyObject d) => (string)d.GetValue(TextProperty);
         public static void SetText(DependencyObject d, string value) => d.SetValue(TextProperty, value);
 
-        // The markers SkillMarkers writes: game shorthands and the rank markers of constellations, eidolons, mindscapes
-        // and Wuthering Waves' Resonance Chain (S1-S6).
+        // Match SkillMarkers abbreviations and rank notation, including Wuthering Waves S1–S6.
         private static readonly Regex Marker = new(
             @" \((Q|E|Atak|Basic|Skill|Ult|Special|Chain|Dodge|Assist|Talent|Technique|Liberation|Forte|Intro|Outro|Tune Break|[CEMS]\d)\)",
             RegexOptions.CultureInvariant);
@@ -42,7 +33,6 @@ namespace GI_Subtitles.Views
             _ => SkillChipKind.Other,
         };
 
-        /// <summary>The text cut into plain pieces and markers, in order (a marker piece has Text null).</summary>
         public static IReadOnlyList<(string Text, string Marker)> Split(string text)
         {
             var pieces = new List<(string, string)>();
@@ -73,7 +63,8 @@ namespace GI_Subtitles.Views
                 block.Inlines.Add(new Run(" "));
                 block.Inlines.Add(new InlineUIContainer(Chip(marker)) { BaselineAlignment = BaselineAlignment.Center });
             }
-            // Screen readers get what the text said before the chips: "Kamisato Art: Hyouka (E)".
+            // Screen readers get what the text said
+            // before the chips: "Kamisato Art: Hyouka (E)".
             AutomationProperties.SetName(block, text);
         }
 
@@ -123,7 +114,6 @@ namespace GI_Subtitles.Views
             return chip;
         }
 
-        // The page's view model (element colours) from inside any item template.
         private static Binding Page(string property) => new Binding("DataContext." + property)
         {
             RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(UserControl), 1),

@@ -8,21 +8,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Games
 {
-    /// <summary>
-    /// The games this build knows, from the embedded manifests. <see cref="Profiles"/> backs
-    /// <see cref="GameRegionProfile.RegisteredProfiles"/>; the lookups below replace the per-file switch statements
-    /// that used to list Genshin, Star Rail and ZZZ by hand.
-    /// </summary>
+    // Build the desktop game registry from embedded manifests.
     public sealed class GameRegistry
     {
         private static readonly Lazy<GameRegistry> Embedded =
             new Lazy<GameRegistry>(() => FromManifests(GameManifestLoader.LoadEmbedded()), LazyThreadSafetyMode.ExecutionAndPublication);
         private static GameRegistry _override;
 
-        /// <summary>The registry the app runs on: the embedded manifests, unless a test installed another.</summary>
         public static GameRegistry Current => Volatile.Read(ref _override) ?? Embedded.Value;
 
-        /// <summary>Tests: runs on <paramref name="registry"/> until the returned handle is disposed.</summary>
+        // Dispose the test override to restore the previous registry.
         public static IDisposable Use(GameRegistry registry)
         {
             GameRegistry previous = Interlocked.Exchange(ref _override, registry);
@@ -50,7 +45,6 @@ namespace GI_Subtitles.Services.Games
         /// <summary>Beta and live games in UI order: what the app offers.</summary>
         public IReadOnlyList<GameManifest> Listed { get; }
 
-        /// <summary>One profile per <see cref="Listed"/> game, same order.</summary>
         public IReadOnlyList<GameRegionProfile> Profiles { get; }
 
         private GameRegistry(IReadOnlyList<GameManifest> manifests)
@@ -91,7 +85,6 @@ namespace GI_Subtitles.Services.Games
             else map[key] = index;
         }
 
-        /// <summary>A registry over <paramref name="manifests"/> (any status), ordered by their order field.</summary>
         public static GameRegistry FromManifests(IEnumerable<GameManifest> manifests) =>
             new GameRegistry(manifests.Where(m => m != null).OrderBy(m => m.Order).ThenBy(m => m.Id, StringComparer.Ordinal).ToList());
 
@@ -119,14 +112,11 @@ namespace GI_Subtitles.Services.Games
             return !string.IsNullOrEmpty(key) && _bySpelling.TryGetValue(key, out int i) ? Listed[i] : null;
         }
 
-        /// <summary>The listed game with this wire id ("zzz"; any case); null when none.</summary>
         public GameManifest FindByWireId(string wireId) =>
             wireId != null && _byWireId.TryGetValue(wireId, out int i) ? Listed[i] : null;
 
-        /// <summary>
-        /// The listed game any of whose names (id, gameId, name, short name, aliases, legacy ids) matches on letters and
-        /// digits: "Honkai: Star Rail", "hsr" and "StarRail" all find Star Rail. For art and colours, never for data.
-        /// </summary>
+        // Loose matching includes alternate names and older IDs.
+        // Use it only for art and colours, never game data.
         public GameManifest FindLoose(string name)
         {
             string key = LooseKey(name);
@@ -139,51 +129,47 @@ namespace GI_Subtitles.Services.Games
         /// <summary>Languages some listed game takes community fixes in (the backend's COMMUNITY_LANGS).</summary>
         public IReadOnlyCollection<string> CommunityLanguages { get; }
 
-        /// <summary>
-        /// Whether the listed game with exactly this wire id takes community fixes in <paramref name="lang"/>: its
-        /// translation.sources lists "community" and its targets the language (the backend's COMMUNITY_TARGETS).
-        /// </summary>
+        // Match COMMUNITY_TARGETS using the exact wire ID, community source and target language.
         public bool TakesCommunityFixes(string wireId, string lang)
         {
             GameManifest m = FindByWireId(wireId);
             return m != null && string.Equals(m.Id, wireId, StringComparison.Ordinal) && m.Translation?.TakesCommunityFixes(lang) == true;
         }
 
-        /// <summary>Wire ids of the listed games, in UI order.</summary>
         public IEnumerable<string> WireIds => Listed.Select(m => m.Id);
 
-        /// <summary>Whether <paramref name="game"/> shows the one-time display-mode tip before its first start.</summary>
         public static bool ShowsDisplayModeTip(string game) => Current.Find(game)?.Desktop?.DisplayModeTip == true;
 
-        /// <summary>
-        /// The listed game with this wire id (a catalog's game) when its manifest offers Endgame teams
-        /// (desktop.endgameTeams) and names the site hub its guides live under; null otherwise.
-        /// </summary>
+        // Guide links require both the capability and a site hub.
         public static GameManifest EndgameTeamsGame(string wireId) =>
             Current.FindByWireId(wireId) is { Desktop.EndgameTeams: true, Site.Hub: { Length: > 0 } } m ? m : null;
 
-        /// <summary>
-        /// The spellings of the player's default name in <paramref name="game"/>'s subtitles, which the name chosen in
-        /// Settings replaces; an unknown game or a manifest without the field keeps "Traveler". Never allocates.
-        /// </summary>
+        public static GameManifest QuestGuidesGame(string wireId) =>
+            Current.FindByWireId(wireId) is { Desktop.QuestGuides: true, Site.Hub: { Length: > 0 } } m ? m : null;
+
+        // Unknown games or missing name tokens fall back to Traveler.
         public static IReadOnlyList<string> PlayerNameTokens(string game)
         {
             string[] tokens = Current.Find(game)?.Desktop?.PlayerNameTokens;
-            return tokens != null && tokens.Length > 0 ? tokens : GameDesktop.DefaultPlayerNameTokens;
+            if (tokens == null || tokens.Length == 0) return GameDesktop.DefaultPlayerNameTokens;
+            // A name the game prints comes off the screen. The one saved in Settings can belong to another game.
+            return Array.FindAll(tokens, t => !Array.Exists(PrintedNames(game), p => p.Token == t));
         }
 
-        /// <summary>
-        /// What the pack's English lines of <paramref name="game"/> hold where the game prints the player's name: the
-        /// manifest's word ("Rover"), else the builders' {NICKNAME}. Never allocates.
-        /// </summary>
+        // Pack keys use the manifest's name or the builders' {NICKNAME} placeholder.
         public static string PackNameToken(string game) =>
             Current.Find(game)?.Desktop?.PlayerNameTokens is { Length: > 0 } tokens ? tokens[0] : GameDesktop.DefaultPackNameToken;
 
-        /// <summary>The sample line setup shows for <paramref name="game"/> (any GameId or alias); null for an unknown game or an incomplete line.</summary>
+        public static GamePrintedName[] PrintedNames(string game) => Current.Find(game)?.Desktop?.PrintedNames ?? [];
+
+        // What the pack holds where the game prints a name of any length.
+        public static string[] NameStandIns(string game) =>
+            PrintedNames(game).Select(p => p.Token).Prepend(PackNameToken(game)).Distinct(StringComparer.Ordinal).ToArray();
+
         public static GameSampleLine SampleLine(string game) =>
             Current.Find(game)?.Desktop?.Sample is { IsComplete: true } sample ? sample : null;
 
-        /// <summary>Whether <paramref name="game"/>'s manifest says beta (listed, its first pack may not be out yet).</summary>
+        // Beta games can be listed before their first pack is available.
         public static bool IsBeta(string game) => Current.Find(game)?.Status == GameManifest.StatusBeta;
     }
 }

@@ -2,14 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Services.Data;
 using GI_Subtitles.Services.Notices.WhatsNew;
+using GI_Subtitles.Services.Observability;
 using GI_Subtitles.Services.Translation;
+using GI_Subtitles.Services.Usage;
 using GI_Subtitles.Views;
 using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -122,6 +127,56 @@ public class OnboardingPackTests
             SaveManifest();
             using (var file = File.OpenWrite(PackPath)) file.SetLength(file.Length - 16);
             Expect(MarkState.Warning, "the header survived a cut pack");
+        });
+    }
+
+    // Minus and screen readers toggle a box without a click.
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(false, false, true)]
+    public void APrivacyOptOut_IsKept_HoweverItWasMade_AndNeverPretendsToBeSaved(bool crash, bool usage, bool firstRun = false)
+    {
+        RenderTestKit.RunSta(() =>
+        {
+            string[] keys = [CrashConsent.EnabledKey, CrashConsent.TextVersionKey, CrashConsent.PromptShownKey, CrashConsent.PromptShownAtKey,
+                CrashConsent.QuestionVersionKey, CrashConsent.PcFactsKey, UsageConsent.EnabledKey, UsageConsent.AskedKey];
+            var before = keys.Where(Config.Has).ToDictionary(key => key, key => Config.Get<object>(key));
+            OnboardingWindow setup = null;
+            try
+            {
+                CrashConsent.Default.Answer(true, "test");
+                UsageConsent.Default.Answer(true, "test");
+                setup = new OnboardingWindow(null, firstRun ? OnboardingMode.FirstRun : OnboardingMode.Rerun);
+                setup.EulaCheck.IsChecked = true;
+                if (setup.CrashCheck.IsChecked != crash) Toggle(setup.CrashCheck);
+                if (setup.UsageCheck.IsChecked != usage) Toggle(setup.UsageCheck);
+                static void Toggle(System.Windows.Controls.CheckBox box) =>
+                    ((IToggleProvider)new CheckBoxAutomationPeer(box).GetPattern(PatternInterface.Toggle)).Toggle();
+                static (bool, bool) Saved()
+                {
+                    using var saved = JsonDocument.Parse(File.ReadAllText(Config.SettingsFilePath));
+                    return (saved.RootElement.GetProperty(CrashConsent.EnabledKey).GetBoolean(),
+                        saved.RootElement.GetProperty(UsageConsent.EnabledKey).GetBoolean());
+                }
+                void Next() => setup.NextButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                using (File.Open(Config.SettingsFilePath, FileMode.Open, FileAccess.Read, FileShare.None)) Next();
+                Assert.AreEqual((OnboardingStep.Welcome, Visibility.Visible), (setup.Flow.Step, setup.PrivacyError.Visibility));
+                Assert.AreEqual((true, true), Saved());
+                Next();
+                Assert.AreNotEqual(OnboardingStep.Welcome, setup.Flow.Step);
+                Assert.AreEqual((crash, usage), Saved());
+            }
+            finally
+            {
+                // A first setup asks before it closes.
+                typeof(OnboardingWindow).GetField("_finishing", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(setup, true);
+                setup.Close();
+                foreach (string key in keys)
+                    if (before.TryGetValue(key, out var value)) Config.Set(key, value);
+                    else Config.Remove(key);
+            }
         });
     }
 
@@ -289,7 +344,7 @@ public class OnboardingPackTests
             Config.Set("Game", _game);
             Config.Set("Output", "other");
             home.TrackSetupSync(App.InitialStartupStatus.DownloadingTranslations, sync.Task);
-            Config.Set("Output", _language); // the selection changes while that sync is still running
+            Config.Set("Output", _language);
             DictionarySyncService.PublishProgress(new("other", _language, 0.1, 100));
             ReachPrepare(rerun, _game);
             WaitForPack(rerun.PackMark);

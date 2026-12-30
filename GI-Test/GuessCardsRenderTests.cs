@@ -12,21 +12,17 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Start page's "Nowość w Kaption" card and the ranking strip, and the Help page's guess row, filled through the
-    /// window's own static code, dark and light, Polish and English. Output: %TEMP%\kaption-render\guess-*.png.
-    /// </summary>
     [TestClass]
     public class GuessCardsRenderTests
     {
         [TestMethod]
-        public void RendersTheSpotlightTheStripAndTheHelpRow()
+        public void RendersTheSpotlightAndTheStrip()
         {
             var written = new List<string>();
             RunSta(() =>
             {
                 string repo = RepoRoot();
-                ImageSource Art(string asset) => AmbienceArt.LoadFile(Path.Combine(repo, "GI-Subtitles", "Assets", "Ambience", asset + ".jpg"));
+                ImageSource Art(string game) => GamePicture(AmbienceArt.Scene(game, "game"));
                 foreach (string palette in WindowRenderTests.Palettes)
                 foreach (string lang in new[] { "pl-PL", "en-US" })
                 {
@@ -58,7 +54,6 @@ namespace GI_Test
                     Layout(host, 1280, 1000);
                     written.Add(Save(Snapshot(host), $"guess-start-one-row-{tag}.png"));
 
-                    // What most players meet once Endfield's pack is public: its row over the guess row, and all three rows.
                     var endfield = SpotlightRules.Rows(new SpotlightInputs { SetupCompleted = true, EndfieldPolishListed = true, EndfieldGameVersion = "1.6" });
                     Assert.IsTrue(SettingsWindow.ApplySpotlightTo(Find, endfield, "Gendle", Art("wuwa"), Art("genshin"), L, B("GameWuWaBrush"),
                         B("GameGenshinBrush"), Art("endfield"), B("GameEndfieldBrush")));
@@ -76,12 +71,6 @@ namespace GI_Test
                     Assert.AreEqual(14, ((FrameworkElement)Find("SpotlightGuessRow")).Margin.Top);
                     Layout(host, 1280, 1280);
                     written.Add(Save(Snapshot(host), $"guess-start-three-rows-{tag}.png"));
-
-                    ((TextBlock)Find("GuessCommunityBody")).Text = SettingsWindow.GuessCommunityText(L);
-                    StringAssert.Contains(((TextBlock)Find("GuessCommunityBody")).Text, lang == "pl-PL" ? "Wuwdle i Endle" : "Wuwdle and Endle");
-                    Select(window, SettingsNavigation.Help);
-                    Layout(host, 1280, 1000);
-                    written.Add(Save(Snapshot(host), $"guess-help-{tag}.png"));
                 }
             });
             foreach (string p in written) Console.WriteLine(p);

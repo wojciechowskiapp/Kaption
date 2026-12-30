@@ -5,10 +5,6 @@ using GI_Subtitles.Services.Rendering;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// A look card's sample: the overlay's own panel in that look over a bright scene, every card at the same scale, so
-    /// the three show their difference (size, outline, panel, spacing) instead of describing it.
-    /// </summary>
     public class PresetSwatch : Border
     {
         /// <summary>One scale for every card, so Kino's larger letters stay larger.</summary>
@@ -18,7 +14,6 @@ namespace GI_Subtitles.Views.Shell
             typeof(PresetSwatch), new FrameworkPropertyMetadata(OverlayPreset.Classic, (d, _) => ((PresetSwatch)d).Apply()));
         public static readonly DependencyProperty SampleProperty = DependencyProperty.Register(nameof(Sample), typeof(string),
             typeof(PresetSwatch), new FrameworkPropertyMetadata("Ej, poczekaj!", (d, _) => ((PresetSwatch)d).Apply()));
-        /// <summary>The face the overlay uses now, so the cards show it too.</summary>
         public static readonly DependencyProperty FaceProperty = DependencyProperty.Register(nameof(Face), typeof(string),
             typeof(PresetSwatch), new FrameworkPropertyMetadata(SubtitleOverlayDefaults.FontFamily, (d, _) => ((PresetSwatch)d).Apply()));
 

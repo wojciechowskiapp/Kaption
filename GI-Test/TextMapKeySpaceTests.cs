@@ -1,26 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  TextMapKeySpaceTests.cs
-//  ---------------------------------------------------------------------------
-//  The publish pipeline joins the EN TextMap and the target-language TextMap
-//  BY ID (the pack builder). Every game therefore has to have exactly
-//  one EN key space end to end, and ZZZ is the game where that is easy to get
-//  wrong: upstream ships a string-keyed TextMap
-//  ("Main_Chat_Chapter01_3000024_01") while everything Kaption produces —
-//  the dialogue graph, the bundle's textmap_en section, the file
-//  the ZZZ translation script writes — is keyed by numeric content hashes.
-//
-//  Feed the pack builder the wrong one and zero ids overlap. Before the
-//  guard below, it printed "REFUSING TO WRITE" *after* fs.writeFileSync, so
-//  the empty pack was already on disk for the publish script to encrypt
-//  and upload. These tests pin both halves: the refusal, and the fact that
-//  nothing is written when it refuses.
-//
-//  Genshin and HSR ride on the same guard — a --en from a different patch
-//  than --in is the same failure with a different cause.
-//
-//  These shell out to the real script, because the bug lived in the script's
-//  statement order and only an end-to-end run can catch that.
-// ─────────────────────────────────────────────────────────────────────────────
+// Pack building joins translations by ID. ZZZ upstream uses string keys while the graph and translations use numeric hashes.
+// Run the real script to ensure a failed join cannot leave an empty pack ready for publication.
 
 using System;
 using System.Collections.Generic;
@@ -51,16 +30,13 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } catch { /* best-effort */ }
+            try { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } catch { }
         }
-
-        // ── fixtures ─────────────────────────────────────────────────────
 
         private static string EnglishAt(int i) => $"Line number {i} spoken by somebody in a scene.";
         private static string PolishAt(int i) => $"Kwestia numer {i} wypowiedziana przez kogos w scenie.";
 
-        /// <summary>What the ZZZ gamedata builder emits, and what
-        /// the ZZZ translation script is fed: numeric content-hash keys.</summary>
+        // Numeric content hashes come from the ZZZ gamedata builder.
         private string WriteNumericKeyedEn()
         {
             var map = new Dictionary<string, string>();
@@ -68,7 +44,6 @@ namespace GI_Test
             return Write("TextMapEN-numeric.json", map);
         }
 
-        /// <summary>What the ZZZ translation script writes: same ids, translated values.</summary>
         private string WriteNumericKeyedPl()
         {
             var map = new Dictionary<string, string>();
@@ -92,12 +67,7 @@ namespace GI_Test
             return p;
         }
 
-        // ── the regression ───────────────────────────────────────────────
-
-        /// <summary>
-        /// The happy path, so the failure test below can't pass just because
-        /// the script is broken for everyone.
-        /// </summary>
+        // Confirm a valid merge succeeds so unrelated script failures cannot satisfy the refusal test.
         [TestMethod]
         public void MergeTextMap_MatchingKeySpaces_WritesThePack()
         {
@@ -110,18 +80,10 @@ namespace GI_Test
 
             var merged = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(outPath));
             Assert.AreEqual(EntryCount, merged.Count);
-            // The published pack is keyed by ENGLISH TEXT — that's the whole
-            // point of merging at publish time. The ids only have to agree
-            // long enough to perform the join.
+            // IDs are only join keys. The published pack uses English text as keys.
             Assert.AreEqual(PolishAt(7), merged[EnglishAt(7)]);
         }
 
-        /// <summary>
-        /// THE test. Hand the merge the string-keyed upstream ZZZ TextMap
-        /// against a numeric-keyed PL file — the exact mistake Publish Studio
-        /// Phase 7 used to be set up to make — and it must refuse AND leave
-        /// nothing behind.
-        /// </summary>
         [TestMethod]
         public void MergeTextMap_MismatchedKeySpaces_RefusesAndWritesNothing()
         {
@@ -134,18 +96,13 @@ namespace GI_Test
                 "REFUSING TO WRITE must actually refuse to write — the check used to run " +
                 "after fs.writeFileSync, leaving the empty pack on disk for the next step");
 
-            // The diagnostic is the only thing standing between an operator and
-            // an afternoon of confusion, so pin its substance.
             StringAssert.Contains(run.Output, "REFUSING TO WRITE");
             StringAssert.Contains(run.Output, "key space");
             StringAssert.Contains(run.Output, "Main_Chat_Chapter01_3000000_01",
                 "the failure must show sample keys from both sides so the mismatch is visible");
         }
 
-        /// <summary>
-        /// Same guard, the Genshin/HSR-shaped cause: EN and target from
-        /// different patches, so the hash ids have been reassigned.
-        /// </summary>
+        // Mixing Genshin or Star Rail patches can also leave the two files with unrelated hashes.
         [TestMethod]
         public void MergeTextMap_IdsFromDifferentPatches_RefusesAndWritesNothing()
         {
@@ -158,8 +115,6 @@ namespace GI_Test
             Assert.AreNotEqual(0, run.ExitCode);
             Assert.IsFalse(File.Exists(outPath));
         }
-
-        // ── plumbing ─────────────────────────────────────────────────────
 
         private sealed class RunOutcome
         {
@@ -205,11 +160,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Walk up from the test assembly until we find the repo (identified by
-        /// the pack builder's script). Beats hard-coding a path that breaks the
-        /// moment someone clones elsewhere.
-        /// </summary>
         private static string FindRepoRoot()
         {
             var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

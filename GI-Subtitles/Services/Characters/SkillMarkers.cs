@@ -5,7 +5,6 @@ using System.Text;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>A skill name as it may appear in text, and the marker that follows it there.</summary>
     public sealed class SkillReference
     {
         public SkillReference(string name, string marker, int index)
@@ -21,14 +20,9 @@ namespace GI_Subtitles.Services.Characters
         public int Index { get; }
     }
 
-    /// <summary>
-    /// The game's shorthand for a skill's type, written after its name wherever it appears outside its own card:
-    /// "Fluttering Hasode (E)", "Six Paths of Sage Silkcraft (C1)". Skill cards keep their own badge.
-    /// </summary>
+    // Show shorthand outside the skill's card. The card already has its own badge.
     public static class SkillMarkers
     {
-        // Words that already name the type in a skill's own name ("Ultimate: Lingering Snow", "Basic Attack: …",
-        // Wuthering Waves' "Tune Break: Sword").
         private static readonly string[] TypeWords =
             { "Attack", "Ultimate", "Dodge", "Dash", "Assist", "Counter", "Passive", "Ability", "Technique", "Talent", "Tune Break" };
 
@@ -39,17 +33,12 @@ namespace GI_Subtitles.Services.Characters
                 ["constellation"] = "C", ["eidolon"] = "E", ["mindscape"] = "M", ["sequence"] = "S",
             };
 
-        /// <summary>"C", "E", "M" or "S" for a rank kind; "" for a skill.</summary>
         public static string RankLetterOfKind(string kind) =>
             kind != null && RankKindLetters.TryGetValue(kind, out var letter) ? letter : "";
 
-        /// <summary>True for a rank: a constellation, eidolon, mindscape or Resonance Chain node.</summary>
         public static bool IsRankKind(string kind) => RankLetterOfKind(kind).Length > 0;
 
-        /// <summary>"(E)", "(Q)", "(Atak)", "(Skill)", "(C3)", "(S2)", …; "" for kinds the game has no shorthand for.</summary>
-        /// <param name="game">Wire id: "genshin", "starrail", "zzz" or "wuwa".</param>
-        /// <param name="rank">1-based position among the character's constellations / eidolons / mindscapes / chain nodes.</param>
-        /// <param name="englishName">The skill's name; a name that already states its type gets no marker.</param>
+        // Rank positions start at one. Omit the marker when the name already includes the skill type.
         public static string For(string game, string kind, int rank = 0, string englishName = null)
         {
             string k = (kind ?? "").ToLowerInvariant();
@@ -107,10 +96,7 @@ namespace GI_Subtitles.Services.Characters
             return markers;
         }
 
-        /// <summary>
-        /// The game's letter for a rank: Genshin C(onstellation), Star Rail E(idolon), ZZZ M(indscape), Wuthering Waves
-        /// S (Resonance Chain); "" otherwise.
-        /// </summary>
+        // Use C for constellations, E for eidolons, M for mindscapes and S for Resonance Chain nodes.
         public static string RankLetter(string game)
         {
             switch ((game ?? "").ToLowerInvariant())
@@ -130,14 +116,10 @@ namespace GI_Subtitles.Services.Characters
             return letter.Length == 0 || rank < 0 || rank > CharacterCatalog.MaxRank ? "" : letter + rank;
         }
 
-        /// <summary>"Name (E)", or the name alone when the kind has no marker.</summary>
         public static string WithMarker(string name, string marker) =>
             string.IsNullOrEmpty(marker) || string.IsNullOrEmpty(name) ? name ?? "" : name + " " + marker;
 
-        /// <summary>
-        /// Puts each skill's marker after its name in free text, once per mention: whole names only, never twice,
-        /// never inside a possessive ("Hasode's"). <paramref name="self"/> skips the skill whose own text this is.
-        /// </summary>
+        // Mark whole names once. Skip the skill itself and never split a possessive.
         public static string Annotate(string text, IReadOnlyList<SkillReference> references, int self = -1)
         {
             if (string.IsNullOrEmpty(text) || references == null || references.Count == 0) return text ?? "";

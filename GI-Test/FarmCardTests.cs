@@ -7,7 +7,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The farm card's data and decisions: schedule and showcase parsing, the model, the trigger, placement.</summary>
     [TestClass]
     public class FarmCardTests
     {
@@ -229,7 +228,6 @@ namespace GI_Test
             var p = FarmCardPlacement.Compute(work, card, new[] { new Rect(560, 1100, 1440, 260) });
             Assert.AreEqual(new Point(2560 - 505 - FarmCardPlacement.Margin, FarmCardPlacement.Margin), p);
 
-            // A region reaching into the top-right corner pushes the card to the top-left.
             var tall = FarmCardPlacement.Compute(work, card, new[] { new Rect(1800, 0, 760, 900) });
             Assert.AreEqual(FarmCardPlacement.Margin, tall.X);
             Assert.IsFalse(new Rect(tall, card).IntersectsWith(new Rect(1800, 0, 760, 900)));

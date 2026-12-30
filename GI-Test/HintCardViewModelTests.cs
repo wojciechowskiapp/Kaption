@@ -6,10 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the hint card draws follows the player's own shortcuts (Views/HintCardViewModel): a changed key shows
-    /// the new combination, and a shortcut that is not bound is never named.
-    /// </summary>
+    // Never suggest a shortcut the player has not bound.
     [TestClass]
     public class HintCardViewModelTests
     {
@@ -34,7 +31,6 @@ namespace GI_Test
             Assert.AreEqual("Translate any text on screen", sheet.Rows[0].Label);
             Assert.AreEqual(new HintLine("", "Ctrl+Shift+D", " shows this again"), sheet.Footer);
 
-            // The player moved "hide subtitles" to Alt+H and quick translate to Ctrl+T: the sheet says so.
             var keys = Defaults();
             keys[HintCatalog.KeyHideSubtitles] = "Alt+H";
             keys[HintCatalog.KeyQuickTranslate] = "Ctrl+T";
@@ -71,7 +67,6 @@ namespace GI_Test
             var plain = HintCardViewModel.Line(HintCatalog.EchoSubtitlesBack, Bound(keys), English);
             Assert.AreEqual(new HintLine("Subtitles are back.", null, ""), plain.Message);
 
-            // A tip borrows its first sentence from the Start card and has a clock.
             var tip = HintCardViewModel.Line(HintCatalog.TipNoMatch, Bound(keys), English);
             Assert.AreEqual("Kaption sees text but can't find the line. Check that the game's text is in English.", tip.Message.Before);
             Assert.IsTrue(tip.HasClock);

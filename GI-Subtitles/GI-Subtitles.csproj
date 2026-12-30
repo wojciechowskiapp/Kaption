@@ -1,137 +1,66 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Target framework history:
-         net48 → net8.0-windows on 2026-04-23 (phases 1-6).
-         net8.0-windows → net10.0-windows on 2026-04-24 (Phase 7) after stable
-         SDK 10.0.203 became available on the dev box. net10 is the current
-         LTS (Nov 2025 → Nov 2028 support), vs net8 LTS ending Nov 2026.
-         net9 was deliberately skipped because dotnet/sdk#43461 excluded
-         PresentationCore from publish; net10 resolves that path.
-         net10.0-windows → net11.0-windows on 2026-11-12, two
-         days after .NET 11 GA (STS, supported to 2028-11-14).
-
-         Key carry-overs:
-           * Workstation GC + DATAS explicitly disabled via runtimeconfig
-             (DATAS is default-ON from net9+ but hurts our burst workload).
-           * All phase 1-6 perf work (float[128*128], FrozenDictionary,
-             [GeneratedRegex], Span<char>, SocketsHttpHandler, stackalloc)
-             carries forward unchanged — net10 is an additive step. -->
+    <!-- runtimeconfig disables DATAS because it slows burst workloads under workstation GC. -->
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <!-- MainWindow + Screenshot use System.Windows.Forms types (Screen,
-         NotifyIcon). UseWPF alone does not pull Windows Forms in. -->
-    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Windows Forms would add 23 MB per install and 8 MB per download. -->
 
     <OutputType>WinExe</OutputType>
     <RootNamespace>GI_Subtitles</RootNamespace>
     <AssemblyName>Kaption</AssemblyName>
-    <!-- LangVersion lives in Directory.Build.props. Nullable left disabled;
-         flip per-file later. ImplicitUsings off — would churn every file. -->
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-    <!-- Silence warnings that don't apply to our shape:
-         - CA1416: net11.0-windows + manifest + Velopack Windows-only dist
-           make Windows-platform warnings pure noise (600+ fires).
-         - WFO0003: WinForms asks us to migrate DPI settings from
-           app.manifest to the ApplicationHighDpiMode MSBuild property.
-           Our WPF+WinForms hybrid has the manifest-based dpiAwareness
-           tested and working since net48; changing the DPI config path
-           has real behavioral risk (multi-monitor mixed-DPI math,
-           overlay positioning). Defer to a dedicated DPI-migration PR
-           with smoke tests on mixed-DPI rig. -->
-    <NoWarn>$(NoWarn);CA1416;WFO0003</NoWarn>
+    <!-- CA1416 is redundant for this Windows-only application and installer. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
 
-    <!--
-      Velopack owns the process entry point: Main() must call
-      VelopackApp.Build().Run() BEFORE WPF's Application.Run bootstraps, so
-      the installer's hook-mode invocations (veloapp-install, obsoleted,
-      firstrun, restarted) can short-circuit without ever spinning up the
-      UI. We declare our own [STAThread] Main in App.xaml.cs and point
-      StartupObject at it; App.xaml drops to <Page/> below (via the item-
-      group override) so the XAML toolchain doesn't auto-generate a
-      competing Main. This is the OFFICIALLY documented Velopack pattern
-      for WPF on .NET 8 per docs.velopack.io/getting-started/csharp.
-    -->
+    <!-- Velopack must process installer hooks before WPF starts. See docs.velopack.io/getting-started/csharp. -->
     <StartupObject>GI_Subtitles.App</StartupObject>
 
-    <!-- Branded icon + manifest from the old csproj. Both sit next to the
-         .csproj on disk. -->
     <ApplicationIcon>Resources\kaption.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
-    <!-- Release config targets x64 to match the legacy csproj and so the
-         OnnxRuntime.DirectML native-DLL copy gates through correctly. -->
+    <!-- Target x64 in Release so the ONNX Runtime package copies the native DirectML libraries. -->
     <PlatformTarget Condition=" '$(Configuration)' == 'Release' ">x64</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
 
-    <!-- RuntimeIdentifiers declaration pre-populates the win-x64 leg of
-         the restore graph so `dotnet build` doesn't fall back to NETSDK1047.
-         Publish path: `dotnet publish -c Release -r win-x64 [self-contained] -o bin\Release`. -->
+    <!-- Restore win-x64 assets up front to avoid NETSDK1047. -->
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
 
-    <!-- Preserve the sln ProjectGuid so .sln project-config entries still
-         resolve to this project under SDK-style. -->
+    <!-- The solution maps project configurations by this GUID. -->
     <ProjectGuid>{8352D7DA-8B24-49AB-A76A-E96CB707F6CE}</ProjectGuid>
 
-    <!-- Hand-written Properties\AssemblyInfo.cs and auto-generated
-         Properties\VersionInfo.cs (rewritten by build-release.bat on every
-         release build) both carry [assembly: ...] attributes. Block the
-         SDK from auto-generating its own AssemblyInfo or we get CS0579
-         duplicate-attribute errors. -->
+    <!-- AssemblyInfo.cs and the release-generated VersionInfo.cs already supply these attributes (CS0579). -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
 
-    <!-- Keep the flat bin\Release\ layout (no net8.0-windows\win-x64\
-         subfolder). Downstream build-release.bat and vpk pack (packDir
-         arg) point at bin\Release directly. -->
+    <!-- build-release.bat and vpk pack expect a flat bin\Release directory. -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
 
-    <!-- Binding redirects are inert on .NET 8 (Core+ assembly loader
-         ignores <bindingRedirect>). Previous landmine was NuGet.Versioning
-         6.x→7.3.0.70 for Velopack 0.0.1298. Velopack 0.0.1521+ drops the
-         NuGet.Versioning dependency entirely (custom SemanticVersion
-         class). AutoGenerateBindingRedirects stays off for safety. -->
+    <!-- The .NET runtime ignores binding redirects. -->
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
 
-    <!-- R2R on for cold-start perf (-200 to -800 ms projected).
-         Non-Composite for Velopack-delta friendliness; composite would
-         blow up deltas from ~200 KB to 5–10 MB per release. SelfContained
-         must be explicit on net8 — no longer implied by PublishReadyToRun.
-         PublishTrimmed explicit-false to defend against someone enabling
-         it later (WPF is not trim-compatible per dotnet/wpf#3811). -->
+    <!-- Composite ReadyToRun would grow Velopack deltas from about 200 KB to 5–10 MB. Self-contained publishing is explicit. -->
+    <!-- WPF cannot be trimmed safely (dotnet/wpf#3811). -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
-    <!-- Every managed library travels inside Kaption.exe, so our signature covers log4net, Sentry, Velopack and
-         OpenCvSharp, which their makers do not sign (Windows 11's Smart App Control blocks such loose files).
-         Native libraries stay beside it: nothing is unpacked to a temp folder. No compression: it would cost start
-         time and make every update as big as a full download. Assembly.Location is empty in a release: use
-         AppContext.BaseDirectory or Environment.ProcessPath. -->
+    <!-- Bundle unsigned managed libraries under our signature for Smart App Control. Keep native DLLs beside the executable. -->
+    <!-- Compression slows startup and bloats deltas. Assembly.Location is empty, so use AppContext.BaseDirectory or Environment.ProcessPath. -->
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
-    <!-- The SDK drops a native file it did not recognise with only this warning: neither in Kaption.exe nor beside it. -->
+    <!-- This warning means a native file was omitted from both the bundle and its directory. -->
     <MSBuildWarningsAsErrors>$(MSBuildWarningsAsErrors);NETSDK1236</MSBuildWarningsAsErrors>
     <SelfContained>true</SelfContained>
-    <!-- Pin self-contained Release artifacts to the latest serviced .NET 11
-         runtime even when an older feature-band SDK performs the publish
-         (a check in the private repository tells when a patch is out, and
-         the release stops until this line names it). 11.0.1: 2026-12-08. -->
+    <!-- Pin the serviced runtime even when publishing with an older SDK. -->
     <RuntimeFrameworkVersion Condition="'$(Configuration)' == 'Release'">11.0.1</RuntimeFrameworkVersion>
     <PublishTrimmed>false</PublishTrimmed>
-    <!-- Only the satellite resources of languages the UI ships (EN, PL): the self-contained runtime otherwise brings
-         WPF/WinForms framework messages in 13 languages (~18 MB on disk). The app's own strings are XAML dictionaries. -->
+    <!-- All 13 WPF language packs would add about 18 MB. App strings use XAML dictionaries. -->
     <SatelliteResourceLanguages>en;pl</SatelliteResourceLanguages>
 
-    <!-- Re-enable Microsoft.AI.DirectML's own .targets copy of the newer
-         DirectML.dll. OnnxRuntime.DirectML's .props sets
-         SkipLibraryCopy=true to prevent a conflict, but we WANT the newer
-         1.15.4 DirectML for RTX 50-series support. Setting this property
-         before the Import is processed re-enables the copy, and we delete
-         the legacy manual CopyDirectML target. See §6.a of the migration
-         analysis doc. -->
+    <!-- Override ONNX Runtime's copy suppression before import so RTX 50 cards get DirectML 1.15.4. -->
     <Microsoft_AI_DirectML_SkipLibraryCopy>false</Microsoft_AI_DirectML_SkipLibraryCopy>
   </PropertyGroup>
 
@@ -146,42 +75,24 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!--
-      App.xaml stays a <Page/>, NOT an <ApplicationDefinition/>.
-      Microsoft.NET.Sdk.WindowsDesktop's default glob auto-assigns
-      App.xaml the ApplicationDefinition build action, which makes the
-      XAML compiler emit its own [STAThread] Main() — that would race our
-      hand-written one and defeat the Velopack startup hooks. Undo the
-      default and pin App.xaml as a Page. See StartupObject above for the
-      full context.
-    -->
+    <!-- ApplicationDefinition would generate another Main and bypass Velopack hooks. -->
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Framework references that net48 carried by name ("System.Web",
-         "System.Management", etc.) are not available as framework refs on
-         net8. Replacements for the ones we actually use move to NuGet. -->
     <PackageReference Include="System.Management" Version="11.0.1" />
-    <!-- System.Web dropped: LoopbackAuthListener.cs's HttpUtility.ParseQueryString +
-         HttpUtility.HtmlEncode calls rewritten to System.Net.WebUtility +
-         a 20-line ParseQueryString replacement. System.Web.HttpUtility as
-         a standalone NuGet package does not exist. -->
-    <!-- System.Configuration.ConfigurationManager: NOT added. Settings.Designer.cs
-         has zero real consumers (preflight grep verified); the pipeline
-         was deleted alongside this migration. -->
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Bundled resources that ship inside Kaption.exe. -->
     <Resource Include="Resources\kaption.ico" />
     <Resource Include="Resources\kaption-running.ico" />
-    <!-- AI ambience art (Start state card per game, welcome backdrop), q78 JPEG, at most 220 KB each. -->
-    <Resource Include="Assets\Ambience\*.jpg" />
+    <!-- Game backgrounds use JPEG quality 78 with a 220 KB limit per image. -->
+    <!-- Made by tools/desktop-art/build.py. The public source has no game pictures: those tiles then stay plain. -->
+    <Resource Include="Assets\Games\**\*.*" />
+    <Resource Include="Assets\Tiles\*.png" />
     <Resource Include="Assets\Learn\terrace.jpg" />
     <EmbeddedResource Include="Assets\Learn\words.en-pl.json" LogicalName="Kaption.Learn.words.en-pl.json" WithCulture="false" />
-    <!-- Local game icons, also used on the website. Desktop builds are self-contained. -->
     <EmbeddedResource Include="Assets\GameIcons\*.png" LogicalName="Kaption.GameIcons.%(Filename)%(Extension)" />
     <!-- Subtitle overlay faces (OFL-1.1): Source Sans 3 Semibold/Bold unmodified, Inter Tight 600/700 cut to Latin and
          Latin Extended. Resolved by Services/Rendering/OverlayFonts. -->
@@ -191,10 +102,8 @@
     <EmbeddedResource Include="Assets\Stamina\*.png" LogicalName="Kaption.Stamina.%(Filename)%(Extension)" />
     <!-- "New in Kaption": one entry per feature and release, in English and Polish (Services/Notices/WhatsNew). -->
     <EmbeddedResource Include="Resources\WhatsNew\entries.json" LogicalName="Kaption.WhatsNew.entries.json" />
-    <!-- Screen anchors of the in-game helper (Services/Assist/ScreenProbe): Assets/Assist/<game>/<template>.png, at
-         most 64x64, named by a manifest's desktop.assist.screens. None yet: the first fixed screen brings its own. -->
+    <!-- desktop.assist.screens names anchors under Assets/Assist/<game>/<template>.png, at most 64×64. -->
     <EmbeddedResource Include="Assets\Assist\**\*.png" LogicalName="Kaption.Assist.$([System.String]::Copy('%(RecursiveDir)').TrimEnd('\').TrimEnd('/')).%(Filename)%(Extension)" />
-    <!-- Game manifests (games/<id>.json, the registry of supported games), read by Services/Games/GameRegistry. -->
     <GameManifestFile Include="..\games\*.json" Exclude="..\games\*.schema.json;..\games\candidates.json" />
     <EmbeddedResource Include="@(GameManifestFile)" LogicalName="Kaption.Games.%(Filename)%(Extension)" Link="games\%(Filename)%(Extension)" />
     <!-- Hotkey-only glossaries do not offer automatic dialogue or request a game-data pack. -->
@@ -205,42 +114,21 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- log4net 3.x: drops APIs deprecated since 2015 (we use none of them —
-         verified). GHSA-4f7c-pmjv-c25w (NU1902) is fixed in 3.3.0 — NOT in 3.x
-         generally: OSV shows 3.0.0 and 3.2.0 still carry it. Never go below 3.3.0.
-         3.5.0 (2026-09-25) adds the audit hardening of 3.4.0 and appender fixes. -->
+    <!-- Keep log4net at 3.3.0 or later for GHSA-4f7c-pmjv-c25w. -->
     <PackageReference Include="log4net" Version="3.7.0" />
-    <!-- Their makers' own binaries, left as they are: precompiling them too gained no start time (measured 2026-12-25). -->
+    <!-- Precompiling these vendor binaries did not improve startup time. -->
     <PublishReadyToRunExclude Include="CommunityToolkit.Mvvm.dll;Microsoft.ML.OnnxRuntime.dll;System.Management.dll;System.Numerics.Tensors.dll" />
   </ItemGroup>
 
-  <!-- KMX is an experimental cache. Its providers are direct assembly references,
-       so merely switching off UseMatcherBlob cannot isolate them at startup.
-       Development builds exercise KMX. A normal dotnet publish uses GSMX. -->
-  <PropertyGroup>
-    <_BuildKmx Condition="'$(KaptionIncludeKmx)' == 'true' Or ('$(KaptionIncludeKmx)' == '' And '$(_IsPublishing)' != 'true')">true</_BuildKmx>
-    <DefineConstants Condition="'$(_BuildKmx)' == 'true'">$(DefineConstants);KAPTION_KMX</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(_BuildKmx)' == 'true'">
-    <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
-    <PublishReadyToRunExclude Include="Lucene.Net.dll;J2N.dll;ZstdSharp.dll" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(_BuildKmx)' != 'true'">
-    <Compile Remove="Services\Translation\FstKeyIndex.cs;Services\Translation\MatcherBlob*.cs;Services\Translation\Zstd*.cs" />
-  </ItemGroup>
-  <!-- The ONNX Runtime and DirectML packages copy these as plain files, without the "native" mark the SDK's bundling
-       reads (NETSDK1236 above). They stay beside Kaption.exe with Microsoft's signature. -->
+  <!-- The SDK cannot identify these package files as native. Keep Microsoft's signed DLLs beside Kaption.exe. -->
   <Target Name="KeepReaderNativesBesideTheApp" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
-      <!-- The debug layer never ships (StripDirectMLDevByproducts below). -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'DirectML.Debug.dll'" />
       <ResolvedFileToPublish Condition="'%(Filename)%(Extension)' == 'onnxruntime.dll' Or '%(Filename)%(Extension)' == 'onnxruntime_providers_shared.dll' Or '%(Filename)%(Extension)' == 'DirectML.dll'">
         <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       </ResolvedFileToPublish>
-      <!-- .NET itself stays beside the app too: Microsoft signed it, an update then carries only our own code, and WPF's
-           DirectWriteForwarder.dll does not load from inside (BadImageFormatException before any window). Only
-           System.Private.CoreLib must be inside: the single-file host starts no other. -->
+      <!-- Keep signed runtime files outside the bundle for small updates. Bundled DirectWriteForwarder.dll fails before WPF opens. -->
+      <!-- The single-file host requires System.Private.CoreLib inside the bundle. -->
       <ResolvedFileToPublish Condition="'%(Filename)' != 'System.Private.CoreLib' And ($([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.NETCore.App.Runtime.')) Or $([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.WindowsDesktop.App.Runtime.')))">
         <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       </ResolvedFileToPublish>
@@ -254,66 +142,24 @@
       <ResolvedFileToPublish Include="$(KaptionOpenCv)" RelativePath="OpenCvSharpExtern.dll" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     </ItemGroup>
   </Target>
-  <Target Name="CheckStandardMatcherPublish" AfterTargets="Publish" Condition="'$(KaptionIncludeKmx)' != 'true'">
-    <Error Condition="'$(_BuildKmx)' == 'true' Or Exists('$(PublishDir)Lucene.Net.dll') Or Exists('$(PublishDir)J2N.dll') Or Exists('$(PublishDir)ZstdSharp.dll')"
-           Text="Standard releases require a clean publish without experimental matcher libraries. Run dotnet publish with -p:KaptionIncludeKmx=false and a fresh output directory." />
-  </Target>
-
   <ItemGroup>
-    <!-- CommunityToolkit.Mvvm (MIT, .NET Foundation): source-generated INotifyPropertyChanged and commands for the
-         Settings view models. No runtime reflection, no DI container. -->
+    <!-- CommunityToolkit.Mvvm (MIT, .NET Foundation) generates view model notifications and commands. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <!-- OnnxRuntime.DirectML 1.24 transitively pulls Microsoft.AI.DirectML
-         1.15.4 — but we still explicit-reference below to pin the version
-         and to let the .targets file copy the newer DirectML.dll. -->
+    <!-- Pin DirectML explicitly so its targets copy the RTX 50 compatible DLL. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
-    <!-- Explicit pin for the newer DirectML.dll (RTX 50 support). The
-         Microsoft_AI_DirectML_SkipLibraryCopy=false property above
-         re-enables .targets-based copy so we don't need a manual target. -->
     <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" />
-    <!-- Sentry 7.x ships a net11.0 build. A major moves in its own verified
-         round: GI-Test/CrashReportingSdkTests.cs sends through the real SDK
-         to a local listener and checks the options CrashReportingService
-         sets (7.0 removed EnableLogs/EnableMetrics; Configure drops logs and
-         metrics with SetBeforeSendLog/SetBeforeSendMetric instead). -->
+    <!-- Verify major Sentry changes with CrashReportingSdkTests. The send hooks suppress SDK logs and metrics. -->
     <PackageReference Include="Sentry" Version="7.1.0" />
-    <!-- Velopack: moved from 0.0.1298 by hand after the update lab showed
-         0.0.1298 installs take 1.x packages (delta, delta chain, full,
-         portable). Every bump changes
-         the updater players run: repeat that lab, never a Dependabot merge.
-         The release workflow and build-release.bat read the vpk version from
-         this line. -->
+    <!-- The release workflow and build-release.bat read the vpk version here. -->
+    <!-- Verify delta chains, full and portable updates before changing the updater. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <!-- OpenCV's slim runtime (same version): no dnn, ml, video, videoio, highgui or contrib, 56 MB instead of 69 MB,
-         no FFmpeg plugin; the app calls none of them. PaddleOCRSharp, GI-Test and the benchmark take the same runtime:
-         both packages ship OpenCvSharpExtern.dll. A release carries our own signed build of the same version instead
-         (UseOurOpenCv below, native/opencv/README.md): a new version here needs a new build there. -->
+    <!-- Use the same slim runtime across projects because both packages ship OpenCvSharpExtern.dll (56 MB slim vs 69 MB full). -->
+    <!-- Version changes require a matching signed build from native/opencv/README.md. -->
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />
 
-    <!-- DROPPED on net10 (in-box, NU1510-flagged as unnecessary):
-         - System.Drawing.Common (was 8.0.11)
-         - System.IO.Pipelines (was 9.0.0)
-         - System.Text.Encodings.Web (was 9.0.0)
-         - System.Text.Json (was 9.0.0 — net10's in-box STJ is 10.x, newer).
-    -->
-
-    <!-- DROPPED (in-box on net8 or obsolete):
-         - Microsoft.Bcl.AsyncInterfaces (IAsyncDisposable in-box)
-         - NuGet.Versioning (Velopack 0.0.1521+ drops the dep)
-         - System.Buffers (in-box)
-         - System.Collections.Immutable (in-box as 8.x)
-         - System.Memory (in-box)
-         - System.Numerics.Vectors (in-box)
-         - System.Reflection.Metadata (in-box as 8.x)
-         - System.Resources.Extensions (in-box)
-         - System.Runtime.CompilerServices.Unsafe (in-box)
-         - System.Runtime.InteropServices.RuntimeInformation (in-box)
-         - System.Threading.Tasks.Extensions (in-box)
-         - System.ValueTuple (language feature, in-box)
-    -->
   </ItemGroup>
 
   <ItemGroup>
@@ -321,23 +167,7 @@
     <ProjectReference Include="..\Screenshot\Screenshot.csproj" />
   </ItemGroup>
 
-  <!-- CopyDirectML target DELETED. Replaced by
-       <Microsoft_AI_DirectML_SkipLibraryCopy>false</...> in the PropertyGroup
-       above, which re-enables Microsoft.AI.DirectML's own .targets copy
-       (currently disabled by OnnxRuntime.DirectML's .props to prevent a
-       conflict). Effect is identical — DirectML.dll 1.15.4 lands in output
-       — but the legacy `..\packages\` path landmine is gone. -->
-
-  <!-- Strip dev-time byproducts the SDK-style resolution pulls out of the
-       Microsoft.ML.OnnxRuntime.DirectML package that the old-style csproj
-       never shipped. These add ~15 MB per install and flow into every
-       Velopack delta unnecessarily:
-         - DirectML.Debug.dll / .pdb — DX12 debug layer; runtime only loads
-           it when SDKLayers is enabled, which Kaption never does.
-         - DirectML.pdb — symbols for DirectML.dll; Kaption users have no
-           use for them.
-         - onnxruntime.lib — static link library for C++ projects; we
-           P/Invoke the managed wrapper, not the C lib. -->
+  <!-- Unused DirectML debug files, symbols and the native import library add about 15 MB to installs and updates. -->
   <Target Name="StripDirectMLDevByproducts" AfterTargets="Build;Publish">
     <ItemGroup>
       <_KaptionDirectMLExtras Include="$(OutputPath)DirectML.Debug.dll" />
@@ -352,9 +182,8 @@
     <Delete Files="@(_KaptionDirectMLExtras)" ContinueOnError="true" />
   </Target>
 
-  <!-- Microsoft.AI.DirectML copies DirectML.dll only when PlatformTarget is x64. Debug is AnyCPU and
-       runs 64-bit, so it loaded the 2021 inbox DirectML.dll and fell back to CPU without a word.
-       A plain copy into this project's output only, so test hosts keep their current provider. -->
+  <!-- AnyCPU Debug misses the x64 copy and can silently fall back to CPU with Windows' DirectML. -->
+  <!-- Copy only to the app output so test hosts keep their provider. -->
   <Target Name="CopyDirectMLForAnyCpu" AfterTargets="Build"
           Condition="'$(PlatformTarget)' != 'x64' AND '$(Prefer32Bit)' != 'true' AND '$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)' != '' AND !$(MSBuildProjectFile.Contains('_wpftmp'))">
     <Copy SourceFiles="$(Microsoft_AI_DirectML_Bin_Dir_Windows_x64)\DirectML.dll" DestinationFolder="$(OutputPath)"
@@ -366,17 +195,8 @@
     <Error Condition="'@(GameManifestFile)' == ''" Text="No game manifests found in $(MSBuildProjectDirectory)\..\games\ (games/&lt;id&gt;.json). They are embedded into Kaption.exe and define the supported games." />
   </Target>
 
-  <!-- Pre-build guard: catch {StaticResource X} typos before they become
-       a XamlParseException at window-open time. WPF has no compile-time
-       check for resource-key resolution, so we shell out to a small
-       PowerShell scanner. Skips the WPF _wpftmp.csproj intermediate
-       (that project re-invokes Build during markup compilation, and
-       running the scanner twice on every rebuild adds nothing).
-       Skips when the validator script is absent — the script lives in
-       the private repository only, not in the public source mirror,
-       so a public-mirror checkout builds without it. -->
-  <!-- Local Debug only. Include names as well as contents so a deleted dictionary or a
-       timestamp-preserving edit invalidates the last successful scan. -->
+  <!-- WPF resolves StaticResource keys only at runtime. Skip the intermediate markup build and check when the scanner is available. -->
+  <!-- Cache Debug scans by names and contents to detect deletes and timestamp-preserving edits. -->
   <Target Name="_FingerprintXamlResources" Condition="'$(Configuration)' == 'Debug' AND '$(CI)' != 'true'">
     <PropertyGroup>
       <_XamlStamp>$(IntermediateOutputPath)Kaption.xaml.sha</_XamlStamp>

@@ -19,21 +19,13 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the windows we publish pictures of are filled with, in one place: the games, the version label and the
-    /// scene behind the region preview. The site's guide and showcase screenshots (and the shell's review renders) read
-    /// it, so a game that goes live or a release that ships changes the pictures without anyone editing a literal.
-    /// </summary>
+    // Guide and showcase renders share the live game list and version so published screenshots match the app.
     internal static class RenderFixtures
     {
-        /// <summary>The games a player is offered as live: the manifests' status, beta ones left out.</summary>
         public static IReadOnlyList<GameRegionProfile> LiveProfiles =>
             GameRegionProfile.RegisteredProfiles.Where(p => !GameRegistry.IsBeta(p.GameId)).ToList();
 
-        /// <summary>
-        /// The version the pictures say: the newest release the What's new entries name, which is the one the
-        /// next build of the app carries. It moves with the entries file, not with a literal here.
-        /// </summary>
+        // The latest What's new entry supplies the release label.
         public static string PreviewVersion
         {
             get
@@ -48,11 +40,8 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Pack versions as the live feed reported them on 19 November 2026 (api.kaption.one/api/app/supported-versions):
-        /// the first game installed and current, Star Rail one revision behind, the others not downloaded yet.
-        /// A game the table does not know shows as not downloaded, so a new live game still gets a row.
-        /// </summary>
+        // Pack versions come from api.kaption.one/api/app/supported-versions on 19 November 2026.
+        // Star Rail is one revision behind. Unknown games appear as pending downloads.
         private static readonly Dictionary<string, (string Installed, string Latest)> PackVersions = new(StringComparer.OrdinalIgnoreCase)
         {
             ["Genshin"] = ("7.2.0-r12", "7.2.0-r12"),
@@ -61,7 +50,6 @@ namespace GI_Test
             ["WuWa"] = (null, "3.8.0"),
         };
 
-        /// <summary>One row per live game on Start's packs card, in the picker's order; the first game is the active one.</summary>
         public static SettingsWindow.PackCardRow[] PackRows(Border host, CultureInfo culture, bool downloadingLast = false)
         {
             string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
@@ -76,12 +64,11 @@ namespace GI_Test
                 {
                     Name = profile.DisplayName, Version = sub, Status = text, StatusBrush = host.TryFindResource(brush) as Brush,
                     Accent = host.TryFindResource(GameLook.AccentBrushKey(profile.GameId)) as Brush ?? new SolidColorBrush(GameLook.AccentOf(profile.GameId)),
-                    IsDownload = isDownload, Tooltip = isDownload ? L("shell_Packs_Download_Tip", "") : null,
+                    GameId = profile.GameId, IsActive = i == 0, IsDownload = isDownload, Tooltip = isDownload ? L("shell_Packs_Download_Tip", "") : null,
                 };
             }).ToArray();
         }
 
-        /// <summary>The first two live games on the Game and subtitles page's pack list: the first installed, the second with a newer pack.</summary>
         public static List<TranslationPackInfo> PackList()
         {
             var packs = new List<TranslationPackInfo>();
@@ -102,10 +89,8 @@ namespace GI_Test
             return packs;
         }
 
-        /// <summary>
-        /// A real game scene from GI-Test/Fixtures/scenes (copies of the pictures the site shows, so the desktop tests read
-        /// only their own folder). A missing file fails the render instead of leaving a preview empty.
-        /// </summary>
+        // Fixtures/scenes contains copies of site images.
+        // Missing files must fail the render instead of producing blank previews.
         public static string Scene(string file)
         {
             string path = Path.Combine(RepoRoot(), "GI-Test", "Fixtures", "scenes", file);
@@ -113,16 +98,13 @@ namespace GI_Test
             return path;
         }
 
-        /// <summary>The picture behind the region preview: a real Genshin dialogue with the Polish line above it.</summary>
+        // The preview uses a real Genshin dialogue scene with Polish subtitles.
         public static string DialogueScene() => Scene("en-pl-npc-dialog.jpg");
 
-        /// <summary>
-        /// Leaves only the live games in the window's pickers (setup's radios, the game pills): a published picture
-        /// shows what a player is offered when the site says four games, never a beta game with no pack yet.
-        /// </summary>
+        // Exclude beta games without packs from published screenshots.
         public static void OfferLiveGamesOnly(Window window)
         {
-            foreach (string panelName in new[] { "GamePills", "GameRadios" })
+            foreach (string panelName in new[] { "GamePicker", "StartGameTiles", "GameRadios" })
             {
                 if (window.FindName(panelName) is not Panel panel) continue;
                 foreach (var child in panel.Children.OfType<FrameworkElement>().ToList())

@@ -1,40 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  AppRestartPrompt.cs
-//  ---------------------------------------------------------------------------
-//  One reusable "restart Kaption to apply this change" prompt. Wraps
-//  ModernDialog.Confirm with the actual process-relaunch sequence so every
-//  caller — language switch, game switch, translation-pack update, any
-//  future restart trigger — shares the same UX, the same logging, and the
-//  same fallback behaviour when the relaunch call itself fails.
-//
-//  Usage:
-//    AppRestartPrompt.PromptAndRestart(
-//        owner: this,
-//        title: "Translations updated",
-//        body:  "Kaption pulled new translation data — restart to apply it.");
-//
-//  Optional arguments:
-//    - details:              extra context shown under the body
-//    - restartButtonText:    override "Restart" default
-//    - laterButtonText:      override "Later" default
-//    - severity:             Info (default) / Question / Warn as appropriate
-//    - onDeferred:           callback if the user chose "Later" — lets
-//                            callers set a "restart pending" flag
-//
-//  Return: true if the user accepted the restart (note: by the time this
-//  returns, the new process has been launched and Application.Shutdown was
-//  called, so callers should treat true as "this method is about to end the
-//  process" and not do work after).
-//
-//  Routing (Views/Shell/RestartRouting.cs): the dialog opens only while one of
-//  Kaption's windows is in front. Raised from anywhere else (a download that
-//  finished after the player went back to the game) it opens nothing: the Start
-//  card shows "restart to apply", one tray notice may follow through NoticeGate,
-//  and the dialog opens once when a Kaption window is in front again. A new pack
-//  does not need this at all: it reloads in the running process
-//  (SettingsWindow.ReloadTranslationAsync).
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -46,22 +9,10 @@ namespace GI_Subtitles.Views
 {
     internal static class AppRestartPrompt
     {
-        /// <summary>
-        /// Localisation lookup helper — same pattern as ModernDialog.L so the
-        /// helper falls back to English when a key is missing at runtime.
-        /// </summary>
         private static string L(string key, string fallback)
             => System.Windows.Application.Current?.TryFindResource(key) as string ?? fallback;
 
-        /// <summary>
-        /// Show a "Restart now / Later" confirm. On "Restart now" try to
-        /// launch a new instance and call Application.Shutdown. On failure
-        /// to relaunch we still shut down — the user asked us to restart;
-        /// exiting without relaunch is less surprising than staying open
-        /// after clicking Restart.
-        /// </summary>
-        /// <returns>True when the user chose to restart (process is about to
-        /// exit). False if they chose "Later" or dismissed the dialog.</returns>
+        // A confirmed restart shuts down this process even if the new one fails to launch.
         public static bool PromptAndRestart(
             Window owner,
             string title,
@@ -89,11 +40,9 @@ namespace GI_Subtitles.Views
             });
         }
 
-        /// <summary>
-        /// The one place restart prompts are routed (see <see cref="RestartRouter"/>): a dialog only while a Kaption
-        /// window is in front, else the Start card and at most one tray notice.
-        /// </summary>
-        internal static RestartRouter Router { get; set; } = new(KaptionWindowInFront, ShowDialog, Restart);   // set only by tests
+        // Defer dialogs until Kaption regains focus.
+        // While playing, show the Start card and at most one tray notice.
+        internal static RestartRouter Router { get; set; } = new(KaptionWindowInFront, ShowDialog, Restart);
 
         private static bool ShowDialog(RestartRequest request)
         {
@@ -110,8 +59,8 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // ModernDialog itself threw: no answer was given. The router keeps the request on the Start card and
-                // does not run "Later"'s side effects.
+                // A failed dialog gives no answer.
+                // Keep the request pending without running deferral callbacks.
                 TryLog($"AppRestartPrompt: Confirm threw — skipping: {ex.Message}");
                 throw;
             }
@@ -123,10 +72,7 @@ namespace GI_Subtitles.Views
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-        /// <summary>
-        /// True when the window in front is one of ours. The end-to-end mode opens windows without activating them, so
-        /// there Kaption counts as in front.
-        /// </summary>
+        // End-to-end windows never activate, so treat them as foreground.
         private static bool KaptionWindowInFront()
         {
             if (Common.E2EMode.IsActive) return true;
@@ -145,11 +91,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Relaunch Kaption and exit the current process. Does NOT prompt —
-        /// use when the caller has already decided to restart (e.g., auto-
-        /// update flow that pre-confirmed).
-        /// </summary>
         public static void Restart()
         {
             App.StopAnsweringOtherStarts();
@@ -162,12 +103,10 @@ namespace GI_Subtitles.Views
             catch (Exception ex)
             {
                 TryLog($"AppRestartPrompt: Shutdown failed: {ex.Message}");
-                // Last-resort if Application.Current is already gone.
                 Environment.Exit(0);
             }
         }
 
-        /// <summary>Starts another Kaption with <paramref name="arguments"/>; false when Windows did not start it. This copy keeps running.</summary>
         internal static bool Relaunch(string arguments)
         {
             try
@@ -191,8 +130,6 @@ namespace GI_Subtitles.Views
 
         private static void TryLog(string message)
         {
-            // Reach into MainWindow's log4net instance without adding a new
-            // project reference — the logger is a well-known static.
             try
             {
                 var logger = log4net.LogManager.GetLogger("LogFileAppender");

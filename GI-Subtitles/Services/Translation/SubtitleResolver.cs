@@ -7,10 +7,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>
-    /// Which stage produced a resolution. Ordered cheapest-first, matching the
-    /// order the cascade tries them.
-    /// </summary>
     public enum ResolutionSource
     {
         None = 0,
@@ -18,15 +14,14 @@ namespace GI_Subtitles.Services.Translation
         HotCache,
         Matcher,
         MatcherHeaderSeparated,
-        /// <summary>The matcher found a key, but nothing says the read is dialogue (map, menu, item text).</summary>
+        /// <summary>
+        /// Map labels, menus and items can all match pack keys without being dialogue.
+        /// </summary>
         NotDialogue,
-        /// <summary>A whole line was found, but the game is still typing this one: not shown until it stops.</summary>
+        /// <summary>A whole pack line may also be the start of a longer typed line.</summary>
         StillTyping,
     }
 
-    /// <summary>
-    /// What should be displayed for one OCR read, and how it was arrived at.
-    /// </summary>
     public struct SubtitleResolution
     {
         public string Result;
@@ -41,16 +36,8 @@ namespace GI_Subtitles.Services.Translation
     }
 
     /// <summary>
-    /// Turns an OCR read into the text to display, via the hot-cache then
-    /// matcher cascade, and advances dialogue chain state on a confirmed match.
-    ///
-    /// <para>Lifted out of <c>MainWindow.UpdateText</c> so the decision is
-    /// separable from the rendering. The benchmark harness drives this class
-    /// directly over recorded OCR output, so prediction quality and hot-cache
-    /// behaviour are measurable without a running game or a WPF window.</para>
-    ///
-    /// <para>Not thread-safe: it owns a memo cache and mutates engine chain
-    /// state. The app calls it on the UI thread; the harness calls it serially.</para>
+    /// Resolve serially on the UI thread.
+    /// The memo and prediction chain both change on confirmed matches.
     /// </summary>
     public sealed class SubtitleResolver
     {
@@ -70,34 +57,29 @@ namespace GI_Subtitles.Services.Translation
         private bool _memoContextLoaded;
         private string _lastConfirmedKey;
         private string _lastConfirmedNpc;
-        // The line on the screen, and the whole line that waits with the number of its read.
         private string _shownKey, _heldKey;
         private int _heldRead;
-        private string _playerName = "", _packToken = "";
-        private Regex _playerNameWord;
+        private (string Name, string Token)[] _names = [];
+        private (Regex Word, string Token)[] _nameWords = [];
 
-        /// <summary>
-        /// The name the player typed in Settings, which the game prints, and what the pack's English lines hold in its
-        /// place ("{NICKNAME}", "Rover"). Called on every tick; answers remembered for another name are forgotten.
-        /// </summary>
-        public void SetPlayerName(string name, string packToken)
+        /// <summary>Discard cached substitutions when the player's name changes.</summary>
+        public void SetPlayerName(string name, string packToken) => SetNames([(name, packToken)]);
+
+        public void SetNames(IEnumerable<(string Name, string Token)> names)
         {
-            name = name?.Trim() ?? "";
-            packToken ??= "";
-            if (name == _playerName && packToken == _packToken) return;
-            _playerName = name;
-            _packToken = packToken;
-            // A whole word, and a name of two words may be split over two rows.
-            _playerNameWord = name.Length == 0 || packToken.Length == 0 ? null : new Regex(
-                @"(?<![\p{L}\p{N}])" + string.Join(@"\s+", name.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) +
-                @"(?![\p{L}\p{N}])", RegexOptions.CultureInvariant);
+            var set = names.Select(n => (Name: n.Name?.Trim() ?? "", n.Token)).Where(n => n.Name.Length > 0 && !string.IsNullOrEmpty(n.Token)).ToArray();
+            if (set.AsSpan().SequenceEqual(_names)) return;
+            _names = set;
+            // A multiword name can wrap onto the next row. Match whole words only.
+            _nameWords = Array.ConvertAll(set, n => (new Regex(
+                @"(?<![\p{L}\p{N}])" + string.Join(@"\s+", n.Name.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) +
+                @"(?![\p{L}\p{N}])", RegexOptions.CultureInvariant), n.Token));
             ClearCache();
         }
 
         /// <summary>
-        /// Paint a matcher hit only when the dialogue data vouches for it: the key is a graph line, or a speaker the
-        /// data knows says something that reads as speech. Map labels, menus and item text are TextMap keys too.
-        /// Per game (<c>GameRegionProfile.RequiresDialogueEvidence</c>); without a loaded graph nothing is filtered.
+        /// Where required, show only graph lines or speech from a known speaker.
+        /// Skip filtering until the graph loads.
         /// </summary>
         public bool RequireDialogueEvidence { get; set; }
 
@@ -118,10 +100,10 @@ namespace GI_Subtitles.Services.Translation
             _shownKey = _heldKey = null; // the panel calls this when it hides
         }
 
-        /// <param name="heldRead">
-        /// Not 0: the game may still be typing this line (<c>TypingWatch.HeldRead</c>), so a match that says the read is a
-        /// whole line is not returned and does not move the conversation on. The start of a longer line is returned as ever.
-        /// </param>
+        /// <summary>
+        /// A held read may preview a longer line but must not
+        /// confirm or advance a whole-line match.
+        /// </summary>
         public SubtitleResolution Resolve(
             string ocrText,
             string detectedNpcName,
@@ -130,9 +112,8 @@ namespace GI_Subtitles.Services.Translation
             Dictionary<string, string> contentDict,
             int heldRead = 0)
         {
-            // A language/game/pack reload replaces these objects. Memoized text
-            // belongs to that translation stack, not to the lifetime of the UI. A context that finishes loading
-            // can now refuse hits remembered before it could (speaker rows, dialogue evidence).
+            // Invalidate cached answers on reload.
+            // A newly loaded graph can also disqualify an earlier match.
             if (matcher?.LocalExactOnly == true) contextEngine = null;
             bool contextLoaded = contextEngine?.IsLoaded == true;
             if (!ReferenceEquals(matcher, _memoMatcher) ||
@@ -191,8 +172,7 @@ namespace GI_Subtitles.Services.Translation
             bool matcherFailed = false;
             var source = ResolutionSource.None;
 
-            // A short reply under its speaker ("Perlica" / "Yes."): rows of about one width, which the classifier
-            // returns as one text. A remembered miss was already tried.
+            // Similar-width rows can merge a name and a short reply such as Perlica and Yes.
             string speaker = detectedNpcName;
             if (cached == null && speaker.Length == 0 && contextEngine?.IsLoaded == true &&
                 TryMatchUnderSpeakerRow(ocrText, matcher, contextEngine, out string rowSpeaker, out content, out key, out isPartialMatch))
@@ -207,9 +187,8 @@ namespace GI_Subtitles.Services.Translation
                 {
                     string normalized = OptimizedMatcher.NormalizeInput(ocrText, matcher.isEng);
                     string hotResult = contextEngine.TryHotCacheMatch(normalized, out string hotKey, out isPartialMatch);
-                    // Anything but the same words is a guess: the start of a longer line, or the speaker's nearest one.
-                    // A longer line the read does start keeps its preview when the conversation leads to it; one that is only
-                    // among the speaker's lines gives way when this speaker also says just the read.
+                    // Keep a longer preview when the conversation leads to it.
+                    // Otherwise prefer the speaker's exact short line.
                     if (hotResult != null &&
                         !string.Equals(OptimizedMatcher.NormalizeInput(hotKey, matcher.isEng), normalized, StringComparison.Ordinal) &&
                         TryExactLine(ocrText, matcher, out string exactKey, out string exactLine) &&
@@ -241,8 +220,9 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            // Where no remembered line answers, the matcher would weigh the player's name against the pack's token.
-            if (source == ResolutionSource.None && cached == null && _playerNameWord != null && !matcher.LocalExactOnly &&
+            // Without substitution, the matcher would penalize the
+            // player's name for differing from the pack token.
+            if (source == ResolutionSource.None && cached == null && _nameWords.Length > 0 && !matcher.LocalExactOnly &&
                 TryExactLine(ocrText, matcher, out string namedKey, out string namedLine))
             {
                 content = namedLine;
@@ -250,8 +230,8 @@ namespace GI_Subtitles.Services.Translation
                 source = ResolutionSource.Matcher;
             }
 
-            // A previous global miss is still valid for this immutable matcher,
-            // but the hot cache above may have acquired new conversation data.
+            // A global miss stays valid for this matcher, but new
+            // conversation data can now answer from the hot cache.
             if (source != ResolutionSource.HotCache && cached != null)
             {
                 return new SubtitleResolution
@@ -310,8 +290,8 @@ namespace GI_Subtitles.Services.Translation
 
             if (key == null) key = "";
 
-            // A name row the classifier left in the body while the line under it is still typing: the pack holds
-            // the name as a key, and the matcher takes a key that fills the read's first row. Not a line.
+            // A name alone can be a pack key.
+            // Do not display it while the dialogue below is still being typed.
             if (source != ResolutionSource.HotCache && content.Length > 0 && contextEngine?.IsLoaded == true &&
                 IsSpeakerRow(ocrText, key, speaker, matcher.isEng, contextEngine))
             {
@@ -347,9 +327,8 @@ namespace GI_Subtitles.Services.Translation
                 Logger.Log.Debug(Logger.Dialogue($"Convert ocrResult for {ocrText}: header={header}, content={content}, key={key}"));
             }
 
-            // Predictions must be reconsidered against the live context. Cache
-            // successful full matches and global misses; retry failures. A miss
-            // is only consulted AFTER the hot cache on subsequent UI ticks.
+            // Cache confirmed lines and global misses.
+            // Reconsider predictions in the current conversation and retry failures.
             if (!isPartialMatch && !matcherFailed)
             {
                 _memo[memoKey] = new MemoEntry
@@ -376,12 +355,8 @@ namespace GI_Subtitles.Services.Translation
             };
         }
 
-        /// <summary>
-        /// Matches the rows under a first row that is a speaker's whole name, stricter than the matcher: a finished
-        /// sentence must be the whole line, an unfinished one the start of a single line, and the hit must be a line
-        /// someone says, not a label under a character's name. Measured on Endfield with 3,000 short lines the pack does
-        /// not hold: the matcher's own tolerance would paint a wrong line for 696 more of them, this for 8.
-        /// </summary>
+        // Require a close whole-line match or a unique typed prefix under the speaker. On 3,000 short Endfield lines
+        // missing from the pack, normal matcher tolerance added 696 wrong matches and this check added 8.
         private static bool TryMatchUnderSpeakerRow(string ocrText, OptimizedMatcher matcher, IGameDialogueContext context,
             out string speaker, out string content, out string key, out bool isPartial)
         {
@@ -393,8 +368,8 @@ namespace GI_Subtitles.Services.Translation
             {
                 string first = ocrText.Substring(0, end).Trim();
                 string body = ocrText.Substring(end + 1).Trim();
-                // Short replies only: FindMatchWithHeaderSeparated splits a longer row off already, and a long line the
-                // pack does not hold would be searched twice.
+                // The header matcher already splits longer rows.
+                // Avoid searching missing lines twice.
                 if (body.Length > first.Length * 2) return false;
                 // "Perlica!" above a choice list is a line, and the rows under it are the choices.
                 if (first.Length == 0 || body.Length == 0 || first[^1] is '.' or '!' or '?' or '…' or ',' ||
@@ -427,19 +402,17 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>
-        /// The pack's own line for exactly this read, closing mark included. Without a closing mark the read may still
-        /// be typing, and the start of a line is often a whole shorter one ("Who's that"). When the pack has no such
-        /// line and the player's name is in the read, the same line is looked up once with the pack's token there.
-        /// </summary>
+        // Without closing punctuation a short line may still be growing.
+        // Retry a missing name with the pack token.
         private bool TryExactLine(string ocrText, OptimizedMatcher matcher, out string key, out string line)
         {
             key = line = null;
-            ReadOnlySpan<char> read = ocrText.AsSpan().TrimEnd(" \r\n)\"'”’"); // "(... what's going on here...!)"
+            ReadOnlySpan<char> read = ocrText.AsSpan().TrimEnd(" \r\n)\"'”’");
             if (read.Length == 0 || read[^1] is not ('.' or '!' or '?' or '…')) return false;
             if (IsPackLine(ocrText, matcher, out key, out line)) return true;
-            string named = _playerNameWord?.Replace(ocrText, _ => _packToken);
-            return named != null && !ReferenceEquals(named, ocrText) && IsPackLine(named, matcher, out key, out line);
+            string named = ocrText;
+            foreach (var (word, token) in _nameWords) named = word.Replace(named, _ => token);
+            return !ReferenceEquals(named, ocrText) && IsPackLine(named, matcher, out key, out line);
         }
 
         private static bool IsPackLine(string text, OptimizedMatcher matcher, out string key, out string line) =>
@@ -461,11 +434,8 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>
-        /// The key fills only the first row of a read with more rows under it, and is a speaker's whole name. A name
-        /// said as a line of its own ("Perlica!") is one row, and a line above a choice list is no name. When the
-        /// classifier already split a known speaker off, the first row is speech.
-        /// </summary>
+        // A name spoken alone or above choices is speech.
+        // If the classifier already found the speaker, keep the first row.
         private static bool IsSpeakerRow(string ocrText, string key, string detectedNpcName, bool isEng,
             IGameDialogueContext context)
         {
@@ -488,8 +458,8 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// A sentence ending, or four words or more: a line someone says, not a name or a label ("Max HP",
-        /// "Talk to Illuga"). In the Genshin graph only option labels fail it (0.2% of lines).
+        /// Sentence endings or four words exclude labels.
+        /// Only option labels failed in Genshin's graph (0.2% of lines).
         /// </summary>
         public static bool ReadsAsSpeech(string text)
         {
@@ -509,11 +479,8 @@ namespace GI_Subtitles.Services.Translation
             return words >= 4;
         }
 
-        /// <summary>
-        /// Whether a whole line waits. Not one that is on the screen already: without its text the panel would hide it after a
-        /// second. Nor one that another of the next reads finds again: a line still being typed reads as something else by
-        /// then. Not only the very next, because a read of a moving picture can miss.
-        /// </summary>
+        // Holding an already visible line would hide it after a second.
+        // A later repeat confirms it even if the next read misses.
         private bool Waits(string key, int heldRead)
         {
             if (heldRead == 0 || key == _shownKey) return false;

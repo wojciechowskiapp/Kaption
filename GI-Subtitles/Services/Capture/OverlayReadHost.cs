@@ -11,13 +11,7 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace GI_Subtitles.Services.Capture
 {
-    /// <summary>
-    /// The read check's hands and eyes on a real overlay window (<see cref="IOverlayReadHost"/>): it draws the strip in
-    /// the window's corner, looks at that spot through the reader the app reads the dialogue with and through a plain
-    /// screen copy, and waits a composition between looks. How the window is hidden from the reader and how it is kept
-    /// on top are the caller's (the main window's, or the benchmark's). Everything runs on the window's thread, which
-    /// is the thread that captures.
-    /// </summary>
+    /// <summary>Run the check on the window thread, which also owns capture.</summary>
     public sealed class OverlayReadHost : IOverlayReadHost, IDisposable
     {
         private readonly Window _overlay;
@@ -33,14 +27,9 @@ namespace GI_Subtitles.Services.Capture
         private System.Windows.Point _stripAt;
         private long _copies;
 
-        /// <param name="overlay">The overlay window, already shown.</param>
-        /// <param name="root">The window's root panel; the strip is added to it, above everything else.</param>
-        /// <param name="reader">The capture backend in use now (it can be replaced while the app runs).</param>
-        /// <param name="setHidden">
-        /// Keeps the window out of the reader's frames in a way that leaves it in a plain screen copy (true), or lets it
-        /// into every screen read again (false). False: Windows refused.
-        /// </param>
-        /// <param name="keepOnTop">Puts the window back above the others, as the app does on every tick.</param>
+        /// <summary>
+        /// The window must already be visible. The capture backend can change during a run.
+        /// </summary>
         public OverlayReadHost(Window overlay, Panel root, Func<IScreenCapture> reader, Func<bool, bool> setHidden, Action keepOnTop)
         {
             _overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
@@ -88,8 +77,7 @@ namespace GI_Subtitles.Services.Capture
             IScreenCapture reader = _reader();
             if (reader == null) return new StripLook(StripSight.NoFrame, 0);
             bool read = TryRead(reader, area);
-            // Which picture this look is of, by the reader that made it. Desktop Duplication: the pictures that very
-            // reader has taken (a held frame read twice is one picture). A screen copy is a new picture every time.
+            // Repeated DXGI reads can share one picture. Each plain screen copy is fresh.
             long frame = reader is DxgiScreenCapture duplication ? duplication.PictureSerial : read ? ++_copies : _copies;
             return new StripLook(read ? Sight() : StripSight.NoFrame, frame);
         }
@@ -99,7 +87,7 @@ namespace GI_Subtitles.Services.Capture
         public void Wait()
         {
             _keepOnTop?.Invoke();
-            // What was just changed on the window is drawn (WPF renders at this priority), then one composition passes.
+            // Let WPF render before waiting for desktop composition.
             _overlay.Dispatcher.Invoke(DispatcherPriority.Render, new Action(() => { }));
             DwmFlush();
         }
@@ -110,10 +98,8 @@ namespace GI_Subtitles.Services.Capture
             _look.Dispose();
         }
 
-        /// <summary>
-        /// Sizes the strip in device pixels and puts it in the window's top-left corner, or, when that corner is off
-        /// the monitor (a dialogue area at the screen's edge), at the first spot of the window that is on it.
-        /// </summary>
+        // Keep the entire strip in device pixels on the monitor
+        // even when the window extends off screen.
         private void PlaceStrip()
         {
             double scale = VisualTreeHelper.GetDpi(_overlay).DpiScaleX;
@@ -149,7 +135,7 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        /// <summary>One look at the spot into <see cref="_pixels"/>. A reader that cannot give it (no frame, another monitor, the secure desktop) is an answer, not an error.</summary>
+        // A locked desktop or another monitor can make the strip unavailable.
         private bool TryRead(IScreenCapture capture, Rectangle area)
         {
             try

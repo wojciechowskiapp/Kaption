@@ -7,13 +7,20 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// One running Kaption. What breaks for a player: an impatient double click closes the copy that shows the subtitles,
-    /// or a start closes the Kaption of another Windows user. The whole path in the real app: SecondStartTests (E2E-UI).
-    /// </summary>
+    // A second launch must spare the instance showing subtitles and instances in other Windows sessions.
     [TestClass]
     public class SingleInstanceTests
     {
+        [TestMethod]
+        public void RecoveryRejectsTheSameExecutableNameInAnotherInstallation()
+        {
+            using var self = Process.GetCurrentProcess();
+            string path = Environment.ProcessPath;
+            Assert.IsTrue(SingleInstance.Runs(self, path));
+            Assert.IsFalse(SingleInstance.Runs(self, System.IO.Path.Combine(System.IO.Path.GetTempPath(), "another", System.IO.Path.GetFileName(path))));
+            Assert.IsFalse(SingleInstance.Runs(self, null));
+        }
+
         [TestMethod]
         public void ClicksAtTheSameMoment_AllReachTheRunningCopy_AndNoneReplacesIt()
         {
@@ -28,7 +35,7 @@ namespace GI_Test
             using var running = Copy();
             Assert.AreEqual(StartClaim.Running, running.Claim(quiet: false, restarted: false));
 
-            // Still starting, its window thread busy for seconds: the icon clicked twice must not start it over.
+            // A busy startup window can take seconds to answer a double click.
             CollectionAssert.AreEqual(new[] { StartClaim.HandedOver }, Click(1));
             Volatile.Write(ref windowThreadRuns, true);
             running.Started();

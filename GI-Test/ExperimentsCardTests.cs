@@ -18,11 +18,6 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Help › Experiments: one row per experiment with its own switch, and a first switch-on that asks once. The pictures
-    /// for the owner (dark theme, English and Polish): the section off, asking and on, and the Characters page without
-    /// and with Read game screen. Output: %TEMP%\kaption-render\experiments-*.png.
-    /// </summary>
     [TestClass]
     [DoNotParallelize] // the switches are Config keys, one Config per test process
     public class ExperimentsCardTests
@@ -55,7 +50,7 @@ namespace GI_Test
         private static Button Answer(ExperimentsCard card, string key) =>
             Descendants<Button>(card).Single(b => Equals(b.Content, card.FindResource(key)));
 
-        // As a click or the space bar does it: the current value, so the row's one-way binding stays.
+        // Set the current value as keyboard input would so WPF preserves the one-way binding.
         private static void Flip(CheckBox box, bool on)
         {
             box.SetCurrentValue(ToggleButton.IsCheckedProperty, on);
@@ -86,7 +81,6 @@ namespace GI_Test
                     Assert.AreEqual("Read game screen", AutomationProperties.GetName(Switch(card)));
                     Assert.IsFalse(Switch(card).IsChecked == true, "off on a new profile");
 
-                    // First switch-on: the question, and nothing is on yet.
                     Flip(Switch(card), true);
                     Assert.IsTrue(row.Asking);
                     Assert.IsFalse(Switch(card).IsChecked == true, "the switch shows what is true: still off");
@@ -100,21 +94,19 @@ namespace GI_Test
                     Flip(Switch(card), true);
                     Assert.IsTrue(row.Asking, "not agreed yet, so it asks again");
 
-                    // "Turn on": on, and remembered.
                     Click(Answer(card, "WhatsNew_TurnOn"));
                     Assert.IsFalse(row.Asking);
                     Assert.IsTrue(ExperimentSwitches.ScreenScanOn);
                     Assert.IsTrue(Switch(card).IsChecked == true);
                     Assert.IsTrue(ExperimentSwitches.HasAgreed(ExperimentSwitches.ScreenScan));
 
-                    // Off and on again: no question the second time.
+                    // Remember approval across later toggles.
                     Flip(Switch(card), false);
                     Assert.IsFalse(ExperimentSwitches.ScreenScanOn);
                     Flip(Switch(card), true);
                     Assert.IsFalse(row.Asking, "asked once");
                     Assert.IsTrue(ExperimentSwitches.ScreenScanOn);
 
-                    // Drawn again (Help opened again, another language): the rows show the switches as they are.
                     card.Refresh();
                     Assert.IsTrue(card.Shown.Single().SwitchOn);
                 }
@@ -192,7 +184,6 @@ namespace GI_Test
                     foreach (string lang in new[] { "en-US", "pl-PL" })
                     {
                         string tag = lang[..2];
-                        // The section: off, the question of a first switch-on, on.
                         var card = new ExperimentsCard();
                         Border host = Host(card, lang);
                         card.Refresh();
@@ -207,7 +198,6 @@ namespace GI_Test
                         Save(SideBySide(shots), $"experiments-section-{tag}.png");
                         Forget();
 
-                        // Characters without the experiment, then with it: the button under the list is the only change.
                         var pages = new List<BitmapSource>();
                         foreach (bool on in new[] { false, true })
                         {

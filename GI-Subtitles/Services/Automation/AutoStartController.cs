@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace GI_Subtitles.Services.Automation
 {
-    /// <summary>First closed start gate, in the order the start path checks them; None = start would pass.</summary>
+    // Report the first failure in startup order.
     public enum StartGate { None = 0, Session, InitialSync, Engine, Matcher, Region, GameRunning, DisplayModeTip, OverlayOverlap }
 
     public enum AutoStartState { Disabled, WaitingForGame, Blocked, Translating, PausedByUser }
@@ -12,20 +12,14 @@ namespace GI_Subtitles.Services.Automation
     {
         bool IsTranslationRunning { get; }
 
-        /// <summary>Silent check of all eight gates, no UI.</summary>
         StartGate FirstClosedGate();
 
-        /// <summary>Runs the normal gated start path; returns whether translation is running afterwards.</summary>
         bool StartThroughGates();
 
         void StopTranslation();
     }
 
-    /// <summary>
-    /// Auto-start: runs the normal gated start when the game is in the foreground and a silent check finds every gate
-    /// open, and stops only a session it started when the game exits. It never bypasses a gate or opens a gate dialog.
-    /// Not thread-safe by design: call it on the UI thread only.
-    /// </summary>
+    // UI thread only. Check all gates silently before starting so auto-start never opens a dialog.
     public sealed class AutoStartController
     {
         /// <summary>After a failed or externally stopped start, no retry until this has passed and a new trigger arrives.</summary>
@@ -52,35 +46,31 @@ namespace GI_Subtitles.Services.Automation
 
         public AutoStartState State { get; private set; }
 
-        /// <summary>The first closed gate while <see cref="State"/> is Blocked (None if the host cannot say); otherwise None.</summary>
         public StartGate BlockingGate { get; private set; }
 
-        /// <summary>True while a session this controller started is running; only that session is stopped on game exit.</summary>
         public bool StartedByController { get; private set; }
 
         public bool IsGameForeground { get; private set; }
 
         public bool IsGameRunning { get; private set; }
 
-        /// <summary>Raised once after a call that changed <see cref="State"/> or <see cref="BlockingGate"/>.</summary>
         public event EventHandler StateChanged;
 
-        /// <summary>On: re-evaluates at once. Off: never stops translation, only gives up a session it started.</summary>
+        // Disabling auto-start relinquishes ownership without stopping translation.
         public void SetEnabled(bool enabled) => Run(() => ApplyEnabled(enabled), deferIfReentrant: true);
 
-        /// <summary>Foreground watcher edge. Repeats are ignored; losing the foreground never stops translation.</summary>
+        // Ignore repeated notifications. Losing focus never stops translation.
         public void OnGameForeground(bool isForeground) => Run(() => ApplyForeground(isForeground), deferIfReentrant: true);
 
         /// <summary>Process watcher edge. An exit stops the session only if this controller started it.</summary>
         public void OnGameRunningChanged(bool isRunning) => Run(() => ApplyGameRunning(isRunning), deferIfReentrant: true);
 
-        /// <summary>Engine, matcher, sync, region or session changed.</summary>
         public void OnGatesChanged() => Run(Evaluate, deferIfReentrant: false);
 
-        /// <summary>A manual start (button or hotkey) succeeded: ends the pause. A manual session is never auto-stopped.</summary>
+        // Manual starts end the pause and are never stopped automatically.
         public void OnUserStarted() => Run(ApplyUserStarted, deferIfReentrant: false);
 
-        /// <summary>The user stopped translation: no automatic start until <see cref="OnUserStarted"/>.</summary>
+        // A manual stop pauses automatic starts until the next successful manual start.
         public void OnUserStopped() => Run(ApplyUserStopped, deferIfReentrant: false);
 
         /// <summary>The app stopped translation itself (e.g. region cleared). Treated like a failed start.</summary>
@@ -90,8 +80,8 @@ namespace GI_Subtitles.Services.Automation
         {
             if (_inHostCall)
             {
-                // Called back from inside a host call. Watcher and setting edges wait until this call is done; gate and
-                // start/stop notices describe the call itself (an echo, not the user) and the host is re-read after it.
+                // Defer watcher and setting changes during a host call.
+                // Ignore callbacks caused by the call itself.
                 if (deferIfReentrant) _deferred.Enqueue(step);
                 return;
             }
@@ -160,8 +150,7 @@ namespace GI_Subtitles.Services.Automation
             Evaluate();
         }
 
-        // Derives State and starts when nothing holds it back. Only trigger edges get as far as the start: every other
-        // caller has just disabled, left the foreground or armed the cooldown.
+        // Only a new trigger can start translation after a cooldown.
         private void Evaluate()
         {
             if (!_enabled) { SetState(AutoStartState.Disabled); return; }

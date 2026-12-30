@@ -1,8 +1,8 @@
 using System;
 using System.Drawing;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Views.Shell;
@@ -10,37 +10,24 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The dialogue area kept right by Kaption: in
-    /// automatic mode it is the game's measured block on the game's own window, placed when the window is first seen
-    /// and again when it moves or changes size; a drawing is checked once a session and widened only when it cuts the
-    /// game's text; "exactly as drawn" is never touched. Every save goes through <see cref="DialogueAreaStore"/>; this
-    /// file answers its <see cref="DialogueAreaStore.Changed"/> for the running app.
-    /// </summary>
+    // Automatic areas follow the window. Check drawings once per session and widen only clipped dialogue.
+    // Never adjust a frame marked exact.
     public partial class MainWindow
     {
-        /// <summary>The probe watch while translation is off (replaces the earlier one-time auto-fill).</summary>
         private readonly DialogueAreaWatch _areaWatch = new();
-        /// <summary>The capture tick's still rule while translating.</summary>
         private readonly DialogueAreaFollow _areaFollow = new();
-        /// <summary>The store's mode, kept here so the tick reads a field and not Config.</summary>
+        // Cache the mode to avoid reading Config on every tick.
         private DialogueAreaMode _areaMode = DialogueAreaMode.Auto;
-        /// <summary>A drawing was checked against the game's text in this session.</summary>
         private bool _areaHandDecided;
-        /// <summary>The game's client area the area was last placed for; the panel centres on it in automatic mode.</summary>
         private Rectangle? _areaClient;
-        /// <summary>A client the block could not be placed on while translating: reads hold until the window changes.</summary>
+        // Suspend reading until the game window changes enough to fit the frame.
         private Rectangle? _areaUnplaceable;
-        /// <summary>What the check of a drawing found this session; the Start card warns about a too-big or outside frame.</summary>
+        private Rectangle[] _areaMonitors = [];
         private AreaVerdict _areaVerdict;
-        /// <summary>Why reads are held right now (the hint card and the Start card say it); None while reads run.</summary>
         private AreaHold _areaHold;
-        /// <summary>Tells auto-start an area change may have opened the Region gate, after the change's caller is done.</summary>
         private Services.Automation.GateRecheck _gateRecheck;
-        /// <summary>The foreground window the tick's game check looked at (GetForegroundTarget sets it).</summary>
         private IntPtr _foregroundWindow;
 
-        // First run (area.json's firstRun part): what the first session after setup came to.
         private bool _areaPickerOpened;
         private int _areaPlacementsThisRun, _areaMatchedThisRun;
         private long _areaRunStartMs, _areaFirstMatchMs;
@@ -64,7 +51,6 @@ namespace GI_Subtitles.Views
 
         private static GameRegionProfile AreaProfile() => GameRegionProfile.ForCurrentGame();
 
-        /// <summary>A game with a manifest: it has process names, a measured block and its text.</summary>
         private static bool IsKnownGame(GameRegionProfile p) => p?.ProcessNames is { Length: > 0 } && p.DialogueText != null;
 
         private PlaceContext AreaContext(bool busy) => new(
@@ -79,8 +65,6 @@ namespace GI_Subtitles.Views
                 // A new array: FitDetectorToArea and the tick key on the reference.
                 if (notify != null) notify.Region = c.Region.Split(',');
                 RestoreFastCaptureFor(notify?.Region);
-                // Whoever saved it (the watch, the tick, Detect, setup): the caches hold the window it was placed for, or
-                // look again when it was placed for none.
                 DialogueArea.SyncCaches(c, _areaFollow, _areaWatch);
                 if (c.Origin is AreaOrigin.Placed or AreaOrigin.Followed)
                 {
@@ -90,7 +74,6 @@ namespace GI_Subtitles.Views
                 }
                 if (c.Origin is AreaOrigin.Drawn or AreaOrigin.Typed or AreaOrigin.Chosen or AreaOrigin.Undone)
                 {
-                    // Placed for no window now, or the way it is kept changed: the tick and the watch look again.
                     _areaUnplaceable = null;
                     _areaHandDecided = false;
                     _areaVerdict = AreaVerdict.None;
@@ -98,19 +81,17 @@ namespace GI_Subtitles.Views
                 }
                 if (c.Quiet)
                 {
-                    // What the player's own changes get from OnCaptureRegionUserChange, minus the overlap dialog: an
-                    // overlap after a change Kaption made shows as the silent gate on the Start card.
+                    // Automatic changes report overlap on Start without opening a dialog.
                     NotifyRegionChanged();
                     ResetOcrPipelineState(clearImageCaches: true);
                     _sessionEvidence.Reset();
                     data?.ResetSessionCheck();
                 }
-                // The panel hangs from the area's top edge: it moves with the area, also while translation is off. Left
-                // where it waited (the screen's bottom edge when nothing was saved at launch), it sat inside a frame
-                // reaching that edge (WuWa's) and the first start stopped at "subtitles cover the dialogue".
+                // Move the panel even while stopped.
+                // Otherwise a bottom-aligned WuWa frame can overlap it and block startup.
                 UpdateWindowPosition();
                 data?.UpdateDashboardRegionInfo();
-                // After this change's caller is done: the Region gate saves the frame inside the Start button's own start.
+                // Defer notification because the start gate itself can save a frame.
                 _gateRecheck?.Request();
                 data?.UpdateDashboardStatus();
                 if (c.Origin == AreaOrigin.Drawn) CheckDrawingNow();
@@ -121,10 +102,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// The picker closed: when the game's window is there, check the drawing against the game's text before the
-        /// first read. A click, so the window lookup may run here. With the game closed it waits for the first sight.
-        /// </summary>
+        // Check a new drawing before the first read, waiting for the game window if necessary.
         private void CheckDrawingNow()
         {
             if (!DialogueArea.MayPlace(AreaContext(busy: false))) return;
@@ -133,17 +111,12 @@ namespace GI_Subtitles.Views
                 DecideArea(new Rectangle(w.GameX, w.GameY, w.GameW, w.GameH), quiet: true);
         }
 
-        /// <summary>
-        /// The reconcile table for this window, applied: place the block, widen a drawing that cuts the game's text,
-        /// or keep. False when the block cannot be placed on this window (too small, mostly off the screen).
-        /// </summary>
         private bool DecideArea(Rectangle client, bool quiet) => DecideArea(client, quiet, out _);
 
-        /// <param name="status">Why the block was not placed (too small, off the screen); Placed when it was.</param>
         private bool DecideArea(Rectangle client, bool quiet, out PlacementStatus status)
         {
             GameRegionProfile profile = AreaProfile();
-            PlacementResult placed = DialogueAreaPlacement.Place(profile, client, SystemInformation.VirtualScreen, DialogueAreaPlacement.MonitorBounds());
+            PlacementResult placed = DialogueAreaPlacement.Place(profile, client, DesktopState.VirtualScreen, DialogueAreaPlacement.MonitorBounds());
             status = placed.Status;
             if (placed.Status != PlacementStatus.Placed)
             {
@@ -178,13 +151,11 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>
-        /// The 1.5 s watch, translation off: once the game's own window has held one usable size for three probes,
-        /// decide the area for it (nothing saved, automatic, or a drawing not yet checked this session). The probe has
-        /// just said the game's process is in front, so its window is the foreground one: two Win32 calls, no listing.
-        /// </summary>
+        // While idle, wait for three stable probes at 1.5 s intervals.
+        // Reuse the foreground window to avoid a process scan.
         private void WatchDialogueArea(bool gameInFront, uint gamePid)
         {
+            NoticeDesktopChange();
             bool busy = ChooseRegion || OCRTimer.IsEnabled || _quickTranslateBusy;
             if (!gameInFront || !DialogueArea.MayPlace(AreaContext(busy)))
             {
@@ -196,7 +167,8 @@ namespace GI_Subtitles.Views
             Rectangle client = default;
             IntPtr front = GetForegroundWindow();
             GetWindowThreadProcessId(front, out uint frontPid);
-            // The probe ran a moment ago on another thread: the window in front must still be the game's.
+            // The probe ran a moment ago on another thread: the
+            // window in front must still be the game's.
             if (front != IntPtr.Zero && (gamePid == 0 || frontPid == gamePid) && GameWindowDetector.TryGetClientArea(front, out client))
                 state = GameWindowState.Found;
 
@@ -220,18 +192,24 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                // Not on this window (mostly off the screen): ask again when it changes; the card offers the picker once
-                // the watch gives up with nothing saved.
                 _areaWatch.MarkUnplaceable(client);
             }
         }
 
-        /// <summary>
-        /// The capture tick, the game in front: true to skip this tick's read. In automatic mode, a window that moves
-        /// or changes size holds the reads until it has been still, then the block is placed again (same size after a
-        /// move, so the reader keeps its shape). A drawing not yet checked this session is checked before the first
-        /// read. Free while nothing changed: two Win32 calls and a compare.
-        /// </summary>
+        // Moving one monitor changes what a window with the very same coordinates shows, often without changing
+        // the box around all of them.
+        private void NoticeDesktopChange()
+        {
+            Rectangle[] monitors = DialogueAreaPlacement.MonitorBounds();
+            if (monitors.AsSpan().SequenceEqual(_areaMonitors)) return;
+            _areaMonitors = monitors;
+            _areaUnplaceable = null;
+            _areaFollow.Reset();
+            _areaWatch.Forget();
+        }
+
+        // Pause automatic reads until movement settles.
+        // Moving without resizing preserves the detector shape.
         private bool HoldReadForDialogueArea()
         {
             bool hold = HoldRead(out AreaHold why);
@@ -239,23 +217,20 @@ namespace GI_Subtitles.Views
             return hold;
         }
 
-        /// <summary>The tick's hold, and why: a window too small or off the screen holds reads until it changes; a move holds them for a moment.</summary>
         private bool HoldRead(out AreaHold why)
         {
             why = AreaHold.None;
             if (_areaMode == DialogueAreaMode.Exact || (_areaMode == DialogueAreaMode.Hand && _areaHandDecided)) return false;
+            NoticeDesktopChange();
             if (!GameWindowDetector.TryGetClientArea(_foregroundWindow, out Rectangle client) || !DialogueAreaPlacement.IsUsable(client))
             {
-                // Automatic: the game's window in front is too small for its dialogue (resized down, a splash): the
-                // saved area points where the window used to be, so nothing is read until a usable window is back.
-                // A drawing is the player's screen spot and is read as it is.
+                // A small or off-screen window can leave the automatic area pointing elsewhere.
+                // Manual drawings stay in screen coordinates.
                 bool tooSmall = _areaMode == DialogueAreaMode.Auto && DialogueArea.MayPlace(AreaContext(ChooseRegion || _quickTranslateBusy));
                 if (tooSmall) why = AreaHold.TooSmall;
                 return tooSmall;
             }
             if (_areaFollow.IsPlacedFor(client)) return false;
-            // The block does not fit this window (mostly off the screen): the old area is somewhere else now, so no read
-            // until the window changes again.
             if (_areaUnplaceable == client)
             {
                 why = AreaHold.OffScreen;
@@ -270,12 +245,11 @@ namespace GI_Subtitles.Views
                 return false;
             }
 
-            PlacementResult placed = DialogueAreaPlacement.Place(AreaProfile(), client, SystemInformation.VirtualScreen);
+            PlacementResult placed = DialogueAreaPlacement.Place(AreaProfile(), client, DesktopState.VirtualScreen, _areaMonitors);
             bool fits = placed.Status == PlacementStatus.Placed && DialogueArea.Parse(notify?.Region) == placed.Area;
             switch (_areaFollow.Observe(client, fits))
             {
                 case FollowStep.Read:
-                    // Last session's area adopted on this window: the panel, placed at start without it, centres now.
                     bool newClient = _areaClient != client;
                     _areaClient = client;
                     if (newClient) UpdateWindowPosition();
@@ -297,7 +271,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The Start card and the hint card say why no line shows while the window cannot carry the frame.</summary>
         private void SetAreaHold(AreaHold why)
         {
             if (why == _areaHold) return;
@@ -306,11 +279,8 @@ namespace GI_Subtitles.Views
             data?.UpdateDashboardStatus();
         }
 
-        /// <summary>
-        /// The Start gate with no area: in automatic mode, place it now (a click, so the window lookup may run here).
-        /// True when an area is saved afterwards; <paramref name="failure"/> says why not, so a minimised, small or
-        /// off-screen game is not told to start.
-        /// </summary>
+        // Distinguish an unusable window from a missing game
+        // so players get the right instructions.
         private bool TryPlaceAreaOnStart(out AreaPlaceFailure failure)
         {
             failure = AreaPlaceFailure.NoWindow;
@@ -341,15 +311,12 @@ namespace GI_Subtitles.Views
             return HasConfiguredRegion();
         }
 
-        /// <summary>
-        /// Automatic mode with nothing saved yet for a game Kaption can place: the Start card says it waits for the game,
-        /// never "pick the area". Not once the watch gave up, nor under the dev switch or in a cloud session.
-        /// </summary>
+        // Offer manual selection only after automatic placement gives up
+        // or when there is no local game window.
         private bool AreaPlacedOnSight() =>
             !HasConfiguredRegion() && !_areaWatch.GaveUp && DialogueArea.MayPlace(AreaContext(busy: false))
             && _areaMode == DialogueAreaMode.Auto;
 
-        /// <summary>What the Start card says about the area: Kaption's own, widened by Kaption, or not found.</summary>
         private RegionAutoFillNote DialogueAreaNote()
         {
             bool saved = HasConfiguredRegion();
@@ -357,7 +324,8 @@ namespace GI_Subtitles.Views
             if (_areaMode == DialogueAreaMode.Auto) return RegionAutoFillNote.Set;
             if (_areaMode != DialogueAreaMode.Hand) return RegionAutoFillNote.None;
             if (DialogueAreaStore.IsWidened) return RegionAutoFillNote.Adjusted;
-            // A frame the player drew and answered a warning about once is not warned about again.
+            // A frame the player drew and answered a warning
+            // about once is not warned about again.
             if (DialogueAreaStore.IsKeptMine) return RegionAutoFillNote.None;
             return _areaVerdict switch
             {
@@ -367,7 +335,6 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>Translation started: the first-run counters of this run start from nothing.</summary>
         private void StartAreaRun()
         {
             _areaRunStartMs = Environment.TickCount64;
@@ -376,17 +343,13 @@ namespace GI_Subtitles.Views
             _areaMatchedThisRun = 0;
         }
 
-        /// <summary>A read finished (the UI tick): only a matched line counts.</summary>
         private void NoteAreaRead(ReadOutcome outcome)
         {
             if (outcome != ReadOutcome.Matched) return;
             if (_areaMatchedThisRun++ == 0) _areaFirstMatchMs = Environment.TickCount64;
         }
 
-        /// <summary>
-        /// Translation stopped: the counters' line for the log, and the first run's report once after setup. Counts and
-        /// buckets only.
-        /// </summary>
+        // Report the first run after setup only once, using counts and buckets.
         private string DialogueAreaAtStop(bool sessionCheckRaised)
         {
             string game = Config.Get("Game", Game ?? "Genshin");
@@ -427,12 +390,10 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Where the panel hangs: the monitor and the x (DIPs) it centres on. In automatic mode that is the game's window,
-        /// on the monitor holding its middle, so the panel stays over a windowed game, also one straddling two monitors;
-        /// otherwise the monitor holding the frame's top-left corner, centred on it. Saving a drag and applying the saved
-        /// offset (UpdateWindowPosition, PersistManualPadAfterDrag) both read this one answer.
-        /// </summary>
+        // Measure drag offsets and placement from the same centre in DIPs. Automatic mode follows the game across monitors.
+        // Manual mode uses the monitor containing the frame's top-left corner.
+        private double PanelScale => PanelScreen()?.Scale ?? Scale;
+
         private (Screen Screen, double Scale, double Centre)? PanelScreen()
         {
             if (!CaptureRegionValidator.TryParse(notify?.Region, out int x, out int y, out _, out _)) return null;

@@ -10,59 +10,17 @@ using System.Text.Json;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Micro-benchmarks and round-trip correctness tests for the
-    /// System.Text.Json-based streaming dictionary loader in
-    /// <see cref="VoiceContentHelper"/>.
-    ///
-    /// The round-trip tests MUST pass in every CI run: they prove the
-    /// loader returns exactly the expected dict on every tolerated input
-    /// shape. Until 2026-11-16 they compared against a Newtonsoft
-    /// JObject.Load parse kept in the tests; the last run matched on all
-    /// three shapes, and the benchmark below measured, on 10k entries
-    /// with a wrapper every 10th: Newtonsoft 8.19 ms and 5,894,736 bytes
-    /// allocated, the streaming loader 2.25 ms and 1,982,112 bytes (66.4%
-    /// less).
-    ///
-    /// The benchmark is marked [TestCategory("Performance")] so it
-    /// doesn't block CI on machines with unpredictable GC timing. Run
-    /// manually with `vstest.console.exe ... /TestCaseFilter:...` when
-    /// you need fresh numbers.
-    ///
-    /// Baseline vs. post-change numbers (observed 2026-04-23 on the
-    /// maintainer's dev machine, 10k synthetic entries with one HSR
-    /// wrapper every 10 entries — the pre-merged `.gisub` load path):
-    ///
-    ///                                    Baseline        Post-change
-    ///                                    (JObject.Load)  (Utf8JsonReader)
-    ///   Allocated bytes / parse          6 006 824       2 062 128
-    ///   Managed heap Δ / parse           6 027 072       2 065 632
-    ///   Elapsed / parse                  5.68 ms         4.07 ms
-    ///   Reduction in allocated bytes                     65.7 %
-    ///
-    /// Scaled linearly to the real ~500k-entry pre-merged dict:
-    ///                                    ~300 MB         ~100 MB
-    ///                                    transient       transient
-    /// The scout report's 250-300 MB peak-DOM figure sits at the low end
-    /// of that projection. Reduction applies to per-parse allocation
-    /// counter, not just working-set — i.e. real GC pressure relief.
-    /// </summary>
+    // On 10,000 synthetic entries with every tenth value wrapped, streaming took 2.25 ms versus 8.19 ms for JObject.
+    // GC timing varies across machines, so only allocations have a fixed budget.
     [TestClass]
     public class VoiceContentHelperBenchmarkTests
     {
-        // Synthetic corpus sizes. 10k is enough to show the gap without
-        // making the test slow. Bump locally if you're tuning the parser.
         private const int EntryCount = 10_000;
 
-        // One parse of the 10k-entry corpus allocated 1,982,112 bytes on 2026-11-16 (the old Newtonsoft path: 5,894,736).
-        // About twice that is the budget: room for runtime changes, while a regression to a DOM-style parse fails.
+        // Streaming allocated 1,982,112 bytes per parse versus 5,894,736 for JObject on this corpus.
+        // Twice the streaming cost leaves room for runtime changes while catching a full DOM parse.
         private const long AllocationBudgetBytes = 4_000_000;
 
-        /// <summary>
-        /// Round-trip: synthetic JSON through
-        /// <see cref="VoiceContentHelper.Test_StreamFlatJsonDictionary"/>
-        /// gives exactly the entries it was built from.
-        /// </summary>
         [TestMethod]
         public void Stj_RoundTrip_PlainStrings()
         {
@@ -78,11 +36,7 @@ namespace GI_Test
             AssertDictEqual(Expected(EntryCount, includeHsrWrappers: false, flattenWrappedObjects: true), newDict);
         }
 
-        /// <summary>
-        /// Round-trip covering the HSR wrapper case: every 10th entry is
-        /// an object { "value": "...", "metadata": {...} } instead of a
-        /// plain string. The flattener must unwrap all of them to "value".
-        /// </summary>
+        // Star Rail wraps text and metadata together. Only the value field belongs in the dictionary.
         [TestMethod]
         public void Stj_RoundTrip_HsrWrappers()
         {
@@ -96,15 +50,10 @@ namespace GI_Test
             }
 
             AssertDictEqual(Expected(EntryCount, includeHsrWrappers: true, flattenWrappedObjects: true), newDict);
-            // Sanity check: a wrapper entry actually ended up flattened to
-            // its "value" string, not the raw object.
             Assert.AreEqual("TranslationFor-0010", newDict["Key-0010"]);
         }
 
-        /// <summary>
-        /// Round-trip: flattenWrappedObjects=false should drop object
-        /// values entirely (matches legacy cache-format parse).
-        /// </summary>
+        // Strict cache files accept only plain strings.
         [TestMethod]
         public void Stj_RoundTrip_DropObjectsWhenStrict()
         {
@@ -118,15 +67,10 @@ namespace GI_Test
             }
 
             AssertDictEqual(Expected(EntryCount, includeHsrWrappers: true, flattenWrappedObjects: false), newDict);
-            // Every 10th entry was an object — must have been skipped.
             Assert.IsFalse(newDict.ContainsKey("Key-0010"));
             Assert.IsTrue(newDict.ContainsKey("Key-0011"));
         }
 
-        /// <summary>
-        /// Edge case: completely empty input stream. Both parsers must
-        /// return an empty dict (no exception).
-        /// </summary>
         [TestMethod]
         public void Stj_EmptyStream_ReturnsEmptyDict()
         {
@@ -139,9 +83,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Edge case: explicit empty object "{}". Must return a zero-count dict.
-        /// </summary>
         [TestMethod]
         public void Stj_EmptyObject_ReturnsEmptyDict()
         {
@@ -155,11 +96,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Edge case: values that are numbers / bools / nulls must be silently
-        /// skipped (matches legacy JToken tolerance). Missing EndObject at the
-        /// tail is handled as "tolerant — return what we got".
-        /// </summary>
         [TestMethod]
         public void Stj_MalformedOrNonStringValues_SkippedSilently()
         {
@@ -189,14 +125,9 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Edge case: truncated file (object never terminated). The streaming
-        /// parser should return what it already extracted rather than throwing.
-        /// </summary>
         [TestMethod]
         public void Stj_TruncatedInput_ReturnsPartialDict()
         {
-            // Deliberately lop off the closing brace and the last value.
             const string payload = "{\"k1\":\"a\",\"k2\":\"b\",\"k3\":\"c";
             byte[] json = Encoding.UTF8.GetBytes(payload);
             using (var ms = new MemoryStream(json))
@@ -209,9 +140,7 @@ namespace GI_Test
                 }
                 catch (Exception ex) when (ex is System.Text.Json.JsonException)
                 {
-                    // STJ may throw on truncated tail — acceptable IFF at least
-                    // one leading entry was surfaced. (The legacy loader threw
-                    // outright on truncation, so we're a net upgrade here.)
+                    // A truncated tail may fail to parse but must not discard all complete entries before it.
                     return;
                 }
                 Assert.IsNotNull(d);
@@ -220,10 +149,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Edge case: duplicate keys in the JSON: the last value wins, as it
-        /// did with the old Newtonsoft loader.
-        /// </summary>
+        // For duplicate keys the last value wins.
         [TestMethod]
         public void Stj_DuplicateKeys_LastWins()
         {
@@ -242,11 +168,7 @@ namespace GI_Test
                 "STJ Dictionary indexer with duplicate-key overwrite yields last-wins.");
         }
 
-        /// <summary>
-        /// HSR-style nested wrapper that ALSO contains a nested object inside
-        /// itself. The wrapper flattener should skip the nested object without
-        /// desynchronising the parent reader.
-        /// </summary>
+        // Nested wrapper metadata must not shift the reader past the next entry.
         [TestMethod]
         public void Stj_HsrWrapperWithNestedObject_StillExtractsValue()
         {
@@ -267,15 +189,10 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Streaming must handle a JSON object that exceeds the initial 64 KiB
-        /// rent buffer. Builds a 1 MB payload of plain-string entries and
-        /// verifies every key round-trips.
-        /// </summary>
         [TestMethod]
         public void Stj_LargeObject_SpansMultipleBufferRefills()
         {
-            // 50k entries × ~30 bytes/entry ≈ 1.5 MB → forces ~24 buffer refills.
+            // At about 30 bytes per entry, 50,000 entries force roughly 24 refills of the 64 KiB buffer.
             const int Count = 50_000;
             byte[] json = BuildSyntheticJson(Count, includeHsrWrappers: false);
             Assert.IsTrue(json.Length > 64 * 1024,
@@ -292,10 +209,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Memory + latency of one parse: logs the numbers, and fails when
-        /// the parse allocates more than its budget (time is not asserted).
-        /// </summary>
         [TestMethod]
         [TestCategory("Performance")]
         public void Bench_MemoryAndLatency()
@@ -328,8 +241,6 @@ namespace GI_Test
                 $"One parse allocated {alloc:N0} bytes, over the {AllocationBudgetBytes:N0}-byte budget.");
         }
 
-        // ---------------- helpers ----------------
-
         private static int RunStjOnce(byte[] json)
         {
             using (var ms = new MemoryStream(json))
@@ -340,11 +251,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Build a plain-UTF8 JSON object with n entries. Every 10th entry
-        /// is an HSR-style wrapper object when <paramref name="includeHsrWrappers"/>
-        /// is true.
-        /// </summary>
         private static byte[] BuildSyntheticJson(int n, bool includeHsrWrappers)
         {
             var buffer = new MemoryStream(n * 40);
@@ -372,7 +278,6 @@ namespace GI_Test
             return buffer.ToArray();
         }
 
-        /// <summary>What the loader must return for <see cref="BuildSyntheticJson"/>'s output.</summary>
         private static Dictionary<string, string> Expected(int n, bool includeHsrWrappers, bool flattenWrappedObjects)
         {
             var expected = new Dictionary<string, string>(n, StringComparer.Ordinal);

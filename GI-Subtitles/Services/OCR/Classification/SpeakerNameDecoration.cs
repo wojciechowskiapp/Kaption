@@ -1,29 +1,12 @@
 namespace GI_Subtitles.Services.OCR.Classification
 {
     /// <summary>
-    /// Strips ornamental characters from a recognised speaker name.
-    ///
-    /// <para>Zenless Zone Zero's cinematic style flanks the name with middot
-    /// decorations — <c>··Remielle··</c> on screen. PaddleOCR does not reproduce
-    /// them faithfully: the measured recognition is <c>-Remielle</c>, i.e. the
-    /// leading pair collapses into a single hyphen and the trailing pair
-    /// disappears entirely. So the strip has to handle a <em>run</em> of assorted
-    /// dash/dot/bullet characters on either end, not a literal middot pair.</para>
-    ///
-    /// <para><b>Names only, never bodies.</b> A body line legitimately opens with
-    /// a dash (em-dash interruptions, quoted asides) and legitimately ends with
-    /// an ellipsis; stripping those would change the text the matcher keys on and
-    /// break matches that currently work. The speaker name, by contrast, is never
-    /// part of a match key — it routes the matcher, seeds the hot-cache preload
-    /// and breaks disambiguation ties — so normalising it is free.</para>
+    /// PaddleOCR can read ZZZ's ··Remielle·· as -Remielle. Strip mixed runs only from names.
+    /// Dialogue dashes and ellipses are part of the match key.
     /// </summary>
     public static class SpeakerNameDecoration
     {
-        /// <summary>
-        /// Characters that may appear as ornament around a name. Deliberately
-        /// excludes anything that could be the first or last character of a real
-        /// name (letters, digits, apostrophes are all absent).
-        /// </summary>
+        // Letters, digits and apostrophes can belong to a real name.
         private static bool IsDecoration(char c)
         {
             switch (c)
@@ -52,8 +35,8 @@ namespace GI_Subtitles.Services.OCR.Classification
                 case '|':
                 case '<':
                 case '>':
-                case '«': // «
-                case '»': // »
+                case '«':
+                case '»':
                 case '[':
                 case ']':
                 case '"':
@@ -64,10 +47,7 @@ namespace GI_Subtitles.Services.OCR.Classification
         }
 
         /// <summary>
-        /// Remove leading and trailing decoration runs. Returns
-        /// <see cref="string.Empty"/> when the input is nothing but decoration —
-        /// callers decide whether that means "drop the block" or "keep the raw
-        /// text", since neither is right in every context.
+        /// An empty result lets the caller decide whether to retain an ornament-only block.
         /// </summary>
         public static string Strip(string raw)
         {

@@ -1,45 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DictionarySyncService.cs
-//  ---------------------------------------------------------------------------
-//  Pulls paid translation dictionaries from the Kaption backend and stores
-//  them locally as machine-bound .gisub files.
-//
-//  Pipeline per file:
-//
-//    1. GET /api/license/files?game=X&lang=Y      → list of FileMetadata (server
-//                                                    has already gated on
-//                                                    effective_tier)
-//    2. Compare against local manifest. Skip if we already have this version.
-//    3. GET /api/license/download/<id> with distribution key
-//         → KaptionApiClient.DownloadFileAsync writes plaintext (AES-CBC + HMAC
-//           under the global distribution key was decrypted in-place by
-//           DistributionCipher).
-//    4. Hand plaintext to ServerKeyFileProtectionService (via FileProtectionFactory)
-//       → re-encrypt machine-bound, overwrite the cached .gisub at the canonical local path.
-//    5. Wipe the plaintext temp file.
-//    6. Update manifest.json with the new version + downloaded_at.
-//
-//  Defense-in-depth on failure:
-//    * Network errors → log, continue with remaining files.
-//    * SHA mismatch → DownloadFileAsync throws; we log and skip the file.
-//    * Disk full → its own status with the missing bytes, checked before the download too.
-//    * Any partially-downloaded .part file is cleaned up by DownloadFileAsync.
-//
-//  Threading:
-//    * Caller invokes SyncAsync on a background Task — never block the UI thread.
-//    * The service holds no UI references.
-//
-//  Where the files go (v2.0.0+, unified with public game data):
-//    %APPDATA%\Kaption\<Game>\TextMap<LANG>.gisub   (machine-bound)
-//    %APPDATA%\Kaption\manifest.json                (state tracker)
-//
-//  Path construction goes through <see cref="Services.Data.GameDataPaths"/> so
-//  DictionarySync writes to the same folder VoiceContentHelper reads from.
-//  Before v2.0.0 these were split across `paid-dicts\<game>\` which left the
-//  downloaded files orphaned; callers that used to expect that path should
-//  switch to <see cref="GameDataPaths.TextMapGisub"/>.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -57,7 +15,6 @@ namespace GI_Subtitles.Services.Translation
 {
     internal enum SetupPackState { Missing, Unconfirmed, Installed }
 
-    /// <summary>How a <see cref="DictionarySyncService.SyncAsync"/> call ended, for the player-facing line.</summary>
     public enum DictionarySyncStatus
     {
         Ok,
@@ -67,24 +24,22 @@ namespace GI_Subtitles.Services.Translation
         Offline,
         NothingListed,
         Failed,
-        /// <summary>The disk has no room; <see cref="DictionarySyncResult.MissingBytes"/> says how much more it takes.</summary>
         DiskFull,
     }
 
     /// <summary>
-    /// The localized line each status shows (string key plus English fallback). <see cref="DictionarySyncResult.Messages"/>
-    /// and the inventory's RemoteQueryError stay English for the log; players only ever see these. Ok shows nothing.
+    /// Keep diagnostics in English and show players localized status messages.
     /// </summary>
     public static class DictionarySyncNotice
     {
         /// <summary>
-        /// The Translations banner after an inventory scan. A download that left nothing installed keeps its line
-        /// across the scan that follows it; otherwise the scan's own remote state decides.
+        /// Preserve a failed download message across the next
+        /// inventory scan when no pack was installed.
         /// </summary>
         public static (string Key, string Fallback)? ForBanner(DictionarySyncStatus? download, DictionarySyncStatus scan, bool hasPack = true) =>
             (download is { } d ? For(d, hasPack) : null) ?? For(scan, hasPack);
 
-        /// <param name="hasPack">False when the player has no subtitles yet: the usual offline line says that they still work.</param>
+        /// <summary>Only promise offline subtitles if a pack is installed.</summary>
         public static (string Key, string Fallback)? For(DictionarySyncStatus status, bool hasPack = true) => status switch
         {
             DictionarySyncStatus.Offline when !hasPack => ("shell_Card_Offline_NoPack", "I need the internet to download the subtitles."),
@@ -98,42 +53,43 @@ namespace GI_Subtitles.Services.Translation
             _ => null,
         };
 
-        /// <summary>The line as shown: only DiskFull has a {0}, the missing megabytes, never under one.</summary>
+        /// <summary>Show missing space in MB, rounded up to at least one.</summary>
         public static string Fill(string line, long missingBytes) =>
             line.Replace("{0}", Math.Max(1, (long)Math.Ceiling(missingBytes / 1048576.0)).ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Why an installed file has to be downloaded again although the server's version has not changed.</summary>
     public enum FileRepair
     {
         None,
-        /// <summary>Sealed under another device key.</summary>
         OtherKey,
-        /// <summary>Its content is broken. Repeated once per published file, remembered in the manifest.</summary>
+        /// <summary>
+        /// Retry damage once per published file and record the attempt in the manifest.
+        /// </summary>
         Damaged,
     }
 
-    /// <summary>Outcome counters from one <see cref="DictionarySyncService.SyncAsync"/> call.</summary>
     public sealed class DictionarySyncResult
     {
-        /// <summary>Set at every early return; a failed pack in the download loop makes it Failed.</summary>
         public DictionarySyncStatus Status { get; internal set; }
         public int Downloaded { get; internal set; }
         public int UpToDate { get; internal set; }
-        /// <summary>A new version of a pack already installed: version rewritten, no download, no index rebuild, no restart.</summary>
+        /// <summary>
+        /// Identical content only needs a new version label. No rebuild or restart is required.
+        /// </summary>
         public int Relabelled { get; internal set; }
-        public int Skipped { get; internal set; }     // tier-gated, etc.
+        public int Skipped { get; internal set; }
         public int Failed { get; internal set; }
-        /// <summary>With <see cref="DictionarySyncStatus.DiskFull"/>: how much more free space the download takes.</summary>
         public long MissingBytes { get; internal set; }
         public List<string> Messages { get; } = new List<string>();
-        /// <summary>Installed packs whose version moved in this sync, downloaded or relabelled; never a first install.</summary>
+        /// <summary>
+        /// Version notices cover existing installations, including
+        /// relabels, and exclude first installs.
+        /// </summary>
         public List<Notices.PackVersionChange> VersionChanges { get; } = new List<Notices.PackVersionChange>();
 
-        /// <summary>True when nothing actually went wrong — failures = 0.</summary>
         public bool Ok => Failed == 0;
 
-        /// <summary>Every listed pack was skipped (removed or gated on download): the click got nothing, so say so.</summary>
+        // If every listed pack was skipped, the player still needs to know why nothing arrived.
         internal void SettleAfterDownloads()
         {
             if (Status == DictionarySyncStatus.Ok && Skipped > 0 && Downloaded + UpToDate + Relabelled == 0)
@@ -141,29 +97,12 @@ namespace GI_Subtitles.Services.Translation
         }
     }
 
-    /// <summary>
-    /// Orchestrates the "paid dictionary download" loop. Stateless beyond the
-    /// on-disk manifest — safe to construct multiple times. Not intended to be
-    /// a long-lived singleton; instantiate in the caller's scope.
-    /// </summary>
+    // Run sync off the UI thread. Replace distribution encryption with machine-bound protection before updating
+    // the manifest and remove the temporary plaintext even if installation fails.
     public sealed class DictionarySyncService
     {
-        // Layout on disk (v2.0.0+, unified via GameDataPaths):
-        //   %APPDATA%\Kaption\<Game>\TextMap<LANG>.gisub
-        //   %APPDATA%\Kaption\manifest.json
         private static string ManifestPath => GameDataPaths.ManifestFile;
 
-        /// <summary>
-        /// Historical accessor kept for callers (Translations tab "open folder").
-        /// Returns the Kaption root — individual packs live under per-game
-        /// subfolders, not a dedicated paid-dicts folder anymore.
-        /// </summary>
-        public static string PaidDictionariesRoot => GameDataPaths.Root;
-
-        /// <summary>Path to the manifest JSON (even when the file doesn't exist yet).</summary>
-        public static string ManifestFilePath => ManifestPath;
-
-        /// <summary>The pack download in flight, for the Start page and the setup window; null when idle.</summary>
         public static DownloadProgressInfo CurrentDownload { get; private set; }
 
         /// <summary>Raised on a pool thread about every percent of a pack download, and once with null when it ends.</summary>
@@ -178,7 +117,7 @@ namespace GI_Subtitles.Services.Translation
             catch (Exception ex) { Logger.Log.Warn($"DictionarySync: progress listener threw: {ex.Message}"); }
         }
 
-        /// <summary>Synchronous IProgress (no SynchronizationContext hop), throttled to whole percents.</summary>
+        // Report whole percentages synchronously to avoid posting every chunk to the UI.
         internal sealed class PackProgress : IProgress<double>
         {
             private readonly string _game, _language;
@@ -196,24 +135,22 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>
-        /// Public read-only snapshot of the on-disk manifest — the Translations
-        /// tab reads this to show "last downloaded" for paid-cache entries.
-        /// Returns an empty dict when the file is missing.
-        /// </summary>
         public static IReadOnlyDictionary<string, ManifestEntry> GetManifestSnapshot()
         {
             return LoadManifest();
         }
 
         /// <summary>
-        /// FileVersionId of the pack installed for (game, language), or null.
-        /// GamedataSync sends it as <c>?pair=</c> so the bundle matches the pack.
+        /// Send the installed FileVersionId as pair so the bundle matches the pack.
         /// </summary>
         public static string GetInstalledFileVersionId(string game, string language)
             => FindFileVersionId(LoadManifest(), game, language);
 
-        /// <summary>Setup checks the file the reader will open. The pairing id can outlive a removed pack.</summary>
+        public static string GetInstalledVersion(string game, string language) =>
+            CheckInstalledPack(game, language) != SetupPackState.Missing
+            && LoadManifest().TryGetValue(ManifestKey(game, language), out var entry) ? entry?.Version : null;
+
+        // Check the actual pack because the pairing record can outlive a removed file.
         internal static SetupPackState CheckInstalledPack(string game, string language)
         {
             var manifest = LoadManifest();
@@ -232,7 +169,8 @@ namespace GI_Subtitles.Services.Translation
                     || header.category != ProtectedFileFormat.FileCategory.CustomTranslation
                     || payload <= 0 || payload % BlockBytes != 0) return SetupPackState.Missing;
 
-                // Older installs have no record. FileSizeBytes describes the download, not the local file.
+                // Older installs can lack a record.
+                // FileSizeBytes measures the download before local encryption.
                 if (!File.Exists(PackRecord.PathFor(path))) return SetupPackState.Unconfirmed;
                 return PackRecord.Read(path) != null ? SetupPackState.Installed : SetupPackState.Missing;
             }
@@ -247,7 +185,7 @@ namespace GI_Subtitles.Services.Translation
         {
             if (manifest == null || string.IsNullOrWhiteSpace(game) || string.IsNullOrWhiteSpace(language))
                 return null;
-            // Same shape as ManifestKey: server ids are lower-case.
+            // Use lowercase server IDs in manifest keys.
             string key = $"{game.ToLowerInvariant()}/{language.ToLowerInvariant()}";
             return manifest.TryGetValue(key, out var entry) && !string.IsNullOrWhiteSpace(entry?.FileVersionId)
                 ? entry.FileVersionId
@@ -259,18 +197,17 @@ namespace GI_Subtitles.Services.Translation
         private readonly IFileProtectionService _protector;
         private static readonly object _manifestLock = new object();
 
-        /// <summary>
-        /// Process-wide serialisation for <see cref="SyncAsync"/>. Two callers
-        /// (App.OnStartup's initial-sync kickoff and GameDataBootstrapService's
-        /// first-run bootstrap) can fire concurrently on a clean install; without
-        /// this gate they would both try to write the same <c>*.plain.part</c>
-        /// temp file and one would fail with <c>IOException: file in use</c>.
-        /// After the first caller installs the pack and updates the manifest,
-        /// the second call's version-compare path sees "up-to-date" and returns
-        /// almost immediately — so the lock isn't just safety, it also avoids
-        /// the duplicate download.
-        /// </summary>
+        // Startup and bootstrap can request the same pack concurrently. Serialize across instances before touching
+        // the shared .plain.part file so the second caller sees the updated manifest and skips the download.
         private static readonly SemaphoreSlim _syncGate = new SemaphoreSlim(1, 1);
+
+        private static (string Pack, long At) _lastGood;
+
+        // Reuse the startup check when bootstrap requests the same pack right after it.
+        private static readonly TimeSpan CheckReuse = TimeSpan.FromMinutes(1);
+
+        internal static bool JustChecked(string game, string language) =>
+            _lastGood is var (pack, at) && string.Equals(pack, $"{game}/{language}", StringComparison.OrdinalIgnoreCase) && Environment.TickCount64 - at < CheckReuse.TotalMilliseconds;
 
         public DictionarySyncService(
             KaptionApiClient api,
@@ -283,14 +220,8 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// Sync paid dictionaries for one (game, language) pair. Returns a
-        /// summary with counters + any human-readable messages worth surfacing.
-        ///
-        /// Callable from any thread. Internally kicks off network + disk IO so
-        /// the caller should await on a background Task — don't run on the UI
-        /// thread.
-        /// <paramref name="repair"/>: the installed pack cannot be read, so it is downloaded again; the old file stays
-        /// until the new one is in place, and an interrupted repair is finished by the next sync.
+        /// Keep the old pack until its replacement is ready.
+        /// The next sync resumes an interrupted repair.
         /// </summary>
         public async Task<DictionarySyncResult> SyncAsync(
             string game, string language, CancellationToken ct, FileRepair repair = FileRepair.None)
@@ -306,18 +237,16 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // Acquire the process-wide gate BEFORE any network / filesystem
-            // work so two overlapping callers never share a *.plain.part file.
-            // The second caller through the gate re-checks the manifest at
-            // the top of the listing loop and typically reports every pack as
-            // UpToDate — no duplicate download, no manifest write contention.
             await _syncGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-            if (repair != FileRepair.None) SaveManifest(MarkForRepair(LoadManifest(), game, language, repair));
+            if (repair != FileRepair.None)
+            {
+                _lastGood = default;
+                SaveManifest(MarkForRepair(LoadManifest(), game, language, repair));
+            }
 
-            // Bail early when there's no session — the API would 401 anyway,
-            // and skipping the network round-trip keeps offline launches quiet.
+            // A signed-out request would only produce a 401 during offline startup.
             var session = _license.CurrentActivation;
             if (session == null || string.IsNullOrEmpty(session.DeviceSessionJwt))
             {
@@ -327,18 +256,12 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // Log the request we're about to make so the user can correlate
-            // the network activity with their own actions (e.g. tier change
-            // not reflected? check the tier we sent here).
             Logger.Log.Info(
                 $"DictionarySync: starting for {game}/{language} " +
                 $"(tier={session.EffectiveTier ?? "?"}) " +
                 $"→ {GameDataPaths.GameDir(game)}");
 
-            // The distribution key must be present to decrypt anything we
-            // download. If it's missing the server response payload changed
-            // shape; ship a file-shaped error rather than silently writing
-            // junk to disk.
+            // Without the distribution key, downloads would leave unreadable data on disk.
             byte[] distKey = session.DistributionKey;
             if (distKey == null || distKey.Length != 32)
             {
@@ -350,9 +273,7 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // List what the server has for this (game, lang). Tier gate is
-            // already applied server-side, so anything in `items` is stuff
-            // this user is entitled to.
+            // The server has already filtered the list by access tier.
             IReadOnlyList<FileMetadata> remoteFiles;
             try
             {
@@ -362,9 +283,9 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedException ex)
             {
                 Logger.Log.Warn($"DictionarySync: file listing returned 401 — session likely revoked. {ex.Message}");
-                // LicenseService tells the player (App.OnActivationStateChanged); a revocation between two heartbeats
-                // would otherwise fail every call without a word.
-                try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                // Notify LicenseService of revocation between
+                // heartbeats so the player can sign in again.
+                try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { }
                 result.Messages.Add("Sync failed: please sign in again.");
                 result.Status = DictionarySyncStatus.NotSignedIn;
                 result.Failed++;
@@ -372,11 +293,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (ForbiddenException ex)
             {
-                // 403 is NOT a session problem — the user's tier just doesn't
-                // grant access to the requested files. Earlier versions
-                // routed this through UnauthorizedException and fired the
-                // re-login dialog, which terrified free-tier users for no
-                // reason. Log quietly and show a neutral message.
+                // A 403 denies pack access without invalidating the session.
                 Logger.Log.Info($"DictionarySync: /files returned 403 — tier-gated for this account. {ex.Message}");
                 result.Messages.Add("Listing returned 403: nothing this account can download.");
                 result.Status = DictionarySyncStatus.NothingListed;
@@ -400,18 +317,13 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // A beta game with nothing listed yet: its first pack is on the way (PackAvailability).
+            // An empty beta catalogue can mean the first pack is still pending.
             PackAvailability.Record(game, language, remoteFiles?.Count ?? 0);
 
             if (remoteFiles == null || remoteFiles.Count == 0)
             {
-                // This log line is LOUD intentionally — users kept asking
-                // "why do I have Polish files with no download log?". Answer:
-                // the server said there was nothing to fetch (usually because
-                // the account is on free_beta and paid packs require a pro
-                // tier). The files they see were built locally from the
-                // bundled TextMap JSON seeds, not downloaded. See
-                // DictionaryInventoryService for the full provenance.
+                // Local builds can exist even when the server offers no downloads.
+                // Record the distinction for support.
                 Logger.Log.Info(
                     $"DictionarySync: server returned no files for {game}/{language} " +
                     $"(tier={session.EffectiveTier ?? "?"}). " +
@@ -438,14 +350,8 @@ namespace GI_Subtitles.Services.Translation
                 catch (OperationCanceledException) { throw; }
                 catch (ApiValidationException ex) when ((int)ex.StatusCode == 404)
                 {
-                    // The server-listed pack returned 404 on download. Usually
-                    // means the file was deleted between the listing and the
-                    // download request (admin deprecated it, R2 key rotated,
-                    // file_versions row removed). NOT a sync failure — the
-                    // next listing call will omit the row and we're back in
-                    // sync. Previously this hit the generic catch and raised
-                    // a red "sync failed" banner for every deprecated pack,
-                    // even though nothing was actually broken.
+                    // A listed file can disappear before download.
+                    // Skip it until the next catalogue refresh.
                     Logger.Log.Info(
                         $"DictionarySync: {meta.Game}/{meta.Language} v{meta.Version} returned 404 — pack removed server-side, skipping.");
                     result.Messages.Add($"{meta.Game}/{meta.Language}: no longer available (removed).");
@@ -453,9 +359,8 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (ForbiddenException ex)
                 {
-                    // Tier changed server-side between listing and download.
-                    // Treat as skipped (not failed) so the sync summary stays
-                    // honest and the Translations tab shows the pack as locked.
+                    // Access can change after listing.
+                    // Show the pack as locked and count it as skipped.
                     Logger.Log.Info(
                         $"DictionarySync: {meta.Game}/{meta.Language} 403 on download — tier-gated: {ex.Message}");
                     result.Skipped++;
@@ -463,7 +368,7 @@ namespace GI_Subtitles.Services.Translation
                 catch (UnauthorizedException ex)
                 {
                     Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} download returned 401 — session likely revoked. {ex.Message}");
-                    try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                    try { _license?.ReportRemoteRevocation($"DictionarySync 401: {ex.Message}", session.DeviceSessionJwt); } catch { }
                     result.Messages.Add("Sync failed: please sign in again.");
                     result.Status = DictionarySyncStatus.NotSignedIn;
                     result.Failed++;
@@ -485,9 +390,8 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (ApiUnavailableException ex)
                 {
-                    // The network failed mid-download (a stall, a cut-off body, a timeout): the next sync tries again,
-                    // a pack already on disk keeps working. A warning like the listing's, not a Sentry issue
-                    // (KAPTION-DESKTOP-3).
+                    // A later sync can resume the download while the existing
+                    // pack stays usable (KAPTION-DESKTOP-3).
                     Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} download failed on the network: " +
                                     $"{ex.Message} ({ex.InnerException?.GetType().Name})");
                     result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: {ex.Message}");
@@ -496,7 +400,7 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (Exception ex)
                 {
-                    // The exception itself, so Sentry groups by where it was thrown, not by this text with its pack id.
+                    // Pass the exception so Sentry groups by throw site instead of pack ID.
                     Logger.Log.Error($"DictionarySync: sync of {meta.FileVersionId} threw: {ex.Message}", ex);
                     result.Messages.Add($"Failed to sync {meta.Game}/{meta.Language}: {ex.Message}");
                     result.Status = DictionarySyncStatus.Failed;
@@ -506,9 +410,8 @@ namespace GI_Subtitles.Services.Translation
 
             result.SettleAfterDownloads();
 
-            // A new game version's pack is news for the player: one notice per game and version (NewStoryNotices).
-            // Before the manifest is saved: stopped between the two, the next sync still sees the old version, reports
-            // the step again and the once-only mark keeps it to one notice. The other order would lose it for good.
+            // Record the story notice before saving the manifest. After interruption the once-per-version marker
+            // prevents duplicates, while saving first could lose the notice entirely.
             try { await TellNewStoryAsync(Notices.NewStoryNotices.Default, game, language, result, ct).ConfigureAwait(false); }
             catch (Exception ex) { Logger.Log.Warn($"DictionarySync: new story notice failed (non-fatal): {ex.Message}"); }
 
@@ -519,20 +422,20 @@ namespace GI_Subtitles.Services.Translation
                 $"DictionarySync: done in {syncWatch.ElapsedMilliseconds} ms — " +
                 $"downloaded={result.Downloaded} upToDate={result.UpToDate} relabelled={result.Relabelled} " +
                 $"skipped={result.Skipped} failed={result.Failed}");
+            if (result.Failed == 0 && result.Downloaded + result.Relabelled + result.UpToDate > 0) _lastGood = ($"{game}/{language}", Environment.TickCount64);
             return result;
             }
             finally
             {
                 _syncGate.Release();
+                // The list kept for the next scans is older than what this sync found.
+                if (result.Downloaded + result.Relabelled + result.Skipped > 0 || result.Status == DictionarySyncStatus.NothingListed)
+                    DictionaryInventoryService.ForgetCatalog();
                 // Offline or signed out is not a failed download.
                 if (result.Status is DictionarySyncStatus.Failed or DictionarySyncStatus.DiskFull)
                     Usage.UsageCounters.Default.Add(Usage.UsageItems.SyncFailed);
             }
         }
-
-        // ─────────────────────────────────────────────────────────────────────
-        //  One file
-        // ─────────────────────────────────────────────────────────────────────
 
         private Task SyncOneAsync(
             FileMetadata meta,
@@ -545,10 +448,10 @@ namespace GI_Subtitles.Services.Translation
             {
                 Download = (m, plaintextPath, progress, token) => _api.DownloadFileAsync(
                     _license.CurrentActivation?.DeviceSessionJwt, m, plaintextPath, progress, token, distributionKey: distKey),
-                // Streaming variant: caps peak RAM at the pipe buffer (~16 KB) instead of materialising the whole
-                // plaintext (~80 MB for PL) + the whole ciphertext (~80 MB) on the LOH during re-encryption.
+                // Streaming uses a roughly 16 KB buffer instead of
+                // holding both 80 MB copies of a Polish pack.
                 Encrypt = (plaintextPath, finalPath) => _protector.EncryptFileStreaming(plaintextPath, finalPath),
-                // Packs installed before 2.6 have no record: their content hash is read once from the pack itself.
+                // Read the plaintext hash once from installed packs without a record.
                 HashInstalledPack = localPath =>
                 {
                     try
@@ -574,46 +477,31 @@ namespace GI_Subtitles.Services.Translation
             return SyncOneCoreAsync(meta, manifest, result, ops, ct);
         }
 
-        /// <summary>The side effects of one pack's sync, so tests can run the decision path without a server.</summary>
         internal sealed class PackOps
         {
-            /// <summary>Downloads the dist file and leaves the decrypted pack at the given path.</summary>
             public Func<FileMetadata, string, IProgress<double>, CancellationToken, Task> Download;
-            /// <summary>Re-encrypts the plaintext machine-bound to the final path.</summary>
             public Action<string, string> Encrypt;
-            /// <summary>SHA-256 of the installed pack's decrypted bytes, or null when it cannot be read.</summary>
+            /// <summary>
+            /// Hash decrypted bytes. Null means the installed pack could not be read.
+            /// </summary>
             public Func<string, string> HashInstalledPack;
-            /// <summary>Removes the matcher index and merged caches built from the previous pack; returns how many.</summary>
             public Func<string, string, int> InvalidateCaches;
             public Func<string, string, string> FinalPath;
-            /// <summary>Throws when the disk has no room for the pack.</summary>
             public Action<FileMetadata> CheckRoom;
         }
 
-        /// <summary>The matcher's index is about 3.5 times the pack (Genshin 371 MB on 106 MB).</summary>
-        private const double IndexToPack = 3.5;
-
-        /// <summary>The pack twice (the plain copy beside the sealed one) and the index built from it, less what is already there.</summary>
+        // Reserve space for plaintext and protected copies, less existing bytes.
         internal static long BytesNeeded(FileMetadata meta)
         {
             var dir = new DirectoryInfo(GameDataPaths.GameDir(meta.Game));
             string lang = meta.Language.ToUpperInvariant();
-            long part = 0;
-            bool hasIndex = false;
-            if (dir.Exists)
-            {
-                part = dir.EnumerateFiles($"TextMap{lang}.gisub.plain*.part").Sum(f => f.Length);
-                hasIndex = dir.EnumerateFiles($"*_TextMap{lang}*.gsmx.gisub").Any();
-            }
-            return Math.Max(0, 2 * meta.Size - part) + (hasIndex ? 0 : (long)(IndexToPack * meta.Size));
+            long part = dir.Exists ? dir.EnumerateFiles($"TextMap{lang}.gisub.plain*.part").Sum(f => f.Length) : 0;
+            return Math.Max(0, 2 * meta.Size - part);
         }
 
         internal static bool IsRateLimit(Exception ex) => ex is RateLimitedException || (ex is ApiValidationException v && (int)v.StatusCode == 429);
 
-        /// <summary>
-        /// Asks the next sync for the installed pack again. The row stays, so the bundle still finds its pair and a stop
-        /// before the download is done loses nothing.
-        /// </summary>
+        // Keep the manifest row during repair so bundle pairing survives an interruption.
         internal static Dictionary<string, ManifestEntry> MarkForRepair(
             Dictionary<string, ManifestEntry> manifest, string game, string language, FileRepair repair)
         {
@@ -625,7 +513,7 @@ namespace GI_Subtitles.Services.Translation
             return manifest;
         }
 
-        /// <summary>False once the published file that is installed has been downloaded a second time for being broken.</summary>
+        // Do not repeat a damage repair for the same published file.
         internal static bool MayRepairDamage(string game, string language) =>
             !LoadManifest().TryGetValue(ManifestKey(game, language), out var row) || row == null || row.Refetch || !row.WasRepaired;
 
@@ -640,10 +528,8 @@ namespace GI_Subtitles.Services.Translation
             ManifestEntry existing = manifest.TryGetValue(key, out var e) ? e : null;
             bool localExists = existing != null && File.Exists(existing.LocalPath);
 
-            // "Has this pack changed?" Same version and file_sha256: nothing to do. A new version (or a re-published one)
-            // is downloaded unless the pack inside is the one already installed: the server's pack_sha256 against the
-            // installed pack's hash (tier 1), or the very same published file under a new version (tier 2). file_sha256
-            // alone cannot tell, because every publish re-encrypts with a random IV.
+            // Each publish uses a random IV. Compare plaintext hashes to detect unchanged content across revisions,
+            // or reuse an identical published file under its new version.
             var record = localExists ? PackRecord.Read(existing.LocalPath) : null;
             bool computedHash = false;
             string computedPackSha = null;
@@ -689,11 +575,8 @@ namespace GI_Subtitles.Services.Translation
                 return;
             }
 
-            // Targets — plaintext lands at .plain, machine-bound .gisub is the
-            // permanent home. Two distinct paths so a partial re-encryption
-            // can't corrupt the old cache. Path resolution goes through
-            // GameDataPaths so DictionarySync writes into the same per-game
-            // folder VoiceContentHelper reads from.
+            // Stage plaintext separately so a failed
+            // re-encryption cannot damage the installed pack.
             string finalPath = ops.FinalPath(meta.Game, meta.Language);
             string plaintextTmp = finalPath + ".plain";
             ops.CheckRoom?.Invoke(meta);
@@ -704,10 +587,7 @@ namespace GI_Subtitles.Services.Translation
 
             var fileWatch = Stopwatch.StartNew();
 
-            // Download + distribution-cipher decrypt in one call. The file at
-            // plaintextTmp will be plaintext bytes after this returns
-            // (KaptionApiClient.DownloadFileAsync handles the .gisub-dist
-            // decode in-place via DistributionCipher).
+            // The download client removes the KAPD layer in place.
             PublishProgress(new DownloadProgressInfo(meta.Game, meta.Language, 0, meta.Size));
             try
             {
@@ -727,17 +607,13 @@ namespace GI_Subtitles.Services.Translation
                 $"DictionarySync: fetched {downloadedBytes:N0} plaintext bytes in " +
                 $"{downloadMs} ms ({mbPerSec:0.#} MB/s). Re-encrypting machine-bound...");
 
-            // The pack's own hash, while it is plaintext: the next revision with the same content is then a relabel.
+            // Hash before re-encryption so identical future revisions can be relabelled.
             string packSha = null;
             try { packSha = File.Exists(plaintextTmp) ? PackRecord.Sha256OfFile(plaintextTmp) : null; }
             catch (Exception ex) { Logger.Log.Warn($"DictionarySync: could not hash {plaintextTmp}: {ex.Message}"); }
             if (packSha != null && meta.ContentSha256 != null && !string.Equals(packSha, meta.ContentSha256, StringComparison.OrdinalIgnoreCase))
                 Logger.Log.Warn($"DictionarySync: {meta.Game}/{meta.Language} v{meta.Version} pack_sha256 {meta.ContentSha256} does not match the downloaded pack ({packSha}).");
 
-            // Re-encrypt machine-bound to the canonical .gisub location. Any
-            // copy of `finalPath` to another machine becomes garbage at this
-            // point — the encryption key is derived from this machine's
-            // hardware fingerprint.
             var encryptWatch = Stopwatch.StartNew();
             try
             {
@@ -757,32 +633,18 @@ namespace GI_Subtitles.Services.Translation
                 $"total {fileWatch.ElapsedMilliseconds} ms) at {finalPath}");
             PackRecord.Write(finalPath, packSha, meta.Sha256, meta.Size);
 
-            // Invalidate matcher / merged-dict caches that were built from
-            // the PREVIOUS pack version. Without this sweep, a fresh pack
-            // lands on disk but the desktop continues loading the old
-            // `.gsmx.gisub` serialised matcher — which still references
-            // the old (possibly empty) dict — so FindClosestMatch silently
-            // returns "" for every lookup, even though HOT CACHE (which
-            // consults contentDict directly) still works. That exact
-            // failure mode once ate hours; don't regress.
-            //
-            // preserveTargetGisub:true keeps TextMap<Lang>.gisub we just
-            // wrote. Everything else (paired merged-cache, serialized
-            // matcher index) gets reaped and rebuilt on next launch.
+            // Invalidate only derived caches. Preserve the newly installed source pack.
             try
             {
                 int invalidated = ops.InvalidateCaches?.Invoke(meta.Game, meta.Language) ?? 0;
                 if (invalidated > 0)
                 {
                     Logger.Log.Info(
-                        $"DictionarySync: invalidated {invalidated} downstream cache file(s) " +
-                        $"(matcher index + merged-dict cache) — will rebuild on next matcher load.");
+                        $"DictionarySync: removed {invalidated} file(s) built from the previous pack.");
                 }
             }
             catch (Exception invEx)
             {
-                // Non-fatal: the size-based sanity check in the matcher
-                // loader is a second line of defence against stale caches.
                 Logger.Log.Warn($"DictionarySync: cache invalidation failed (non-fatal): {invEx.Message}");
             }
 
@@ -802,10 +664,8 @@ namespace GI_Subtitles.Services.Translation
             NoteVersionChange(result, meta, existing?.Version);
         }
 
-        /// <summary>
-        /// Raises the new-story notice. Only on the way to one does it ask the release notes how much of the version is
-        /// still in English; without an answer the version counts as complete and a missing part stays missing.
-        /// </summary>
+        // Fetch release notes only for a pending notice.
+        // Without notes assume a complete release and leave unknown parts missing.
         private static async Task TellNewStoryAsync(Notices.NewStoryNotices notices, string game, string language, DictionarySyncResult result, CancellationToken ct)
         {
             long? missing = notices.VersionToCheck(game, language, result.VersionChanges) is { } version
@@ -815,16 +675,12 @@ namespace GI_Subtitles.Services.Translation
             if (missing < Notices.NewStoryRules.PartMissingMin && result is { Failed: 0, Skipped: 0 }) notices.RestArrived(game, DateTimeOffset.UtcNow);
         }
 
-        /// <summary>Records a version move of a pack that was installed before; the notice rules decide if it is news.</summary>
         private static void NoteVersionChange(DictionarySyncResult result, FileMetadata meta, string previousVersion)
         {
             if (string.IsNullOrWhiteSpace(previousVersion) || string.Equals(previousVersion, meta.Version, StringComparison.OrdinalIgnoreCase)) return;
             result.VersionChanges.Add(new Notices.PackVersionChange(meta.Game, meta.Language, previousVersion, meta.Version));
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Small helper — "2 h ago", "just now", etc. for log messages.
-        // ───────────────────────────────────────────────────────────────────
         private static string FormatRelative(long unixSeconds)
         {
             if (unixSeconds <= 0) return "at unknown time";
@@ -836,10 +692,6 @@ namespace GI_Subtitles.Services.Translation
             if (age.TotalDays < 30) return $"{(int)age.TotalDays} d ago";
             return then.ToLocalTime().ToString("yyyy-MM-dd");
         }
-
-        // ─────────────────────────────────────────────────────────────────────
-        //  Manifest helpers
-        // ─────────────────────────────────────────────────────────────────────
 
         private static Dictionary<string, ManifestEntry> LoadManifest()
         {
@@ -889,7 +741,6 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedAccessException ex) { Logger.Log.Warn($"DictionarySync: access denied deleting {path}: {ex.Message}"); }
         }
 
-        /// <summary>Single row in <c>manifest.json</c>. Persisted as JSON.</summary>
         public sealed class ManifestEntry
         {
             public string Game { get; set; }
@@ -897,20 +748,18 @@ namespace GI_Subtitles.Services.Translation
             public string Version { get; set; }
             public string FileVersionId { get; set; }
             /// <summary>
-            /// sha256 (hex) of the encrypted `.gisub-dist` bytes the server
-            /// delivered. Used as the primary "has this pack changed?"
-            /// signal — see DictionarySyncService.SyncOneAsync for rationale
-            /// (UPSERT keeps FileVersionId stable, so content-addressed sha
-            /// is what catches re-publishes). Null on manifests written by
-            /// older builds — treated as "force re-download".
+            /// An upsert can preserve FileVersionId. Hash the encrypted download to detect republication.
+            /// A missing hash forces a fresh download.
             /// </summary>
             public string FileSha256 { get; set; }
             public string LocalPath { get; set; }
             public long DownloadedAtUnix { get; set; }
             public long FileSizeBytes { get; set; }
-            /// <summary>The installed file cannot be read: the next sync downloads it again whatever its version.</summary>
+            /// <summary>Retry unreadable files even when the version matches.</summary>
             public bool Refetch { get; set; }
-            /// <summary>The <see cref="FileSha256"/> already downloaded again once because the file was broken.</summary>
+            /// <summary>
+            /// Remember which encrypted file has already had its one damage retry.
+            /// </summary>
             public string RepairedSha256 { get; set; }
 
             internal bool WasRepaired => !string.IsNullOrEmpty(RepairedSha256)

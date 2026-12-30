@@ -16,46 +16,31 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Network
 {
-    // ═══════════════════════════════════════════════════════════════════════
-    //  Exceptions
-    // ═══════════════════════════════════════════════════════════════════════
-
-    /// <summary>Base exception for all Kaption API failures.</summary>
     public class ApiException : Exception
     {
         public ApiException(string message) : base(message) { }
         public ApiException(string message, Exception inner) : base(message, inner) { }
     }
 
-    /// <summary>The server refused the request because the session is expired, revoked, or invalid (HTTP 401).</summary>
+    /// <summary>HTTP 401 means the device session is no longer valid.</summary>
     public sealed class UnauthorizedException : ApiException
     {
         public UnauthorizedException(string message) : base(message) { }
     }
 
     /// <summary>
-    /// The server recognised the session but refused the action (HTTP 403).
-    /// This is NOT a re-login trigger — it means "your tier doesn't cover
-    /// this" or "your IP isn't on the admin allowlist". Callers must surface
-    /// a distinct message ("upgrade required", "forbidden") instead of
-    /// launching the sign-in flow.
+    /// A 403 denies the action on a valid session. Signing in again cannot fix it.
     /// </summary>
     public sealed class ForbiddenException : ApiException
     {
         public ForbiddenException(string message) : base(message) { }
     }
 
-
-    /// <summary>We couldn't reach the API (DNS, connection refused, timeout, TLS failure).</summary>
     public sealed class ApiUnavailableException : ApiException
     {
         public ApiUnavailableException(string message, Exception inner) : base(message, inner) { }
     }
 
-    /// <summary>
-    /// Server returned a structured error response (400, 409, 422, 5xx with JSON body).
-    /// <see cref="Error"/> carries the parsed payload; <see cref="StatusCode"/> the HTTP code.
-    /// </summary>
     public sealed class ApiValidationException : ApiException
     {
         public HttpStatusCode StatusCode { get; }
@@ -79,10 +64,7 @@ namespace GI_Subtitles.Services.Network
     }
 
     /// <summary>
-    /// The server reported that the device's pinned scheme version has been
-    /// retired (HTTP 410). The desktop must re-key (purge cache, fetch new
-    /// secret + scheme). Reserved for a future scheme rotation; not exercised
-    /// in v1.
+    /// HTTP 410 retires this scheme. Clear the cache and obtain a new secret and scheme.
     /// </summary>
     public sealed class SchemeRetiredException : ApiException
     {
@@ -103,54 +85,29 @@ namespace GI_Subtitles.Services.Network
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
-    //  Client
-    // ═══════════════════════════════════════════════════════════════════════
-
     /// <summary>
-    /// Typed HttpClient wrapper for the Kaption backend.
-    ///
-    /// Two shared HttpClient instances (static, process-wide):
-    ///   * <see cref="_sharedHttpClient"/> — short-timeout (30 s) for API calls.
-    ///   * <see cref="_downloadHttpClient"/> — infinite timeout for large-file streaming.
-    ///
-    /// Rationale: HttpClient.Timeout applies to the whole request-response cycle
-    /// including stream reads. A 67 MB dictionary download on a slow connection
-    /// would trip the 30-second limit. Separate client for downloads, cancellation
-    /// via CancellationToken only.
+    /// A 67 MB dictionary on a slow link can exceed the API's 30-second limit.
+    /// Stream with a separate client.
     /// </summary>
     public sealed partial class KaptionApiClient
     {
-        // ── File-protection policy ────────────────────────────────────────
-        // Bounds the client trusts on the server-returned pbkdf2_iterations.
-        // Below the minimum, derivation is too cheap (cracking is feasible
-        // against a leaked .gisub on a stolen device). Above the maximum,
-        // a hostile or misconfigured backend could ask the client for a
-        // multi-hour KDF and freeze startup. 100k is the current value;
-        // these bounds give the server a 10x rotation envelope before a
-        // client-side update is needed.
+        // Bound server-supplied iterations to prevent weak derivation
+        // on stolen files or excessive startup work.
         public const int MinPbkdf2Iterations = 50_000;
         public const int MaxPbkdf2Iterations = 500_000;
         public const int FileProtectionSchemeVersion = 1;
 
-        // Shared by all API calls — matches MainWindow's existing _sharedHttpClient pattern.
         private static readonly HttpClient _sharedHttpClient = CreateHttpClient(TimeSpan.FromSeconds(30));
         private static readonly HttpClient _downloadHttpClient = CreateHttpClient(Timeout.InfiniteTimeSpan);
 
-
         private readonly string _baseUrl;
 
-        /// <summary>
-        /// Create a client pointed at the configured API base URL
-        /// (Config key <c>ApiUrl</c>, default <c>https://api.kaption.one</c>).
-        /// </summary>
         public KaptionApiClient()
         {
             _baseUrl = (Config.Get("ApiUrl", "https://api.kaption.one") ?? "https://api.kaption.one")
                 .TrimEnd('/');
         }
 
-        /// <summary>Exposed for tests / alternate environments.</summary>
         public KaptionApiClient(string baseUrl)
         {
             if (string.IsNullOrWhiteSpace(baseUrl))
@@ -160,31 +117,8 @@ namespace GI_Subtitles.Services.Network
 
         private static HttpClient CreateHttpClient(TimeSpan timeout)
         {
-            // Net8 migration (2026-04-23): swapped HttpClientHandler for
-            // SocketsHttpHandler — the modern cross-platform handler that's
-            // the default on net8 anyway, but configuring it explicitly lets
-            // us opt in to features HttpClientHandler hides:
-            //
-            //   * PooledConnectionLifetime: forces connection + DNS refresh
-            //     every 5 min. Our API endpoint is Cloudflare-fronted; CF
-            //     edge IPs do rotate, and the classic HttpClient DNS-pinning
-            //     bug means stale connections can dig into a single edge for
-            //     hours. 5-min lifetime caps the blast radius of any edge
-            //     reshuffling without making every request pay the handshake
-            //     cost.
-            //   * EnableMultipleHttp2Connections: allows parallel H2 streams
-            //     across connections when one fills up. Matters for the
-            //     download handler where we hit R2 hard during sync.
-            //   * AutomaticDecompression: GZip + Deflate + Brotli (Brotli
-            //     added in net6 SocketsHttpHandler; our API + R2 edge both
-            //     negotiate it).
-            //
-            // IHttpClientFactory is NOT applied — it's a DI-container shape
-            // that adds complexity without benefit for a non-DI WPF app.
-            // The existing static-singleton HttpClient pattern is correct
-            // and already avoids socket exhaustion. IHttpClientFactory's
-            // real win (SocketsHttpHandler + PooledConnectionLifetime) is
-            // what we're doing here directly.
+            // Refresh DNS every five minutes as Cloudflare rotates addresses. Allow extra HTTP/2 connections
+            // when an R2 sync fills one connection's streams.
             var handler = new SocketsHttpHandler
             {
                 AutomaticDecompression =
@@ -201,14 +135,7 @@ namespace GI_Subtitles.Services.Network
             return client;
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Public endpoints
-        // ───────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// POST /api/license/activate — exchange a short-lived device_activation_jwt
-        /// (from the loopback listener) for a long-lived device_session_jwt.
-        /// </summary>
+        /// <summary>Exchange the short-lived loopback token for a device session.</summary>
         public Task<ActivateResponse> ActivateAsync(
             string deviceActivationJwt,
             MachineFingerprintPayload fingerprint,
@@ -232,20 +159,17 @@ namespace GI_Subtitles.Services.Network
         /// &gt;0. Server clamps at 3600.
         ///
         /// <paramref name="usage"/> goes with the first transport attempt only: a retry follows an attempt the server
-        /// may have stored, and the counts would be counted twice.
+        /// may have stored, and the counts would be counted twice. <paramref name="days"/> are asked for at every attempt, so none
+        /// carries them once the player said no. They are totals: the server keeps the larger ones.
         /// </summary>
-        /// <param name="usageMayHaveLeft">
-        /// True once the request with <paramref name="usage"/> is made, false again when it never had a connection.
-        /// </param>
         public async Task<HeartbeatResponse> HeartbeatAsync(
-            string sessionJwt, CancellationToken ct, int? activeSeconds = null, UsagePayload usage = null, Action<bool> usageMayHaveLeft = null)
+            string sessionJwt, CancellationToken ct, int? activeSeconds = null, UsagePayload usage = null, Action<bool> usageMayHaveLeft = null,
+            Func<IReadOnlyList<PlayDay>> days = null)
         {
             if (string.IsNullOrEmpty(sessionJwt))
                 throw new ArgumentException("sessionJwt required", nameof(sessionJwt));
 
-            // Defensive clamp: the server does its own, but an over-large local
-            // value usually means the accumulator wasn't reset on a prior
-            // heartbeat — surface that before shipping absurd totals upstream.
+            // An excessive value can indicate the accumulator missed a reset.
             int? body = null;
             if (activeSeconds.HasValue && activeSeconds.Value > 0)
             {
@@ -254,27 +178,25 @@ namespace GI_Subtitles.Services.Network
                 body = s;
             }
 
-            string retry = Json(body.HasValue ? new HeartbeatRequest(body) : null);
-            string first = usage == null ? retry : Json(new HeartbeatRequest(body, usage));
+            string Body(UsagePayload counts)
+            {
+                var play = days?.Invoke();
+                return Json(body.HasValue || counts != null || play != null ? new HeartbeatRequest(body, counts, play) : null);
+            }
             string url = ResolveUrl("/api/license/heartbeat");
             int attempts = 0;
             var answer = await SendAndParseAsync<HeartbeatResponse>(
                 () =>
                 {
-                    if (attempts++ > 0) return PostRequest(url, retry, sessionJwt);
+                    if (attempts++ > 0) return PostRequest(url, Body(null), sessionJwt);
                     usageMayHaveLeft?.Invoke(true);
-                    return PostRequest(url, first, sessionJwt);
+                    return PostRequest(url, Body(usage), sessionJwt);
                 }, ct,
                 onNetworkError: error => { if (attempts == 1 && NeverConnected(error)) usageMayHaveLeft?.Invoke(false); }).ConfigureAwait(false);
             if (answer != null) answer.AnsweredFirstAttempt = attempts == 1;
             return answer;
         }
 
-        /// <summary>
-        /// GET /api/license/files?game=&amp;lang= — list dictionary files available
-        /// to the current user's tier. Backend wraps the array in
-        /// <c>{"items":[...]}</c>; we unwrap so callers get a bare list.
-        /// </summary>
         public async Task<IReadOnlyList<FileMetadata>> GetFilesAsync(
             string sessionJwt, string game, string language, CancellationToken ct)
         {
@@ -288,29 +210,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// POST /api/app/file-protection-key — fetch (or refresh) the
-        /// per-device 32-byte secret used to derive AES + HMAC keys for
-        /// locally-cached <c>.gisub</c> translation packs.
-        ///
-        /// Auth: device-session JWT (Bearer). The server stamps the row
-        /// keyed by the activation id encoded in the JWT.
-        ///
-        /// Idempotent on the server: read-or-create per device — repeated
-        /// calls within the TTL return the same secret. Rate-limited at
-        /// 6 calls per 10 minutes per device.
-        ///
-        /// Throws:
-        ///   * <see cref="UnauthorizedException"/> — session expired / revoked.
-        ///   * <see cref="FileProtectionKeyUnavailableException"/> — device row missing (404).
-        ///   * <see cref="ForbiddenException"/> — device explicitly revoked (403).
-        ///   * <see cref="SchemeRetiredException"/> — server retired this scheme (410).
-        ///   * <see cref="RateLimitedException"/> — 429; <c>Retry-After</c> in seconds.
-        ///   * <see cref="InvalidDataException"/> — malformed body (wrong length, etc.).
-        ///   * <see cref="ApiUnavailableException"/> — network failure after retries.
-        ///
-        /// CRITICAL: callers must NEVER log the raw <c>device_secret_b64</c>
-        /// returned in the response. Use the
-        /// <c>"deviceSecret: &lt;redacted, len={N}&gt;"</c> pattern.
+        /// The session identifies the activation. Repeated requests within the TTL return the same 32-byte secret.
+        /// Never log device_secret_b64. The server permits six calls per device per ten minutes.
         /// </summary>
         public async Task<FileProtectionKeyResponse> FetchFileProtectionKeyAsync(
             string deviceSessionJwt,
@@ -337,10 +238,7 @@ namespace GI_Subtitles.Services.Network
                     throw new SchemeRetiredException("Server retired this file-protection scheme");
                 if (status == 429)
                 {
-                    // The server's Retry-After header is consumed inside
-                    // SendAndParseAsync's exception path — we don't have
-                    // direct access to it here. 60 s matches the endpoint's
-                    // 10 min / 6 calls window in the worst case.
+                    // The transport consumes Retry-After, so use a 60-second fallback.
                     throw new RateLimitedException(TimeSpan.FromSeconds(60));
                 }
                 throw;
@@ -350,7 +248,6 @@ namespace GI_Subtitles.Services.Network
             return body;
         }
 
-        // Defends the desktop against a hostile or misconfigured backend.
         private static void ValidateFileProtectionKeyResponse(FileProtectionKeyResponse b)
         {
             if (b == null) throw new InvalidDataException("file-protection-key: null response");
@@ -378,9 +275,7 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// Decode unpadded base64url (RFC 4648 §5) — the wire format used by
-        /// the file-protection-key endpoint. Standard <see cref="Convert"/>
-        /// only accepts canonical base64, so we translate first.
+        /// The endpoint sends unpadded base64url (RFC 4648 §5). Convert expects standard base64.
         /// </summary>
         public static byte[] DecodeBase64Url(string input)
         {
@@ -395,12 +290,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/announcements/active — active admin broadcast banners.
-        /// Public endpoint (no Authorization required). The backend tier-filters
-        /// by the Cookie-based session; desktop callers receive the
-        /// <c>free_beta</c> view, which is the intended baseline for "announce
-        /// to everyone". Narrower per-tier targeting on the desktop is a
-        /// follow-up that needs backend support for Bearer-based tier lookup.
+        /// Tier filtering uses cookies.
+        /// The unauthenticated desktop receives free_beta announcements.
         /// </summary>
         public async Task<IReadOnlyList<AnnouncementPublic>> GetAnnouncementsAsync(CancellationToken ct)
         {
@@ -410,11 +301,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/app/guess/standing?game= — the player's place on this month's guess boards, for the ranking notice.
-        /// Every failure is logged at Info and thrown to the caller (GuessStandingPoller), which backs off. A 401 here
-        /// never reaches the licence: a cosmetic feature must not end the session. <paramref name="fixtureUrl"/>
-        /// (Debug builds only) replaces the endpoint and is called without the session. <paramref name="since"/> (an ISO
-        /// time or "0") asks for each watched board's place after the last score when that score is newer.
+        /// A ranking 401 must leave the session intact. Debug fixtures receive no credentials.
+        /// Use ISO time or 0 for since to request standings after newer scores.
         /// </summary>
         public async Task<Services.Guess.GuessStanding> GetGuessStandingAsync(string sessionJwt, string game, CancellationToken ct,
                                                                              string fixtureUrl = null, string since = null)
@@ -442,6 +330,20 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
+        /// GET /api/app/build-guides/{game}/{slug} — a character's long build guide as JSON text, null when it has none. Best effort:
+        /// every failure is logged at Info and thrown to the caller (BuildGuides), and a 401 never reaches the licence. One attempt: the
+        /// server counts each, and the caller asks again later by itself.
+        /// </summary>
+        internal async Task<string> GetBuildGuideAsync(string sessionJwt, string game, string slug, CancellationToken ct)
+        {
+            try
+            {
+                return (await GetJsonAsync<JsonElement>($"/api/app/build-guides/{game}/{slug}", sessionJwt, ct, quiet: true, attempts: 1).ConfigureAwait(false)).GetRawText();
+            }
+            catch (ApiValidationException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { return null; }
+        }
+
+        /// <summary>
         /// POST /api/feedback — ship a one-off note to the developer. Backend
         /// rate-limits at 5 per IP per day, persists to D1, optionally
         /// notifies the operator via Discord webhook. The message is trimmed
@@ -457,28 +359,61 @@ namespace GI_Subtitles.Services.Network
             string sessionJwt,
             string message,
             string clientVersion,
-            CancellationToken ct)
+            CancellationToken ct,
+            string game = null,
+            string report = null)
         {
             if (string.IsNullOrEmpty(sessionJwt))
                 throw new ArgumentException("sessionJwt required", nameof(sessionJwt));
             if (string.IsNullOrWhiteSpace(message))
                 throw new ArgumentException("message required", nameof(message));
 
-            var body = new FeedbackRequest(message.Trim(), clientVersion);
+            var body = new FeedbackRequest(message.Trim(), clientVersion, game, report);
             var resp = await PostJsonAsync<FeedbackResponse>(
                 "/api/feedback", body, sessionJwt, ct).ConfigureAwait(false);
             return resp ?? new FeedbackResponse { Ok = false };
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Referrals
-        // ───────────────────────────────────────────────────────────────────
+        /// <summary>
+        /// A 10 MB attachment can take minutes. Retrying could store it twice.
+        /// </summary>
+        public async Task AddFeedbackFileAsync(string sessionJwt, string noteId, string name, byte[] file, CancellationToken ct)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Put, ResolveUrl($"/api/feedback/{Uri.EscapeDataString(noteId)}/files"))
+            {
+                Content = FeedbackFileForm(name, file),
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionJwt);
+            using var response = await _downloadHttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            await ThrowIfErrorAsync(response, ct, quiet: true).ConfigureAwait(false);
+        }
+
+        // Keep personal filenames out of URL logs.
+        // Quote form names explicitly for the Worker's parser.
+        internal static MultipartFormDataContent FeedbackFileForm(string name, byte[] file)
+        {
+            var bytes = new ByteArrayContent(file);
+            bytes.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"file\"", FileName = "\"file\"" };
+            return new MultipartFormDataContent { { new StringContent(name), "\"name\"" }, bytes };
+        }
 
         /// <summary>
-        /// POST /api/referrals/ensure-code — idempotent create-or-return of the
-        /// user's referral code. Safe to call on every dialog open; the server
-        /// generates a code on first call and returns the existing one on every
-        /// subsequent call. Same envelope as GET /api/referrals/me (the referrals page reads that one).
+        /// Later reports replace this run's row.
+        /// Reporting failures, including 401, must leave the session intact.
+        /// </summary>
+        public Task SendDeviceReportAsync(string sessionJwt, long session, string game, string version, string report, CancellationToken ct)
+        {
+            string url = ResolveUrl("/api/app/device-report");
+            string json = Json(new DeviceReportRequest
+            {
+                Session = session, Game = game?.Trim().ToLowerInvariant(), Version = version,
+                Report = System.Text.Json.Nodes.JsonNode.Parse(report),
+            });
+            return SendAndParseAsync<JsonElement>(() => PostRequest(url, json, sessionJwt), ct, quiet: true);
+        }
+
+        /// <summary>
+        /// Repeated requests return the existing code, so opening the dialog again is safe.
         /// </summary>
         public Task<ReferralMeResponse> EnsureReferralCodeAsync(string sessionJwt, CancellationToken ct = default)
         {
@@ -488,15 +423,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// POST /api/referrals/attribute — attach a referrer to the current
-        /// user. The server enforces:
-        ///   - user is within 7 days of signup (older → 400)
-        ///   - code exists (unknown → 400)
-        ///   - not self-referral (→ 403)
-        ///   - not already attributed (→ 409)
-        /// Each of those surfaces as an <see cref="ApiValidationException"/>
-        /// with a typed <see cref="ApiError"/> so the UI can show the right
-        /// message. Success returns normally.
+        /// The server accepts one referral within seven days of signup.
+        /// Preserve typed errors for the UI.
         /// </summary>
         public async Task AttributeReferralAsync(string sessionJwt, string code, CancellationToken ct = default)
         {
@@ -506,20 +434,14 @@ namespace GI_Subtitles.Services.Network
                 throw new ArgumentException("code required", nameof(code));
 
             var body = new AttributeReferralRequest(code.Trim().ToUpperInvariant());
-            // Using an object return type because the server only ships
-            // {"ok":true} on success — we don't need to parse it, just the
-            // absence of an exception means the attribution landed.
+            // Success returns only an ok flag.
             await PostJsonAsync<object>("/api/referrals/attribute", body, sessionJwt, ct)
                 .ConfigureAwait(false);
         }
 
         /// <summary>
-        /// POST /api/referrals/rewards/{id}/claim — submit a reward for manual
-        /// review. Delivery method is one of <c>paypal</c> / <c>amazon_gc</c> /
-        /// <c>hoyolab_uid</c>; <paramref name="contactInfo"/> holds whatever the
-        /// chosen method needs (email, or "UID / Region"). Callers are
-        /// responsible for client-side validation — the server validates too,
-        /// but a bad format here costs a round-trip.
+        /// Validate contact details for the chosen delivery method
+        /// before submitting for manual review.
         /// </summary>
         public async Task<ReferralReward> ClaimReferralRewardAsync(
             string sessionJwt,
@@ -545,16 +467,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/license/gamedata?game= — list gamedata bundles available to
-        /// the current user's tier. Gamedata bundles carry the DialogGraph /
-        /// NpcNames / QuestInfo / HashToDialogs / TalkIndex used by the
-        /// dialogue prediction engine. One per (game, version); no language
-        /// dimension because the bundle references hash IDs, not text.
-        ///
-        /// <paramref name="pairFileVersionId"/> is the translation pack this
-        /// client installed; the server then answers with that pack's paired
-        /// bundle, so a release promoted between the two syncs can't mix
-        /// versions. Older servers ignore it.
+        /// Request the installed pack's paired bundle so a release between syncs cannot mix versions.
+        /// Older servers ignore this parameter.
         /// </summary>
         public async Task<IReadOnlyList<GamedataMetadata>> GetGamedataAsync(
             string sessionJwt, string game, CancellationToken ct, string pairFileVersionId = null)
@@ -568,7 +482,6 @@ namespace GI_Subtitles.Services.Network
             return envelope?.Items ?? Array.Empty<GamedataMetadata>();
         }
 
-        /// <summary>Relative URL for <see cref="GetGamedataAsync"/>; <c>pair</c> only when known.</summary>
         internal static string BuildGamedataListUrl(string game, string pairFileVersionId)
         {
             string url = $"/api/license/gamedata?game={Uri.EscapeDataString(game ?? string.Empty)}";
@@ -578,13 +491,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/license/download/&lt;id&gt; — stream an encrypted .gisub file to
-        /// <paramref name="destinationPath"/>. Reports byte-level progress via
-        /// <paramref name="progress"/> (0.0..1.0). Verifies SHA-256 against
-        /// <paramref name="metadata"/> before returning.
-        ///
-        /// The destination is written to a <c>.part</c> temp file and atomically
-        /// renamed on success — partial downloads never end up at the real path.
+        /// Report progress from 0 to 1.
+        /// Publish the temporary file only after SHA-256 verification.
         /// </summary>
         public Task DownloadFileAsync(
             string sessionJwt,
@@ -595,9 +503,7 @@ namespace GI_Subtitles.Services.Network
             byte[] distributionKey = null)
         {
             if (metadata == null) throw new ArgumentNullException(nameof(metadata));
-            // A review fix: FileMetadata no longer carries a `url` field —
-            // the backend's FileVersionPublic doesn't send one. Derive the path
-            // from the file_version_id, which is always present.
+            // The catalogue supplies a file version ID without a download URL.
             return DownloadEncryptedAsync(
                 sessionJwt,
                 path: $"/api/license/download/{Uri.EscapeDataString(metadata.FileVersionId)}",
@@ -610,12 +516,7 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/license/gamedata/download/&lt;id&gt; — stream an encrypted
-        /// gamedata bundle to <paramref name="destinationPath"/>. Same wire
-        /// format as <see cref="DownloadFileAsync"/> (KAPD-magic .gisub-dist,
-        /// distribution-key AES-256-CBC + HMAC) — the only difference is the
-        /// URL path. Callers use this when installing a bundle alongside a
-        /// translation pack.
+        /// Bundles and packs share the KAPD distribution format (AES-256-CBC and HMAC).
         /// </summary>
         public Task DownloadGamedataAsync(
             string sessionJwt,
@@ -637,28 +538,21 @@ namespace GI_Subtitles.Services.Network
                 distributionKey: distributionKey);
         }
 
-        /// <summary>
-        /// Tries per download. A network failure mid-body (a stall, a dropped connection, a timeout) resumes from the
-        /// bytes already on disk with HTTP Range, so a slow, flaky link finishes a ~100 MB pack instead of starting over;
-        /// after the last try the part file stays and the next sync resumes it.
-        /// </summary>
+        // Keep partial downloads across retries and syncs so a dropped
+        // connection does not restart a 100 MB transfer.
         internal const int DownloadAttempts = 6;
 
-        /// <summary>The pause before try n + 2 (n from 0). Tests set it to zero.</summary>
         internal static Func<int, TimeSpan> ResumeDelay =
             n => TimeSpan.FromSeconds(n switch { 0 => 2, 1 => 5, 2 => 10, 3 => 20, _ => 30 });
 
-        /// <summary>No byte for this long while waiting on the network ends a try (the stall watchdog).</summary>
         private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
 
-        /// <summary>No response headers for this long ends a try.</summary>
+        // An API error is a short JSON object. A page of a proxy or a hotel network can be any size.
+        private const long MaxErrorBytes = 64 * 1024;
+        private const int MaxLoggedError = 500;
+
         private static readonly TimeSpan HeadersTimeout = TimeSpan.FromSeconds(60);
 
-        /// <summary>
-        /// Shared streaming + SHA-verify + distribution-cipher decrypt pipeline for DownloadFileAsync and
-        /// DownloadGamedataAsync; only the URL path differs between them. The bytes land in a part file named after the
-        /// expected SHA-256, so a resume never continues another version's file.
-        /// </summary>
         private async Task DownloadEncryptedAsync(
             string sessionJwt,
             string path,
@@ -673,7 +567,7 @@ namespace GI_Subtitles.Services.Network
                 throw new ArgumentException("sessionJwt required", nameof(sessionJwt));
             if (string.IsNullOrEmpty(destinationPath))
                 throw new ArgumentException("destinationPath required", nameof(destinationPath));
-            // A listed digest that is not 64 hex characters is refused, never treated as no digest at all.
+            // Never interpret a malformed digest as permission to skip verification.
             bool resumable = !string.IsNullOrEmpty(expectedSha256);
             if (resumable && !(expectedSha256.Length == 64 && expectedSha256.All(Uri.IsHexDigit)))
                 throw new ApiException($"The server listed a malformed checksum for this download ({expectedSha256.Length} characters).");
@@ -708,7 +602,7 @@ namespace GI_Subtitles.Services.Network
             if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
                 Directory.CreateDirectory(parent);
 
-            // A well-formed digest (checked above) names the part, so a resume never continues another version's file.
+            // Key partial downloads by digest to prevent resuming another version.
             string partPath = resumable
                 ? destinationPath + "." + expectedSha256[..12].ToLowerInvariant() + ".part"
                 : destinationPath + ".part";
@@ -733,7 +627,7 @@ namespace GI_Subtitles.Services.Network
                 }
             }
 
-            // Verify SHA-256 over the whole file, read back from disk: a resumed download arrived in pieces.
+            // Verify the complete file on disk, including bytes from earlier attempts.
             if (resumable)
             {
                 string actualHex = await Sha256HexOfFileAsync(partPath, ct).ConfigureAwait(false);
@@ -745,8 +639,8 @@ namespace GI_Subtitles.Services.Network
                 }
             }
 
-            // Out of the part's name before the in-place decrypt: a stop after it must never leave plaintext where
-            // the next sync would append ciphertext.
+            // Rename before decrypting so an interrupted sync
+            // cannot append ciphertext to plaintext.
             try { File.Move(partPath, stagingPath, overwrite: true); }
             catch (IOException ex)
             {
@@ -755,19 +649,8 @@ namespace GI_Subtitles.Services.Network
             }
             partPath = stagingPath;
 
-            // Distribution-layer decryption. The server stores files in
-            // R2 as `.gisub-dist` (KAPD-magic container, AES-256-CBC +
-            // HMAC under the global distribution key). The SHA we just
-            // verified is over those encrypted bytes — same thing the
-            // attacker would see on the wire. Now we decrypt in place
-            // so callers see the plaintext, and downstream code (the
-            // machine-bound ServerKeyFileProtectionService, JSON consumers)
-            // doesn't need to know about this layer.
-            //
-            // If the caller didn't pass a distribution key, we assume
-            // the file is already plaintext (dev builds, future
-            // non-protected SKUs). The magic-byte check lets us
-            // distinguish the two without a separate flag.
+            // The digest covers encrypted R2 bytes. KAPD magic distinguishes protected downloads from plaintext.
+            // Downstream consumers expect the distribution layer removed before machine-bound protection.
             if (distributionKey != null &&
                 GI_Subtitles.Services.Security.DistributionCipher.HasMagic(partPath))
             {
@@ -784,15 +667,14 @@ namespace GI_Subtitles.Services.Network
                 }
                 catch (IOException)
                 {
-                    TryDelete(partPath);   // a full disk: the encrypted copy must not keep taking its space
+                    TryDelete(partPath);   // free the encrypted copy when disk space runs out
                     throw;
                 }
             }
 
-            // Atomic move: only replace the real file if everything above succeeded.
             try
             {
-                // One replace: a stop between a delete and a move would leave neither file.
+                // Deleting first risks losing both copies on interruption.
                 File.Move(partPath, destinationPath, overwrite: true);
             }
             catch (IOException ex)
@@ -804,11 +686,8 @@ namespace GI_Subtitles.Services.Network
             progress?.Report(1.0);
         }
 
-        /// <summary>
-        /// One try: streams the body into <paramref name="partPath"/>, continuing a part already on disk with
-        /// <c>Range: bytes=N-</c>. A network failure throws ApiUnavailableException and keeps the part; a disk failure
-        /// throws ApiException and drops it; the caller's cancellation keeps it for the next sync.
-        /// </summary>
+        // Keep partial files after network errors or cancellation.
+        // Discard them on disk failures.
         private async Task DownloadToPartAsync(
             string sessionJwt, string url, string partPath, string expectedSha256, long expectedSize,
             IProgress<double> progress, CancellationToken ct)
@@ -818,8 +697,7 @@ namespace GI_Subtitles.Services.Network
             if (File.Exists(partPath))
             {
                 have = new FileInfo(partPath).Length;
-                // Already the whole file (a stop before its check): no request when it checks out; a wrong one is
-                // fetched again from byte zero in this sync.
+                // A previous run may have finished downloading before it could verify the file.
                 if (resumable && expectedSize > 0 && have == expectedSize)
                 {
                     if (string.Equals(await Sha256HexOfFileAsync(partPath, ct).ConfigureAwait(false), expectedSha256,
@@ -827,7 +705,6 @@ namespace GI_Subtitles.Services.Network
                     TryDelete(partPath);
                     have = 0;
                 }
-                // Not ours to continue, or longer than the file: start over.
                 if (!resumable || (expectedSize > 0 && have > expectedSize)) { TryDelete(partPath); have = 0; }
             }
 
@@ -836,7 +713,7 @@ namespace GI_Subtitles.Services.Network
             if (have > 0) req.Headers.Range = new RangeHeaderValue(have, null);
 
             HttpResponseMessage response;
-            // The download client has no timeout of its own (a long body is fine), so the wait for headers has one.
+            // Limit the wait for headers independently of the unbounded body transfer.
             using (var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 headersCts.CancelAfter(HeadersTimeout);
@@ -860,7 +737,7 @@ namespace GI_Subtitles.Services.Network
                 bool append = false;
                 if (have > 0)
                 {
-                    // 416, or a 206 from the wrong offset: the part does not fit the file on the server.
+                    // A 416 or mismatched 206 offset invalidates the partial file.
                     if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable ||
                         (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != have))
                     {
@@ -868,7 +745,8 @@ namespace GI_Subtitles.Services.Network
                         throw new ApiUnavailableException("The saved part of the download did not fit; starting over.",
                             new HttpRequestException($"HTTP {(int)response.StatusCode} for bytes={have}-"));
                     }
-                    // 206: carry on from the part. A 200 is the whole file (a server without Range): start the part over.
+                    // A server ignoring Range returns a full 200 body.
+                    // Appending it would duplicate bytes.
                     append = response.StatusCode == HttpStatusCode.PartialContent;
                     if (!append) have = 0;
                 }
@@ -876,9 +754,8 @@ namespace GI_Subtitles.Services.Network
 
                 long total = expectedSize > 0 ? expectedSize : have + (response.Content.Headers.ContentLength ?? 0);
 
-                // The shared download HttpClient has no timeout (a 100+ MB pack on a slow line may take any time), so a
-                // connection that stays open with no bytes arriving needs this watchdog: it runs only while waiting on
-                // the network, never during a disk write.
+                // Limit network inactivity only.
+                // Slow disk writes must not trigger the stall watchdog.
                 using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 void ResetStall() { try { stallCts.CancelAfter(StallTimeout); } catch (ObjectDisposedException) { /* ct already cancelled */ } }
                 void PauseStall() { try { stallCts.CancelAfter(Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { } }
@@ -895,8 +772,8 @@ namespace GI_Subtitles.Services.Network
                         {
                             int read;
                             ResetStall();
-                            // A failure here is the connection (a reset, a body that ends early); translated right at
-                            // the read, so a disk error while the file closes stays a disk error.
+                            // Classify failures at the read so a disk
+                            // error on close stays a disk error.
                             try { read = await sourceStream.ReadAsync(buffer, 0, buffer.Length, stallCts.Token).ConfigureAwait(false); }
                             catch (IOException ex)
                             {
@@ -904,7 +781,6 @@ namespace GI_Subtitles.Services.Network
                             }
                             PauseStall();
                             if (read == 0) break;
-                            // A slow disk is not a network stall: the write waits on the caller's token only.
                             await fileStream.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
                             readTotal += read;
                             if (progress != null && total > 0)
@@ -914,19 +790,19 @@ namespace GI_Subtitles.Services.Network
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    // The stall watchdog fired: the caller didn't cancel. The part stays for the next try.
+                    // A stall allows resuming the partial download on retry.
                     throw new ApiUnavailableException(
                         "Download stalled — no progress for " + StallTimeout.TotalSeconds + " seconds. Please try again.",
                         new TimeoutException("download stall"));
                 }
                 catch (IOException ex)
                 {
-                    // The disk, not the network: never "unavailable", which callers treat as a passing outage.
+                    // Callers retry network outages. Disk failures need separate handling.
                     TryDelete(partPath);
                     throw new ApiException("Could not write downloaded file to disk.", ex);
                 }
 
-                // A body that ended cleanly but short (no Content-Length to hold it to) is a cut-off too.
+                // A clean EOF without Content-Length can still hide a truncated transfer.
                 if (expectedSize > 0 && readTotal < expectedSize)
                     throw new ApiUnavailableException("The download was cut off — the connection dropped. Please try again.",
                         new IOException($"body ended at {readTotal} of {expectedSize} bytes"));
@@ -939,10 +815,6 @@ namespace GI_Subtitles.Services.Network
             return ToHex(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false));
         }
 
-        /// <summary>
-        /// This destination's part files from another version (<c>.&lt;12 hex&gt;.part</c>) or an older build (<c>.part</c>);
-        /// nothing else in the folder.
-        /// </summary>
         private static void DropOtherParts(string destinationPath, string keep)
         {
             try
@@ -965,12 +837,11 @@ namespace GI_Subtitles.Services.Network
             }
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Transport helpers
-        // ───────────────────────────────────────────────────────────────────
+        // Optional features log failures at Info to avoid unnecessary Sentry events.
 
-        // quiet: a best-effort feature's failures are Info (no Sentry event, no alarm in the log), not Warn or Error.
-        private Task<T> GetJsonAsync<T>(string path, string authToken, CancellationToken ct, bool quiet = false)
+        private const int UsualAttempts = 4;
+
+        private Task<T> GetJsonAsync<T>(string path, string authToken, CancellationToken ct, bool quiet = false, int attempts = UsualAttempts)
         {
             string url = ResolveUrl(path);
             return SendAndParseAsync<T>(() =>
@@ -979,7 +850,7 @@ namespace GI_Subtitles.Services.Network
                 if (!string.IsNullOrEmpty(authToken))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
                 return req;
-            }, ct, quiet);
+            }, ct, quiet, attempts: attempts);
         }
 
         private Task<T> PostJsonAsync<T>(string path, object body, string authToken, CancellationToken ct)
@@ -992,7 +863,7 @@ namespace GI_Subtitles.Services.Network
         private static string Json(object body) =>
             body != null ? JsonSerializer.Serialize(body, body.GetType(), JsonDefaults.IgnoreNulls) : "{}";
 
-        /// <summary>The request failed before there was a connection to send it on, so the server cannot have seen it.</summary>
+        // Before connection the server cannot have received the request.
         private static bool NeverConnected(HttpRequestException error) => error.HttpRequestError is
             HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError;
 
@@ -1001,37 +872,19 @@ namespace GI_Subtitles.Services.Network
             var req = new HttpRequestMessage(HttpMethod.Post, url);
             if (!string.IsNullOrEmpty(authToken))
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
-            // StringContent must be freshly allocated per attempt — it holds
-            // a stream whose position is advanced by the first SendAsync.
+            // Each send consumes the content stream. Rebuild it on every attempt.
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
             return req;
         }
 
-        /// <summary>
-        /// Send a request with exponential-backoff retry for transient server
-        /// failures. The caller passes a <paramref name="requestFactory"/>
-        /// rather than a single <see cref="HttpRequestMessage"/> because a
-        /// given request instance can only be sent once (its Content stream
-        /// is consumed) — each retry builds a fresh one.
-        ///
-        /// What we retry:
-        ///   - HTTP 5xx (server error)
-        ///   - HttpRequestException (DNS / TLS / connection-refused)
-        ///   - TaskCanceledException from the client-side 30 s timeout
-        /// What we do NOT retry:
-        ///   - Any 4xx (401/403/404/409/422 — retrying won't help, and 401
-        ///     triggers the re-login flow which we don't want to thrash)
-        ///   - User cancellation (ct.IsCancellationRequested)
-        ///
-        /// Budget: 4 total attempts with 500 ms / 1 s / 2 s sleeps between —
-        /// roughly 3.5 s of back-off in the worst case, which is noticeable
-        /// but still better than 4× separate manual retries from the callers.
-        /// </summary>
+        // Retry transient server errors, connection failures and client timeouts.
+        // Never retry caller cancellation or 4xx.
         private async Task<T> SendAndParseAsync<T>(
             Func<HttpRequestMessage> requestFactory,
             CancellationToken ct,
             bool quiet = false,
-            Action<HttpRequestException> onNetworkError = null)
+            Action<HttpRequestException> onNetworkError = null,
+            int attempts = UsualAttempts)
         {
             void Note(string message)
             {
@@ -1039,14 +892,12 @@ namespace GI_Subtitles.Services.Network
                 else Logger.Log.Warn(message);
             }
 
-            const int MaxAttempts = 4;
-            // Delays between attempts 1→2, 2→3, 3→4 (no delay after final).
             var backoff = new[] { 500, 1000, 2000 };
 
             Exception lastTransient = null;
             Uri lastUri = null;
 
-            for (int attempt = 0; attempt < MaxAttempts; attempt++)
+            for (int attempt = 0; attempt < attempts; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -1064,10 +915,10 @@ namespace GI_Subtitles.Services.Network
                     {
                         onNetworkError?.Invoke(ex);
                         lastTransient = ex;
-                        if (attempt + 1 < MaxAttempts)
+                        if (attempt + 1 < attempts)
                         {
                             Note(
-                                $"API {lastUri} attempt {attempt + 1}/{MaxAttempts} network error: {ex.Message} — retrying in {backoff[attempt]} ms");
+                                $"API {lastUri} attempt {attempt + 1}/{attempts} network error: {ex.Message} — retrying in {backoff[attempt]} ms");
                             try { await Task.Delay(backoff[attempt], ct).ConfigureAwait(false); }
                             catch (OperationCanceledException) { throw; }
                             continue;
@@ -1077,12 +928,11 @@ namespace GI_Subtitles.Services.Network
                     }
                     catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
                     {
-                        // Client-side 30 s timeout (not user cancellation).
                         lastTransient = ex;
-                        if (attempt + 1 < MaxAttempts)
+                        if (attempt + 1 < attempts)
                         {
                             Note(
-                                $"API {lastUri} attempt {attempt + 1}/{MaxAttempts} timed out — retrying in {backoff[attempt]} ms");
+                                $"API {lastUri} attempt {attempt + 1}/{attempts} timed out — retrying in {backoff[attempt]} ms");
                             try { await Task.Delay(backoff[attempt], ct).ConfigureAwait(false); }
                             catch (OperationCanceledException) { throw; }
                             continue;
@@ -1095,27 +945,22 @@ namespace GI_Subtitles.Services.Network
                     {
                         int status = (int)response.StatusCode;
 
-                        // Retry on 5xx (transient server failure). Everything
-                        // else — including 4xx — gets classified by
-                        // ThrowIfErrorAsync below so callers see the correct
-                        // exception type (ForbiddenException, not a generic
-                        // "server error").
-                        if (status >= 500 && attempt + 1 < MaxAttempts)
+                        // Preserve specific client errors so callers can
+                        // distinguish access denial from an outage.
+                        if (status >= 500 && attempt + 1 < attempts)
                         {
                             // Drain the body so the connection can be reused.
                             string _ = response.Content != null
                                 ? await response.Content.ReadAsStringAsync().ConfigureAwait(false)
                                 : null;
                             Note(
-                                $"API {lastUri} attempt {attempt + 1}/{MaxAttempts} HTTP {status} — retrying in {backoff[attempt]} ms");
+                                $"API {lastUri} attempt {attempt + 1}/{attempts} HTTP {status} — retrying in {backoff[attempt]} ms");
                             lastTransient = new HttpRequestException($"HTTP {status}");
                             try { await Task.Delay(backoff[attempt], ct).ConfigureAwait(false); }
                             catch (OperationCanceledException) { throw; }
                             continue;
                         }
 
-                        // Classify non-success responses (including 5xx after
-                        // the retry budget is exhausted) into typed exceptions.
                         await ThrowIfErrorAsync(response, ct, quiet).ConfigureAwait(false);
 
                         string responseText = response.Content != null
@@ -1140,9 +985,6 @@ namespace GI_Subtitles.Services.Network
                 }
             }
 
-            // Should be unreachable — every branch above either continues or
-            // throws. Keep a defensive throw so a future edit doesn't silently
-            // return default(T) on exhaustion.
             throw new ApiUnavailableException(
                 "Kaption's servers did not respond after several retries.",
                 lastTransient ?? new Exception($"retry budget exhausted for {lastUri}"));
@@ -1154,35 +996,43 @@ namespace GI_Subtitles.Services.Network
                 return;
 
             string body = null;
+            // A refused session has to be reported even when the caller gave up while its explanation was still coming.
+            bool refused = response.StatusCode == HttpStatusCode.Unauthorized;
             try
             {
-                if (response.Content != null)
-                    body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(StallTimeout);
+                await response.Content.LoadIntoBufferAsync(MaxErrorBytes, timeout.Token).ConfigureAwait(false);
+                body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested && !refused)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                // Non-fatal: we still classify by status code below.
+                // HTTP status still identifies the failure without a readable body.
                 if (quiet) Logger.Log.Info($"Could not read error response body: {ex.Message}");
                 else Logger.Log.Warn($"Could not read error response body: {ex.Message}");
             }
 
+            if (!refused) ct.ThrowIfCancellationRequested();
             ApiError parsed = null;
             if (!string.IsNullOrWhiteSpace(body))
             {
                 try { parsed = JsonSerializer.Deserialize<ApiError>(body, JsonDefaults.Options); }
-                catch (JsonException) { /* not JSON — leave parsed=null and use status code only */ }
+                catch (JsonException) { }
             }
 
             int status = (int)response.StatusCode;
-            string returned = $"API call returned HTTP {status} from {response.RequestMessage?.RequestUri}: {parsed?.Describe() ?? body ?? "(no body)"}";
+            string said = parsed?.Describe() ?? body ?? "(no body)";
+            if (said.Length > MaxLoggedError) said = said[..MaxLoggedError] + "…";
+            string returned = $"API call returned HTTP {status} from {response.RequestMessage?.RequestUri}: {said}";
             if (quiet) Logger.Log.Info(returned);
             else Logger.Log.Warn(returned);
 
-            // Split 401 from 403 — prior to this, tier-denied responses
-            // (e.g. free_beta user hitting a Pro-only file) triggered the
-            // re-login dialog, which was confusing and scared users into
-            // thinking the app was broken. Both still log the server's
-            // "describe" text, but only 401 clears the session.
+            // Only 401 clears the session.
+            // A denied feature must never prompt the player to sign in again.
             if (status == 401)
             {
                 throw new UnauthorizedException(parsed?.Describe()
@@ -1198,7 +1048,7 @@ namespace GI_Subtitles.Services.Network
             {
                 throw new ApiUnavailableException(
                     "Kaption's servers reported an internal error. Please try again in a moment.",
-                    new HttpRequestException($"HTTP {status}: {parsed?.Describe() ?? body}"));
+                    new HttpRequestException($"HTTP {status}: {said}"));
             }
 
             throw new ApiValidationException(response.StatusCode, parsed ?? new ApiError());

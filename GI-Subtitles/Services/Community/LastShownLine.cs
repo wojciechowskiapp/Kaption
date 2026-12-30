@@ -2,7 +2,6 @@ using System;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>The last translated line the overlay painted, for "fix this line".</summary>
     public readonly struct ShownLine
     {
         public ShownLine(string game, string lang, string enKey, string pl, string packPl, string speaker, string prevEn, DateTime at)
@@ -17,18 +16,15 @@ namespace GI_Subtitles.Services.Community
             At = at;
         }
 
-        /// <summary>Desktop game id, also the <c>%APPDATA%\Kaption\&lt;Game&gt;</c> folder.</summary>
+        // The desktop game ID also names the data folder.
         public string Game { get; }
         /// <summary>Lower-case target language.</summary>
         public string Lang { get; }
-        /// <summary>The dictionary key that matched.</summary>
         public string EnKey { get; }
         /// <summary>The text shown (fixes applied), before the player's name is filled in.</summary>
         public string Pl { get; }
-        /// <summary>The pack's own text for <see cref="EnKey"/>.</summary>
         public string PackPl { get; }
         public string Speaker { get; }
-        /// <summary>The key shown before this one, or null.</summary>
         public string PrevEn { get; }
         /// <summary>UTC time the line first appeared.</summary>
         public DateTime At { get; }
@@ -36,10 +32,7 @@ namespace GI_Subtitles.Services.Community
         public bool IsEmpty => EnKey == null;
     }
 
-    /// <summary>
-    /// Remembers the last shown line. Called on every subtitle tick, so recording is a lock and a few reference
-    /// compares into a struct field: nothing is allocated, and a repeat of the same line keeps its time.
-    /// </summary>
+    // Record without allocating on each tick. A repeated line keeps its first timestamp.
     public sealed class LastShownLineTracker
     {
         private readonly object _gate = new();
@@ -68,7 +61,6 @@ namespace GI_Subtitles.Services.Community
                 bool newSpeaker = !previous.IsEmpty && !sameSpeaker;
                 if (!newSpeaker && cur.EnKey != null && string.Equals(cur.EnKey, enKey, StringComparison.Ordinal))
                 {
-                    // Same line: take a changed text (a fix was just applied) or a name read a frame late.
                     bool sameText = string.Equals(cur.Pl, pl, StringComparison.Ordinal);
                     if (sameText && sameSpeaker) return;
                     _lines[_latest] = new ShownLine(cur.Game, cur.Lang, cur.EnKey, pl, packPl ?? cur.PackPl,
@@ -78,6 +70,15 @@ namespace GI_Subtitles.Services.Community
                 _latest = (_latest + 1) % Capacity;
                 _lines[_latest] = new ShownLine(game, lang, enKey, pl, packPl, name.IsEmpty ? "" : speaker, cur.EnKey, atUtc);
                 if (_count < Capacity) _count++;
+            }
+        }
+
+        public void Clear()
+        {
+            lock (_gate)
+            {
+                Array.Clear(_lines);
+                _count = 0;
             }
         }
 

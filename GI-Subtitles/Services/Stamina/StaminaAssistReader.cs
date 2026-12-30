@@ -8,12 +8,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>
-    /// The stamina number as a reader of the screen watch (Services/Assist): the watch decides when to look and hands
-    /// over the top band of the game picture; this finds the icon and reads the number beside it exactly as before
-    /// (<see cref="StaminaScreenReader"/>). It finds its own anchor, so it is not bound to a measured window shape:
-    /// where the icon is not found, nothing is read.
-    /// </summary>
+    // The reader finds its own anchor in the supplied strip, so it needs no fixed window shape.
+    // Never read a number without a matching icon.
     public sealed class StaminaAssistReader : IAssistReader
     {
         private readonly GameManifest _game;

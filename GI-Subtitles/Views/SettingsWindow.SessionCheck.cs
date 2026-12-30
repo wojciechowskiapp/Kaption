@@ -9,51 +9,33 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The first-session check on the Start card: while translation runs and no line shows, say why (the game looks
-    /// like full screen, lines are read but not found, no dialogue seen yet), once where the player is looking too:
-    /// on the in-game hint card, or as a tray balloon when the card cannot say it; and say once that it works when
-    /// a new install shows its first line. The decision is SessionCheckModel's; this file feeds it the reading
-    /// loop's counters once a second and never touches the capture path.
-    /// </summary>
+    // Use session counters outside the capture path.
+    // Explain a missing line once, in the game or through the tray.
     public partial class SettingsWindow
     {
-        /// <summary>The setup window finished and no line has shown yet; cleared by the first line, for good.</summary>
+        // The first line permanently clears the setup flag.
         public const string FirstLinePendingKey = "Ui.FirstLinePending";
 
         private static readonly TimeSpan SessionCheckInterval = TimeSpan.FromSeconds(1);
 
-        /// <summary>The reading loop's counters since translation started (MainWindow).</summary>
         public Func<SessionEvidenceSnapshot> GetSessionEvidence;
-        /// <summary>Translation stopped (the argument: a session check was shown in this run): the dialogue area's local counters for the stop line.</summary>
         public Func<bool, string> DescribeDialogueAreaAtStop;
-        /// <summary>A session check was shown in this run of translation (first-run counter).</summary>
         private bool _checkRaisedThisRun;
-        /// <summary>False in a cloud session or with the dev switch: no local game window to call full screen (MainWindow).</summary>
+        // Cloud sessions and the developer bypass have no local window to check for fullscreen.
         public Func<bool> HasLocalGameWindow;
-        /// <summary>
-        /// Asks the in-game hint card whether it says this check in the game, and tells it how many seconds the
-        /// check has been asking (MainWindow). Not set where the card does not exist (the end-to-end test mode): the
-        /// balloon then goes out as it did before the card.
-        /// </summary>
         public Func<SessionCheckKind, double, HintCheckAnswer> AskHintCard;
 
         private SessionCheckState _sessionCheck;
         private bool _firstLineShown, _wasTranslating;
-        /// <summary>The player used a check's action in this run of translation: no more balloons until it starts again.</summary>
+        // Using a check's action silences further warnings until translation restarts.
         private bool _checkBalloonsMuted;
         private DispatcherTimer _sessionCheckTicker;
-        /// <summary>States already said in a balloon since Kaption started (bit per kind): once each, never a nag.</summary>
+        // Limit each balloon to once per launch, even across translation sessions.
         private int _checkBalloonsShown;
-        /// <summary>The check that is asking the hint card to say it; none while the player is in this window.</summary>
         private CheckWait? _checkWait;
 
-        /// <summary>
-        /// What the in-game hint card is told, once a second. Full screen as the check itself has it: nothing can be
-        /// drawn over the game then, whatever the Start card shows. The other two only while the Start card says
-        /// them (it hides a check under a problem it knows, such as a reader that failed), so the game and this
-        /// window never say two different things.
-        /// </summary>
+        // Fullscreen prevents drawing regardless of the Start card.
+        // Other hints must match the issue Start actually shows.
         internal SessionCheckKind SessionCheckNow =>
             _sessionCheck.Kind == SessionCheckKind.FullScreen ? SessionCheckKind.FullScreen
             : _cardState == null ? SessionCheckKind.None : StartCardModel.SessionCheckOf(_cardState.Kind);
@@ -65,7 +47,6 @@ namespace GI_Subtitles.Views
             return SessionCheckModel.Next(_sessionCheck, evidence, SessionCheckThresholds.From(GameRegionProfile.ForCurrentGame()), context);
         }
 
-        /// <summary>The one place the shown state moves: every card refresh passes through here.</summary>
         private SessionCheckKind AdvanceSessionCheck(bool translating)
         {
             if (_wasTranslating && !translating)
@@ -87,7 +68,6 @@ namespace GI_Subtitles.Views
             return _sessionCheck.Kind;
         }
 
-        // Ticks only while translation runs; refreshes the card only when the state would change.
         private void UpdateSessionCheckTicker(bool translating)
         {
             if (translating && _sessionCheckTicker == null)
@@ -97,8 +77,8 @@ namespace GI_Subtitles.Views
                 {
                     bool running = IsOcrRunning?.Invoke() ?? false;
                     if (!running || NextSessionCheck(true).Kind != _sessionCheck.Kind) UpdateDashboardStatus();
-                    // The hint card looks on a clock of its own: a check it could not say a second ago it may have
-                    // said by now, or given up on, and nothing else brings the balloon's question back.
+                    // Recheck each second because the hint timer can deliver
+                    // or abandon the message independently.
                     else if (_cardState != null) NotifySessionCheckOnCard(_cardState.Kind);
                 };
                 _sessionCheckTicker.Start();
@@ -110,7 +90,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Translation started again or the dialogue area changed: the evidence starts over, so does the card.</summary>
+        // Reset evidence on restart or area change because the previous frames no longer apply.
         internal void ResetSessionCheck()
         {
             if (!Dispatcher.CheckAccess())
@@ -123,7 +103,6 @@ namespace GI_Subtitles.Views
             if (shown) UpdateDashboardStatus();
         }
 
-        /// <summary>The player used the card's action: the sentence goes and stays away for this run of translation.</summary>
         private void DismissSessionCheck()
         {
             if (_sessionCheck.Kind == SessionCheckKind.None) return;
@@ -132,7 +111,6 @@ namespace GI_Subtitles.Views
             _checkBalloonsMuted = true;
         }
 
-        /// <summary>"Check the dialogue area": the area's section on Game and subtitles, with its preview and both ways to set it.</summary>
         private void OpenDialogueAreaFromCheck()
         {
             DismissSessionCheck();
@@ -140,24 +118,19 @@ namespace GI_Subtitles.Views
             UpdateDashboardStatus();
         }
 
-        /// <summary>
-        /// The balloon says what the card says: called with the state the card's own priority order chose, so a check
-        /// hidden by a bigger problem is not announced (and may be later, when the card does show it). A check is
-        /// said in the game first, on the hint card; the balloon is for when that card cannot (it is off, has no
-        /// free place, the game is in full screen) and it never repeats what the card said.
-        /// </summary>
+        // Give the in-game hint priority.
+        // A higher priority failure on Start must also suppress the balloon.
         private void NotifySessionCheckOnCard(StartCardKind shown)
         {
             SessionCheckKind kind = StartCardModel.SessionCheckOf(shown);
             long nowMs = Environment.TickCount64;
             _checkWait = NextCheckWait(_checkWait, kind, IsActive, nowMs);
-            // The first-run counter: a check the card really showed, not one a bigger problem hid.
             if (kind != SessionCheckKind.None) _checkRaisedThisRun = true;
             int bit = BalloonBit(shown);
-            // Acting on a check silences the checks; the first line is good news and is said regardless.
+            // Silencing warnings must not suppress the first successful line.
             if (bit == 0 || (kind != SessionCheckKind.None && _checkBalloonsMuted)) return;
             if ((_checkBalloonsShown & bit) != 0) return;
-            // Asked only for a player who is not in this window: the wait for the hint card runs while they play.
+            // Count waiting time only while the player is outside this window.
             HintCheckAnswer inGame = _checkWait is { } wait
                 ? AskHintCard?.Invoke(kind, (nowMs - wait.SinceMs) / 1000.0) ?? HintCheckAnswer.Cannot
                 : HintCheckAnswer.Cannot;
@@ -175,39 +148,26 @@ namespace GI_Subtitles.Views
                         : SessionCheckText(kind, L, Services.Detection.DialogueAreaStore.Mode == Services.Detection.DialogueAreaMode.Auto);
                     notifyIcon?.ShowBalloonTip(title, body, onClick: ShowStartPage);
                     break;
-                // Wait: Kaption is in front on another page (Activated, Deactivated and the rail bring us back here),
-                // or the hint card says it in a moment (the session ticker asks again every second).
             }
         }
 
         internal enum CheckBalloon { Send, SeenOnCard, Wait, SaidInGame }
 
-        /// <summary>A check that is asking the hint card to say it, and since when (Environment.TickCount64).</summary>
         internal readonly record struct CheckWait(SessionCheckKind Kind, long SinceMs);
 
-        /// <summary>
-        /// The wait for the hint card runs while the player is out of this window and the same check keeps asking.
-        /// In this window nothing asks, so a visit ends the wait, however short, and the way back to the game starts
-        /// a new one: the balloon must not go out the moment the card can speak. No check on the Start card (also
-        /// translation stopped or started again), no wait.
-        /// </summary>
+        // Even a brief visit resets the wait
+        // so a balloon cannot appear just as hints resume in the game.
         internal static CheckWait? NextCheckWait(CheckWait? current, SessionCheckKind kind, bool windowActive, long nowMs) =>
             windowActive || kind == SessionCheckKind.None ? null
             : current is { } wait && wait.Kind == kind ? wait
             : new CheckWait(kind, nowMs);
 
-        /// <summary>The card states said in a balloon too, one bit each (0: no balloon): the three checks and the first line.</summary>
         internal static int BalloonBit(StartCardKind shown) =>
             shown == StartCardKind.FirstLineWorks ? 1 << 30
             : StartCardModel.SessionCheckOf(shown) is var kind && kind != SessionCheckKind.None ? 1 << (int)kind : 0;
 
-        /// <summary>
-        /// The balloon is for a player who is in the game. One reading the Start card needs none; one on another page
-        /// of this window has not seen the card, so the balloon waits until they open Start or go back to the game.
-        /// In the game the hint card speaks first (<paramref name="inGame"/>, its answer for a check; Cannot for the
-        /// first line, which it has no word for): said there means no balloon, "in a moment" means wait, and a card
-        /// that cannot say it leaves the balloon as it was before there was a card.
-        /// </summary>
+        // Visiting Start counts as seeing the message.
+        // Other pages pause delivery until the player returns to Start or the game.
         internal static CheckBalloon BalloonDecision(bool windowActive, bool startPageInView, HintCheckAnswer inGame) =>
             windowActive ? (startPageInView ? CheckBalloon.SeenOnCard : CheckBalloon.Wait)
             : inGame switch
@@ -217,11 +177,14 @@ namespace GI_Subtitles.Views
                 _ => CheckBalloon.Send,
             };
 
-        private bool StartPageInView() =>
-            IsVisible && WindowState != System.Windows.WindowState.Minimized
-            && (NavTabs?.SelectedItem as System.Windows.Controls.TabItem)?.Tag as string == SettingsNavigation.Home;
+        /// <summary>A hidden window does no visual work. Tests that never open it say yes here.</summary>
+        internal Func<bool> CountsAsShown;
 
-        /// <summary>The moments a waiting balloon can be settled: the window gains or loses focus, the rail changes page.</summary>
+        private bool InView => CountsAsShown?.Invoke() ?? (IsVisible && WindowState != System.Windows.WindowState.Minimized);
+
+        private bool StartPageInView() =>
+            InView && (NavTabs?.SelectedItem as System.Windows.Controls.TabItem)?.Tag as string == SettingsNavigation.Home;
+
         private void InitializeSessionCheck()
         {
             void Reconsider()
@@ -236,7 +199,6 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>The card's own title and sentence, so the balloon and the card never disagree.</summary>
         internal static (string Title, string Body) SessionCheckText(SessionCheckKind kind, Func<string, string, string> L, bool areaAutomatic = false) => kind switch
         {
             SessionCheckKind.FullScreen => (L("shell_Card_FullScreen", "Kaption can't see the game"),
@@ -254,11 +216,8 @@ namespace GI_Subtitles.Views
             _ => (string.Empty, string.Empty),
         };
 
-        /// <summary>
-        /// The first line a new install shows: remembered at once so it is said one time only, and kept on the card
-        /// until translation stops. Its balloon goes out with the card, like the checks'. Returns whether this line
-        /// was that one.
-        /// </summary>
+        // Record the first line immediately so it counts only once per install.
+        // Keep it visible until translation stops.
         private bool ConfirmFirstLine()
         {
             if (_firstLineShown || !Config.Get(FirstLinePendingKey, false)) return false;
@@ -268,7 +227,6 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>One line for the log and Start › Advanced; support reads it, players do not.</summary>
         internal static string DescribeSessionEvidence(SessionEvidenceSnapshot e, SessionCheckKind check) =>
             string.Format(CultureInfo.InvariantCulture,
                 "Session reads: {0} dialogue-shaped, {1} matched, {2} pack hits outside dialogue, {3} black frames; {4} unmatched in a row; game in front {5:0} s{6}; check: {7}",

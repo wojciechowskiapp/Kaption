@@ -5,17 +5,14 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>
-    /// Canvas pixels and a window edge to screen pixels. A game draws its interface for one size (the canvas) and
-    /// pins each piece to an edge or a corner of the window, so a HUD place is "this far from that corner", scaled,
-    /// and never a fraction of the picture. Pure: no window is asked anything here.
-    /// </summary>
+    // HUD positions are scaled canvas offsets from a window edge
+    // or corner, not fractions of the screen.
     public static class AssistGeometry
     {
-        /// <summary>How far a window's shape may be from a named one ("21:9" covers 2560x1080 and 3440x1440) and still be it.</summary>
+        // Both 2560×1080 and 3440×1440 count as 21:9.
         public const double AspectTolerance = 0.03;
 
-        /// <summary>How much larger than on its canvas the game draws its interface in this client; 0 when it cannot be told.</summary>
+        // Zero means the interface scale is unknown.
         public static double Scale(GameAssistCanvas canvas, Size client)
         {
             if (canvas == null || canvas.Width <= 0 || canvas.Height <= 0 || client.Width <= 0 || client.Height <= 0) return 0;
@@ -29,7 +26,6 @@ namespace GI_Subtitles.Services.Assist
             };
         }
 
-        /// <summary>The point of a <paramref name="width"/> x <paramref name="height"/> area an edge name stands for.</summary>
         public static bool TryEdgePoint(string edge, double width, double height, out double x, out double y)
         {
             x = y = 0;
@@ -48,7 +44,6 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>Whether the box lies inside its canvas: what the manifest check asks of every fixed place.</summary>
         public static bool FitsCanvas(GameAssistBox box, GameAssistCanvas canvas)
         {
             if (box == null || canvas == null || box.W <= 0 || box.H <= 0) return false;
@@ -57,11 +52,8 @@ namespace GI_Subtitles.Services.Assist
             return left >= 0 && top >= 0 && left + box.W <= canvas.Width && top + box.H <= canvas.Height;
         }
 
-        /// <summary>
-        /// The box in screen pixels for a game whose client area is <paramref name="client"/>, grown by
-        /// <paramref name="slack"/> canvas pixels on every side. False when the scale is unknown or the result leaves
-        /// the client (a window smaller than the interface needs).
-        /// </summary>
+        // Add slack in canvas pixels before converting to screen pixels.
+        // Reject boxes outside the client.
         public static bool TryPlace(GameAssistBox box, GameAssistCanvas canvas, Rectangle client, int slack, out Rectangle placed)
         {
             placed = Rectangle.Empty;
@@ -78,7 +70,6 @@ namespace GI_Subtitles.Services.Assist
             return true;
         }
 
-        /// <summary>"16:9" as a number; 0 for anything that is not two positive integers around a colon.</summary>
         public static double AspectValue(string name)
         {
             if (string.IsNullOrEmpty(name)) return 0;
@@ -91,10 +82,7 @@ namespace GI_Subtitles.Services.Assist
                 : 0;
         }
 
-        /// <summary>
-        /// Whether a window of this size has a shape the places were measured on. The refusal rule as data: a shape
-        /// nobody measured gets no fixed place, however close the guess would be.
-        /// </summary>
+        // Only use fixed positions on measured window shapes.
         public static bool IsChecked(GameAssistChecked measured, Size client)
         {
             if (measured?.Aspects == null || client.Width <= 0 || client.Height <= 0) return false;

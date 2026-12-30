@@ -6,19 +6,15 @@ using GI_Subtitles.Services.Translation;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// Recognises which character a quick-translate selection shows, from skill titles
-    /// (weight 2) and the character name (weight 1). Titles shared by several characters are
-    /// ignored; the winner needs at least 2 points and twice the runner-up's score.
-    /// </summary>
+    // A unique skill title counts twice as much as a name.
+    // Require two points and twice the runner-up's score.
     public sealed class CharacterDetector
     {
         private const int SkillWeight = 2;
         private const int NameWeight = 1;
         private const int MinKeyLength = 4;
         private const int MinFuzzyLength = 8;
-        // A level may be a separate OCR line or share the character's line. Unlabelled
-        // fractions, upgrade costs and level requirements are deliberately not stripped.
+        // Levels can share the name line. Preserve unrelated fractions, costs and requirements.
         private static readonly Regex LevelSuffix = new(
             @"(?:^|\s+)(?:lv\.?|level|poz\.?|poziom)\s*(?:[1-9][0-9]?|100)(?:\s*/\s*(?:[1-9][0-9]?|100))?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -112,8 +108,7 @@ namespace GI_Subtitles.Services.Characters
                 string matched = keys.FirstOrDefault(_skills.ContainsKey) ?? FuzzyTitle(keys);
                 if (matched != null)
                 {
-                    // Two aliases of one skill are fine. Two different skills from the same
-                    // kit are not a safe target for an automatic jump, even if OCR misread one.
+                    // Aliases of one skill are safe. Multiple skills make an automatic jump ambiguous.
                     var skill = _titles[matched];
                     competing |= skill == null || (title != null && skill != title);
                     title ??= skill;
@@ -131,10 +126,6 @@ namespace GI_Subtitles.Services.Characters
             return best >= SkillWeight && best >= 2 * runnerUp ? ranked[0].Key : null;
         }
 
-        /// <summary>
-        /// The index of the record's skill a recognised line names (whole title, or after a short "Kind:" prefix,
-        /// normalised like the matcher), or -1. Lets the popup say which skill it recognised.
-        /// </summary>
         public static int SkillIndexFor(CharacterRecord record, string line)
         {
             if (record == null) return -1;
@@ -146,7 +137,7 @@ namespace GI_Subtitles.Services.Characters
             return -1;
         }
 
-        /// <summary>Normalized full text, plus the part after a short "Kind:" prefix.</summary>
+        // OCR can prefix the title with a short skill type.
         private static IEnumerable<string> Keys(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) yield break;

@@ -10,68 +10,32 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Common
 {
-    /// <summary>
-    /// Helper class for voice content processing
-    /// </summary>
     public static partial class VoiceContentHelper
     {
-        // ---------------------------------------------------------------
-        // Cached regexes — [GeneratedRegex] source generation (net8+)
-        //
-        // The legacy rebuild path used to construct a fresh Regex on every
-        // iteration of a ~500k-entry TextMap join. Migrated from
-        // `new Regex(pattern, RegexOptions.Compiled)` → [GeneratedRegex],
-        // which emits a compile-time state-machine C# class instead of the
-        // runtime Reflection.Emit path that Compiled uses. 1.3–2× faster
-        // than Compiled on hot paths, zero startup cost, AOT-friendly,
-        // and the JIT sees concrete C# so PGO applies.
-        //
-        // RegexOptions.Compiled is IMPLICIT for GeneratedRegex — adding it
-        // emits a warning. Keep only CultureInvariant.
-        //
-        // Every Regex used ANYWHERE in this file lives here. Never call
-        // `new Regex(...)` or a static `Regex.Replace(string, string, string)`
-        // with a literal pattern from another method — that's a silent
-        // recompile per invocation.
-        // ---------------------------------------------------------------
+        // Reuse generated patterns across roughly 500,000 TextMap entries.
+        // GeneratedRegex already compiles them.
 
-        /// <summary> {foo} placeholder (non-greedy). Strips game formatting tokens. </summary>
         [GeneratedRegex(@"\{.*?\}", RegexOptions.CultureInvariant)]
         private static partial Regex BracedPlaceholderRegex();
 
-        /// <summary> &lt;unbreak&gt; / &lt;/unbreak&gt; HoYo soft-break markers. </summary>
+        // HoYo uses unbreak tags as soft-break markers.
         [GeneratedRegex(@"</?unbreak>", RegexOptions.CultureInvariant)]
         private static partial Regex UnbreakTagRegex();
 
-        /// <summary> &lt;color=...&gt;inner&lt;/color&gt; strip, keeps inner text. </summary>
         [GeneratedRegex(@"<color=.*?>(.*?)</color>", RegexOptions.CultureInvariant)]
         private static partial Regex ColorTagRegex();
 
-        /// <summary>
-        /// ProcessGender pattern: {F#female-text} or {M#male-text}.
-        /// Captured group 1 is the leading char + '#' + payload.
-        /// </summary>
+        // Game variants use {F#text} and {M#text}.
         [GeneratedRegex(@"\{([FM]#.*?)}", RegexOptions.CultureInvariant)]
         private static partial Regex GenderMarkerRegex();
 
-        /// <summary>
-        /// Cache format version. Bump whenever the built dictionary's on-disk representation
-        /// changes in a way that old caches are no longer valid for the current app version.
-        ///
-        ///   v1 (implicit): original format. Stored "\\n" literal escape sequences; MainWindow
-        ///                  replaced them at display time inside UpdateText on every tick.
-        ///   v2:            pre-processes "\\n" → "\n" at build time (see line ~260) so the hot
-        ///                  display path does no string.Replace work. v1 caches rendered with
-        ///                  literal "\n" visible in subtitles once the display-time replace was
-        ///                  removed, so they must be rebuilt.
-        /// </summary>
+        // Bump for incompatible cache changes. v2 stores real newlines
+        // so subtitles never display a literal \n.
         private const string CacheVersion = "v2";
 
-        /// <summary>
-        /// Compute the cache filename for a given (input, output) TextMap pair.
-        /// Embeds CacheVersion so format bumps invalidate stale caches without requiring
-        /// users to manually clear %APPDATA%\Kaption.
-        /// </summary>
+        // An update replaces a game's files one after another within seconds, and one read of both takes about as long.
+        private const int MaxReadsDuringUpdate = 5;
+
         private static string BuildCachePath(string inputFilePath, string outputFilePath)
         {
             var dir = Path.GetDirectoryName(inputFilePath);
@@ -79,11 +43,6 @@ namespace GI_Subtitles.Common
             return Path.Combine(dir, $"{baseName}.{CacheVersion}.json");
         }
 
-        /// <summary>
-        /// Delete cache files from prior CacheVersion values so they don't accumulate on disk.
-        /// Safe to call even if no legacy files exist. Does not throw on failure — logs and
-        /// continues (legacy file cleanup is best-effort, not load-bearing).
-        /// </summary>
         private static void CleanupLegacyCache(string inputFilePath, string outputFilePath)
         {
             try
@@ -92,7 +51,6 @@ namespace GI_Subtitles.Common
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
                 var baseName = $"{Path.GetFileNameWithoutExtension(inputFilePath)}_{Path.GetFileNameWithoutExtension(outputFilePath)}";
 
-                // Delete the unversioned v1 file and any .gisub counterpart.
                 foreach (var legacy in new[] {
                     Path.Combine(dir, $"{baseName}.json"),
                     Path.Combine(dir, $"{baseName}.gisub")
@@ -123,26 +81,8 @@ namespace GI_Subtitles.Common
             return CreateVoiceContentDictionary(inputFilePath, outputFilePath, userName, null);
         }
 
-        /// <summary>
-        /// Load a pre-merged { english: target } dictionary produced by
-        /// the pack builder and served as a <c>.gisub</c> by
-        /// DictionarySync. Applies the single runtime substitution
-        /// {NICKNAME} → the user's chosen traveler name. Everything else
-        /// (regex cleanups, gender-variant selection, hash-ID joining) was
-        /// already done at publish time, so this path is O(n) over entries
-        /// with no per-value regex work.
-        ///
-        /// Returns null when the file doesn't look like a pre-merged dict
-        /// (first few keys are numeric hash IDs) so the caller can fall
-        /// back to the legacy ID-join merge.
-        ///
-        /// Memory note: previously loaded via <c>JObject.Load</c>, which
-        /// materialized the entire ~80 MB file as a JToken DOM (~250 MB of
-        /// JProperty/JValue nodes) before building the output dict. This
-        /// path now streams via <c>Utf8JsonReader</c> directly into the
-        /// output Dictionary — peak RAM during parse is O(entries-so-far ×
-        /// 2 strings), not O(whole-file-DOM).
-        /// </summary>
+        // Published packs already map English to translations. Only {NICKNAME} depends on the player.
+        // Stream the roughly 80 MB pack to avoid a 250 MB JSON object tree.
         private static Dictionary<string, string> LoadPreMergedDictionary(
             string outputPath,
             string resolvedPath,
@@ -152,22 +92,15 @@ namespace GI_Subtitles.Common
         {
             progress?.Report((10, "Loading translation pack..."));
 
-            // Two on-disk shapes are tolerated per entry:
-            //   * "hash-or-english": "translation"                   (normal)
-            //   * "hash-or-english": { "value": "translation", ... } (HSR)
-            // HoYo's HSR TextMap mixes plain strings with object-wrapped
-            // values for a subset of entries (UI widgets with metadata
-            // attached). A strict Dictionary<string,string> parse blows
-            // up on the first wrapped value — fell through to legacy
-            // merge, which wasted ~10s rebuilding the matcher from
-            // TextMapEN + TextMapPL every launch.
+            // Star Rail mixes plain strings and wrapped values.
+            // Rejecting a wrapper forces a full TextMap join.
             Dictionary<string, string> raw;
             using (var stream = protectionHelper.OpenForReading(outputPath))
             {
                 raw = ReadFlatStringDictionaryFromJson(
                     stream,
                     flattenWrappedObjects: true,
-                    entryCapacityHint: 0);
+                    entryCapacityHint: (int)Math.Min(stream.Length / 180, 1_000_000)); // Genshin averages 180 bytes per entry
             }
 
             if (raw == null || raw.Count == 0)
@@ -176,27 +109,8 @@ namespace GI_Subtitles.Common
                 return null;
             }
 
-            // Discriminate pre-merged (english-keyed) packs from legacy
-            // ID-keyed TextMaps. Legacy packs have 100% numeric string
-            // keys (hash IDs like "9340"). Pre-merged packs have mostly
-            // English phrase keys — BUT the first ~20 entries of the
-            // pack builder's output are typically numeric too, because
-            // HoYo puts UI enumeration strings ("0".."19") at the start
-            // of TextMapEN and the merge preserves EN insertion order.
-            // The old 20-key heuristic false-positived on every pack.
-            //
-            // Fix: scan up to 2000 keys, bail IMMEDIATELY on the first
-            // non-numeric one. A real pre-merged pack hits a non-numeric
-            // key within the first ~30 samples (only 107 of ~488k keys
-            // are numeric, clustered at the start). A real legacy pack
-            // shows 2000 numeric keys in a row — astronomically unlikely
-            // for merged output. Only conclude "legacy" if we scan the
-            // full sample without finding a single non-numeric key.
-            // "Numeric" here means all-digits — NOT "fits in long". HSR's
-            // TextMap hash IDs are xxhash64 values that routinely exceed
-            // Int64.MaxValue, so a long.TryParse-based check would mis-tag
-            // them as non-numeric and wrongly conclude the pack is pre-
-            // merged. Digit-only string check handles arbitrarily large ids.
+            // Sample up to 2,000 keys because merged packs can start with about 20 numeric UI labels.
+            // Only 107 of roughly 488,000 merged keys were numeric, while ID maps contain only digits.
             int sampled = 0;
             bool foundNonNumeric = false;
             foreach (var k in raw.Keys)
@@ -219,33 +133,12 @@ namespace GI_Subtitles.Common
 
             progress?.Report((30, $"Applying substitutions to {raw.Count:N0} entries..."));
 
-            // Apply runtime NICKNAME substitution. String.Replace is O(n)
-            // per entry; for 500k entries this is a sub-second hit.
-            var final = new Dictionary<string, string>(raw.Count);
-            string replacement = userName ?? "Traveler";
-            foreach (var kv in raw)
-            {
-                string value = kv.Value;
-                if (value != null && value.IndexOf("{NICKNAME}", StringComparison.Ordinal) >= 0)
-                {
-                    value = value.Replace("{NICKNAME}", replacement);
-                }
-                final[kv.Key] = value;
-            }
-
-            return final;
+            foreach (string key in raw.Where(line => line.Value?.Contains("{NICKNAME}") == true).Select(line => line.Key).ToList())
+                raw[key] = raw[key].Replace("{NICKNAME}", userName ?? "Traveler");
+            return raw;
         }
 
-        /// <summary>
-        /// Coerce a JToken value into a plain string. Accepts:
-        ///   * JTokenType.String      → the string as-is
-        ///   * JTokenType.Object      → try common wrapper keys ("value",
-        ///                              "text", "str") before giving up
-        ///   * JTokenType.Null / other → null (caller skips the entry)
-        /// HSR TextMap mixes plain strings and "{\"value\": \"...\"}"
-        /// wrappers in the same file; Genshin uses only plain strings but
-        /// this helper is harmless either way.
-        /// </summary>
+        // Star Rail uses unsigned 64-bit hashes that can exceed Int64.MaxValue.
         private static bool IsAllDigits(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
@@ -254,35 +147,7 @@ namespace GI_Subtitles.Common
             return true;
         }
 
-        // ---------------------------------------------------------------
-        // Streaming STJ dictionary readers
-        //
-        // These are the core memory-saving primitives for this file. Both
-        // read a top-level JSON object whose values are either strings or
-        // (optionally) objects with a "value"/"text"/"str" key, and emit
-        // a Dictionary<string,string> WITHOUT materializing a DOM.
-        //
-        // Utf8JsonReader can't operate on a Stream directly — it's a ref
-        // struct over a ReadOnlySpan<byte>. For files larger than the
-        // rented buffer we refill via JsonReaderHelpers.Read-loop pattern:
-        // when TryRead hits end-of-available-data we grow or shift the
-        // buffer and pull more bytes from the stream.
-        // ---------------------------------------------------------------
-
-        /// <summary>
-        /// Stream a top-level `{ "key": "value" (or {"value":"..."}) ... }`
-        /// JSON object from <paramref name="stream"/> and materialize it as
-        /// a plain Dictionary&lt;string, string&gt;. Malformed or non-string
-        /// entries are silently skipped — matches the Newtonsoft JToken path
-        /// tolerance exactly.
-        /// </summary>
-        /// <param name="stream">UTF-8 JSON input. Does not close the stream.</param>
-        /// <param name="flattenWrappedObjects">
-        /// When true, object-valued entries are unwrapped to their "value",
-        /// "text", or "str" string if present; others skipped. When false,
-        /// only plain string values are kept.
-        /// </param>
-        /// <param name="entryCapacityHint">Optional initial dict capacity; 0 = default.</param>
+        // Skip unsupported entries. Some TextMaps wrap strings under value, text or str.
         private static Dictionary<string, string> ReadFlatStringDictionaryFromJson(
             Stream stream,
             bool flattenWrappedObjects,
@@ -292,19 +157,13 @@ namespace GI_Subtitles.Common
                 ? new Dictionary<string, string>(entryCapacityHint, StringComparer.Ordinal)
                 : new Dictionary<string, string>(StringComparer.Ordinal);
 
-            // 64 KiB is a reasonable sweet spot: big enough that common
-            // large string values fit in one refill without thrashing,
-            // small enough that it doesn't live on the LOH. The buffer
-            // grows geometrically when a single token exceeds capacity
-            // (rare — even the longest TextMap value is well under 1 KiB).
+            // 64 KiB fits typical TextMap values without allocating on the large object heap.
             const int initialBufferSize = 64 * 1024;
             var pool = ArrayPool<byte>.Shared;
             byte[] buffer = pool.Rent(initialBufferSize);
             int bytesInBuffer = 0;
 
-            // Options match STJ defaults except we're forgiving about
-            // comments and trailing commas. The TextMap files are
-            // machine-produced but some community edits sneak these in.
+            // Community edits can include comments and trailing commas.
             var readerOptions = new JsonReaderOptions
             {
                 AllowTrailingCommas = true,
@@ -314,13 +173,8 @@ namespace GI_Subtitles.Common
             JsonReaderState readerState = new JsonReaderState(readerOptions);
             bool isFinalBlock = false;
 
-            // State machine across refill boundaries. `phase` drives the
-            // main loop; `pendingKey` holds the last PropertyName seen so
-            // that if we run out of bytes between key and value we can
-            // continue on the next refill.
-            //   0 = expect StartObject
-            //   1 = expect PropertyName or EndObject
-            //   2 = expect value for `pendingKey`
+            // A refill can split a key from its value.
+            // Phases 0, 1 and 2 expect the object, a key or the pending value.
             int phase = 0;
             string pendingKey = null;
 
@@ -328,13 +182,9 @@ namespace GI_Subtitles.Common
             {
                 while (true)
                 {
-                    // Refill buffer from the stream if we need more data.
                     if (!isFinalBlock)
                     {
-                        // Grow on demand: if we shifted unconsumed bytes to
-                        // the front and there's no room left, a single token
-                        // exceeds the buffer. Rare for our input shape but
-                        // cheap to handle correctly.
+                        // A full buffer after compaction means one token needs more space.
                         if (bytesInBuffer >= buffer.Length)
                         {
                             int newSize = buffer.Length * 2;
@@ -363,10 +213,6 @@ namespace GI_Subtitles.Common
                     bool done = false;
                     bool malformedFinalTail = false;
 
-                    // Rewind anchor: snapshot reader state BEFORE each Read()
-                    // so that if a value token needs more bytes (value is an
-                    // object that straddles the buffer boundary), we can
-                    // rewind to just before the value and retry on refill.
                     JsonReaderState rewindState = reader.CurrentState;
                     long rewindConsumed = reader.BytesConsumed;
                     int rewindPhase = phase;
@@ -375,15 +221,10 @@ namespace GI_Subtitles.Common
 
                     try
                     {
-                        // Consume as many tokens as the current buffer slice
-                        // allows. When Read() returns false without EndObject
-                        // at the top level we break out to refill.
                         while (true)
                         {
-                            // Snapshot BEFORE the read advances. If we end up
-                            // needing to rewind (wrapper straddles buffer),
-                            // we revert to exactly this state and the outer
-                            // refill re-reads the value token cleanly.
+                            // Save the position before Read so a wrapper split across
+                            // buffers can be retried from its start.
                             var preReadState = reader.CurrentState;
                             long preReadConsumed = reader.BytesConsumed;
                             int preReadPhase = phase;
@@ -420,10 +261,7 @@ namespace GI_Subtitles.Common
                                 }
                                 else if (reader.TokenType == JsonTokenType.StartObject && flattenWrappedObjects)
                                 {
-                                    // Probe with a cloned reader to confirm the
-                                    // whole wrapper fits in the current buffer.
-                                    // If not, rewind to just before this Read()
-                                    // and break to refill.
+                                    // Probe a copy so an incomplete wrapper cannot advance the reader.
                                     var probe = reader;
                                     if (!probe.TrySkip())
                                     {
@@ -449,7 +287,6 @@ namespace GI_Subtitles.Common
                                         break;
                                     }
                                 }
-                                // Null / Number / Bool → extracted stays null → skipped.
 
                                 if (extracted != null && pendingKey != null)
                                 {
@@ -469,9 +306,6 @@ namespace GI_Subtitles.Common
 
                     if (done || malformedFinalTail) break;
 
-                    // Persist reader state for the next slice. Prefer the
-                    // rewind snapshot when a wrapper probe forced us to
-                    // back up; otherwise use the reader's live state.
                     JsonReaderState nextState;
                     long consumed;
                     if (rewindRequested)
@@ -490,7 +324,6 @@ namespace GI_Subtitles.Common
 
                     if (consumed < bytesInBuffer)
                     {
-                        // Unconsumed tail — shift to front for the refill.
                         int remaining = bytesInBuffer - (int)consumed;
                         Buffer.BlockCopy(buffer, (int)consumed, buffer, 0, remaining);
                         bytesInBuffer = remaining;
@@ -502,8 +335,7 @@ namespace GI_Subtitles.Common
 
                     if (isFinalBlock)
                     {
-                        // Nothing more to read AND the reader didn't finish —
-                        // malformed tail. Return what we have (tolerant).
+                        // Keep complete entries even if the tail is truncated.
                         break;
                     }
                 }
@@ -516,20 +348,10 @@ namespace GI_Subtitles.Common
             return result;
         }
 
-        /// <summary>
-        /// When we're positioned on a <c>StartObject</c> inside the value slot
-        /// of a dictionary entry, consume the whole object and return its
-        /// "value" / "text" / "str" string payload, or null if none present.
-        /// Caller's reader position is left on the matching <c>EndObject</c>.
-        /// </summary>
         private static string ReadFlattenedWrappedObject(ref Utf8JsonReader reader)
         {
-            // Reader already positioned on StartObject. The caller has
-            // ALREADY proven the whole wrapper object is within the current
-            // buffer via a probe TrySkip, so every Read()/TrySkip() below is
-            // guaranteed to succeed — but TrySkip (not Skip) is still used
-            // because Skip asserts isFinalBlock=true, which our outer reader
-            // generally has NOT set.
+            // The probe guarantees the wrapper fits.
+            // Skip still requires a final block, so use TrySkip here.
             string picked = null;
             bool havePick = false;
             int depth = 1;
@@ -545,14 +367,12 @@ namespace GI_Subtitles.Common
                 if (reader.TokenType == JsonTokenType.StartObject ||
                     reader.TokenType == JsonTokenType.StartArray)
                 {
-                    // Nested subtree. Skip it; we only inspect top-level props.
                     reader.TrySkip();
                     continue;
                 }
                 if (reader.TokenType == JsonTokenType.PropertyName && depth == 1)
                 {
-                    // Match any of the wrapper-key aliases against the raw UTF-8
-                    // span — avoids allocating a string per property name.
+                    // Compare UTF-8 bytes to avoid allocating a string per property.
                     bool isValue = reader.ValueTextEquals("value");
                     bool isText = !isValue && reader.ValueTextEquals("text");
                     bool isStr = !isValue && !isText && reader.ValueTextEquals("str");
@@ -561,7 +381,7 @@ namespace GI_Subtitles.Common
 
                     if ((isValue || isText || isStr) && reader.TokenType == JsonTokenType.String)
                     {
-                        // Prefer "value" over later hits.
+                        // The value field takes precedence over aliases.
                         if (isValue)
                         {
                             picked = reader.GetString();
@@ -591,56 +411,7 @@ namespace GI_Subtitles.Common
             return stream.Read(buffer, offset, toRead);
         }
 
-        /// <summary>
-        /// Stream a flat-dictionary JSON file from disk. Wraps
-        /// <see cref="ReadFlatStringDictionaryFromJson"/> with FileStream
-        /// lifecycle and actionable path-included error messages.
-        /// </summary>
-        private static Dictionary<string, string> ReadFlatStringDictionaryFromFile(
-            string path, bool flattenWrappedObjects)
-        {
-            if (string.IsNullOrEmpty(path))
-            {
-                throw new ArgumentException("Path is null or empty.", nameof(path));
-            }
-
-            FileStream stream = null;
-            try
-            {
-                stream = new FileStream(
-                    path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                    bufferSize: 4096, useAsync: false);
-
-                if (stream.Length == 0)
-                {
-                    return new Dictionary<string, string>(StringComparer.Ordinal);
-                }
-
-                return ReadFlatStringDictionaryFromJson(
-                    stream, flattenWrappedObjects, entryCapacityHint: 0);
-            }
-            catch (System.Text.Json.JsonException jex)
-            {
-                throw new InvalidDataException(
-                    $"Malformed JSON at '{path}' (byte offset {jex.BytePositionInLine?.ToString() ?? "?"}, line {jex.LineNumber?.ToString() ?? "?"}): {jex.Message}",
-                    jex);
-            }
-            catch (IOException ioex)
-            {
-                throw new IOException($"I/O error while reading '{path}': {ioex.Message}", ioex);
-            }
-            finally
-            {
-                stream?.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// Stream a dictionary out to disk as a top-level JSON object of
-        /// <c>"key": "value"</c> pairs. Replaces
-        /// <c>JsonConvert.SerializeObject(dict) + File.WriteAllText</c> to
-        /// avoid building a multi-megabyte intermediate string on the heap.
-        /// </summary>
+        // Stream directly to avoid a second copy of the dictionary as a single string.
         private static void WriteFlatStringDictionaryToJsonFile(
             string path,
             Dictionary<string, string> dict)
@@ -686,25 +457,12 @@ namespace GI_Subtitles.Common
             }
         }
 
-        /// <summary>
-        /// Creates the voice content dictionary with optional progress reporting.
-        /// Uses streaming JSON deserialization when loading from cache.
-        /// Transparently handles encrypted (.gisub) and plaintext (.json) files.
-        /// Progress ranges: 0-50% for dictionary loading, caller is responsible for 50-100%.
-        /// </summary>
+        // Loading owns the first 50% of progress. The caller reports the rest.
         public static Dictionary<string, string> CreateVoiceContentDictionary(
             string inputFilePath, string outputFilePath, string userName,
             IProgress<(int percent, string message)> progress,
             FileProtectionHelper protectionHelper = null, string outputLanguage = null)
         {
-            // v2.0.0+ fast-path: if the output file is an encrypted .gisub it
-            // came from DictionarySync (R2), which since the same date ships
-            // PRE-MERGED `{english_text: target_text}` dictionaries produced
-            // by the pack builder. The desktop just loads that dict
-            // straight into the matcher corpus — no ID-joining, no cache
-            // rebuild. Everything the legacy path below does (stripping
-            // {color}/<unbreak>/etc) is already done at publish time;
-            // {NICKNAME} is the only runtime substitution left.
             if (protectionHelper != null)
             {
                 try
@@ -720,9 +478,7 @@ namespace GI_Subtitles.Common
                             progress?.Report((50, $"Pre-merged dictionary loaded: {preMerged.Count:N0} entries"));
                             return preMerged;
                         }
-                        // Fall through to legacy merge if the file happened to
-                        // be a legacy ID-keyed pack (older publish, or custom
-                        // encrypted file a user placed manually).
+                        // Custom encrypted packs may still use hash IDs.
                         Logger.Log.Warn("Pre-merged load returned empty — falling back to ID-join path.");
                     }
                 }
@@ -733,13 +489,13 @@ namespace GI_Subtitles.Common
             }
 
             var jsonFilePath = BuildCachePath(inputFilePath, outputFilePath);
+            string cacheFile = protectionHelper != null ? protectionHelper.ResolveFile(jsonFilePath).Item1 : File.Exists(jsonFilePath) ? jsonFilePath : null;
+            (DateTime Input, DateTime Output) Written() => (File.GetLastWriteTimeUtc(inputFilePath),
+                File.GetLastWriteTimeUtc(protectionHelper?.ResolveFile(outputFilePath).Item1 ?? outputFilePath));
+            var read = Written();
 
-            // If a cached file for the current version doesn't exist, proactively clean
-            // up any older-version cache files to reclaim disk space. Only runs on the
-            // rebuild path so there's no cost when the cache is already warm.
-            bool cacheExists = protectionHelper != null
-                ? protectionHelper.FileExists(jsonFilePath)
-                : File.Exists(jsonFilePath);
+            // An update cannot delete a joined file that is being read. Older than its sources, it holds their old text.
+            bool cacheExists = cacheFile != null && File.GetLastWriteTimeUtc(cacheFile) is var joined && joined >= read.Input && joined >= read.Output;
             if (!cacheExists)
             {
                 CleanupLegacyCache(inputFilePath, outputFilePath);
@@ -751,7 +507,6 @@ namespace GI_Subtitles.Common
                 {
                     progress?.Report((5, "Loading cached dictionary..."));
 
-                    // If we have a protection helper, use it for transparent encrypted/plain reading
                     if (protectionHelper != null)
                     {
                         var dict = protectionHelper.LoadDictionary(jsonFilePath, progress, 5, 50);
@@ -763,9 +518,6 @@ namespace GI_Subtitles.Common
                     }
                     else
                     {
-                        // Fallback: plain JSON streaming via System.Text.Json (no encryption).
-                        // Previously used Newtonsoft's JsonTextReader, which is fine; the STJ
-                        // path is noticeably faster and allocates less per-token.
                         Dictionary<string, string> dict;
                         using (var stream = File.OpenRead(jsonFilePath))
                         {
@@ -774,10 +526,7 @@ namespace GI_Subtitles.Common
                                 stream,
                                 flattenWrappedObjects: false,
                                 entryCapacityHint: 0);
-                            // Progress reporter is best-effort on the legacy cache
-                            // format (we don't emit intra-parse events here —
-                            // parsing a cache is sub-second). Fire a single
-                            // mid-parse 25% tick for UX continuity.
+                            // Cached parsing has no intermediate progress events.
                             if (dict.Count > 0)
                             {
                                 progress?.Report((25, $"Loading dictionary... {dict.Count:N0} entries"));
@@ -789,58 +538,29 @@ namespace GI_Subtitles.Common
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Error(ex);
+                    // An update may have deleted it a moment ago. The sources below decide whether subtitles load.
+                    Logger.Log.Warn($"The joined dictionary could not be read and is joined again: {ex.Message}");
                 }
             }
 
-            // Build from raw TextMap files.
-            //
-            // Previously: loaded each TextMap with JsonConvert.DeserializeObject
-            // <Dictionary<string, JToken>>(File.ReadAllText(...)). That's a
-            // full ~50 MB string in memory, then a full JToken DOM (~250 MB of
-            // JProperty/JValue heap allocations) before we even start the join.
-            // Now: stream each TextMap through Utf8JsonReader directly into a
-            // Dictionary<string,string>. Peak RAM during parse drops to roughly
-            // the final dict size (each language file's entries, strings only).
-            progress?.Report((5, "Loading input language..."));
-            Dictionary<string, string> chsData;
-            using (var inStream = File.OpenRead(inputFilePath))
+            Dictionary<string, string> chsData, enData;
+            for (int reads = 1; ; reads++)
             {
-                chsData = ReadFlatStringDictionaryFromJson(
-                    inStream, flattenWrappedObjects: true, entryCapacityHint: 0);
-            }
+                read = Written();
 
-            progress?.Report((20, "Loading output language..."));
+                progress?.Report((5, "Loading input language..."));
+                using (var inStream = File.OpenRead(inputFilePath))
+                    chsData = ReadFlatStringDictionaryFromJson(inStream, flattenWrappedObjects: true, entryCapacityHint: 0);
 
-            // Output file may be encrypted (custom language TextMap).
-            Dictionary<string, string> enData;
-            if (protectionHelper != null)
-            {
-                var (resolvedOutput, _) = protectionHelper.ResolveFile(outputFilePath);
-                if (resolvedOutput != null)
-                {
-                    using (var outStream = protectionHelper.OpenForReading(outputFilePath))
-                    {
-                        enData = ReadFlatStringDictionaryFromJson(
-                            outStream, flattenWrappedObjects: true, entryCapacityHint: 0);
-                    }
-                }
-                else
-                {
-                    using (var outStream = File.OpenRead(outputFilePath))
-                    {
-                        enData = ReadFlatStringDictionaryFromJson(
-                            outStream, flattenWrappedObjects: true, entryCapacityHint: 0);
-                    }
-                }
-            }
-            else
-            {
-                using (var outStream = File.OpenRead(outputFilePath))
-                {
-                    enData = ReadFlatStringDictionaryFromJson(
-                        outStream, flattenWrappedObjects: true, entryCapacityHint: 0);
-                }
+                progress?.Report((20, "Loading output language..."));
+
+                // Output file may be encrypted (custom language TextMap).
+                using (var outStream = protectionHelper?.OpenForReading(outputFilePath) ?? File.OpenRead(outputFilePath))
+                    enData = ReadFlatStringDictionaryFromJson(outStream, flattenWrappedObjects: true, entryCapacityHint: 0);
+
+                // An update can replace the files between the two reads, and an id means another line in the next version.
+                if (Written() == read) break;
+                if (reads == MaxReadsDuringUpdate) throw new IOException("The game's text files keep changing while they are read.");
             }
 
             progress?.Report((35, "Building dictionary..."));
@@ -861,8 +581,7 @@ namespace GI_Subtitles.Common
                     enVoiceContent = BracedPlaceholderRegex().Replace(enVoiceContent, "");
                     temp = UnbreakTagRegex().Replace(temp, "").Replace("#", "").Replace("\\n", "");
                     enVoiceContent = UnbreakTagRegex().Replace(enVoiceContent, "");
-                    // Pre-process: replace literal \n with actual newlines at load time
-                    // so we don't pay this cost every 200ms in UpdateText
+                    // Decode line breaks once to avoid a replacement on every 200 ms display tick.
                     enVoiceContent = enVoiceContent.Replace("\\n", "\n");
                     voiceContentDict2[temp] = enVoiceContent;
                 }
@@ -877,108 +596,34 @@ namespace GI_Subtitles.Common
             progress?.Report((48, "Saving cache..."));
 
             // Save cache: encrypted if custom language, plain if public
-            if (protectionHelper != null && !string.IsNullOrEmpty(outputLanguage))
+            try
             {
-                protectionHelper.SaveDictionary(voiceContentDict2, jsonFilePath, outputLanguage);
+                if (protectionHelper != null && !string.IsNullOrEmpty(outputLanguage))
+                {
+                    protectionHelper.SaveDictionary(voiceContentDict2, jsonFilePath, outputLanguage);
+                }
+                else
+                {
+                    WriteFlatStringDictionaryToJsonFile(jsonFilePath, voiceContentDict2);
+                }
             }
-            else
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                WriteFlatStringDictionaryToJsonFile(jsonFilePath, voiceContentDict2);
+                // The outdated file may still be held open. The next load joins the maps again.
+                Logger.Log.Warn($"The joined dictionary was not saved: {ex.Message}");
+            }
+            if (Written() != read) // joined from files that are gone: the next load must join the new ones
+            {
+                if (protectionHelper != null) protectionHelper.DeleteBothVariants(jsonFilePath);
+                else File.Delete(jsonFilePath);
             }
 
             progress?.Report((50, $"Dictionary built: {voiceContentDict2.Count:N0} entries"));
             return voiceContentDict2;
         }
 
-        /// <summary>
-        /// Build a merged output json where each key maps to two-language content joined by '\n'.
-        /// Returns the merged json path (cached on disk). Handles encrypted files transparently.
-        /// </summary>
-        public static string BuildMultiOutputJson(string inputFilePath, string outputFilePath1, string outputFilePath2,
-            FileProtectionHelper protectionHelper = null, string outputLanguage = null)
-        {
-            var dir = Path.GetDirectoryName(inputFilePath);
-            var name1 = Path.GetFileNameWithoutExtension(outputFilePath1);
-            var name2 = Path.GetFileNameWithoutExtension(outputFilePath2);
-            // Version the merged-pair cache the same way single-pair caches are versioned.
-            // Legacy unversioned files are cleaned up on the rebuild path below.
-            var mergedName = $"{name1}_{name2}.{CacheVersion}.json";
-            var mergedPath = Path.Combine(dir, mergedName);
-
-            // Best-effort cleanup of pre-versioned merged cache files if no current one exists.
-            if (!File.Exists(mergedPath))
-            {
-                try
-                {
-                    var legacyMerged = Path.Combine(dir, $"{name1}_{name2}.json");
-                    if (File.Exists(legacyMerged))
-                    {
-                        File.Delete(legacyMerged);
-                        Logger.Log.Info($"Removed legacy merged cache: {Path.GetFileName(legacyMerged)}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Log.Warn($"Legacy merged cache cleanup failed: {ex.Message}");
-                }
-            }
-
-            // Check if cached (either .json or .gisub)
-            if (protectionHelper != null && protectionHelper.FileExists(mergedPath))
-                return mergedPath;
-            if (protectionHelper == null && File.Exists(mergedPath))
-                return mergedPath;
-
-            // Load both language files (may be encrypted). Streams each file
-            // through Utf8JsonReader instead of round-tripping a ~50 MB string
-            // through File.ReadAllText + JsonConvert — same peak-RAM story as
-            // the rebuild path.
-            Dictionary<string, string> lang1, lang2;
-            if (protectionHelper != null)
-            {
-                lang1 = protectionHelper.LoadDictionary(outputFilePath1) ??
-                    ReadFlatStringDictionaryFromFile(outputFilePath1, flattenWrappedObjects: true);
-                lang2 = protectionHelper.LoadDictionary(outputFilePath2) ??
-                    ReadFlatStringDictionaryFromFile(outputFilePath2, flattenWrappedObjects: true);
-            }
-            else
-            {
-                lang1 = ReadFlatStringDictionaryFromFile(outputFilePath1, flattenWrappedObjects: true);
-                lang2 = ReadFlatStringDictionaryFromFile(outputFilePath2, flattenWrappedObjects: true);
-            }
-
-            var merged = new Dictionary<string, string>();
-            foreach (var kv in lang1)
-            {
-                if (lang2.TryGetValue(kv.Key, out var v2))
-                    merged[kv.Key] = kv.Value + "\n" + v2;
-                else
-                    merged[kv.Key] = kv.Value;
-            }
-            foreach (var kv in lang2)
-            {
-                if (!merged.ContainsKey(kv.Key))
-                    merged[kv.Key] = kv.Value;
-            }
-
-            // Save merged: encrypted if any custom language involved
-            if (protectionHelper != null && !string.IsNullOrEmpty(outputLanguage) &&
-                LanguageClassification.IsCustomLanguage(outputLanguage))
-            {
-                protectionHelper.SaveDictionary(merged, mergedPath, outputLanguage);
-            }
-            else
-            {
-                WriteFlatStringDictionaryToJsonFile(mergedPath, merged);
-            }
-            return mergedPath;
-        }
-
         static string ProcessGender(string input)
         {
-            // Cached Regex; the original new Regex(pattern) per-call instance was
-            // the per-entry allocation the scout report flagged. Match semantics
-            // are identical — same pattern, same group indexing.
             var matches = GenderMarkerRegex().Matches(input);
             if (matches.Count >= 1)
             {
@@ -999,46 +644,14 @@ namespace GI_Subtitles.Common
             return input;
         }
 
-        // ---------------------------------------------------------------
-        // Production entry point for streaming a flat JSON dict
-        //
-        // Used by both the voice-content pipeline in this file AND by
-        // DialogueContextBase.LoadCore so the ~60 MB TextMapEN parse no
-        // longer round-trips a multi-megabyte string + JToken DOM through
-        // the heap. Matches Test_StreamFlatJsonDictionary's semantics
-        // exactly — Test_* alias is retained for call-site legibility in
-        // GI-Test where "Test_" prefixes signal "exposed only for tests".
-        // ---------------------------------------------------------------
-
-        /// <summary>
-        /// Stream a top-level <c>{"key":"value", …}</c> JSON object from
-        /// <paramref name="utf8Json"/> into a plain
-        /// <see cref="Dictionary{String,String}"/>. Does not close the
-        /// stream. Matches the Newtonsoft JToken-flatten path's tolerance
-        /// (malformed entries silently skipped).
-        /// </summary>
-        /// <param name="utf8Json">UTF-8 JSON input. Caller owns disposal.</param>
-        /// <param name="flattenWrappedObjects">
-        /// When true, object-valued entries are unwrapped to their
-        /// <c>value</c> / <c>text</c> / <c>str</c> child string if present.
-        /// When false, only plain string values are kept.
-        /// </param>
-        /// <param name="entryCapacityHint">
-        /// Optional initial dict capacity. 0 = default. For TextMap-sized
-        /// inputs a hint in the 100k-500k range measurably cuts rehash
-        /// overhead during the parse.
-        /// </param>
+        // The caller owns the stream. Capacity hints of 100,000–500,000
+        // entries reduce rehashing on large TextMaps.
         internal static Dictionary<string, string> StreamFlatJsonDictionary(
             Stream utf8Json,
             bool flattenWrappedObjects,
             int entryCapacityHint = 0) =>
             ReadFlatStringDictionaryFromJson(utf8Json, flattenWrappedObjects, entryCapacityHint);
 
-        /// <summary>
-        /// Test-only: stream a top-level string/object JSON dictionary from
-        /// the given stream. Thin alias over <see cref="StreamFlatJsonDictionary"/>
-        /// retained so GI-Test call sites still read as test-only.
-        /// </summary>
         internal static Dictionary<string, string> Test_StreamFlatJsonDictionary(
             Stream utf8Json,
             bool flattenWrappedObjects) =>

@@ -4,24 +4,8 @@ using System.IO;
 namespace GI_Subtitles.Services.Security
 {
     /// <summary>
-    /// Binary file format for AES-CBC encrypted data files (.gisub).
-    ///
-    /// Layout (versions 1 and 2 share the same byte structure — only the key
-    /// source differs between them, see <see cref="HeaderVersion"/>):
-    ///   [4 bytes]  Magic: "GISB" (0x47, 0x49, 0x53, 0x42)
-    ///   [1 byte]   Format version (1 = legacy embedded AppSecret,
-    ///                              2 = server-issued per-device secret)
-    ///   [1 byte]   File category (0 = CustomTranslation, 1 = GeneratedGraph,
-    ///                              2 = Reserved)
-    ///   [16 bytes] AES-CBC IV (random per file)
-    ///   [32 bytes] HMAC-SHA256 of the encrypted payload
-    ///   [N bytes]  AES-256-CBC encrypted payload (PKCS7 padded)
-    ///
-    /// Total header: 54 bytes. Payload starts at offset 54.
-    ///
-    /// v3 (AES-CTR per-block + per-block HMAC, mmap-friendly) is a separate
-    /// format with a different magic + header layout — see
-    /// <see cref="ProtectedFileFormatV3"/>. Don't confuse the two.
+    /// GISB v1 and v2 share a 54-byte header with version, category, random IV and HMAC-SHA256 over ciphertext.
+    /// The payload uses AES-256-CBC with PKCS7 padding.
     /// </summary>
     public static class ProtectedFileFormat
     {
@@ -30,23 +14,20 @@ namespace GI_Subtitles.Services.Security
         /// <summary>v1: keys derived from embedded AppSecret + machine fingerprint.</summary>
         public const byte HeaderVersion1Legacy = 1;
 
+        /// <summary>Version 3 is reserved for an unsupported matcher cache.</summary>
+        public const byte HeaderVersion3Legacy = 3;
+
         /// <summary>v2: keys derived from server-issued device secret + machine fingerprint.</summary>
         public const byte HeaderVersion2ServerKey = 2;
 
         /// <summary>
-        /// Default version emitted by the parameter-less
-        /// <see cref="WriteHeader(Stream, byte[], byte[], FileCategory)"/>.
-        /// Kept at v1 for backward compatibility with any external caller that
-        /// still uses that overload. The current writer
-        /// (<see cref="ServerKeyFileProtectionService"/>) passes
-        /// <see cref="HeaderVersion2ServerKey"/> explicitly via
-        /// <see cref="WriteHeaderVersion"/>.
+        /// WriteHeader defaults to v1 for compatibility.
+        /// Server-key writers must explicitly request v2.
         /// </summary>
         public const byte CurrentVersion = HeaderVersion1Legacy;
 
         public const int HeaderSize = 4 + 1 + 1 + 16 + 32; // 54 bytes
 
-        public const int MagicOffset = 0;
         public const int VersionOffset = 4;
         public const int CategoryOffset = 5;
         public const int IvOffset = 6;
@@ -60,23 +41,6 @@ namespace GI_Subtitles.Services.Security
             Reserved = 2
         }
 
-        /// <summary>
-        /// Write the .gisub file header to a stream using the default version
-        /// (v1 / legacy). Equivalent to calling
-        /// <see cref="WriteHeaderVersion(Stream, byte[], byte[], FileCategory, byte)"/>
-        /// with version = <see cref="CurrentVersion"/>.
-        /// </summary>
-        public static void WriteHeader(Stream stream, byte[] iv, byte[] hmac, FileCategory category)
-        {
-            WriteHeaderVersion(stream, iv, hmac, category, CurrentVersion);
-        }
-
-        /// <summary>
-        /// Write the .gisub file header to a stream with an explicit version
-        /// byte. Use <see cref="HeaderVersion1Legacy"/> for the embedded-AppSecret
-        /// scheme or <see cref="HeaderVersion2ServerKey"/> for the
-        /// server-issued-secret scheme.
-        /// </summary>
         public static void WriteHeaderVersion(
             Stream stream,
             byte[] iv,
@@ -98,24 +62,6 @@ namespace GI_Subtitles.Services.Security
             stream.Write(hmac, 0, hmac.Length);
         }
 
-        /// <summary>
-        /// Read and validate the .gisub file header.
-        /// Returns the IV, HMAC, and category. Throws on invalid format or
-        /// an unsupported version. v1 is the legacy default; calls that need
-        /// the version byte should use <see cref="ReadHeaderAny"/>.
-        /// </summary>
-        public static (byte[] iv, byte[] hmac, FileCategory category) ReadHeader(Stream stream)
-        {
-            var (_, iv, hmac, category) = ReadHeaderAny(stream);
-            return (iv, hmac, category);
-        }
-
-        /// <summary>
-        /// Read and validate the .gisub file header, returning the version
-        /// byte alongside the rest of the header data so callers can dispatch
-        /// to the right key-derivation path. Accepts both v1 (legacy
-        /// AppSecret) and v2 (server-issued secret) layouts.
-        /// </summary>
         public static (byte version, byte[] iv, byte[] hmac, FileCategory category)
             ReadHeaderAny(Stream stream)
         {
@@ -129,7 +75,6 @@ namespace GI_Subtitles.Services.Security
                 bytesRead += read;
             }
 
-            // Validate magic.
             if (header[0] != Magic[0] || header[1] != Magic[1] ||
                 header[2] != Magic[2] || header[3] != Magic[3])
             {
@@ -151,9 +96,6 @@ namespace GI_Subtitles.Services.Security
             return (version, iv, hmac, category);
         }
 
-        /// <summary>
-        /// Quick check: does this file start with the GISB magic bytes?
-        /// </summary>
         public static bool HasMagicHeader(string filePath)
         {
             try
@@ -163,10 +105,7 @@ namespace GI_Subtitles.Services.Security
                     if (stream.Length < HeaderSize)
                         return false;
 
-                    // Net10 (CA2022): Stream.Read is not guaranteed to fill the
-                    // buffer in a single call — may return less than requested
-                    // even for local files (rare but possible under I/O
-                    // fragmentation). Use ReadExactly which loops internally.
+                    // Even a local stream can return a short read before EOF (CA2022).
                     Span<byte> magic = stackalloc byte[4];
                     stream.ReadExactly(magic);
                     return magic[0] == Magic[0] && magic[1] == Magic[1] &&
@@ -180,11 +119,8 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Quick read of the format-version byte from a .gisub file. Returns
-        /// 0 if the file is missing, too short, or not a recognised .gisub.
-        /// Useful for "do I need to migrate this file?" cheap-scans without
-        /// triggering a full HMAC verification. A file that cannot be opened (held by
-        /// another program, access denied) throws: that says nothing about its content.
+        /// Zero means missing, truncated or unrecognized. An open failure must propagate because it says nothing
+        /// about file contents. This probe does not verify the HMAC.
         /// </summary>
         public static byte PeekFormatVersion(string filePath)
         {

@@ -1,12 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// The region picker used to store whatever rectangle the user dragged, with no
-// bounds check. A drag ending one pixel past the left edge produced a negative
-// X, DxgiScreenCapture refused it, and the app fell back to GDI — silently, on
-// every OCR tick, permanently, until the region was drawn again.
-//
-// Seen in the field 2026-08-20 on a single-monitor 2560x1440 machine:
-//   "Capture region -14,1104 2034x304 is outside DXGI output 0,0 2560x1440"
-// ─────────────────────────────────────────────────────────────────────────────
+// DXGI rejects even a one-pixel overrun, forcing every OCR tick onto GDI until the region is redrawn.
 
 using GI_Subtitles.Services.Validation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -16,8 +8,32 @@ namespace GI_Test
     [TestClass]
     public class CaptureRegionBoundsTests
     {
-        // A single 2560x1440 monitor at the origin — the reported machine.
+        // Reported on a single 2560×1440 monitor with a capture starting at (-14, 1104).
         private const int L = 0, T = 0, W = 2560, H = 1440;
+
+        [TestMethod]
+        public void TypedFrameMustReachAMonitorEvenInsideTheDesktopBounds()
+        {
+            System.Drawing.Rectangle[] screens = [new(-1920, 0, 1920, 1080), new(0, 500, 1920, 1080)];
+            Assert.IsFalse(CaptureRegionBounds.TryFitTypedFrame(100, 40000, 800, 150, screens, out _));
+            Assert.IsFalse(CaptureRegionBounds.TryFitTypedFrame(100, 100, 800, 150, screens, out _));
+            Assert.IsTrue(CaptureRegionBounds.TryFitTypedFrame(-1500, 700, 800, 150, screens, out var frame));
+            Assert.AreEqual(new System.Drawing.Rectangle(-1500, 700, 800, 150), frame);
+        }
+
+        [TestMethod]
+        public void ATypedFrame_LosesOnlyWhatNoMonitorShows()
+        {
+            System.Drawing.Rectangle[] one = [new(L, T, W, H)], two = [new(0, 0, 1920, 1080), new(1920, 0, 1920, 1080)];
+            Assert.IsTrue(CaptureRegionBounds.TryFitTypedFrame(-14, 1104, 2034, 304, one, out var frame));
+            Assert.AreEqual(new System.Drawing.Rectangle(0, 1104, 2020, 304), frame, "the field report, typed");
+            Assert.IsTrue(CaptureRegionBounds.TryFitTypedFrame(1000, 900, 1800, 400, two, out frame));
+            Assert.AreEqual(new System.Drawing.Rectangle(1000, 900, 1800, 180), frame, "a game across two monitors keeps both halves");
+
+            System.Drawing.Rectangle[] uneven = [new(0, 0, 1920, 1080), new(1920, 400, 1920, 1080)];
+            Assert.IsTrue(CaptureRegionBounds.TryFitTypedFrame(1760, 100, 800, 400, uneven, out frame));
+            Assert.AreEqual(new System.Drawing.Rectangle(1760, 100, 160, 400), frame, "nothing is shown above the lower monitor");
+        }
 
         [TestMethod]
         public void ASlipOfTheMouse_IsNoDialogueFrame()
@@ -40,7 +56,6 @@ namespace GI_Test
         [TestMethod]
         public void TheFieldReport_IsTrimmedBackOntoTheDesktop()
         {
-            // -14,1104 2034x304 — exactly what forced the GDI fallback.
             Assert.IsTrue(CaptureRegionBounds.TryClamp(-14, 1104, 2034, 304, L, T, W, H,
                 out int x, out int y, out int w, out int h));
 
@@ -54,8 +69,7 @@ namespace GI_Test
         [TestMethod]
         public void ClippingMovesTheOriginWithoutDraggingTheFarEdge()
         {
-            // Clamping origin and size independently would move the right edge
-            // from 2600 to 2660. Edge arithmetic keeps it at the desktop bound.
+            // Clamping size and origin separately shifts the right edge from 2600 to 2660.
             Assert.IsTrue(CaptureRegionBounds.TryClamp(-60, -40, 2660, 500, L, T, W, H,
                 out int x, out int y, out int w, out int h));
             Assert.AreEqual(0, x); Assert.AreEqual(0, y);
@@ -93,8 +107,7 @@ namespace GI_Test
         [TestMethod]
         public void SecondMonitorLeftOfPrimary_IsAValidPlaceForNegativeCoordinates()
         {
-            // Virtual desktop spanning -1920..2560. A negative X is legitimate
-            // here, so clamping must respect the desktop origin, not zero.
+            // Negative X is valid on a monitor left of the primary display.
             Assert.IsTrue(CaptureRegionBounds.TryClamp(-1800, 300, 800, 200, -1920, 0, 4480, 1440,
                 out int x, out int y, out int w, out int h));
             Assert.AreEqual(-1800, x, "Negative is correct when the desktop starts at -1920.");

@@ -11,14 +11,12 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <!-- A line the player has just read in the game. -->
             <StackPanel x:Name="Line" Width="210" Margin="0,0,20,0" VerticalAlignment="Center" Visibility="Collapsed">
                 <TextBlock x:Name="LineSpeaker" Style="{DynamicResource HintText}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="LineEnglish" Style="{DynamicResource BodyText}" Foreground="{DynamicResource AccentTextBrush}"
                            FontWeight="SemiBold" Margin="0,2,0,2"/>
                 <TextBlock x:Name="LinePolish" Style="{DynamicResource BodyText}"/>
             </StackPanel>
-            <!-- The player's own shortcut. -->
             <ItemsControl x:Name="Keys" Margin="4,0,20,0" VerticalAlignment="Center" Focusable="False" Visibility="Collapsed">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>

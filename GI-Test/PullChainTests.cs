@@ -6,17 +6,15 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The pull count's pure core: pages of rows in, what is proven out. No pixels. Rows are written newest first,
-    /// one letter each: T a top-rarity row, N a second-rank row, o any other; a digit before a run repeats it.
-    /// </summary>
+    // Synthetic pages run newest first. T marks the highest rarity, N the second, o any other.
+    // A leading digit repeats the following run.
     [TestClass]
     public class PullChainTests
     {
         private static readonly PullRules Rules = new PullRules(PerPage: 5, TopRunMax: 90, NextRunMax: 10, GroupSizes: new[] { 1, 10 }, SignatureTolerance: 25);
         private static readonly DateTime Newest = new DateTime(2026, 12, 1, 21, 4, 0);
 
-        /// <summary>Pages from one history: every row a single pull a minute older than the one before, unless <paramref name="sameTime"/> groups it.</summary>
+        // Rows are one minute apart unless grouped by timestamp.
         private static List<PullPage> Pages(string history, Func<int, int> sameTime = null, int perPage = 5)
         {
             var rows = new List<PullRow>();
@@ -99,8 +97,7 @@ namespace GI_Test
             Assert.AreEqual(2, v.Page);
 
             Assert.AreEqual(PullVerdictKind.Complete, chain.Observe(pages[1]).Kind);
-            // The same page looked at again and refused this time. What was held of it may be an older state (a new
-            // pull shifts every row), so no count rests on it: everything goes until the pages are read again.
+            // A new pull shifts every page. Discard earlier reads if the current page can no longer be verified.
             v = chain.NotRead(2);
             Assert.AreEqual(PullVerdictKind.Nothing, v.Kind);
             Assert.AreEqual(PullGap.PageNotRead, v.Why);
@@ -111,14 +108,13 @@ namespace GI_Test
         [TestMethod]
         public void TheTopRowsOwnPull_MustBeWhole()
         {
-            // Two rows of one moment, the second the top row, then an older row: a pull of two, which no game makes.
+            // Two simultaneous rows followed by an older row would imply an impossible two-pull.
             var chain = new PullChain(Rules);
             PullVerdict v = See(chain, Pages("oToNo", i => i < 2 ? 0 : i));
             Assert.AreEqual(PullVerdictKind.Nothing, v.Kind);
             Assert.AreEqual(PullGap.GroupSize, v.Why);
 
-            // The top row inside a ten-pull that ends on the next page: complete once that page is read, and already
-            // on the first page, where the pull is still open.
+            // A ten-pull can span pages. Its highest-rarity row counts even before the group closes.
             chain = new PullChain(Rules);
             List<PullPage> pages = Pages("oToNooooooo" + "N", i => i < 10 ? 0 : i);
             Assert.AreEqual(PullVerdictKind.Complete, chain.Observe(pages[0]).Kind);
@@ -126,7 +122,6 @@ namespace GI_Test
             Assert.AreEqual(PullVerdictKind.Complete, v.Kind);
             Assert.AreEqual(1, v.Count);
 
-            // A history that ends in three rows of one moment: its last pull is not a size the game has.
             chain = new PullChain(Rules);
             v = See(chain, Pages("oNooooo", i => i < 4 ? i : 9));
             Assert.AreEqual(PullGap.GroupSize, v.Why);
@@ -150,7 +145,6 @@ namespace GI_Test
             Assert.AreEqual(PullVerdictKind.Nothing, v.Kind);
             Assert.AreEqual(PullGap.ShortPage, v.Why);
 
-            // The count of pages changed between two pages: the history grew, what was read is dropped.
             chain = new PullChain(Rules);
             chain.Observe(Of(pages[0], 2));
             Assert.AreEqual(PullGap.FirstPageNotSeen, chain.Observe(Of(pages[1], 3)).Why);
@@ -210,7 +204,7 @@ namespace GI_Test
         [TestMethod]
         public void ATopRowReadAsALowerOne_IsCaughtByTheRunCap()
         {
-            // 89 rows without a top row can happen; the 90th cannot. A top row taken for a lower one ends here.
+            // A run without the highest rarity can reach 89 rows. A 90th implies a missed top row.
             string run = string.Concat(Enumerable.Repeat("oooooooooN", 9));
             var chain = new PullChain(Rules);
             PullVerdict v = See(chain, Pages(run.Substring(0, 89)));
@@ -240,13 +234,13 @@ namespace GI_Test
         [TestMethod]
         public void RowsOfOneMoment_ComeInTheDeclaredGroupSizes()
         {
-            // Seven rows share a moment and the group is closed by an older row: no pull makes seven.
+            // Seven rows are impossible only once the next timestamp closes the group.
             var chain = new PullChain(Rules);
             PullVerdict v = See(chain, Pages("oooNooo" + "oT", i => i < 7 ? 0 : i));
             Assert.AreEqual(PullVerdictKind.Nothing, v.Kind);
             Assert.AreEqual(PullGap.GroupSize, v.Why);
 
-            // Eleven of one moment is refused before the group even closes.
+            // Eleven same-time rows are impossible even before the group closes.
             chain = new PullChain(Rules);
             v = See(chain, Pages("oooNooooooo", _ => 0));
             Assert.AreEqual(PullGap.GroupSize, v.Why);
@@ -264,7 +258,6 @@ namespace GI_Test
             Assert.AreEqual(PullVerdictKind.AtLeastEnd, v.Kind);
             Assert.AreEqual(7, v.Count);
 
-            // An empty list is a history too: nothing to count, nothing older.
             chain = new PullChain(Rules);
             v = chain.Observe(new PullPage(1, Array.Empty<PullRow>()));
             Assert.AreEqual(PullVerdictKind.AtLeastEnd, v.Kind);

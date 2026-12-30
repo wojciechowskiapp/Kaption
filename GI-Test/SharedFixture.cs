@@ -4,11 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Data the desktop shares with the site (a schedule, a planner contract). The private repository has the
-    /// original; the public mirror ships only the desktop, so GI-Test/Fixtures keeps a copy. Where both exist
-    /// they must be identical, so the copy cannot drift.
-    /// </summary>
+    // Public checkouts use copies of site data in GI-Test/Fixtures. Compare both copies when the originals are available.
     internal static class SharedFixture
     {
         public static string Read(string repoRelativePath, string fixtureFileName)

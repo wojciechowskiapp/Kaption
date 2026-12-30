@@ -5,10 +5,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// <see cref="AutoStartController"/> against a fake host and a fake clock: when it may call the gated start,
-    /// what it stops, and what it reports. No WPF and no real waiting.
-    /// </summary>
     [TestClass]
     public class AutoStartControllerTests
     {
@@ -28,7 +24,6 @@ namespace GI_Test
         private AutoStartController Create(bool enabled = true)
             => new AutoStartController(_host, enabled, () => _clock.Now);
 
-        /// <summary>Game in front, every gate looked open, the start returned false at T0. The next start would succeed.</summary>
         private AutoStartController CreateAfterFailedStart()
         {
             AutoStartController controller = Create();
@@ -40,7 +35,6 @@ namespace GI_Test
             return controller;
         }
 
-        /// <summary>Game in front with every gate open: the controller started translation and owns it.</summary>
         private AutoStartController CreateTranslating()
         {
             AutoStartController controller = Create();
@@ -48,8 +42,6 @@ namespace GI_Test
             Assert.IsTrue(controller.StartedByController, "Setup: the controller should own the session.");
             return controller;
         }
-
-        // ── Construction (rule 15) ──────────────────────────────────────────
 
         [TestMethod]
         public void Constructor_Enabled_WaitsForTheGame_WithoutStarting()
@@ -82,8 +74,6 @@ namespace GI_Test
             Assert.ThrowsExactly<ArgumentNullException>(() => { _ = new AutoStartController(null, enabled: true); });
         }
 
-        // ── Disabled (rule 1) ───────────────────────────────────────────────
-
         [TestMethod]
         public void Disabled_NeverStartsOrStops_WhateverTheWatchersReport()
         {
@@ -107,8 +97,6 @@ namespace GI_Test
             Assert.AreEqual(StartGate.None, controller.BlockingGate);
             Assert.AreEqual(0, changes, "Nothing moves a disabled controller out of Disabled.");
         }
-
-        // ── Rule 2: enabled, not paused, nothing running ───────────────────
 
         [TestMethod]
         public void GameForeground_GatesOpen_StartsOnce()
@@ -150,7 +138,7 @@ namespace GI_Test
         {
             AutoStartController controller = Create();
             _host.StartResult = false;
-            _host.DuringNextStart = () => _host.Gate = StartGate.OverlayOverlap;   // the real path saw what the silent check missed
+            _host.DuringNextStart = () => _host.Gate = StartGate.OverlayOverlap; // The start path can detect overlap missed by the silent check.
 
             controller.OnGameForeground(true);
 
@@ -199,8 +187,6 @@ namespace GI_Test
             Assert.AreEqual(AutoStartState.WaitingForGame, controller.State);
             Assert.AreEqual(StartGate.None, controller.BlockingGate);
         }
-
-        // ── Rules 3 and 4: one start per edge, retry cooldown ───────────────
 
         [TestMethod]
         public void RepeatedForegroundTrue_IsNotANewEdge_EvenAfterTheCooldown()
@@ -308,8 +294,6 @@ namespace GI_Test
             Assert.AreEqual(AutoStartState.Translating, controller.State);
         }
 
-        // ── Rule 6: losing the foreground ───────────────────────────────────
-
         [TestMethod]
         public void LosingForeground_WhileTranslating_DoesNotStop()
         {
@@ -322,8 +306,6 @@ namespace GI_Test
             Assert.IsTrue(controller.StartedByController);
             Assert.IsFalse(controller.IsGameForeground);
         }
-
-        // ── Rule 7: game exit ───────────────────────────────────────────────
 
         [TestMethod]
         public void GameExit_AfterAutoStart_StopsOnce_AndWaitsForTheGame()
@@ -354,8 +336,6 @@ namespace GI_Test
             Assert.AreEqual(AutoStartState.Translating, controller.State);
             Assert.IsFalse(controller.IsGameForeground);
         }
-
-        // ── Rules 8 and 9: user stop and user start ─────────────────────────
 
         [TestMethod]
         public void UserStop_PausesAutoStart_ForTheRestOfTheSession()
@@ -393,7 +373,6 @@ namespace GI_Test
             Assert.AreEqual(AutoStartState.Translating, controller.State);
             Assert.IsFalse(controller.StartedByController, "A manual session is never the controller's.");
 
-            // The app later ends that session; with the pause gone, a trigger after the cooldown auto-starts.
             _host.Running = false;
             controller.OnTranslationStoppedExternally();
             _clock.Advance(Cooldown);
@@ -401,8 +380,6 @@ namespace GI_Test
             Assert.AreEqual(1, _host.StartCalls);
             Assert.AreEqual(AutoStartState.Translating, controller.State);
         }
-
-        // ── Rule 10: switching auto-start on and off ────────────────────────
 
         [TestMethod]
         public void Disable_WhileTranslating_DoesNotStop_AndGivesUpOwnership()
@@ -453,8 +430,6 @@ namespace GI_Test
             Assert.AreEqual(2, _host.StartCalls);
         }
 
-        // ── Rule 11: the app stopped translation itself ─────────────────────
-
         [TestMethod]
         public void ExternalStop_IsNotRestartedImmediately_OnlyByATriggerAfterTheCooldown()
         {
@@ -477,8 +452,6 @@ namespace GI_Test
             Assert.AreEqual(AutoStartState.Translating, controller.State);
         }
 
-        // ── Rule 12: someone else is translating ────────────────────────────
-
         [TestMethod]
         public void SomeoneElseIsTranslating_ReportsTranslating_AndNeverStartsOrStopsIt()
         {
@@ -494,8 +467,6 @@ namespace GI_Test
             controller.OnGameRunningChanged(false);
             Assert.AreEqual(0, _host.StopCalls);
         }
-
-        // ── Rule 13: callbacks from inside host calls ───────────────────────
 
         [TestMethod]
         public void FocusBouncingDuringAFailedStart_DoesNotStartTwice()
@@ -586,8 +557,6 @@ namespace GI_Test
             Assert.AreEqual(2, _host.StartCalls, "Nor an external stop with a cooldown: the relaunched game starts at once.");
         }
 
-        // ── Rule 14: StateChanged ───────────────────────────────────────────
-
         [TestMethod]
         public void StateChanged_FiresOncePerRealChange_AndNeverForNoOps()
         {
@@ -600,18 +569,18 @@ namespace GI_Test
                 seen.Add((controller.State, controller.BlockingGate));
             };
 
-            controller.OnGatesChanged();           // still waiting
-            controller.OnGameForeground(false);    // already in the background
-            controller.SetEnabled(true);           // already enabled
-            controller.OnGameForeground(true);     // -> Blocked(InitialSync)
-            controller.OnGameForeground(true);     // repeat
-            controller.OnGatesChanged();           // same gate
+            controller.OnGatesChanged();
+            controller.OnGameForeground(false);
+            controller.SetEnabled(true);
+            controller.OnGameForeground(true);
+            controller.OnGameForeground(true);
+            controller.OnGatesChanged();
             _host.Gate = StartGate.Matcher;
-            controller.OnGatesChanged();           // only the gate changed
+            controller.OnGatesChanged();
             _host.Gate = StartGate.None;
-            controller.OnGatesChanged();           // -> Translating
-            controller.OnGatesChanged();           // still translating
-            controller.OnGameForeground(false);    // still translating
+            controller.OnGatesChanged();
+            controller.OnGatesChanged();
+            controller.OnGameForeground(false);
 
             CollectionAssert.AreEqual(
                 new[]
@@ -623,8 +592,6 @@ namespace GI_Test
                 seen);
         }
 
-        // ── Full scenario ───────────────────────────────────────────────────
-
         [TestMethod]
         public void FullSession_PackDownload_ThenTranslation_ThenGameExit()
         {
@@ -633,13 +600,13 @@ namespace GI_Test
             controller.StateChanged += (_, _) => seen.Add(controller.State);
             Assert.AreEqual(AutoStartState.WaitingForGame, controller.State);
 
-            _host.Gate = StartGate.InitialSync;   // the translation pack is still downloading
+            _host.Gate = StartGate.InitialSync;
             controller.OnGameForeground(true);
             Assert.AreEqual(AutoStartState.Blocked, controller.State);
             Assert.AreEqual(StartGate.InitialSync, controller.BlockingGate);
             Assert.AreEqual(0, _host.StartCalls);
 
-            _host.Gate = StartGate.None;          // download finished
+            _host.Gate = StartGate.None;
             controller.OnGatesChanged();
             Assert.AreEqual(AutoStartState.Translating, controller.State);
             Assert.AreEqual(1, _host.StartCalls);
@@ -653,8 +620,6 @@ namespace GI_Test
             CollectionAssert.AreEqual(
                 new[] { AutoStartState.Blocked, AutoStartState.Translating, AutoStartState.WaitingForGame }, seen);
         }
-
-        // ── Watcher order, host failures, clocks ────────────────────────────
 
         [TestMethod]
         public void GameProcessAppearing_AfterTheWindowCameToFront_Starts()
@@ -732,11 +697,9 @@ namespace GI_Test
             Assert.AreEqual(1, _host.StartCalls, "Right after a failure the real clock is still inside the cooldown.");
         }
 
-        // ── Fakes ───────────────────────────────────────────────────────────
-
         private sealed class FakeHost : IAutoStartHost
         {
-            // One-shot hooks that run inside the matching host call (re-entrant callbacks, a dialog, a crash).
+            // Simulate reentrant callbacks inside host calls.
             public Action DuringNextGateCheck;
             public Action DuringNextStart;
             public Action DuringNextStop;

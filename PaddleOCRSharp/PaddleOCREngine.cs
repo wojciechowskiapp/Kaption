@@ -32,62 +32,42 @@ using OpenCvSharp;
 using OpenCvSharp.Extensions;
 using CvPoint = OpenCvSharp.Point;
 using CvSize = OpenCvSharp.Size;
-// Only the alias: System.Numerics.Tensors has a Tensor<T> of its own beside ONNX Runtime's.
+// Import only TensorPrimitives to avoid a Tensor<T> conflict with ONNX Runtime.
 using TensorPrimitives = System.Numerics.Tensors.TensorPrimitives;
 using log4net;
 
 namespace PaddleOCRSharp
 {
-    /// <summary>
-    /// Paddle OCR Engine
-    /// </summary>
     public class PaddleOCREngine : IDisposable
     {
         // Replaced only under _gate, by RebuildDetector, when the dialogue area's detector shape changes.
         private InferenceSession _detSession;
         private readonly string _detModelPath;
-        // The detector input shape _detSession's DirectML fast path is bound to, packed by PackShape; 0 until its
-        // first Run. _detectorShapeFailed is the last shape a rebuild failed for, so it is not retried every tick.
+        // Zero until the first DirectML run. Remember a failed shape to avoid rebuilding on every tick.
         private long _detectorShape;
         private long _detectorShapeFailed;
         private readonly InferenceSession _recSession;
 
-        // One recognition session per input width.
-        //
-        // ONNX Runtime's DirectML provider compiles a fast path for exactly one
-        // input shape per session -- the first one executed -- and every other
-        // shape stays slow permanently. Measured on PP-OCRv6 Small: 640px costs
-        // 35.0ms on a session warmed at 320, but 4.7ms on its own session.
-        // Giving each width its own session is the only way to make more than
-        // one shape fast, and unlike padding to a common width it cannot change
-        // a single pixel of the input, so recognised text is unaffected.
-        //
-        // The primary session takes the first width it runs (warm-up's). Another width is read on the primary, slowly,
-        // until its own session is built after that read (BuildMissedWidth). A session costs 100 to 200 MB, so
-        // only widths the game shows get one. GPU only: the CPU provider has no per-shape compile penalty.
+        // DirectML optimizes only the first shape per session. PP-OCRv6 Small took 35.0 ms for a 640 px row
+        // after warming at 320 px, versus 4.7 ms in its own session. CPU has no such penalty.
         private readonly Dictionary<int, InferenceSession> _recPool =
             new Dictionary<int, InferenceSession>();
-        // Widths whose own session could not be built. Building fails slowly, so it is not tried again on every read.
-        private readonly HashSet<int> _recPoolFailed = new HashSet<int>();
+        // Remember failed widths because building a session can stall every read.
+        private readonly HashSet<int> _recPoolFailed = new HashSet<int>(), _recPoolFailedOnce = new HashSet<int>();
         private readonly string _recModelPath;
-        // The last width a read found without a session; 0 for none. Used only by the holder of _gate.
+        // Only the gate holder records a missing width. Zero means no session is needed.
         private int _recWidthMissed;
-        // When memory was last refused for one more session (Stopwatch ticks); 0 if never. Used only under _gate.
+        // Last memory refusal in Stopwatch ticks, or zero if none. Access only under _gate.
         private long _recRefusedAt;
-        /// <summary>How long a refusal for lack of memory holds before a read may ask again.</summary>
-        internal static readonly TimeSpan SessionRoomRetry = TimeSpan.FromSeconds(30);
+        // Asking costs microseconds, while every wide row reads 50 to 80 ms slower until the answer changes.
+        internal static readonly TimeSpan SessionRoomRetry = TimeSpan.FromSeconds(5);
+        // Rows read per width step since the reader started. Written under _gate. An outdated count does no harm.
+        private readonly int[] _rowsPerStep = new int[MaxSessionWidth / RecognitionWidthStep + 1];
         private readonly List<string> _labels;
         private readonly OCRParameter _parameter;
 
-        // Serialises every native Run() on the shared InferenceSessions.
-        // Prevents three documented crash paths at RunImpl:
-        //   1. engine.Dispose() racing an in-flight Run() during app shutdown
-        //      or SettingsWindow.LoadEngine() (GPU toggle / language switch).
-        //   2. Concurrent Run() from TriggerOcrAsync + RunAnswerOnlyOcrAsync +
-        //      ForceOcrTranslate on the same DirectML session (ORT 1.23.x has
-        //      known DML resource-pool races under concurrent Run).
-        //   3. Dispose during re-entrant recognition (N crops → N Run() calls
-        //      per frame) where any intermediate step could see a freed handle.
+        // Serialize native calls to avoid DirectML resource-pool races in ONNX Runtime 1.23.x.
+        // Hold the gate across all crops so disposal cannot free a handle between calls.
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         // When the read that holds the gate took it (Stopwatch ticks); 0 while nobody does.
         private long _heldSince;
@@ -112,38 +92,24 @@ namespace PaddleOCRSharp
             _gate.Release();
         }
 
-        /// <summary>How long the read that has the engine now has had it; zero when it is free.</summary>
         public TimeSpan BusyFor =>
             Volatile.Read(ref _heldSince) is var since and not 0 ? Stopwatch.GetElapsedTime(since) : TimeSpan.Zero;
 
-        /// <summary>True once <see cref="Dispose"/> was called: every read is refused from then on.</summary>
         public bool IsDisposed => _disposed;
 
-        /// <summary>
-        /// Whether the engine is currently using GPU (DirectML) acceleration.
-        /// False if GPU was not requested, unavailable, or failed to initialize.
-        /// </summary>
         public bool IsUsingGpu { get; private set; }
 
-        /// <summary>
-        /// Name of the active ONNX Runtime execution provider (e.g. "DmlExecutionProvider" or "CPUExecutionProvider").
-        /// </summary>
         public string ExecutionProvider { get; private set; } = "CPUExecutionProvider";
 
-        /// <summary>
-        /// Human-readable active model family, included in diagnostics and UI.
-        /// </summary>
         public string ModelName { get; private set; } = "PaddleOCR";
 
-        /// <summary>How long the last completed warm-up took (zero before one), for the PC facts line.</summary>
+        // Zero until the first warm-up finishes.
         public TimeSpan LastWarmUp { get; private set; }
 
-        // Detection model parameters
         private const int DetMinSize = 3;
 
-        // Read the public OCRParameter values instead of silently shadowing them with
-        // unrelated constants. The old hard-coded box score (0.7) was notably stricter
-        // than both our declared default and PaddleOCR's current pipeline default (0.6).
+        // Honor the configured box threshold.
+        // PaddleOCR's default is 0.6 and a fixed 0.7 rejects more boxes.
         private int DetMaxSize => Math.Max(32, _parameter.max_side_len);
         private float DetBoxScoreThreshold => Clamp(_parameter.det_db_box_thresh, 0f, 1f);
         private float DetBoxThreshold => Clamp(_parameter.det_db_thresh, 0f, 1f);
@@ -153,9 +119,6 @@ namespace PaddleOCRSharp
         private const int RecognitionWidthStep = 320;
         private const int RecognitionMaxWidth = 3200;
 
-        /// <summary>
-        /// Clamp helper method - .NET Framework 4.8 does not contain Math.Clamp
-        /// </summary>
         private static T Clamp<T>(T value, T min, T max) where T : IComparable<T>
         {
             if (value.CompareTo(min) < 0) return min;
@@ -163,14 +126,8 @@ namespace PaddleOCRSharp
             return value;
         }
 
-        /// <summary>
-        /// Quantizes dynamic recognition widths to a small set of stable tensor
-        /// shapes. DirectML compiles kernels per input shape; using every exact
-        /// subtitle width caused cold compiles to repeat for each detected line.
-        /// PaddleOCR's official V6 preprocessing uses 320 as its base width and
-        /// supports dynamic widths up to 3200, so 320-wide buckets preserve the
-        /// source aspect ratio while making the compiled shapes reusable.
-        /// </summary>
+        // PaddleOCR V6 uses a 320 px base and supports widths through 3200 px.
+        // Buckets preserve aspect ratio and avoid compiling a different shape for each line.
         internal static int GetRecognitionInputWidth(
             int sourceWidth, int sourceHeight, int recognitionHeight)
         {
@@ -185,46 +142,36 @@ namespace PaddleOCRSharp
             return Clamp(bucket, RecognitionWidthStep, RecognitionMaxWidth);
         }
 
-        /// <summary>
-        /// Safely clone Mat object, avoid AccessViolationException
-        /// Use CopyTo as the main method, if it fails, try Clone
-        /// </summary>
         private static Mat SafeClone(Mat src)
         {
             if (src == null)
                 throw new ArgumentNullException(nameof(src));
 
-            // Check if Mat is disposed
             if (src.IsDisposed)
                 throw new ObjectDisposedException(nameof(src), "Mat object has been disposed");
 
             try
             {
-                // Check if Mat is empty
                 if (src.Empty())
                 {
-                    // If empty, return an empty Mat instead of throwing an exception
                     var size = src.Size();
                     var type = src.Type();
                     return new Mat(size, type);
                 }
 
-                // Use CopyTo method, it is usually safer than Clone
-                // CopyTo will create a new Mat and copy data, without depending on the underlying pointer of the original Mat
+                // CopyTo gives the new Mat independent storage to avoid native access violations.
                 var result = new Mat();
                 src.CopyTo(result);
                 return result;
             }
             catch (AccessViolationException)
             {
-                // If CopyTo fails, try using Clone as a backup solution
                 try
                 {
                     return src.Clone();
                 }
                 catch (AccessViolationException ex)
                 {
-                    // If both methods fail, provide detailed error information
                     string sizeInfo = "Unknown";
                     string typeInfo = "Unknown";
                     try
@@ -246,11 +193,9 @@ namespace PaddleOCRSharp
             }
             catch (Exception ex)
             {
-                // Skip AccessViolationException, it has already been handled above
                 if (ex is AccessViolationException)
                     throw;
 
-                // Handle other types of exceptions (e.g. OutOfMemoryException, etc.)
                 string sizeInfo = "Unknown";
                 string typeInfo = "Unknown";
                 try
@@ -272,9 +217,6 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Load character dictionary from YAML file
-        /// </summary>
         internal static List<string> LoadLabelsFromYaml(string yamlPath)
         {
             var labels = new List<string>();
@@ -292,7 +234,6 @@ namespace PaddleOCRSharp
                 }
                 else if (inCharacterDict)
                 {
-                    // Use regular expression to match list items
                     var match = regex.Match(line);
                     if (match.Success)
                     {
@@ -301,7 +242,6 @@ namespace PaddleOCRSharp
                     }
                     else if (!string.IsNullOrWhiteSpace(trimmed))
                     {
-                        // If not a list item, end character dictionary
                         break;
                     }
                 }
@@ -315,12 +255,8 @@ namespace PaddleOCRSharp
             return labels;
         }
 
-        /// <summary>
-        /// Parses the small YAML scalar subset used by PaddleOCR's
-        /// character_dict. PP-OCRv6 quotes punctuation such as '#', quotes
-        /// and backslashes; retaining those quote marks would shift/corrupt
-        /// every decoded character.
-        /// </summary>
+        // PP-OCRv6 quotes punctuation in character_dict.
+        // Keeping YAML quotes corrupts the decoded alphabet.
         internal static string ParseYamlListScalar(string rawValue)
         {
             string value = (rawValue ?? string.Empty).TrimStart();
@@ -342,11 +278,6 @@ namespace PaddleOCRSharp
             return value.TrimEnd();
         }
 
-        /// <summary>
-        /// PaddleOCR Engine initialization
-        /// </summary>
-        /// <param name="config">Model configuration object</param>
-        /// <param name="parameter">Recognition parameters</param>
         public PaddleOCREngine(OCRModelConfig config, OCRParameter parameter = null)
         {
             if (config == null)
@@ -359,13 +290,12 @@ namespace PaddleOCRSharp
                 ? "PaddleOCR"
                 : config.model_name;
 
-            // Check if model files exist
             if (!File.Exists(config.det_infer))
                 throw new FileNotFoundException($"Detection model file not found: {config.det_infer}");
             if (!File.Exists(config.rec_infer))
                 throw new FileNotFoundException($"Recognition model file not found: {config.rec_infer}");
 
-            // Load character dictionary - first from inference.yml, if not, from keys file
+            // Prefer the embedded inference.yml dictionary and fall back to the keys file.
             var inferenceYmlPath = Path.Combine(Path.GetDirectoryName(config.rec_infer), "inference.yml");
             if (File.Exists(inferenceYmlPath))
             {
@@ -382,7 +312,6 @@ namespace PaddleOCRSharp
 
             _detModelPath = config.det_infer;
 
-            // Create ONNX Runtime sessions with optional DirectML GPU acceleration
             if (parameter.use_gpu)
             {
                 try
@@ -397,7 +326,7 @@ namespace PaddleOCRSharp
                 }
                 catch (Exception ex)
                 {
-                    // DirectML failed — dispose any partially created sessions and fall back to CPU
+                    // Release partial GPU sessions before creating CPU replacements.
                     IsUsingGpu = false;
                     ExecutionProvider = "CPUExecutionProvider";
                     Logger.Log.Warn($"DirectML GPU initialization failed, falling back to CPU: {ex.Message}");
@@ -424,20 +353,16 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// The widest row (1920) that gets a session of its own, so at most six sessions. Longer rows are rare, in a
-        /// very wide area or a Ctrl+Q read, and their session is the most expensive: they stay on the primary one.
-        /// </summary>
+        // Cap dedicated sessions at six widths through 1920 px.
+        // Each costs 100–200 MB, so rare wider rows use the primary.
         private const int MaxSessionWidth = 6 * RecognitionWidthStep;
 
-        /// <summary>
-        /// Session whose DirectML fast path matches <paramref name="inputWidth"/>. Falls back to the
-        /// primary session, which still produces identical output, just slower.
-        /// Callers must hold <see cref="_gate"/>.
-        /// </summary>
+        // Hold _gate. Use the primary session for a new width until its own session is ready.
+        // This preserves the input pixels and recognition result at the cost of a slower first read.
         private InferenceSession GetRecognitionSession(int inputWidth)
         {
             if (!IsUsingGpu) return _recSession;
+            if (inputWidth <= MaxSessionWidth) _rowsPerStep[inputWidth / RecognitionWidthStep]++;
 
             if (_recPool.TryGetValue(inputWidth, out var pooled)) return pooled;
 
@@ -448,29 +373,46 @@ namespace PaddleOCRSharp
             return _recSession;
         }
 
-        /// <summary>Ends a read: lets go of the engine, then builds the session the read missed, off this thread.</summary>
-        /// <param name="succeeded">False after a failed or cancelled read: a device in trouble gets no more work.</param>
+        // Release the reader before scheduling compilation.
+        // A failed or cancelled read must not give the device more work.
         private void LeaveGateAfterRead(bool succeeded)
         {
             int missed = _recWidthMissed;
             _recWidthMissed = 0;
             LeaveGate();
-            if (succeeded && missed != 0) _ = System.Threading.Tasks.Task.Run(() => BuildMissedWidth(missed));
+            if (succeeded && missed != 0) _ = System.Threading.Tasks.Task.Run(() => BuildWidth(missed));
+        }
+
+        /// <summary>The wide rows read since this reader started, per input width. Empty on the processor.</summary>
+        public IReadOnlyDictionary<int, int> WideRowsRead()
+        {
+            var rows = new Dictionary<int, int>();
+            for (int step = 2; step < _rowsPerStep.Length; step++)
+                if (_rowsPerStep[step] > 0) rows[step * RecognitionWidthStep] = _rowsPerStep[step];
+            return rows;
         }
 
         /// <summary>
-        /// Builds the session for one more row width and compiles its fast path with a blank row, under the gate: a
-        /// read never runs beside it on the same device. One width per read, so reads get their turn in between.
+        /// Builds the session of a width before a row needs it. Holds the reader for 0.2 to 0.8 s, so call it off the UI thread
+        /// and only while no read is due. False when there is no memory for more.
         /// </summary>
-        private void BuildMissedWidth(int inputWidth)
+        public bool PrepareWidth(int inputWidth) =>
+            !_disposed && IsUsingGpu &&
+            (inputWidth <= RecognitionWidthStep || inputWidth > MaxSessionWidth || inputWidth % RecognitionWidthStep != 0 ||
+             BuildWidth(inputWidth));
+
+        // Compile under the gate to avoid concurrent device use.
+        // Build only one width per successful read so readers get a turn.
+        private bool BuildWidth(int inputWidth)
         {
             InferenceSession built = null;
             bool entered = false;
             try
             {
+                using var raised = new RaisedPriority(true);
                 EnterGate(CancellationToken.None);
                 entered = true;
-                if (_disposed || _recPool.ContainsKey(inputWidth) || _recPoolFailed.Contains(inputWidth)) return;
+                if (_disposed || _recPool.ContainsKey(inputWidth) || _recPoolFailed.Contains(inputWidth)) return true;
                 if (_parameter.may_add_rec_session is { } mayAdd && !mayAdd(_recPool.Count))
                 {
                     if (_recRefusedAt == 0)
@@ -478,7 +420,7 @@ namespace PaddleOCRSharp
                             $"No memory to spare for a recognition session of width {inputWidth} ({_recPool.Count} in use): " +
                             "rows of a new width read slower for now.");
                     _recRefusedAt = Stopwatch.GetTimestamp();
-                    return;
+                    return false;
                 }
 
                 var timer = Stopwatch.StartNew();
@@ -489,7 +431,7 @@ namespace PaddleOCRSharp
                 using (RunOnPooledInput(built, blank, FillRecognitionInput, runOptions)) { }
 
                 // Dispose may have timed out waiting for the gate and marked the engine dead meanwhile.
-                if (_disposed) return;
+                if (_disposed) return true;
                 _recPool[inputWidth] = built;
                 built = null;
                 Logger.Log.Info(
@@ -500,10 +442,14 @@ namespace PaddleOCRSharp
             catch (Exception ex)
             {
                 // Warn: rows of this width keep reading, only slower. A lost device surfaces on the next read.
-                if (entered) _recPoolFailed.Add(inputWidth);
+                // A game that is loading can take the card's memory for a moment, so one failure only means later.
+                bool later = entered && _recPoolFailedOnce.Add(inputWidth);
+                if (later) _recRefusedAt = Stopwatch.GetTimestamp();
+                else if (entered) _recPoolFailed.Add(inputWidth);
                 Logger.Log.Warn(
                     $"Could not create a recognition session for width {inputWidth}, " +
-                    $"using the primary session: {ex.Message}");
+                    $"using the primary session{(later ? " for now" : "")}: {ex.Message}");
+                if (later) return false;
             }
             finally
             {
@@ -513,16 +459,29 @@ namespace PaddleOCRSharp
                     try { LeaveGate(); } catch (ObjectDisposedException) { }
                 }
             }
+            return true;
         }
 
-        /// <summary>
-        /// Creates ONNX Runtime SessionOptions with the appropriate execution provider.
-        /// When useDirectML is true, appends the DML provider first (GPU), then CPU as fallback.
-        /// The DML append itself may throw if the DirectML native library is not available.
-        /// </summary>
-        /// <param name="parameter">OCR parameters containing thread counts and GPU device ID</param>
-        /// <param name="useDirectML">Whether to attempt adding the DirectML execution provider</param>
-        /// <returns>Configured SessionOptions instance</returns>
+        // A demanding game keeps every core busy, and a reading thread of normal priority then waits between its steps:
+        // a read took 103 ms instead of 48, a new width 763 ms instead of 434. With a core to spare nothing changes.
+        private readonly ref struct RaisedPriority
+        {
+            private readonly ThreadPriority? _before;
+
+            public RaisedPriority(bool raise)
+            {
+                Thread thread = Thread.CurrentThread;
+                if (!raise || thread.Priority >= ThreadPriority.AboveNormal) return;
+                _before = thread.Priority;
+                thread.Priority = ThreadPriority.AboveNormal;
+            }
+
+            public void Dispose()
+            {
+                if (_before is { } before) Thread.CurrentThread.Priority = before;
+            }
+        }
+
         private static SessionOptions CreateSessionOptions(OCRParameter parameter, bool useDirectML)
         {
             var options = new SessionOptions
@@ -532,35 +491,25 @@ namespace PaddleOCRSharp
                     : 2,
                 InterOpNumThreads = 1,
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-                // DirectML explicitly forbids memory-pattern optimisation and
-                // parallel graph execution. Keeping these options explicit
-                // prevents a capable GPU from failing session creation and
-                // silently dropping to CPU when ORT defaults change.
+                // DirectML forbids memory patterns and parallel graph execution.
+                // Either can force an unintended CPU fallback.
                 EnableMemoryPattern = !useDirectML,
                 ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
             };
 
             if (useDirectML)
             {
-                // DirectML provider must be appended before CPU.
-                // ONNX Runtime evaluates providers in order and uses the first one that supports the graph.
-                // This call will throw if the native onnxruntime.dll was not built with DirectML support
-                // or if DirectML.dll is not available on the system.
+                // ONNX Runtime chooses the first compatible provider. Register DirectML first
+                // and expect failure if its native DLL is missing.
                 options.AppendExecutionProvider_DML(parameter.gpu_id);
                 Logger.Log.Debug($"Appended DirectML execution provider (device {parameter.gpu_id})");
             }
 
-            // CPU always present as fallback (or as primary when GPU is not used)
             options.AppendExecutionProvider_CPU();
 
             return options;
         }
 
-        /// <summary>
-        /// Text recognition for image file
-        /// </summary>
-        /// <param name="imagefile">Image file</param>
-        /// <returns>OCR recognition result</returns>
         public OCRResult DetectText(string imagefile)
         {
             if (!File.Exists(imagefile))
@@ -570,11 +519,6 @@ namespace PaddleOCRSharp
             return DetectText(image);
         }
 
-        /// <summary>
-        /// Text recognition for image object
-        /// </summary>
-        /// <param name="image">Image</param>
-        /// <returns>OCR recognition result</returns>
         public OCRResult DetectText(Image image)
         {
             if (image == null)
@@ -588,11 +532,6 @@ namespace PaddleOCRSharp
             return DetectTextFromMat(mat);
         }
 
-        /// <summary>
-        /// Text recognition for image byte array
-        /// </summary>
-        /// <param name="imagebyte">Image byte array</param>
-        /// <returns>OCR recognition result</returns>
         public OCRResult DetectText(byte[] imagebyte)
         {
             if (imagebyte == null)
@@ -603,31 +542,11 @@ namespace PaddleOCRSharp
             return DetectText(image);
         }
 
-        /// <summary>
-        /// Text recognition for image base64 string
-        /// </summary>
-        /// <param name="imagebase64">Image base64</param>
-        /// <returns>OCR recognition result</returns>
-        public OCRResult DetectTextBase64(string imagebase64)
-        {
-            if (string.IsNullOrEmpty(imagebase64))
-                throw new ArgumentNullException(nameof(imagebase64));
-
-            var imageBytes = Convert.FromBase64String(imagebase64);
-            return DetectText(imageBytes);
-        }
-
-        /// <summary>
-        /// 从Mat进行OCR识别
-        /// </summary>
         public OCRResult DetectTextFromMat(Mat src, CancellationToken cancellationToken = default)
         {
             if (src == null || src.IsDisposed || src.Empty())
                 throw new ArgumentException("Invalid Mat object", nameof(src));
 
-            // Serialise all native Run() calls against this engine — both
-            // detection and recognition — and guarantee Dispose cannot free
-            // the native session handle while a Run is on the stack.
             if (_disposed)
                 throw new ObjectDisposedException(nameof(PaddleOCREngine));
 
@@ -635,11 +554,8 @@ namespace PaddleOCRSharp
             return DetectHoldingGate(src, cancellationToken);
         }
 
-        /// <summary>
-        /// <see cref="DetectTextFromMat"/> only when the engine is free: the live read must not spend its time limit
-        /// waiting behind another read and then look like a stalled engine.
-        /// </summary>
-        /// <returns>False when another read holds the engine; nothing was read.</returns>
+        // Waiting behind another read would consume the live timeout
+        // and make a busy engine look stalled.
         public bool TryDetectTextFromMat(Mat src, out OCRResult result, CancellationToken cancellationToken = default)
         {
             result = null;
@@ -652,12 +568,14 @@ namespace PaddleOCRSharp
             return true;
         }
 
-        /// <summary>The caller has taken <see cref="_gate"/>; it is released here.</summary>
+        // The caller acquired _gate. This method releases it.
         private OCRResult DetectHoldingGate(Mat src, CancellationToken cancellationToken)
         {
             bool succeeded = false;
             try
             {
+                // Reading on the processor is all work: there the game's threads go first.
+                using var raised = new RaisedPriority(IsUsingGpu);
                 if (_disposed)
                     throw new ObjectDisposedException(nameof(PaddleOCREngine));
 
@@ -674,18 +592,16 @@ namespace PaddleOCRSharp
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // Text detection
                     var stageTimer = Stopwatch.StartNew();
                     var rects = DetectTextRegions(src, runOptions, cancellationToken);
                     long detectionMs = stageTimer.ElapsedMilliseconds;
 
-                    // Text recognition
                     var textBlocks = new List<TextBlock>();
                     long recognitionMs = 0;
                     if (rects.Length > 0)
                     {
                         var croppedMats = new List<Mat>();
-                        var validRectIndices = new List<int>(); // Record indices of valid rectangles
+                        var validRectIndices = new List<int>();
                         try
                         {
                             var srcSize = src.Size();
@@ -695,19 +611,17 @@ namespace PaddleOCRSharp
                                 var rect = rects[i];
                                 var croppedRect = GetCroppedRect(rect.BoundingRect(), srcSize);
 
-                                // Additional safety check: ensure rectangle is within Mat boundaries
                                 if (croppedRect.X < 0 || croppedRect.Y < 0 ||
                                     croppedRect.X + croppedRect.Width > srcSize.Width ||
                                     croppedRect.Y + croppedRect.Height > srcSize.Height ||
                                     croppedRect.Width <= 0 || croppedRect.Height <= 0)
                                 {
-                                    // If rectangle is invalid, skip this region
                                     continue;
                                 }
 
                                 var roi = src[croppedRect];
                                 croppedMats.Add(roi);
-                                validRectIndices.Add(i); // Record original index of valid rectangles
+                                validRectIndices.Add(i); // Keep the source index when a crop is skipped
                             }
 
                             inferenceStage = "recognition";
@@ -776,12 +690,8 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Reads one already-cropped text line with the recognizer only, and only when the engine is free: it never
-        /// waits behind (or in front of) a dialogue pass. No text detection runs, so no new detector shape is compiled
-        /// under DirectML, and a short line pads into the recognition bucket the warm-up compiled.
-        /// </summary>
-        /// <returns>False when the engine is busy or disposed; the caller tries again on its next sample.</returns>
+        // Skip busy engines. A pre-cropped line needs only recognition, avoiding an extra DirectML detector shape.
+        // Short lines use the width compiled during warm-up.
         public bool TryRecognizeLine(Mat line, out string text, out float score, CancellationToken cancellationToken = default)
         {
             text = string.Empty;
@@ -816,14 +726,10 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Text detection
-        /// </summary>
         private RotatedRect[] DetectTextRegions(
             Mat src, RunOptions runOptions, CancellationToken cancellationToken)
             => DetectTextRegions(src, runOptions, cancellationToken, _detSession);
 
-        /// <param name="session">The engine's detector, or a new one <see cref="RebuildDetector"/> is compiling.</param>
         private RotatedRect[] DetectTextRegions(
             Mat src, RunOptions runOptions, CancellationToken cancellationToken, InferenceSession session)
         {
@@ -837,12 +743,10 @@ namespace PaddleOCRSharp
                 _ => SafeClone(src)
             };
 
-            // Resize
             using var resized = ResizeImage(padded, DetMaxSize);
             var resizedSize = new CvSize(resized.Width, resized.Height);
             using var padded32 = PadTo32(resized);
 
-            // Normalize and run the detection model
             cancellationToken.ThrowIfCancellationRequested();
             using var outputs = RunOnPooledInput(session, padded32, FillDetectionInput, runOptions);
             // DirectML binds the session's fast path to the first shape it runs: remember which one that was.
@@ -850,10 +754,9 @@ namespace PaddleOCRSharp
                 Volatile.Write(ref _detectorShape, PackShape(padded32.Size()));
             var output = outputs.First().AsTensor<float>();
 
-            // Convert to Mat
-            using var pred = TensorToMat(output);
+            using var pinned = PinnedOutput(output, out Mat pred);
+            using var _ = pred;
 
-            // Post-processing
             using var cbuf = new Mat();
             using var roi = pred[new Rect(0, 0, resizedSize.Width, resizedSize.Height)];
             roi.ConvertTo(cbuf, MatType.CV_8UC1, 255);
@@ -885,9 +788,6 @@ namespace PaddleOCRSharp
             return rects;
         }
 
-        /// <summary>
-        /// Text recognition
-        /// </summary>
         private List<(string Text, float Score)> RecognizeText(
             Mat[] srcs, RunOptions runOptions, CancellationToken cancellationToken)
         {
@@ -911,11 +811,8 @@ namespace PaddleOCRSharp
                     _ => SafeClone(src)
                 };
 
-                // Preserve the text aspect ratio, then pad to a reusable width
-                // bucket. Padding with mid-gray maps to 0 after normalization,
-                // matching PaddleOCR's normalized zero-padding. The old path fed
-                // each exact crop width to DirectML and repeatedly paid the
-                // dynamic-shape compilation cost.
+                // Pad without stretching the text.
+                // Mid-gray maps to normalized zero as required by PaddleOCR.
                 var ratio = channel3.Width / (double)channel3.Height;
                 int contentWidth = (int)Math.Ceiling(RecImgHeight * ratio);
                 contentWidth = Clamp(contentWidth, 16, RecognitionMaxWidth);
@@ -932,70 +829,31 @@ namespace PaddleOCRSharp
                     Cv2.Resize(channel3, content, new CvSize(contentWidth, RecImgHeight));
                 }
 
-                // Normalize to [-1, 1] and run the recognition model
+                // Normalize to [-1, 1].
                 using var outputs = RunOnPooledInput(recSession, padded, FillRecognitionInput, runOptions);
                 var output = outputs.First().AsTensor<float>();
 
-                // Decode text
                 results.Add(DecodeText(output, _labels));
             }
 
             return results;
         }
 
-        /// <summary>
-        /// Fallback detector input when the caller does not supply a capture
-        /// region. 960x224 is what a wide dialogue region produces: the long
-        /// edge is scaled to <see cref="DetMaxSize"/> (960) and both edges are
-        /// padded to a multiple of 32. Measured over 150 real Genshin frames,
-        /// 960x224 was the input shape for 100% of them.
-        /// </summary>
+        // All 150 sampled Genshin frames produced 960×224 inputs after scaling the long edge to 960
+        // and padding both dimensions to multiples of 32. Use that shape when no region is configured.
         private const int FallbackDetectorHeight = 224;
         private const int FallbackDetectorWidth = 960;
 
-        /// <summary>
-        /// The single recognition width to warm.
-        ///
-        /// <para>ONNX Runtime's DirectML provider gives a compiled fast path to
-        /// exactly ONE input shape per session — the first one executed — and
-        /// every other shape stays slow permanently, no matter how often it
-        /// runs. Warming further shapes therefore buys almost nothing while
-        /// spending warm-up budget that the GPU-fitness gate is measured
-        /// against.</para>
-        ///
-        /// <para>320 is the plurality bucket: measured over 434 real regions,
-        /// 320 accounted for 42.6%, ahead of 1600 (18.9%), 1280 (15.9%),
-        /// 640 (12.4%), 960 (9.2%) and 1920 (0.9%). No bucket dominates, so a
-        /// single slot cannot cover the corpus (a DirectML shape bug).
-        /// Read up on it before changing this.</para>
-        /// </summary>
+        // Warm only the most frequent width. Extra shapes consume the GPU budget without gaining a fast path.
+        // Of 434 regions, 42.6% used 320 px, then 1600 (18.9%), 1280 (15.9%), 640 (12.4%), 960 (9.2%) and 1920 (0.9%).
         private const int WarmUpRecognitionWidth = 320;
 
-        /// <summary>
-        /// Executes representative detector and recognizer shapes before the
-        /// application reports the engine as ready. ONNX Runtime's DirectML
-        /// provider compiles device-specific kernels lazily, so doing this on
-        /// the background engine-initialization task prevents the first real
-        /// dialogue from paying that cost (or being killed by the live timeout).
-        ///
-        /// Every shape runs under one cumulative budget. The
-        /// CancellationTokenSource enforces the hard limit; we additionally
-        /// stop before starting a shape once the remaining budget is smaller
-        /// than the slowest shape observed so far, because aborting mid-Run
-        /// leaves the kernel half-compiled anyway.
-        /// </summary>
-        /// <returns>How long the warm-up actually took. Callers use this to
-        /// decide whether a provider that technically succeeded is still too
-        /// slow to be worth using.</returns>
+        // Compile lazily loaded kernels before live dialogue can time out. Elapsed time determines GPU suitability.
+        // Stop if the remaining budget cannot cover the slowest shape so far. Cancellation can leave a kernel half compiled.
         public TimeSpan WarmUp(TimeSpan timeout) => WarmUp(timeout, null);
 
-        /// <summary>
-        /// Warms the detector shape that <paramref name="captureRegion"/> will
-        /// actually produce, by pushing a blank frame of that exact size through
-        /// the real resize/pad path rather than asserting a height by hand.
-        /// Pass the configured capture region; null falls back to a wide
-        /// dialogue region.
-        /// </summary>
+        // Pass a blank capture through the real resize and padding path
+        // so the detector warms at the exact input size.
         public TimeSpan WarmUp(TimeSpan timeout, CvSize? captureRegion)
         {
             if (timeout <= TimeSpan.Zero)
@@ -1019,7 +877,6 @@ namespace PaddleOCRSharp
                     catch (ObjectDisposedException) { }
                 });
 
-                // Slowest single shape so far; the early-abort predictor.
                 long slowestShapeMs = 0;
                 int shapesWarmed = 0;
                 bool budgetExhausted = false;
@@ -1098,18 +955,13 @@ namespace PaddleOCRSharp
                 ? (region.Width, region.Height)
                 : (FallbackDetectorWidth, FallbackDetectorHeight);
 
-        /// <summary>The frame size warm-up compiles the detector for; later passes of this size reuse that shape.</summary>
         public static CvSize WarmUpDetectorSize(CvSize? captureRegion)
         {
             (int width, int height) = WarmUpDetectorShape(captureRegion);
             return new CvSize(width, height);
         }
 
-        /// <summary>
-        /// The detector input a frame of <paramref name="frame"/> becomes: <see cref="ResizeImage"/> to
-        /// <paramref name="maxSide"/>, then <see cref="PadTo32"/>. OpenCV rounds the scaled size to nearest-even, as
-        /// <see cref="Math.Round(double)"/> does.
-        /// </summary>
+        // Match OpenCV's nearest-even rounding before padding to a multiple of 32.
         internal static CvSize DetectorInputShape(CvSize frame, int maxSide)
         {
             double scale = 1.0 * maxSide / Math.Max(frame.Width, frame.Height);
@@ -1122,7 +974,6 @@ namespace PaddleOCRSharp
 
         private static CvSize UnpackShape(long packed) => new CvSize((int)(packed >> 32), (int)(packed & 0xFFFFFFFF));
 
-        /// <summary>The detector input shape the detector session is compiled for; null before its first pass.</summary>
         public CvSize? DetectorShape
         {
             get
@@ -1132,11 +983,6 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Whether reads of <paramref name="frame"/>-sized areas would run on the detector's slow path: only on
-        /// DirectML, once the detector has run, for a shape that differs and has not already failed a rebuild. Cheap
-        /// enough for the OCR tick.
-        /// </summary>
         public bool NeedsDetectorFor(CvSize frame)
         {
             if (_disposed || !IsUsingGpu || frame.Width <= 0 || frame.Height <= 0) return false;
@@ -1146,20 +992,12 @@ namespace PaddleOCRSharp
             return wanted != current && wanted != Volatile.Read(ref _detectorShapeFailed);
         }
 
-        /// <summary>
-        /// Rebuilds the detector for <paramref name="frame"/> when <see cref="NeedsDetectorFor"/> says reads of that
-        /// size are on the slow path. Blocks the calling thread (never the UI thread) for about a second.
-        /// </summary>
-        /// <returns>True when the detector now has the new shape's fast path.</returns>
+        // Rebuilding can block for about a second. Never call on the UI thread.
         public bool PrepareDetectorFor(CvSize frame, TimeSpan budget) =>
             NeedsDetectorFor(frame) && RebuildDetector(frame, budget);
 
-        /// <summary>
-        /// Builds a new detector session, runs one blank <paramref name="frame"/>-sized pass on it so DirectML compiles
-        /// that shape's fast path, then swaps it in and disposes the old one. Built and compiled under the gate: a read
-        /// waits for it instead of running beside it on the same device. On any failure the old detector stays.
-        /// Any provider, so tests can drive it on the processor.
-        /// </summary>
+        // Compile under the gate before swapping sessions.
+        // Keep the existing detector on failure and dispose it only after success.
         internal bool RebuildDetector(CvSize frame, TimeSpan budget)
         {
             if (frame.Width <= 0 || frame.Height <= 0)
@@ -1224,10 +1062,7 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Times one detector + recogniser pass over the shapes <see cref="WarmUp(TimeSpan, CvSize?)"/>
-        /// compiled. Warm-up time is mostly DirectML kernel compilation; this is what a frame costs.
-        /// </summary>
+        // Measure a warmed frame separately because DirectML compilation dominates startup time.
         public TimeSpan ProbeSteadyState(TimeSpan timeout, CvSize? captureRegion)
         {
             if (timeout <= TimeSpan.Zero)
@@ -1279,9 +1114,8 @@ namespace PaddleOCRSharp
             }
         }
 
-        // The recogniser's input as CvDnn.BlobFromImage(padded, 2.0 / 255.0, mean 127.5, swapRB: false) made it: planar
-        // floats (b - 127.5f) * (float)(2.0 / 255.0), one subtraction and one multiplication in single precision, the
-        // arithmetic of OpenCV 4.14's blobFromImagesNCHWImpl. GI-Test holds it to the bit for every byte value.
+        // Match OpenCV 4.14 blobFromImagesNCHWImpl bit for bit. Keep BGR order and use a single-precision
+        // subtraction of 127.5 followed by multiplication by (float)(2.0 / 255.0).
         private const float RecognitionMean = 127.5f;
         private static readonly float RecognitionScale = (float)(2.0 / 255.0);
 
@@ -1292,7 +1126,6 @@ namespace PaddleOCRSharp
 
         private delegate void InputFill(Mat image, Span<float> chw);
 
-        /// <summary>Fills <paramref name="chw"/> with the recogniser's input for an 8-bit BGR line picture.</summary>
         internal static unsafe void FillRecognitionInput(Mat bgr, Span<float> chw)
         {
             int plane = CheckInput(bgr, chw);
@@ -1310,11 +1143,8 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Fills <paramref name="chw"/> with the detector's input for an 8-bit BGR picture. OpenCV's ConvertTo still does
-        /// the arithmetic, so its rounding stays what it was on every CPU; what CvDnn.BlobFromImage(stdMat) added was only
-        /// the planar copy, with OpenCvSharp's default swapRB = true: channel i goes to plane 2 - i.
-        /// </summary>
+        // Keep ConvertTo for identical CPU rounding.
+        // Match OpenCvSharp's swapRB default by sending channel i to plane 2 - i.
         internal static unsafe void FillDetectionInput(Mat bgr, Span<float> chw)
         {
             int plane = CheckInput(bgr, chw);
@@ -1340,7 +1170,6 @@ namespace PaddleOCRSharp
             }
         }
 
-        // The plane size of an 8-bit, 3-channel picture whose planar floats fit in the buffer.
         private static int CheckInput(Mat bgr, Span<float> chw)
         {
             if (bgr == null || bgr.IsDisposed || bgr.Empty() || bgr.Type() != MatType.CV_8UC3)
@@ -1351,11 +1180,8 @@ namespace PaddleOCRSharp
             return plane;
         }
 
-        /// <summary>
-        /// Fills a pooled buffer with the session's input for <paramref name="image"/> and runs it. Run is done with its
-        /// input when it returns, so the buffer goes back to the pool then: no new float array (most of them on the large
-        /// object heap) for every frame and every line.
-        /// </summary>
+        // Run stops using the input when it returns. Return the buffer then
+        // to avoid large-object allocations per line.
         private static IDisposableReadOnlyCollection<DisposableNamedOnnxValue> RunOnPooledInput(
             InferenceSession session, Mat image, InputFill fill, RunOptions runOptions)
         {
@@ -1374,9 +1200,6 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Decode recognition result
-        /// </summary>
         internal static (string Text, float Score) DecodeText(
             Tensor<float> output, IReadOnlyList<string> labels)
         {
@@ -1395,10 +1218,8 @@ namespace PaddleOCRSharp
             var score = 0f;
             var validChars = 0;
 
-            // Tensor<float> has no (int,int,int) indexer, so output[0, n, i] binds to
-            // this[params int[]] and heap-allocates an int[3] for every element read.
-            // At labelCount 18709 that is ~120 MB of Gen0 garbage per recognised line.
-            // DenseTensor is row-major, so [0, n, i] == Buffer.Span[n * labelCount + i].
+            // Tensor[0,n,i] allocates an int[3] per element, about 120 MB per line at 18,709 labels.
+            // DenseTensor stores rows contiguously, so use the span directly.
             var dense = output as DenseTensor<float>;
             var buffer = dense != null ? dense.Buffer.Span : default;
 
@@ -1428,20 +1249,16 @@ namespace PaddleOCRSharp
                 {
                     score += maxVal;
                     validChars++;
-                    // Index mapping rules:
-                    // Index 0 = blank (CTC blank character, skip)
-                    // Index 1 to _labels.Count = characters in dictionary (index 1 corresponds to _labels[0])
-                    // Index _labels.Count + 1 = space character
+                    // CTC class 0 is blank. Dictionary labels are one-based
+                    // and the following class is space.
                     if (maxIdx <= labels.Count)
                     {
                         text.Append(labels[maxIdx - 1]);
                     }
                     else if (maxIdx == labels.Count + 1)
                     {
-                        // Handle space character
                         text.Append(' ');
                     }
-                    // If index is out of range, skip
                 }
 
                 lastIndex = maxIdx;
@@ -1450,10 +1267,8 @@ namespace PaddleOCRSharp
             return (text.ToString(), validChars > 0 ? score / validChars : 0f);
         }
 
-        /// <summary>
-        /// The old loop's class: first index of the largest score above float.MinValue (NaN never, ±0 equal), else 0.
-        /// IndexOfMax also keeps the first of equal maxima (11.0.1 source); its NaN, +0 > -0 and empty-row cases use the loop.
-        /// </summary>
+        // Keep the first maximum above float.MinValue. Ignore NaNs, treat signed zeros as equal and default to index zero.
+        // Use the scalar loop when IndexOfMax would differ.
         internal static int ArgMax(ReadOnlySpan<float> row, out float max)
         {
             int index = TensorPrimitives.IndexOfMax(row);
@@ -1480,35 +1295,6 @@ namespace PaddleOCRSharp
             return index;
         }
 
-        /// <summary>
-        /// Convert Bitmap to Mat
-        /// </summary>
-        private Mat BitmapToMat(Bitmap bitmap)
-        {
-            var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-            var bmpData = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-
-            try
-            {
-                // Use FromPixelData to create Mat, then immediately clone to ensure independent data copy
-                // This can avoid the problem of memory failure after UnlockBits
-                using var tempMat = Mat.FromPixelData(bitmap.Height, bitmap.Width, MatType.CV_8UC3, bmpData.Scan0, bmpData.Stride);
-                // Create independent data copy
-                var mat = new Mat();
-                tempMat.CopyTo(mat);
-                // Convert BGR to RGB
-                Cv2.CvtColor(mat, mat, ColorConversionCodes.BGR2RGB);
-                return mat;
-            }
-            finally
-            {
-                bitmap.UnlockBits(bmpData);
-            }
-        }
-
-        /// <summary>
-        /// Resize image
-        /// </summary>
         internal static Mat ResizeImage(Mat src, int maxSize)
         {
             if (src == null || src.IsDisposed || src.Empty())
@@ -1520,9 +1306,6 @@ namespace PaddleOCRSharp
             return scaleRate < 1.0 ? src.Resize(default, scaleRate, scaleRate) : SafeClone(src);
         }
 
-        /// <summary>
-        /// Pad to 32's multiple
-        /// </summary>
         internal static Mat PadTo32(Mat src)
         {
             var size = src.Size();
@@ -1532,22 +1315,21 @@ namespace PaddleOCRSharp
             return src.CopyMakeBorder(0, newSize.Height - size.Height, 0, newSize.Width - size.Width, BorderTypes.Constant, Scalar.Black);
         }
 
-        /// <summary>
-        /// Convert Tensor to Mat
-        /// </summary>
-        private Mat TensorToMat(Tensor<float> tensor)
+        // A view of the runtime's own memory: a copy would be a large-object allocation for every read.
+        // Valid until the handle and the session's outputs are released.
+        private static unsafe System.Buffers.MemoryHandle PinnedOutput(Tensor<float> tensor, out Mat map)
         {
             var dimensions = tensor.Dimensions;
             if (dimensions.Length != 4 || dimensions[0] != 1 || dimensions[1] != 1)
-                throw new ArgumentException($"错误的tensor形状: {string.Join(",", dimensions.ToString())}");
+                throw new ArgumentException($"Detector output has an unexpected shape: {string.Join(",", dimensions.ToArray())}");
 
-            var data = tensor.ToArray();
-            return Mat.FromPixelData(dimensions[2], dimensions[3], MatType.CV_32FC1, data);
+            Memory<float> values = tensor is DenseTensor<float> dense ? dense.Buffer : tensor.ToArray();
+            System.Buffers.MemoryHandle handle = values.Pin();
+            try { map = Mat.FromPixelData(dimensions[2], dimensions[3], MatType.CV_32FC1, (IntPtr)handle.Pointer); }
+            catch { handle.Dispose(); throw; }
+            return handle;
         }
 
-        /// <summary>
-        /// Get contour score
-        /// </summary>
         private float GetScore(CvPoint[] contour, Mat pred)
         {
             var width = pred.Width;
@@ -1568,39 +1350,28 @@ namespace PaddleOCRSharp
             return (float)croppedMat.Mean(mask).Val0;
         }
 
-        /// <summary>
-        /// Get cropped region, ensure it does not exceed Mat boundaries
-        /// </summary>
         private Rect GetCroppedRect(Rect rect, CvSize size)
         {
-            // Ensure starting coordinates are within valid range
             var x = Clamp(rect.X, 0, size.Width - 1);
             var y = Clamp(rect.Y, 0, size.Height - 1);
 
-            // Calculate maximum available width and height
             var maxWidth = size.Width - x;
             var maxHeight = size.Height - y;
 
-            // Ensure width and height are within valid range, and do not exceed boundaries
             var width = Clamp(rect.Width, 1, maxWidth);
             var height = Clamp(rect.Height, 1, maxHeight);
 
-            // Final validation: ensure X + Width <= size.Width and Y + Height <= size.Height
             if (x + width > size.Width)
                 width = size.Width - x;
             if (y + height > size.Height)
                 height = size.Height - y;
 
-            // Ensure width and height are at least 1
             if (width < 1) width = 1;
             if (height < 1) height = 1;
 
             return new Rect(x, y, width, height);
         }
 
-        /// <summary>
-        /// Get four corners of rotated rectangle
-        /// </summary>
         private PointF[] GetBoxPoints(RotatedRect rect)
         {
             unsafe
@@ -1615,15 +1386,8 @@ namespace PaddleOCRSharp
             }
         }
 
-        /// <summary>
-        /// Release resources.
-        /// Waits up to 1.5s for any in-flight Run() to finish before freeing
-        /// native session handles. If the wait times out (rare — a Run stuck
-        /// >1.5s implies GPU TDR or a pathological frame), we skip the native
-        /// Dispose and let OnnxRuntime's finalizer reclaim the sessions.
-        /// Freeing while native code holds the handle causes AccessViolation
-        /// in InferenceSession.RunImpl — that is exactly what this guards.
-        /// </summary>
+        // Wait up to 1.5 s for native inference. Freeing an active handle can cause an access violation in RunImpl.
+        // After a timeout leave the sessions for ONNX Runtime's finalizer.
         public void Dispose()
         {
             if (_disposed) return;
@@ -1636,7 +1400,6 @@ namespace PaddleOCRSharp
             }
             catch (ObjectDisposedException)
             {
-                // Gate already disposed — nothing to coordinate with.
                 acquired = true;
             }
 
@@ -1667,14 +1430,11 @@ namespace PaddleOCRSharp
             {
                 if (acquired)
                 {
-                    try { _gate.Release(); } catch { /* disposed */ }
-                    try { _gate.Dispose(); } catch { /* idempotent */ }
+                    try { _gate.Release(); } catch { }
+                    try { _gate.Dispose(); } catch { }
                 }
-                // On timeout an in-flight Run still owns the semaphore and
-                // will Release it. Disposing the gate here would turn that
-                // normal unwind into ObjectDisposedException. The engine is
-                // already marked disposed, so leaving the tiny gate alive is
-                // safer than racing the active native call.
+                // A timed-out Run still owns the gate and must release it.
+                // Disposing it here would throw during cleanup.
             }
         }
     }

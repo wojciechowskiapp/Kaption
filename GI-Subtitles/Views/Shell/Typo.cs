@@ -6,11 +6,8 @@ using System.Windows.Controls;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// WPF has no letter-spacing, so an eyebrow ("NA CO DZIEŃ") is set as upper case with hair spaces between the
-    /// letters (about 0.08 em in Segoe UI) and an en space between words. Screen readers get the plain text through the
-    /// automation name.
-    /// </summary>
+    // WPF lacks letter spacing. Hair spaces add about 0.08 em in Segoe UI.
+    // Keep the automation name unspaced.
     public static class Typo
     {
         public static readonly DependencyProperty EyebrowProperty = DependencyProperty.RegisterAttached(
@@ -36,7 +33,8 @@ namespace GI_Subtitles.Views.Shell
             {
                 if (char.IsWhiteSpace(upper[i]))
                 {
-                    // A plain space is barely wider than the tracking and the words run together ("NACODZIEŃ").
+                    // A plain space is barely wider than the tracking
+                    // and the words run together ("NACODZIEŃ").
                     if (sb.Length > 0 && sb[sb.Length - 1] != '\u2002') sb.Append('\u2002');
                     continue;
                 }

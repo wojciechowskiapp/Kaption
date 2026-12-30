@@ -8,7 +8,6 @@ using GI_Subtitles.Services.Community;
 
 namespace GI_Subtitles.Services.Network
 {
-    /// <summary>Body of <c>POST /api/community/suggestions</c> (design §4.2).</summary>
     public sealed class CommunitySuggestionRequest
     {
         [JsonPropertyName("game")] public string Game { get; init; }
@@ -36,7 +35,6 @@ namespace GI_Subtitles.Services.Network
         private static string NullIfEmpty(string v) => string.IsNullOrWhiteSpace(v) ? null : v;
     }
 
-    /// <summary>The two community calls the desktop makes; a seam so the queue and the overlay sync test without a server.</summary>
     public interface ICommunityApi
     {
         Task SubmitSuggestionAsync(string sessionJwt, CommunitySuggestionRequest body, CancellationToken ct);
@@ -48,8 +46,8 @@ namespace GI_Subtitles.Services.Network
     public sealed partial class KaptionApiClient : ICommunityApi
     {
         /// <summary>
-        /// POST /api/community/suggestions with the device session. The server keeps one pending row per line and
-        /// user, so a retried send updates instead of duplicating.
+        /// The server keeps one pending suggestion per user and
+        /// line, so retries update the same row.
         /// </summary>
         public async Task SubmitSuggestionAsync(string sessionJwt, CommunitySuggestionRequest body, CancellationToken ct)
         {
@@ -59,8 +57,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// GET /api/community/overlay?game=&amp;lang=&amp;since= (device session). Without <paramref name="since"/> the
-        /// server sends every live line (<c>full</c>); with it, lines changed since then plus withdrawn ones.
+        /// Without since the server returns all live lines.
+        /// Incremental pages include withdrawals.
         /// </summary>
         public async Task<CommunityOverlayPage> GetCommunityOverlayAsync(
             string sessionJwt, string game, string lang, string since, CancellationToken ct)
@@ -77,11 +75,8 @@ namespace GI_Subtitles.Services.Network
             return url;
         }
 
-        /// <summary>
-        /// <c>{game, lang, full, until, items:[{en,target,acceptedAt}], removed:[{en,removedAt}]}</c>. A withdrawn
-        /// line comes back as an entry with an empty target. <c>full</c> falls back to whether <c>since</c> was sent.
-        /// An item whose text cannot be read (half a surrogate pair) is dropped; the rest of the page applies.
-        /// </summary>
+        // Represent withdrawals with an empty target. Infer missing full from since.
+        // Drop only items with invalid Unicode so the rest of the page still applies.
         internal static CommunityOverlayPage ParseOverlay(JsonElement root, bool requestedFull)
         {
             if (root.ValueKind != JsonValueKind.Object) return CommunityOverlayPage.Empty;

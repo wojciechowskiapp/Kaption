@@ -9,11 +9,9 @@ using GI_Subtitles.Services.Today;
 
 namespace GI_Subtitles.Services.Notices
 {
-    /// <summary>docs/CONFIG.md, "Notice of the day".</summary>
     public static class DayNoticeSettings
     {
         public const string EnabledKey = "DayNotice.Enabled";
-        /// <summary>Written by Kaption: the game day the notice last reached the player.</summary>
         public const string LastDayKey = "DayNotice.LastDay";
         public const string DelaySecondsKey = "DayNotice.DelaySeconds";
         public const string RetrySecondsKey = "DayNotice.RetrySeconds";
@@ -21,7 +19,7 @@ namespace GI_Subtitles.Services.Notices
         public const int DefaultDelaySeconds = 20, MinDelaySeconds = 5, MaxDelaySeconds = 600;
         public const int DefaultRetrySeconds = 60, MinRetrySeconds = 15, MaxRetrySeconds = 3600;
 
-        /// <summary>Raised after <see cref="Enabled"/> changes, from the thread that changed it.</summary>
+        // Raised on the thread that changed the setting.
         public static event Action Changed;
 
         public static bool Enabled
@@ -41,18 +39,16 @@ namespace GI_Subtitles.Services.Notices
             set => Config.Set(LastDayKey, value);
         }
 
-        /// <summary>How long after the start the first look happens: the tray icon is up and a pack sync has had its say.</summary>
+        // Wait for the tray icon and initial pack sync before checking notices.
         public static TimeSpan Delay =>
             TimeSpan.FromSeconds(Math.Clamp(Config.Get(DelaySecondsKey, DefaultDelaySeconds), MinDelaySeconds, MaxDelaySeconds));
 
-        /// <summary>How often a notice that may not show yet (a game in front, subtitles running) is tried again.</summary>
         public static TimeSpan Retry =>
             TimeSpan.FromSeconds(Math.Clamp(Config.Get(RetrySecondsKey, DefaultRetrySeconds), MinRetrySeconds, MaxRetrySeconds));
     }
 
     public enum DayNoticeStep
     {
-        /// <summary>Switched off, or today's notice already reached the player: nothing until the next game day.</summary>
         Idle,
         /// <summary>This start already had its notice; the next start, or the next game day, may bring this one.</summary>
         StartSpent,
@@ -61,55 +57,35 @@ namespace GI_Subtitles.Services.Notices
         Show,
     }
 
-    /// <summary>
-    /// One notice on the first start of a game day, and at most one notice per start. Pure: MainWindow asks, shows the
-    /// balloon and writes the day only once the balloon really went out.
-    /// </summary>
+    // Record the game day only after Windows accepts the balloon. Allow at most one notice per start.
     public static class DayNoticeRule
     {
-        /// <param name="lastDay">DayNotice.LastDay.</param>
-        /// <param name="dayKey">The game day now (ServerDay.Key).</param>
-        /// <param name="startSpentOn">The game day on which this run already gave its one notice (the news card, the tray's news line); null when it has not.</param>
-        /// <param name="otherWaits">A notice that goes first is waiting for its turn (the new story).</param>
-        /// <param name="mayInterrupt">No subtitles running, no game in front, and Windows accepts a notification.</param>
         public static DayNoticeStep Next(bool enabled, string lastDay, string dayKey, string startSpentOn, bool otherWaits, bool mayInterrupt)
         {
             if (!enabled || string.IsNullOrEmpty(dayKey)) return DayNoticeStep.Idle;
-            // Only a later game day than the last one told: the keys are dates (yyyy-MM-dd), so they order as text.
-            // A clock set back does not bring an old day's notice again, nor the days after it a second time.
+            // Compare yyyy-MM-dd keys in order so a clock rollback cannot repeat an earlier notice.
             if (!string.IsNullOrEmpty(lastDay) && string.CompareOrdinal(dayKey, lastDay) <= 0) return DayNoticeStep.Idle;
-            // The same for the day this run gave its notice on: a clock set back is not a new day.
             if (!string.IsNullOrEmpty(startSpentOn) && string.CompareOrdinal(dayKey, startSpentOn) <= 0) return DayNoticeStep.StartSpent;
             return otherWaits || !mayInterrupt ? DayNoticeStep.Wait : DayNoticeStep.Show;
         }
     }
 
-    /// <summary>One game's part of the notice: sentences, the most important first.</summary>
     public sealed record DayNoticeSection(string Game, string GameName, IReadOnlyList<string> Lines, bool HasCard);
 
-    /// <summary>The notice as the tray shows it.</summary>
     public sealed record DayNoticeText(string Title, string Body, bool OpensCard);
 
-    /// <summary>Which games the notice speaks about, and what each has to say today. Pure.</summary>
     public static class DayNoticeContent
     {
-        /// <summary>A game other than the selected one counts while its stamina was read this recently: the player plays it with Kaption.</summary>
+        // Recent stamina readings indicate which other games the player uses with Kaption.
         public static readonly TimeSpan RecentlyPlayed = TimeSpan.FromDays(14);
 
         public const int MaxSeries = 3;
         public const int MaxNamesPerSeries = 3;
 
-        /// <summary>
-        /// The culture the notice's weekday and clock times are written in: the app's own language, not Windows'.
-        /// An English Kaption on a Polish Windows says "Tuesday".
-        /// </summary>
+        // Format dates and times in the app language even if Windows uses another language.
         public static CultureInfo CultureFor(string uiLanguage) =>
             CultureInfo.GetCultureInfo(string.Equals(uiLanguage, "pl-PL", StringComparison.OrdinalIgnoreCase) ? "pl-PL" : "en-US");
 
-        /// <summary>
-        /// The games the player has: the selected one, and any other whose stamina Kaption read lately. In the
-        /// registry's order, the selected game first.
-        /// </summary>
         public static IReadOnlyList<GameManifest> Games(IReadOnlyList<GameManifest> listed, string selectedWireId,
             Func<string, DateTimeOffset?> lastRead, DateTimeOffset now)
         {
@@ -125,10 +101,7 @@ namespace GI_Subtitles.Services.Notices
             return games;
         }
 
-        /// <summary>
-        /// Genshin's sentence about today's talent books, from the card's own model: for the player's characters when
-        /// the showcase says who needs them, the open series otherwise. Null when the card has nothing for today.
-        /// </summary>
+        // Prefer the player's showcase characters. Otherwise list today's available talent books.
         public static string Books(FarmCardModel farm, Func<string, string, string> l, CultureInfo culture)
         {
             if (farm == null) return null;
@@ -155,8 +128,8 @@ namespace GI_Subtitles.Services.Notices
             if (farm.IsSunday) return l("DayNotice_Books_Sunday", "Sunday: every talent book Domain is open.");
             var series = farm.Books.Select(b => b.Series).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
             if (series.Count == 0) return null;
-            // Without a UID the sentence ends with where to save one, and a weekday opens eight series: as many names
-            // as leave the whole of it on the toast, then "+N" (the card lists them all).
+            // Leave room for the UID prompt. Summarize extra series as +N
+            // and keep the full list on the card.
             string hint = farm.Player == FarmPlayerState.NoUid ? " " + l("DayNotice_Books_AddUid", "Save your UID in Kaption to see who they are for.") : "";
             string Open(int named) => string.Format(culture, l("DayNotice_Books_Open", "Talent books open today: {0}."),
                 string.Join(", ", series.Take(named)) + (named < series.Count ? " +" + (series.Count - named).ToString(culture) : "")) + hint;
@@ -167,11 +140,7 @@ namespace GI_Subtitles.Services.Notices
             return Open(fit);
         }
 
-        /// <summary>
-        /// A game's stamina sentence from the Today card's own estimate, when it matters today: the pool is at its
-        /// cap by the timer, or reaches it before the game day ends. Null otherwise. Kept short: after three lines
-        /// of books the toast has about one line left, and a sentence that does not fit is not said.
-        /// </summary>
+        // Mention only pools full by the end of this game day. Leave room for the book list.
         public static string Stamina(TodayStamina stamina, DateTimeOffset now, DateTimeOffset dayEnds,
             Func<string, string, string> l, CultureInfo culture)
         {
@@ -191,10 +160,7 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>
-        /// What ends before the game day does (a banner or an event on its last day), from the card's "ending soon"
-        /// rows. Null when nothing does.
-        /// </summary>
+        // Include events and banners ending before the next game day.
         public static string EndsToday(IReadOnlyList<TodayPeriod> ending, DateTimeOffset now, DateTimeOffset dayEnds,
             Func<string, string, string> l, CultureInfo culture)
         {
@@ -207,17 +173,13 @@ namespace GI_Subtitles.Services.Notices
             return string.Format(culture, l("DayNotice_Ends_Today", "Last day: {0}."), names);
         }
 
-        /// <summary>Titles named in "last day"; the rest is a count, and the card has them.</summary>
         public const int MaxEndingToday = 2;
 
-        /// <summary>The end of the local day at <paramref name="now"/>: the day's end for a game without reset data.</summary>
+        // Use local midnight when the game has no reset data.
         public static DateTimeOffset LocalDayEnds(DateTimeOffset now) => LocalDayEnds(now, TimeZoneInfo.Local);
 
-        /// <summary>
-        /// The next midnight in <paramref name="zone"/>, with the offset that holds at that midnight: on the day the
-        /// clocks change, today's offset would put it an hour off. Where the clocks go back across midnight it
-        /// comes twice; the day ends at the first, when the date turns.
-        /// </summary>
+        // Use the offset at midnight because daylight saving can change it.
+        // If midnight repeats, the first one ends today.
         public static DateTimeOffset LocalDayEnds(DateTimeOffset now, TimeZoneInfo zone)
         {
             DateTime midnight = TimeZoneInfo.ConvertTime(now, zone).Date.AddDays(1);
@@ -226,18 +188,10 @@ namespace GI_Subtitles.Services.Notices
             return new DateTimeOffset(midnight, offset).ToUniversalTime();
         }
 
-        /// <summary>
-        /// What a click on a delivered notice opens. The card of the day is the selected game's, so it opens only when
-        /// the notice promised a card and that game is still the selected one; else Start, where the Today block is.
-        /// </summary>
+        // Open the promised card only if its game is still selected. Otherwise go to Start.
         public static bool ClickOpensCard(bool noticeOpensCard, string noticeGame, string selectedGame) =>
             noticeOpensCard && !string.IsNullOrEmpty(noticeGame) && string.Equals(noticeGame, selectedGame, StringComparison.Ordinal);
 
-        /// <summary>
-        /// One game's part of the notice, from its Today card model: the talent books (Genshin), a pool at its cap,
-        /// what is on its last day. A null model (no data, or the game's card already showed today) says nothing.
-        /// </summary>
-        /// <param name="opensCard">A click on the notice opens this game's card.</param>
         public static DayNoticeSection Section(TodayCardModel model, GameManifest game, bool opensCard,
             Func<string, string, string> l, CultureInfo culture)
         {
@@ -256,21 +210,15 @@ namespace GI_Subtitles.Services.Notices
         }
     }
 
-    /// <summary>Puts the sections into one tray notice that fits Windows' limits. Pure.</summary>
     public static class DayNoticeBuilder
     {
         /// <summary>NOTIFYICONDATA: szInfoTitle holds 63 characters and szInfo 255.</summary>
         public const int MaxTitle = 63, MaxBody = 255;
 
-        /// <summary>
-        /// What a Windows toast shows of the body: four lines, then it cuts mid-word (seen on Windows 10, 2026-12-05:
-        /// a notice of 152 characters lost the end of its last sentence). Its lines held 32 to 39 characters and
-        /// refused a word that would have made 41. The font is proportional and Windows does not tell an app the
-        /// toast's width, so this is an estimate, counted three short of the longest line seen.
-        /// </summary>
+        // Windows 10 cut a 152-character toast after four lines of 32–39 characters and rejected a 41-character line.
+        // Allow three characters below the longest observed width for proportional fonts.
         public const int ToastLines = 4, ToastLineChars = 36;
 
-        /// <summary>The lines a toast needs for <paramref name="body"/>: wrapped at spaces, a line break kept.</summary>
         public static int ToastLinesOf(string body)
         {
             if (string.IsNullOrEmpty(body)) return 0;
@@ -284,7 +232,6 @@ namespace GI_Subtitles.Services.Notices
                     int need = used == 0 ? word.Length : used + 1 + word.Length;
                     if (need <= ToastLineChars) { used = need; continue; }
                     if (used > 0) lines++;
-                    // A word longer than a line is broken where the line ends.
                     lines += (word.Length - 1) / ToastLineChars;
                     used = (word.Length - 1) % ToastLineChars + 1;
                 }
@@ -292,10 +239,8 @@ namespace GI_Subtitles.Services.Notices
             return lines;
         }
 
-        /// <summary>Inside Windows' own limit and whole on the toast.</summary>
         public static bool Fits(string body) => body.Length <= MaxBody && ToastLinesOf(body) <= ToastLines;
 
-        /// <summary>Null when no game has anything to say today.</summary>
         public static DayNoticeText Build(IReadOnlyList<DayNoticeSection> sections, DayOfWeek weekday, Func<string, string, string> l, CultureInfo culture)
         {
             var said = (sections ?? Array.Empty<DayNoticeSection>())
@@ -310,9 +255,8 @@ namespace GI_Subtitles.Services.Notices
                 ? string.Format(culture, l("DayNotice_Title_Game", "{0} today, {1}"), said[0].GameName, day)
                 : string.Format(culture, l("DayNotice_Title_Games", "Today in your games, {0}"), day);
 
-            // The first sentence of each game before any game's second, and every sentence whole or not at all: what
-            // does not fit is on the card. Only a first sentence longer than the toast by itself is cut, at a word
-            // and visibly, rather than say nothing.
+            // Fit one sentence per game before adding a second.
+            // Shorten only an oversized first sentence.
             var lines = said.Select(_ => new List<string>()).ToList();
             int depth = said.Max(s => s.Lines.Count);
             string lead = ClipToShare(one ? "" : said[0].GameName + ": ", said[0].Lines[0], ToastLines);
@@ -346,10 +290,6 @@ namespace GI_Subtitles.Services.Notices
             return string.Join("\n", parts);
         }
 
-        /// <summary>
-        /// The sentence as it fits <paramref name="share"/> toast lines behind <paramref name="prefix"/>: whole, or its
-        /// longest run of whole words with "…" after it; a single word longer than that is cut.
-        /// </summary>
         private static string ClipToShare(string prefix, string sentence, int share)
         {
             bool fits(string text) => prefix.Length + text.Length <= MaxBody && ToastLinesOf(prefix + text) <= share;
@@ -366,44 +306,31 @@ namespace GI_Subtitles.Services.Notices
             text.Length <= max ? text : text.Substring(0, max - 1).TrimEnd() + "…";
     }
 
-    /// <summary>What a start may show on its own, one thing at most.</summary>
     public enum StartNoticeKind
     {
         None,
-        /// <summary>The window opened on Start with the news card: that is this start's notice.</summary>
         NewsCard,
-        /// <summary>Started in the tray with news waiting: one tray line that says so.</summary>
         NewsTray,
-        /// <summary>The notice of the day.</summary>
         Day,
     }
 
-    /// <summary>
-    /// At most one notice per start. News about Kaption goes first, on the first start after an update; the notice of
-    /// the day takes every other start. A start in the tray only ever uses the tray. Pure.
-    /// </summary>
+    // Update news takes the one startup slot before daily notices.
+    // Tray launches must not open a window.
     public static class StartNoticePlanner
     {
-        /// <summary>What to do with the tray's news line while it still waits for its turn.</summary>
         public enum NewsTrayStep
         {
             Send,
             /// <summary>The player opened the window meanwhile and the card was on screen: it was this start's notice.</summary>
             CardSaidIt,
-            /// <summary>Answered or closed meanwhile: nothing left to announce.</summary>
             NothingLeft,
         }
 
-        /// <param name="cardPresented">The news card was really on screen in this run.</param>
-        /// <param name="rowsLeft">Rows still waiting on the card.</param>
         public static NewsTrayStep NewsTray(bool cardPresented, int rowsLeft) =>
             cardPresented ? NewsTrayStep.CardSaidIt
             : rowsLeft <= 0 ? NewsTrayStep.NothingLeft
             : NewsTrayStep.Send;
 
-        /// <param name="newsWaiting">The news card has rows for this player.</param>
-        /// <param name="windowShown">The app window opened at this start (false for a start with Windows).</param>
-        /// <param name="trayToldNews">The tray already said, at an earlier start, that this release has news.</param>
         public static StartNoticeKind Pick(bool newsWaiting, bool windowShown, bool trayToldNews) =>
             !newsWaiting ? StartNoticeKind.Day
             : windowShown ? StartNoticeKind.NewsCard

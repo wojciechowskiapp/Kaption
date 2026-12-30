@@ -15,7 +15,7 @@ namespace GI_Test
         public void SymSpell_CompleteLineWinsOverEitherPrefix(string distractor, string input)
         {
             var keys = new[] { distractor, input };
-            var index = new SymSpellIndex(keys, keys, keys);
+            var index = new SymSpellIndex(new LineLetters(keys, english: true));
 
             Assert.IsTrue(index.TryFindMatch(input, out int slot, out int distance));
             Assert.AreEqual(1, slot, "A prefix is not a better match than the complete input.");
@@ -27,7 +27,7 @@ namespace GI_Test
         {
             const string input = "thewindispickingupagain";
             var keys = new[] { input, input + "tomorrow", "thewindhasfinallysettled" };
-            var index = new SymSpellIndex(keys, keys, keys);
+            var index = new SymSpellIndex(new LineLetters(keys, english: true));
             for (int i = 0; i < 20; i++) index.TryFindMatch(input, out _, out _);
 
             long before = GC.GetAllocatedBytesForCurrentThread();
@@ -39,9 +39,7 @@ namespace GI_Test
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void Ngram_CompleteLineWinsOverLongerPrefix_InHeapAndMmap(bool mmap)
+        public void Ngram_CompleteLineWinsOverLongerPrefix()
         {
             // CN disables SymSpell, exercising the n-gram path independently.
             var corpus = new Dictionary<string, string>
@@ -49,16 +47,7 @@ namespace GI_Test
                 ["欢迎来到蒙德城我们一起去冒险吧"] = "longer",
                 ["欢迎来到蒙德城"] = "exact",
             };
-            using var stream = new MemoryStream();
-            if (mmap)
-            {
-                MatcherBlobWriter.Write(corpus, null,
-                    new MatcherBlobSchema.MatcherMeta { Game = "genshin", Language = "pl" }, stream);
-                stream.Position = 0;
-            }
-            using var matcher = mmap
-                ? OptimizedMatcher.LoadFromReaderMmap(MatcherBlobReader.LoadFromStream(stream), "CN")
-                : new OptimizedMatcher(corpus, "CN");
+            var matcher = new OptimizedMatcher(corpus, "CN");
 
             Assert.AreEqual("exact", matcher.FindClosestMatch("欢迎来到蒙德城", out string key));
             Assert.AreEqual("欢迎来到蒙德城", key);
@@ -67,7 +56,7 @@ namespace GI_Test
         [TestMethod]
         public void HeaderSeparated_OnlyLineBreaks_ReturnsEmpty()
         {
-            using var matcher = new OptimizedMatcher(new Dictionary<string, string>(), "EN");
+            var matcher = new OptimizedMatcher(new Dictionary<string, string>(), "EN");
             var result = matcher.FindMatchWithHeaderSeparated("\n\n", out string key);
             Assert.AreEqual("", result.Content);
             Assert.AreEqual("", key);

@@ -1,11 +1,13 @@
 using System;
 using System.Linq;
 using System.Windows;
-using System.Windows.Forms;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Monitors;
+using GI_Subtitles.Services.Capture;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Services.Usage;
@@ -13,25 +15,33 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// When the subtitle panel is on screen and how it is moved: it goes with a stop, the hide key hides all of it, it
-    /// stays over the game and Kaption only, and moving it never takes the focus from the game.
-    /// </summary>
     public partial class MainWindow
     {
-        private const int WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3, WS_EX_NOACTIVATE = 0x08000000;
+        private const int WM_MOUSEACTIVATE = 0x0021, WM_NCHITTEST = 0x0084, MA_NOACTIVATE = 3, WS_EX_NOACTIVATE = 0x08000000;
 
         private readonly DispatcherTimer _idleHideTimer = new() { Interval = TimeSpan.FromSeconds(SubtitleOverlayDefaults.IdleHideSeconds) };
         private readonly DispatcherTimer _readyBoxTimer = new() { Interval = TimeSpan.FromSeconds(SubtitleOverlayDefaults.ReadyBoxSeconds) };
         private readonly DispatcherTimer _forcedLineTimer = new() { Interval = TimeSpan.FromSeconds(SubtitleOverlayDefaults.ForcedLineSeconds) };
         /// <summary>The player holds the panel: layout waits until it is dropped.</summary>
         private bool _dragging;
-        /// <summary>The red "drag me" box waits hidden: another program is in front.</summary>
         private bool _overlapAway;
+        private readonly DispatcherTimer _cursorTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+        private bool _letsClicksThrough, _takesTheMouse;
+        /// <summary>Where the cursor was at the last look. Null after the text was hidden.</summary>
+        private System.Drawing.Point? _cursorBefore;
+        private bool _panelPlaced;
+        /// <summary>The window reaches this much further up and down to show the whole shade, in DIPs.</summary>
+        private double _shadeRoom;
 
         private void InitOverlayPanel()
         {
             _idleHideTimer.Tick += (_, _) => HideAfterQuiet();
+            _cursorTimer.Tick += (_, _) =>
+            {
+                // Windows gives no cursor while it asks for permission: ask again, or the panel would let every click through for good.
+                if (GetCursorPos(out System.Drawing.Point cursor) && !LetClicksThrough(cursor)) _cursorTimer.Stop();
+            };
+            Closed += (_, _) => _cursorTimer.Stop();
             _readyBoxTimer.Tick += (_, _) => ClearReadyPlaceholderIfActive();
             _forcedLineTimer.Tick += (_, _) =>
             {
@@ -40,11 +50,10 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>The game went quiet: fade the line out.</summary>
         private void HideAfterQuiet()
         {
             _idleHideTimer.Stop();
-            // The red "drag me" box is a handle, not a line that expires: a countdown from before it must not take it away.
+            // Ignore old fade timers while the player needs the warning as a drag handle.
             if (_inRuntimeOverlapDragMode)
             {
                 EnsureRuntimeOverlapHandleVisible();
@@ -57,7 +66,7 @@ namespace GI_Subtitles.Views
             ForgetShownLine();
         }
 
-        /// <summary>Translation stopped, from any path: no timer is left to take the line away, so it goes now.</summary>
+        // Clear the subtitle immediately on stop because its expiry timer also stops.
         private void HideSubtitleNow()
         {
             _idleHideTimer.Stop();
@@ -70,32 +79,29 @@ namespace GI_Subtitles.Views
             HidePanelNow();
         }
 
-        /// <summary>Hidden, not collapsed: the next line is measured before the panel shows again.</summary>
+        // Use Hidden so WPF can measure the next line before showing it.
         private void HidePanelNow()
         {
             SubtitleBackground.BeginAnimation(OpacityProperty, null);
             SubtitleBackground.Opacity = 0;
             SubtitleBackground.Visibility = Visibility.Hidden;
             _subtitleVisible = false;
+            _cursorBefore = null;
         }
 
-        /// <summary>Nothing of the last line is kept, so it cannot come back, and the next conversation starts fresh.</summary>
         private void ForgetShownLine()
         {
             _subtitleVisible = false;
+            _cursorBefore = null;
             _quietLearnLine = false;
-            _linePair = ""; // the pill itself fades out with the panel; the next line clears it
+            _linePair = "";
             _wordLine = default;
             lastContent = null;
             ForgetSpeaker();
-            _translatedAnswers = null;
-            AnswerSeparator.Visibility = Visibility.Collapsed;
-            AnswerText.Visibility = Visibility.Collapsed;
             data?.ContextEngine?.Reset();
             _subtitleResolver.ClearCache();
         }
 
-        /// <summary>The name goes together with what is remembered of it, also the one the red box would bring back.</summary>
         private void ForgetSpeaker()
         {
             lastHeader = null;
@@ -109,7 +115,7 @@ namespace GI_Subtitles.Views
             _readyPlaceholderText = null;
         }
 
-        /// <summary>The ready box's time runs from the first moment the game is in front: only there can it be seen where it matters.</summary>
+        // Start the ready timeout only when the game comes to the foreground.
         private void CountReadyBoxDown()
         {
             if (_readyBoxTimer.IsEnabled || _foregroundGameForChat == IntPtr.Zero) return;
@@ -117,7 +123,7 @@ namespace GI_Subtitles.Views
             CountWordSample();
         }
 
-        /// <summary>Ctrl+1 while translation is stopped: nothing else would take the line away.</summary>
+        // A forced read while stopped has no running expiry timer.
         private void HideForcedLineLater()
         {
             if (OCRTimer.IsEnabled || !_subtitleVisible || _inRuntimeOverlapDragMode) return;
@@ -125,7 +131,6 @@ namespace GI_Subtitles.Views
             _forcedLineTimer.Start();
         }
 
-        /// <summary>The hide key and the window's own switch.</summary>
         private void ToggleSubtitles()
         {
             ShowText = !ShowText;
@@ -134,14 +139,11 @@ namespace GI_Subtitles.Views
             if (!ShowText) ClearReadyPlaceholderIfActive();
         }
 
-        /// <summary>The whole panel, whatever is painted into it meanwhile. The red box shows even with subtitles hidden.</summary>
+        // The overlap warning remains draggable even with subtitles hidden.
         private void ApplyPanelVisibility() =>
             PanelRoot.Visibility = (_inRuntimeOverlapDragMode ? !_overlapAway : ShowText) ? Visibility.Visible : Visibility.Hidden;
 
-        /// <summary>
-        /// Another window came to the front. While translation runs the capture tick hides the line; the red box (the tick
-        /// waits for it) and a line asked for while stopped are followed here.
-        /// </summary>
+        // Handle focus here when capture ticks are paused for a drag or a one-off read.
         private void KeepPanelToTheGame(ForegroundTarget inFront)
         {
             bool away = inFront == ForegroundTarget.Other;
@@ -159,11 +161,39 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>With the WM_MOUSEACTIVATE answer in WndProc: a click on the panel leaves the keyboard with the game.</summary>
+        // WM_MOUSEACTIVATE leaves keyboard focus with the game during a drag.
         private static void NeverTakeFocus(IntPtr hwnd) =>
             SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
 
-        /// <summary>Follows the pointer until the button is let go, then saves the new place. A click saves nothing.</summary>
+        // Windows gives this window every click on a pixel that is not fully transparent. On the dialogue a click is mostly meant for the game,
+        // and the player who points at the text may want to drag it. Windows asks where the cursor is before a click can come.
+        // True while the cursor is over the panel or the background around it.
+        private bool LetClicksThrough(System.Drawing.Point cursor)
+        {
+            if (_dragging) return true;
+            bool over = false, takes = false;
+            if (SubtitleBackground.CoversGameText && _subtitleVisible && !_placeholderActive && PresentationSource.FromVisual(this) != null)
+            {
+                var panel = PanelScreenArea(this, SubtitleBackground);
+                over = SubtitleBackground.SceneArea(panel, VisualTreeHelper.GetDpi(this).DpiScaleX).Contains(cursor);
+                takes = over && TakesTheMouse(panel, cursor, _cursorBefore, _takesTheMouse) && CursorShows();
+                _cursorBefore = cursor;
+            }
+            _takesTheMouse = takes;
+            bool through = over && !takes;
+            if (through != _letsClicksThrough) SetClickThrough(_letsClicksThrough = through);
+            if (over) _cursorTimer.Start(); // a window that lets everything through is not asked again
+            return over;
+        }
+
+        // Only a cursor that moved onto the text can drag it. Where the text comes up under a resting cursor, the player is clicking through the dialogue.
+        internal static bool TakesTheMouse(System.Drawing.Rectangle panel, System.Drawing.Point cursor, System.Drawing.Point? before, bool did) =>
+            panel.Contains(cursor) && (did || before is { } was && was != cursor && !panel.Contains(was));
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out System.Drawing.Point point);
+
+        // Save only an actual drag. A click must leave placement unchanged.
         private void DragPanel(MouseButtonEventArgs e)
         {
             double left = Left, top = Top;
@@ -171,24 +201,41 @@ namespace GI_Subtitles.Views
             _dragging = true;
             try
             {
-                DragMove(); // returns when the button is let go
+                DragMove();
                 e.Handled = true;
             }
             catch (InvalidOperationException ex)
             {
-                // The button was let go before the drag began; the next press tries again.
+                // The mouse button can be released before DragMove starts.
                 if (Logger.IsDebugEnabled) Logger.Log.Debug($"Overlay DragMove was not started: {ex.Message}");
             }
             finally
             {
                 _dragging = false;
-                // Should Windows have activated the panel after all, the game gets the keyboard back.
+                // Should Windows have activated the panel after all,
+                // the game gets the keyboard back.
                 if (front != _mainWindowHandle && GetForegroundWindow() == _mainWindowHandle) RestoreForeground(front);
             }
 
-            if (Math.Abs(Left - left) > SubtitleOverlayDefaults.DragThreshold || Math.Abs(Top - top) > SubtitleOverlayDefaults.DragThreshold)
-                PersistManualPadAfterDrag();
-            // The layout that waited for the drop.
+            bool moved = Math.Abs(Left - left) > SubtitleOverlayDefaults.DragThreshold || Math.Abs(Top - top) > SubtitleOverlayDefaults.DragThreshold;
+            if (!moved) _takesTheMouse = false; // it was a click: the next ones go to the game, until the cursor comes onto the text again
+            PanelDropped(moved);
+        }
+
+        private void PanelDropped(bool moved)
+        {
+            if (moved)
+            {
+                // A nudge within the game's line keeps the player's own place for later. A move while the dialogue is refused says nothing about it.
+                bool onDialogue = DroppedOnTheDialogue();
+                if (!onDialogue || _fitPlace == null) PersistManualPadAfterDrag();
+                if (_learnMode != Services.Translation.LearnMode.Words && onDialogue != _overlayStyle.OnDialogue && (onDialogue || WhyNotOnText == OnTextRefusal.None))
+                {
+                    Config.Set(OverlayStyle.OnDialogueKey, onDialogue);
+                    _overlayStyle = _overlayStyle with { OnDialogue = onDialogue };
+                }
+                PanelPutDown();
+            }
             UpdateWindowPosition();
             UpdateWindowHeightAndTopNow();
         }

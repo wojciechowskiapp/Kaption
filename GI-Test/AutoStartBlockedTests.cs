@@ -7,10 +7,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Review fixes: the Start card says why auto-start waits (and offers the gate's own fix), and the setup guide keeps
-    /// a saved dialogue area.
-    /// </summary>
     [TestClass]
     public class AutoStartBlockedTests
     {

@@ -25,7 +25,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test;
 
-/// <summary>"Lesson from your last game": what is collected, what the link carries, and who can read it. The dialogue is made up.</summary>
+// The lesson dialogue is fictional.
 [TestClass]
 [DoNotParallelize] // reads the log and builds the real Settings window
 public class StudyLessonTests
@@ -59,7 +59,7 @@ public class StudyLessonTests
         return graph;
     }
 
-    /// <summary>One subtitle tick as MainWindow runs it: the confirmed line moves the graph, then the session hears of it.</summary>
+    // MainWindow advances the graph before the session receives a confirmed line.
     private void Say(StudySession session, NormalizedDialogueContext graph, Dictionary<string, string> pack, string key, bool partial = false)
     {
         if (!partial) graph.OnTextMatched(key, "", pack);
@@ -81,7 +81,7 @@ public class StudyLessonTests
         return (graph("genshin", nodes), nodes.ToDictionary(n => n.En, n => $"To jest linia numer {n.Id}."));
     }
 
-    // Without this a lesson asks about a menu label, a half-typed line or the player's own name.
+    // Exclude menu labels, unfinished lines and player names from lesson questions.
     [TestMethod]
     public void OnlyShownDialogueIsCollected_FromThePack_EachLineOnce()
     {
@@ -121,7 +121,7 @@ public class StudyLessonTests
             ("It is under the bridge.", "Jest pod mostem.", null), // two people say it
         }, session.Collected.Select(l => (l.En, l.Pl, l.Speaker)).ToArray());
 
-        // Every game's data names a speaker its own way, and an unknown role must never put a name on a line.
+        // Unknown roles must never assign a speaker by guesswork.
         foreach (var (game, role, actor, speaker) in new[]
         {
             ("StarRail", null, "9000", "Archivist"), ("StarRail", null, "npc-a", null),
@@ -140,13 +140,12 @@ public class StudyLessonTests
             Assert.IsNull(other.Collected.Single().Speaker, name);
         }
 
-        // Their own files, another language or a game nobody has tried yet: nothing is kept.
+        // Keep no lesson data for custom files, unsupported languages or untested games.
         session.UsePack(null);
         Say(session, graph, pack, "Give my sister back!");
         Assert.AreEqual(0, session.Collected.Count);
     }
 
-    // Without this the player reads words their character never said.
     [TestMethod]
     public void OnePossibleAnswerIsThePlayersLine_SeveralOnlyMarkTheNextOne()
     {
@@ -187,7 +186,7 @@ public class StudyLessonTests
         Assert.IsTrue(Play("StarRail", "starrail").All(l => l.Marks == StudyMark.None), "no answer role has been checked there");
     }
 
-    // Without this the button opens yesterday's game, another player's evening or a page with nothing to learn.
+    // A lesson must belong to the current player and session.
     [TestMethod]
     public void TheLessonIsTheLastGame_AndNeverAnotherPlayers()
     {
@@ -196,7 +195,6 @@ public class StudyLessonTests
         void Read(StudySession s, int from, int count) { foreach (string key in keys.Skip(from).Take(count)) Say(s, graph, pack, key); }
         var session = Session("Genshin");
         session.Watch(gameRunning: true, "player-a");
-        // Ten lines and the game closed: the page must not tell this player to turn the subtitles on.
         Read(session, 0, 10);
         session.Watch(false, "player-a");
         Assert.IsTrue(session.TooShort);
@@ -226,7 +224,7 @@ public class StudyLessonTests
         Assert.IsFalse(session.TooShort);
     }
 
-    // The page refuses a link over a limit as a whole, so one long evening would open an error.
+    // The page rejects an oversized link in full.
     [TestMethod]
     public void TheLinkKeepsTheNewestLines_InsideThePagesLimits()
     {
@@ -279,7 +277,7 @@ public class StudyLessonTests
     private static string LinkOn(string page) =>
         JsonSerializer.Deserialize<string>(Regex.Match(page, @"location\.replace\((""[^""]*"")\)").Groups[1].Value);
 
-    // A conversation cut short opens as an error; one that can be fetched twice can be read by another program.
+    // A truncated conversation fails to open. Allowing a second fetch would expose it to another program.
     [TestMethod]
     public async Task ALongLinkArrivesWhole_Once_AndOnlyWithItsCode()
     {
@@ -302,7 +300,7 @@ public class StudyLessonTests
         await Assert.ThrowsExactlyAsync<HttpRequestException>(() => http.GetAsync(unused));
     }
 
-    // The page as the player finds it, and the promise next to its button: nothing is saved and nothing is sent.
+    // The button promises that lesson data is neither saved nor sent.
     [TestMethod]
     public void TheLearnPageOffersTheLesson_OrSaysWhyNot_AndLeavesNoTrace()
     {
@@ -345,7 +343,7 @@ public class StudyLessonTests
                 }
                 finally { window.Close(); }
 
-                Config.Remove(SettingsWindow.LastGameLessonKey); // a default install
+                Config.Remove(SettingsWindow.LastGameLessonKey);
                 Config.Remove(IntroMemory.Key);
                 window = new SettingsWindow("2.5.0", null, 1.0);
                 try
@@ -426,7 +424,6 @@ public class StudyLessonTests
         }
     }
 
-    // A choice that does nothing looks like a broken app, and a choice lost on the way is asked for again.
     [TestMethod]
     public void WordsThatCannotShowAreGreyedOut_AndTheChoiceComesBackWithItsTicks()
     {
@@ -438,7 +435,6 @@ public class StudyLessonTests
             var window = new SettingsWindow("2.5.0", null, 1.0);
             try
             {
-                // The news row's button is the way here.
                 WhatsNewEntry news = WhatsNewCatalog.Default.Entries.First(e => e.Action == "open:Learn");
                 window.WhatsNewLeadCard.Apply(WhatsNewRows.Build([news], false, null, null), false, (_, text) => text);
                 Layout(window.WhatsNewLeadCard, 960);
@@ -446,8 +442,8 @@ public class StudyLessonTests
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Assert.IsTrue(window.LearnTab.IsSelected);
 
-                void Languages(string input, string second = null) => window.ApplyLearnLanguage(
-                    new TranslationStackRequest { Game = "Genshin", InputLanguage = input, OutputLanguage = "PL", OutputLanguage2 = second });
+                void Languages(string input) => window.ApplyLearnLanguage(
+                    new TranslationStackRequest { Game = "Genshin", InputLanguage = input, OutputLanguage = "PL" });
                 Languages("JP");
                 Assert.IsFalse(window.LearnWordsOnly.IsEnabled || window.LearnBothLines.IsEnabled);
                 Assert.IsTrue(window.LearnFullLines.IsEnabled);

@@ -10,13 +10,10 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views;
 
-/// <summary>
-/// Start › the guide for the quest the player is in. The dialogue graph is asked only while Start is on screen, never by
-/// the subtitle path, and only the player's click opens the page. No sure quest or no guide: no card.
-/// </summary>
+// Query the graph only while Start is visible, outside the subtitle loop.
+// Require a confident match and a click to open a guide.
 public partial class SettingsWindow
 {
-    // For Start left open on a second screen: a new quest shows, an old one goes.
     private static readonly TimeSpan QuestLookEvery = TimeSpan.FromSeconds(10);
     private DispatcherTimer _questClock;
     private bool _lookingForGuide;
@@ -49,7 +46,7 @@ public partial class SettingsWindow
 
     internal async Task RefreshQuestGuideAsync()
     {
-        if (_lookingForGuide) return; // the list is on its way; the clock looks again
+        if (_lookingForGuide) return;
         _lookingForGuide = true;
         try
         {
@@ -69,7 +66,7 @@ public partial class SettingsWindow
     private void ShowQuestGuide(string quest, QuestGuide guide)
     {
         bool polish = CharacterPageLink.IsPolish(UiLanguage.Current);
-        // The source name is counted by the site (landing/src/lib/umami.mjs, CAMPAIGN).
+        // The site counts this campaign source.
         _questGuideUrl = guide == null ? null : guide.Url(polish) + "?utm_source=start-guide";
         QuestGuideCard.Visibility = guide == null ? Visibility.Collapsed : Visibility.Visible;
         if (guide == null) return;

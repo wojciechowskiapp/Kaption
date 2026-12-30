@@ -11,10 +11,7 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// Game icons (characters, sets, weapons) fetched once over HTTPS and kept on disk. Never throws:
-    /// any failure returns null and the view shows its fallback. Failures are not retried for a while.
-    /// </summary>
+    // Fetch over HTTPS. Back off after failures while the view displays a fallback.
     public sealed class CharacterImageCache
     {
         public const int MaxBytes = 2 * 1024 * 1024;
@@ -44,7 +41,6 @@ namespace GI_Subtitles.Services.Characters
             _http = http ?? throw new ArgumentNullException(nameof(http));
         }
 
-        /// <summary>The app-wide cache for a game: %APPDATA%\Kaption\&lt;Game&gt;\icons.</summary>
         public static CharacterImageCache ForGame(string game) =>
             PerGame.GetOrAdd(game ?? "", g => new CharacterImageCache(Path.Combine(GameDataPaths.GameDir(g), "icons"), SharedHttp));
 
@@ -68,8 +64,8 @@ namespace GI_Subtitles.Services.Characters
             return lazy.Value;
         }
 
-        // A cached file can still exist after truncation. Never replace it with an unreadable response.
-        // The target always comes from the URL hash, never from a path supplied by a view.
+        // A truncated file can still exist. Validate replacements
+        // and derive paths only from URL hashes.
         internal Task<string> RepairPortraitAsync(string url, string cachedPath, Func<string, bool> readable)
         {
             string path = PathFor(url);
@@ -86,8 +82,7 @@ namespace GI_Subtitles.Services.Characters
             await _parallel.WaitAsync().ConfigureAwait(false);
             try
             {
-                // A competing view may have finished its repair between the failed decode
-                // and this operation winning the URL slot. The finally still releases it.
+                // Another view may have repaired the file before this request acquired the slot.
                 if (File.Exists(path) && (readable == null || readable(path))) return path;
                 using (var cts = new CancellationTokenSource(Timeout))
                 using (var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
@@ -173,7 +168,7 @@ namespace GI_Subtitles.Services.Characters
 
         private static void TryDelete(string path)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch { /* best effort */ }
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
         private static HttpClient CreateHttp()

@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>A restart prompt opens as a dialog only while one of Kaption's windows is in front; else the Start card holds it.</summary>
+    // Keep restart prompts on Start unless a Kaption window has focus.
     [TestClass]
     public class RestartRoutingTests
     {
@@ -63,7 +63,7 @@ namespace GI_Test
             Assert.AreEqual(1, _dialogs);
             Assert.IsFalse(_router.DialogOwed);
 
-            // "Later" keeps the card; the dialog does not come back on the next activation.
+            // Choosing Later must not reopen the dialog on the next activation.
             Assert.IsNotNull(_router.Pending);
             _router.OnKaptionActivated(owner: null);
             Assert.AreEqual(1, _dialogs);

@@ -10,10 +10,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Gra też w drużynach": the reverse team index (who else's teams include a character), the teams v2 data it reads
-    /// (roles as a list, release days) and the header's ambience crop (focal point).
-    /// </summary>
     [TestClass]
     public class CharacterTeamIndexTests
     {
@@ -37,7 +33,6 @@ namespace GI_Test
                 "\"icon_base\": { \"character\": \"https://img.example/avatar/\" }, \"icon_ext\": { \"character\": \".png\" }, " +
                 "\"characters\": [" + string.Join(", ", records) + "] }")), "genshin");
 
-        /// <summary>The owner's example: Columbina's team includes Flins, so Flins' page names Columbina's team.</summary>
         internal static CharacterCatalog Roster() => Catalog(
             Record(Columbina, "Columbina", "2025-12-24", "6.2",
                 Team("Lunar Bloom", "Księżycowy rozkwit", "ai", new[] { Columbina, Flins, Ineffa, Sucrose },
@@ -247,7 +242,6 @@ namespace GI_Test
             var bottom = HeroArtFrame.Viewbox(980, 200, 1216, 688, new Point(0.5, 0.99));
             Assert.AreEqual(1, bottom.Bottom, 1e-9, "never below it");
 
-            // A band narrower than the picture takes a column, centred on the focal point's x.
             var column = HeroArtFrame.Viewbox(300, 300, 1216, 688, new Point(0.8, 0.5));
             Assert.AreEqual(1, column.Height, 1e-9);
             Assert.AreEqual(688.0 / 1216, column.Width, 1e-9);

@@ -14,54 +14,37 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>What the watch needs from the window that owns the capture tick. Everything is asked on the UI thread.</summary>
+    // Access the capture host only on the UI thread.
     public interface IAssistHost
     {
-        /// <summary>The backend the tick captures with; null when there is none.</summary>
         IScreenCapture Capture { get; }
 
-        /// <summary>
-        /// A number that changes whenever the frame the backend holds does. A backend that cannot tell gives a new
-        /// number every time, so nothing is ever taken for unchanged.
-        /// </summary>
+        // Change the serial on every call if the backend cannot guarantee the frame is unchanged.
         long FrameSerial { get; }
 
-        /// <summary>The selected game, as Config spells it.</summary>
         string SelectedGame { get; }
 
-        /// <summary>The game's client area in screen pixels (not its window: a windowed game has a title bar).</summary>
+        // Use client bounds in screen pixels so the title bar is excluded.
         bool TryGetGameClient(out Rectangle client);
 
         /// <summary>Kaption's own windows that can be in the frame, in screen pixels; empty when none can.</summary>
         IReadOnlyList<Rectangle> OwnWindowAreas();
 
-        /// <summary>Reads one cut-out line when the text engine is free; null while there is no engine.</summary>
         AssistLineReader LineReader { get; }
 
-        /// <summary>Runs on the UI thread later; false when the app is closing and it never will.</summary>
+        // False means shutdown prevented dispatch to the UI thread.
         bool Post(Action onUiThread);
     }
 
-    /// <summary>
-    /// The only scheduler of what the app reads off the game screen besides the dialogue. The capture tick calls
-    /// <see cref="OnCaptureTick"/> after its own captures; with every reader off that is one comparison. When
-    /// something is due the watch copies the small rectangles it needs out of the frame the tick already holds
-    /// (never a new frame), and hands them to one background look at a time: screen anchors are compared at their
-    /// declared places, at most once a second, and a reader looks only when it is due and its screen is showing. A
-    /// reader takes the text engine only when it is free. No reader on, a game without <c>desktop.assist</c>, a
-    /// window of an unmeasured shape, a game on another monitor, a busy engine: each gives no reading and no error.
-    /// </summary>
+    // Schedule all opt-in readers after dialogue capture. Copy only due rectangles and run one worker at a time.
+    // An unsupported window, missing screen or busy engine is a normal skipped reading.
     public sealed class AssistWatch : IThreadPoolWorkItem, IDisposable
     {
-        /// <summary>Screens are probed at most this often.</summary>
         public const int ProbeMs = 1000;
         /// <summary>The fallback backend pays a screen copy per rectangle: one rectangle a second.</summary>
         public const int RationMsPerRectangle = 1000;
-        /// <summary>How often the selected game is looked up again while it has nothing switched on.</summary>
         public const int NoReaderRecheckMs = 5000;
-        /// <summary>The pause after the game turned out to be on a screen the backend does not capture.</summary>
         public const int QuietMs = 60000;
-        /// <summary>The pause after a copy that found no frame (a locked PC, the first tick).</summary>
         public const int RetryMs = 1000;
         /// <summary>An anchor this close to its threshold (as a share of it) is a near miss worth a sample picture.</summary>
         public const double NearMissShare = 0.8;
@@ -119,8 +102,6 @@ namespace GI_Subtitles.Services.Assist
         /// <summary>A reader read a value. Raised on the UI thread.</summary>
         public event Action<AssistReading> Read;
 
-        /// <param name="findGame">The selected game's manifest, by the name Config holds.</param>
-        /// <param name="listedGames">Every game the app lists (the switches of all of them decide whether the watch is on).</param>
         public AssistWatch(IAssistHost host, AssistReaderFactory create, Func<string, bool> isOn, AssistStore store,
             Func<string, GameManifest> findGame, Func<IReadOnlyList<GameManifest>> listedGames, Func<long> clock = null, Action<Action> background = null, Action<IThreadPoolWorkItem> queue = null,
             Func<string, string, AssistTemplate> loadTemplate = null)
@@ -139,10 +120,9 @@ namespace GI_Subtitles.Services.Assist
             SettingsChanged();
         }
 
-        /// <summary>Whether any reader is switched on; off, the tick pays one comparison.</summary>
         public bool IsOn => _on;
 
-        /// <summary>A switch moved (UI thread): the readers of the selected game are put together again when their set changed.</summary>
+        // Rebuild the selected game's readers on a UI-thread settings change.
         public void SettingsChanged()
         {
             string signature = string.Join(",", _listedGames()
@@ -155,10 +135,7 @@ namespace GI_Subtitles.Services.Assist
             _on = signature.Length > 0;
         }
 
-        /// <summary>
-        /// On the capture tick (UI thread), after the dialogue captures, so their frame is untouched. One comparison
-        /// when nothing is switched on or nothing is due. Never throws into the tick.
-        /// </summary>
+        // Run after dialogue capture on the UI thread. Reader failures must not interrupt that tick.
         public void OnCaptureTick()
         {
             if (!_on) return;
@@ -219,28 +196,26 @@ namespace GI_Subtitles.Services.Assist
             {
                 AssistSession.Screen screen = s.Screens[i];
                 screen.Told = false;
-                // A reader that is due on this screen brings the probe with it: it reads a frame only together with
-                // the answer to "is this still that screen" for the same frame.
+                // Verify the screen on the same frame the reader consumes.
                 if (now < screen.Next && !ReaderDueOn(s, i, now)) continue;
                 if (!fixedPlaces)
                 {
-                    // A window of a shape nobody measured: its screens are not told apart, so they are not showing.
+                    // Unmeasured window shapes cannot identify fixed screens.
                     screen.Next = now + ProbeMs;
                     s.Presence.Observe(i, false);
                     continue;
                 }
                 if (rationed)
                 {
-                    // The fallback backend holds no frame: an anchor and a reader's box would be two screen copies a
-                    // second apart, so a reader could get a menu that replaced the one its anchor just vouched for.
-                    // Fixed screens are not told apart there at all; readers that find their own anchor still look.
+                    // GDI captures each rectangle a second apart.
+                    // Only readers with their own anchor can trust that frame.
                     screen.Next = now + ProbeMs;
                     s.Presence.Observe(i, false);
                     continue;
                 }
                 if (screen.Probed && screen.ProbedSerial == serial)
                 {
-                    // The frame is still the one this screen was last probed on: that probe counts again, no pixels.
+                    // An unchanged frame can reuse the previous probe without copying pixels.
                     screen.Next = now + ProbeMs;
                     s.Presence.Repeat(i);
                     screen.Told = true;
@@ -259,7 +234,6 @@ namespace GI_Subtitles.Services.Assist
                 }
                 if (!placed)
                 {
-                    // Covered by one of Kaption's own windows, or the window is too small: no glimpse this time.
                     _regionCount = first;
                     screen.Next = now + ProbeMs;
                     continue;
@@ -273,7 +247,7 @@ namespace GI_Subtitles.Services.Assist
                 AssistSession.Slot slot = s.Readers[i];
                 if (now < slot.Next || (slot.Screen >= 0 && !s.Presence.IsPresent(slot.Screen))) continue;
                 Rectangle area = slot.Reader.Area(client, fixedPlaces);
-                // No answer about its screen this time (the anchor is covered, the window too small): no look either.
+                // Skip the read if the anchor is obscured or outside the window.
                 if ((slot.Screen >= 0 && !s.Screens[slot.Screen].Told)
                     || area.Width <= 0 || area.Height <= 0 || (!slot.Reader.BlacksOutOwnWindows && Touches(area, own)))
                 {
@@ -325,7 +299,7 @@ namespace GI_Subtitles.Services.Assist
                 FrameCopy copied = capture.TryCopyFromLastFrame(regions, buffer);
                 if (copied != FrameCopy.Copied)
                 {
-                    // On another monitor than the one captured: quiet for a while, not a throw every second.
+                    // Back off while the game is on another monitor.
                     _nextLook = now + (copied == FrameCopy.OutsideOutput ? QuietMs : RetryMs);
                     if (copied == FrameCopy.OutsideOutput && Logger.IsDebugEnabled)
                         Logger.Log.Debug("In-game helper: the game is not on the captured screen; looking again in a minute.");
@@ -420,7 +394,7 @@ namespace GI_Subtitles.Services.Assist
             return false;
         }
 
-        /// <summary>Black where one of Kaption's own windows covers a reader's area, so it never reads its own text.</summary>
+        // Mask Kaption windows so readers cannot read their own output.
         private void BlackOutOwnWindows(AssistSession s, byte[] buffer, IReadOnlyList<Rectangle> own)
         {
             if (own.Count == 0) return;
@@ -447,10 +421,7 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>
-        /// Puts the selected game's readers together off the tick (templates are decoded, a stored reading loaded)
-        /// and retires the old ones; nothing is looked at meanwhile.
-        /// </summary>
+        // Decode templates and load saved readings off the tick while readers are paused.
         private void Prepare(string gameKey)
         {
             AssistSession retired = _session;
@@ -474,7 +445,7 @@ namespace GI_Subtitles.Services.Assist
                 AssistSession ready = next;
                 bool posted = _host.Post(() =>
                 {
-                    // Still the game this was prepared for: the tick starts no second preparation while one runs.
+                    // Only one game preparation can run at a time.
                     _session = ready;
                     _costFrom = _clock();
                     _preparing = false;
@@ -488,7 +459,6 @@ namespace GI_Subtitles.Services.Assist
             });
         }
 
-        /// <summary>The background look. One at a time: the tick starts the next only after this one let go.</summary>
         void IThreadPoolWorkItem.Execute()
         {
             byte[] buffer = _buffer;
@@ -512,8 +482,7 @@ namespace GI_Subtitles.Services.Assist
                             AssistSession.Slot slot = s.Readers[item.Index];
                             if (slot.Screen >= 0 && !(s.Presence.IsPresent(slot.Screen) && s.Screens[slot.Screen].LastSeen))
                             {
-                                // Planned while its screen counted; the probe of this frame says the screen is gone. Its
-                                // pixels are skipped, not read: a number on the menu that replaced it is not its number.
+                                // Discard planned reads if this frame shows a different menu.
                                 offset += FrameRegions.BytesFor(_regions[region++]);
                                 continue;
                             }
@@ -558,8 +527,7 @@ namespace GI_Subtitles.Services.Assist
                 offset += bytes;
             }
             s.Presence.Observe(item.Index, seen);
-            // Only now is this frame the one the screen was probed on: a look that was dropped or failed before
-            // here leaves the screen to be probed again, never repeated from an older frame.
+            // Publish only completed probes so a dropped frame cannot reuse an older result.
             screen.Probed = true;
             screen.ProbedSerial = _lookSerial;
             screen.LastSeen = seen;
@@ -635,7 +603,7 @@ namespace GI_Subtitles.Services.Assist
                     + $"{_probes} screen probes, {(_probes > 0 ? _probeTicks * ms / _probes : 0):0.000} ms each (worst {_worstProbeTicks * ms:0.000}).");
                 Logger.Log.Info("In-game helper cost: " + _lastCost);
             }
-            // The tick's counters are only ever a little off when it writes between these two lines: a summary, not a ledger.
+            // Concurrent ticks can make diagnostic totals approximate.
             _copies = 0;
             _copyTicks = _worstCopyTicks = 0;
             _looks = _reads = _probes = 0;
@@ -643,7 +611,7 @@ namespace GI_Subtitles.Services.Assist
             _costFrom = _clock();
         }
 
-        /// <summary>One line for the diagnostic bundle: what is on, how it is doing, what it last cost. No reading is in it.</summary>
+        // Diagnostics include reader status and cost, never readings.
         public string Describe()
         {
             var parts = new List<string> { _on ? "on (" + _onSignature + ")" : "off" };

@@ -1,11 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  StaleBundleDetectionTests.cs
-//  ---------------------------------------------------------------------------
-//  GlitchTip 7884595: a gamedata bundle encrypted under another device key
-//  fails HMAC on every launch and nothing re-downloads it. These tests pin how
-//  that failure is told apart from other bundle problems, which is what lets
-//  SettingsWindow wipe and re-sync only where re-downloading actually helps.
-// ─────────────────────────────────────────────────────────────────────────────
+// A bundle encrypted with a different device key fails authentication on every launch.
+// Distinguish this case so only recoverable failures trigger a fresh download.
 
 using System;
 using System.IO;
@@ -41,7 +35,7 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } catch { /* best-effort */ }
+            try { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } catch { }
         }
 
         private string MetaPath => Path.Combine(_dir, "BundleMeta.json");
@@ -54,8 +48,6 @@ namespace GI_Test
             ["bundle_version"] = 2,
             ["extension"] = new JsonObject { ["game"] = game },
         };
-
-        // ── exception classification ─────────────────────────────────────
 
         [TestMethod]
         public void IsCryptographic_HmacFailure_IsRecognised()
@@ -82,8 +74,6 @@ namespace GI_Test
             Assert.IsFalse(CryptoFailure.IsCryptographic(
                 new InvalidOperationException("no device secret", new IOException("disk"))));
         }
-
-        // ── what Load reports ────────────────────────────────────────────
 
         [TestMethod]
         public void Load_BundleMetaFromAnotherDevice_ReportsStaleMachineBoundFile()
@@ -154,7 +144,6 @@ namespace GI_Test
             engine.Load(_dir, _textMapEnPath, null, Device(ThisDeviceSeed));
             Assert.AreEqual(DialoguePrepareFailure.StaleMachineBoundFile, engine.LastPrepareFailure);
 
-            // What the self-heal produces: the same bundle, re-encrypted under this device's key.
             var device = Device(ThisDeviceSeed);
             device.SaveProtectedJson(MetaPath, Meta("genshin"));
             engine.Load(_dir, _textMapEnPath, null, device);

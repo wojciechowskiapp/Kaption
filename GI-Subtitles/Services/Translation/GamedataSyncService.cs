@@ -1,72 +1,4 @@
-﻿// ─────────────────────────────────────────────────────────────────────────────
-//  GamedataSyncService.cs
-//  ---------------------------------------------------------------------------
-//  Pulls the per-game "gamedata bundle" from the Kaption backend and splits it
-//  into the five prediction-engine files DialogueContextEngine.Load expects:
-//  DialogGraph.gisub, NpcNames.gisub, QuestInfo.gisub, HashToDialogs.gisub,
-//  TalkIndex.gisub.
-//
-//  Before this service (runtime GitHub path — legacy, still used as fallback):
-//    DialogGraphDownloader.DownloadAndBuild() pulled ~127 MB of ExcelBin*.json
-//    from DimbreathBot on first launch, then rebuilt the five files locally.
-//    This put user-side version drift between the graph (latest GitHub) and
-//    the pre-merged translation pack (stuck on last R2 publish) into the
-//    prediction engine — new-in-patch English lines would resolve via
-//    TextMapEN but fail the pack lookup.
-//
-//  Now:
-//    1. GET /api/license/gamedata?game=X   → list of GamedataMetadata rows
-//       (latest-per-game, tier-filtered server-side).
-//    2. Compare against local manifest. Skip if we already have this version.
-//    3. GET /api/license/gamedata/download/<id> via
-//       KaptionApiClient.DownloadGamedataAsync → plaintext bundle JSON.
-//    4. Parse { dialog_graph, hash_to_dialogs, npc_names, talk_index, quest_info }
-//       and split into the five expected files. Each is saved via
-//       FileProtectionHelper.SaveProtectedJson so on-disk layout matches the
-//       legacy DialogGraphDownloader output exactly.
-//    5. If the bundle carries the OPTIONAL sixth section `textmap_en`, write it
-//       to TextMapEN.json as PLAINTEXT (see below).
-//    6. Wipe the plaintext bundle temp file.
-//    7. Update manifest.
-//
-//  Where the files go (same paths DialogueContextEngine.Load already reads):
-//    %APPDATA%\Kaption\<Game>\DialogGraph.gisub
-//    %APPDATA%\Kaption\<Game>\NpcNames.gisub
-//    %APPDATA%\Kaption\<Game>\QuestInfo.gisub
-//    %APPDATA%\Kaption\<Game>\HashToDialogs.gisub
-//    %APPDATA%\Kaption\<Game>\TalkIndex.gisub
-//    %APPDATA%\Kaption\<Game>\TextMapEN.json    (only when `textmap_en` present)
-//    %APPDATA%\Kaption\gamedata-manifest.json   (state tracker)
-//
-//  ── The `textmap_en` section (added for Zenless Zone Zero) ──────────────────
-//
-//  Genshin and HSR key their TextMap by a uint64 xxhash, so `dialog_graph.h`
-//  IS that hash and the public upstream TextMapEN.json resolves it. ZZZ keys
-//  its upstream TextMap by human-readable strings
-//  ("Main_Chat_Chapter01_3000024_01") while DialogueContextBase reads `h` as a
-//  ulong, so the gamedata builder mints its own numeric ids — and the
-//  only map that can resolve them is the one that same build produced.
-//
-//  Rather than publish that map as a second R2 object with its own version
-//  number (two artifacts that must agree forever — the exact shape of bug the
-//  Small/Medium TextMap shard split keeps causing), the builder emits it as a
-//  section of the bundle. One object, one D1 row, one download, and the two
-//  halves cannot drift because they are the same file.
-//
-//  Two properties of this write are load-bearing:
-//    * PLAINTEXT, not SaveProtectedJson. DialogueContextBase.LoadCore reads
-//      textMapEnPath with File.Exists + File.OpenRead and never consults
-//      FileProtectionHelper for it. A .gisub here would be invisible.
-//    * SINGLE WRITER. For a game whose bundle carries this section,
-//      GameDataUpdateService.IsUpstreamMirrored must be false for every
-//      language, so nothing else ever writes TextMapEN.json for that game.
-//      GameDataBootstrapService relies on the same predicate to know it must
-//      not hard-fail on a missing TextMapEN before this sync has run.
-//
-//  Threading: caller invokes SyncAsync on a background Task — never blocks UI.
-// ─────────────────────────────────────────────────────────────────────────────
-
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -85,23 +17,22 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>Outcome counters from one <see cref="GamedataSyncService.SyncAsync"/> call.</summary>
     public sealed class GamedataSyncResult
     {
         public bool Downloaded { get; internal set; }
         public bool UpToDate { get; internal set; }
         public bool Skipped { get; internal set; }
         public bool Failed { get; internal set; }
-        /// <summary>For the player's line when this bundle was the only source of the game's own text.</summary>
+        /// <summary>
+        /// Report a failure to the player when only this bundle can supply the game's text.
+        /// </summary>
         public DictionarySyncStatus Status { get; internal set; }
         public long MissingBytes { get; internal set; }
         public string Message { get; internal set; }
     }
 
-    /// <summary>
-    /// One pass of the gamedata-bundle pull for a single game. Stateless
-    /// beyond the on-disk manifest — safe to construct multiple times.
-    /// </summary>
+    // Install prediction data off the UI thread from the release paired with the translation pack.
+    // ZZZ's upstream keys are strings. Only the same bundle's English map can resolve its generated numeric IDs.
     public sealed class GamedataSyncService
     {
         private static string ManifestPath => Path.Combine(GameDataPaths.Root, "gamedata-manifest.json");
@@ -123,15 +54,8 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// Sync the gamedata bundle for one game. Returns a summary — success
-        /// is <c>result.Downloaded || result.UpToDate</c>.
-        /// <paramref name="pairFileVersionId"/>: id of the installed translation
-        /// pack, so the server can return the bundle released with it.
-        /// <paramref name="showProgress"/>: the player waits for this download, so the Start page shows it.
-        /// <paramref name="repair"/>: as in <see cref="DictionarySyncService.SyncAsync"/>.
-        /// One pass per game at a time: the start's subtitle check and the load ask for the same bundle together, and the
-        /// second one waits and takes the first one's answer. It asks for itself when that answer is not for it: another
-        /// pack's bundle, a pass its own caller stopped, or a repair the pass did not make.
+        /// Share one sync per game across startup and load. A different pack, cancelled pass or outstanding repair
+        /// requires a separate attempt after the current one finishes.
         /// </summary>
         public async Task<GamedataSyncResult> SyncAsync(
             string game, CancellationToken ct, string pairFileVersionId = null,
@@ -142,7 +66,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 var running = Running.GetOrAdd(game ?? "", mine);
                 if (running == mine) break;
-                if (showProgress) running.ShowProgress = true;   // this caller's player waits for the same download
+                if (showProgress) running.ShowProgress = true;
                 GamedataSyncResult other;
                 try { other = await running.Answer.Task.WaitAsync(ct).ConfigureAwait(false); }
                 catch (OperationCanceledException)
@@ -155,7 +79,8 @@ namespace GI_Subtitles.Services.Translation
                     if (other.Downloaded) return other;
                     continue;
                 }
-                // The files are new for whoever fetched them: said twice, the start would ask for a restart it does not need.
+                // Only the original caller reports new files.
+                // Counting twice would prompt an unnecessary restart.
                 return other.Downloaded ? new GamedataSyncResult { UpToDate = true } : other;
             }
 
@@ -175,12 +100,13 @@ namespace GI_Subtitles.Services.Translation
 
         private static readonly ConcurrentDictionary<string, Pass> Running = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>A sync under way. Its answer is null when it has none for others.</summary>
         private sealed class Pass(string pair)
         {
             private volatile bool _showProgress;
             public string Pair { get; } = pair;
-            /// <summary>A player waits for it. A caller that joins later can switch it on.</summary>
+            /// <summary>
+            /// A later caller waiting on the same download can enable progress.
+            /// </summary>
             public bool ShowProgress { get => _showProgress; set => _showProgress = value; }
             public TaskCompletionSource<GamedataSyncResult> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -226,7 +152,6 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // Ask the server what the latest bundle is for this game.
             IReadOnlyList<GamedataMetadata> remoteBundles;
             try
             {
@@ -238,7 +163,7 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedException ex)
             {
                 Logger.Log.Warn($"GamedataSync: listing returned 401 — {ex.Message}");
-                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { }
                 result.Failed = true;
                 result.Status = DictionarySyncStatus.NotSignedIn;
                 result.Message = "Please sign in again.";
@@ -246,9 +171,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (ForbiddenException ex)
             {
-                // Tier-gated — not all accounts get gamedata bundles. Fall back
-                // to the runtime DialogGraphDownloader path like the "no bundle
-                // published" branch below.
+                // Lack of bundle access still permits a local graph build where supported.
                 Logger.Log.Info($"GamedataSync: /gamedata returned 403 — tier-gated. {ex.Message}");
                 result.Skipped = true;
                 result.Status = DictionarySyncStatus.NothingListed;
@@ -257,9 +180,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (ApiUnavailableException ex)
             {
-                // Silent: prediction engine still works with the legacy
-                // DialogGraphDownloader path or a previously-installed
-                // bundle. A network wobble shouldn't scare the user.
+                // A cached bundle or local build can keep prediction working during an outage.
                 Logger.Log.Info($"GamedataSync: offline ({ex.Message}) — using cached bundle.");
                 result.Skipped = true;
                 result.Status = DictionarySyncStatus.Offline;
@@ -281,8 +202,7 @@ namespace GI_Subtitles.Services.Translation
                 .FirstOrDefault();
             if (latest == null)
             {
-                // No bundle published yet — desktop falls back to the legacy
-                // runtime build path. Not a failure.
+                // An unpublished bundle is an expected condition.
                 result.Skipped = true;
                 result.Status = DictionarySyncStatus.NothingListed;
                 result.Message = $"No gamedata bundle available for {game} yet — using runtime build.";
@@ -292,14 +212,8 @@ namespace GI_Subtitles.Services.Translation
 
             var manifest = LoadManifest();
             string key = ManifestKey(game);
-            // Same "compare by sha256, not by UUID" pattern as
-            // DictionarySyncService — the gamedata publish script UPSERTs the
-            // gamedata_versions row on conflict (keeps id stable), so
-            // comparing by GamedataVersionId alone would miss in-place
-            // content updates. sha256 changes on every re-encrypt
-            // (random AES-CBC IV), so it catches every real publish.
-            // Legacy manifests without FileSha256 force a one-shot
-            // re-download.
+            // Server upserts can preserve the ID. The encrypted SHA-256 changes with each fresh IV, so it detects republication.
+            // Download once when older manifests lack the digest.
             if (repair != FileRepair.None && manifest.TryGetValue(key, out var broken) && broken != null)
                 Mark(broken, repair);   // a full disk may have kept the first save out
             bool shaMatches = manifest.TryGetValue(key, out var existing)
@@ -319,8 +233,8 @@ namespace GI_Subtitles.Services.Translation
                 return result;
             }
 
-            // Download to a plaintext temp file. DownloadGamedataAsync handles
-            // the KAPD-magic distribution-layer decrypt in place.
+            // The download client removes KAPD encryption in place,
+            // leaving a temporary plaintext bundle.
             GameDataPaths.EnsureGameDir(game);
             string tmpBundle = Path.Combine(GameDataPaths.GameDir(game), "gamedata-bundle.tmp");
             TryDelete(tmpBundle);
@@ -343,7 +257,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // The caller stopped it (a game switch, the app closing): nothing failed.
+                // A game switch or shutdown can cancel the request normally.
                 Logger.Log.Info("GamedataSync: download cancelled.");
                 TryDelete(tmpBundle);
                 result.Failed = true;
@@ -353,7 +267,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (ApiUnavailableException ex)
             {
-                // The network, mid-download: the next sync tries again (the pack download's rule, KAPTION-DESKTOP-3).
+                // Retry interrupted transfers on the next sync (KAPTION-DESKTOP-3).
                 Logger.Log.Warn($"GamedataSync: download failed on the network: {ex.Message}");
                 TryDelete(tmpBundle);
                 result.Failed = true;
@@ -364,7 +278,7 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedException ex)
             {
                 Logger.Log.Warn($"GamedataSync: download returned 401 — {ex.Message}");
-                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                try { _license?.ReportRemoteRevocation($"GamedataSync 401: {ex.Message}", session.DeviceSessionJwt); } catch { }
                 TryDelete(tmpBundle);
                 result.Failed = true;
                 result.Status = DictionarySyncStatus.NotSignedIn;
@@ -402,15 +316,8 @@ namespace GI_Subtitles.Services.Translation
                 $"GamedataSync: fetched {bundleBytes:N0} plaintext bytes in " +
                 $"{dlWatch.ElapsedMilliseconds} ms ({mbPerSec:0.#} MB/s). Splitting bundle...");
 
-            // Parse + split — see InstallBundleFromFile.
-            //
-            // The call is wrapped in try/finally with an unconditional
-            // TryDelete(tmpBundle). The bundle is briefly on disk as plaintext
-            // JSON between decrypt (DownloadEncryptedAsync) and per-section
-            // machine-bound re-encrypt (SaveProtectedJson), and we don't want a
-            // crash mid-split to leave that plaintext lying around — it'd
-            // defeat the point of the machine-bound re-encryption the rest of
-            // the pipeline does.
+            // Always remove the decrypted bundle, even if splitting fails.
+            // Leaving it would defeat local file protection.
             BundleInstallResult install;
             try
             {
@@ -460,41 +367,21 @@ namespace GI_Subtitles.Services.Translation
             return result;
         }
 
-        /// <summary>
-        /// Bundle key carrying the numeric-keyed EN TextMap that resolves
-        /// <c>dialog_graph.h</c>. Optional and ZZZ-only today — see the file
-        /// header. Kept as a constant so the builder, this service and
-        /// the local bundle splitter can be grepped as one unit.
-        /// </summary>
+        // For bundle-supplied TextMapEN.json, disable every upstream mirror to prevent competing writers.
+        // The dialogue loader opens this map directly as plaintext.
         internal const string TextMapEnSection = "textmap_en";
 
-        /// <summary>Outcome of one <see cref="InstallBundleFromFile"/> call.</summary>
         internal sealed class BundleInstallResult
         {
             public bool Success { get; internal set; }
             public string Message { get; internal set; }
             public bool DiskFull { get; internal set; }
             public long SplitMs { get; internal set; }
-            /// <summary>True when the bundle carried <see cref="TextMapEnSection"/>
-            /// and <c>TextMapEN.json</c> was written from it.</summary>
             public bool TextMapEnInstalled { get; internal set; }
-            /// <summary>True when the bundle carried a `characters` section and it was written.</summary>
             public bool CharactersInstalled { get; internal set; }
         }
 
-        /// <summary>
-        /// Validate a plaintext bundle on disk and split it into the per-file
-        /// outputs <c>DialogueContextEngine.Load</c> reads. Does no network and
-        /// no manifest I/O, so tests can drive it directly with a hand-built
-        /// bundle — which is the only way to cover the "bundle installs, then
-        /// resolves nothing" failure mode without a live licence session.
-        ///
-        /// Leaves the game folder untouched on every rejection path.
-        ///
-        /// Static and protector-injected on purpose: a test needs neither a
-        /// <see cref="KaptionApiClient"/> nor a <see cref="LicenseService"/> to
-        /// exercise it.
-        /// </summary>
+        // Reject invalid bundles before writing anything into the game folder.
         internal static BundleInstallResult InstallBundleFromFile(
             string bundlePath, string game, FileProtectionHelper protector)
         {
@@ -503,10 +390,8 @@ namespace GI_Subtitles.Services.Translation
 
             GameDataPaths.EnsureGameDir(game);
 
-            // `textmap_en` is staged next to its destination and only moved
-            // into place after every gate passes. The section arrives BEFORE
-            // `extension.game` in the byte stream, so writing it eagerly would
-            // contaminate the game folder with a bundle we are about to reject.
+            // textmap_en arrives before extension.game.
+            // Stage it until we know the bundle belongs to this game.
             string stagedTextMapEn = Path.Combine(
                 GameDataPaths.GameDir(game), "TextMapEN.json.bundle.tmp");
             TryDelete(stagedTextMapEn);
@@ -529,11 +414,8 @@ namespace GI_Subtitles.Services.Translation
                 }
 
                 var bundleVersion = ReadInt(bundle["bundle_version"]);
-                // v1: original Genshin-only format, no extension field.
-                // v2: adds `extension.game` so DialogueContextBase can gate
-                // load on matching game identity. Both write the same five
-                // split files; v2 additionally drops a BundleMeta.json sidecar
-                // and may carry the optional `textmap_en` section.
+                // V1 has no extension. V2 adds game identity, a
+                // BundleMeta sidecar and an optional English map.
                 if (bundleVersion != 1 && bundleVersion != 2)
                 {
                     Logger.Log.Warn($"GamedataSync: unknown bundle_version={bundleVersion}; refusing to install.");
@@ -541,11 +423,8 @@ namespace GI_Subtitles.Services.Translation
                     return outcome;
                 }
 
-                // v2 game-identity gate: if the bundle declares a game, it
-                // MUST match the game we asked for. Mismatch means we got
-                // the wrong R2 object — refuse rather than cross-pollinate
-                // the per-game data folders. v1 bundles have no extension
-                // block and are tolerated (legacy).
+                // A declared game mismatch means the wrong R2 object.
+                // Never mix files across games.
                 string bundleGame = bundle["extension"]?["game"]?.ToString();
                 if (bundleVersion >= 2 && !string.IsNullOrEmpty(bundleGame) &&
                     !string.Equals(bundleGame, game, StringComparison.OrdinalIgnoreCase))
@@ -557,11 +436,8 @@ namespace GI_Subtitles.Services.Translation
                     return outcome;
                 }
 
-                // Map bundle keys → on-disk filenames. All five must be
-                // present; if any is missing the build is broken and we
-                // shouldn't half-install it. `textmap_en` is deliberately NOT
-                // in this list: Genshin/HSR bundles and every v1 bundle
-                // legitimately omit it.
+                // All five indexes are required.
+                // V1, Genshin and Star Rail bundles can legitimately omit textmap_en.
                 var expectedSections = new (string bundleKey, string jsonPath)[]
                 {
                     ("dialog_graph",    GameDataPaths.DialogGraphJson(game)),
@@ -585,18 +461,13 @@ namespace GI_Subtitles.Services.Translation
                 {
                     foreach (var (k, jsonPath) in expectedSections)
                     {
-                        // SaveProtectedJson serialises + encrypts machine-
-                        // bound + removes any stale plaintext sibling.
-                        // Exactly what the legacy DialogGraphDownloader path
-                        // does, so DialogueContextEngine.Load reads the
-                        // result transparently.
+                        // Protect each section and remove its plaintext sibling so the
+                        // loader sees the same format as a local build.
                         protector.SaveProtectedJson(jsonPath, bundle[k]);
                     }
 
-                    // v2 sidecar: persist { bundle_version, extension.game }
-                    // so DialogueContextBase.ValidateBundleMeta can enforce
-                    // the game-identity match at load time. v1 bundles skip
-                    // this — ValidateBundleMeta tolerates a missing file.
+                    // Persist bundle_version and extension.game so the
+                    // loader can recheck game identity.
                     if (bundleVersion >= 2)
                     {
                         var meta = new JsonObject
@@ -610,8 +481,7 @@ namespace GI_Subtitles.Services.Translation
                         protector.SaveProtectedJson(GameDataPaths.BundleMetaJson(game), meta);
                     }
 
-                    // Optional `characters` section (Characters page, Ctrl+Q overview). Not
-                    // needed for dialogue, so a failed write is logged, never fatal.
+                    // Character data is optional. Its absence must not disable dialogue.
                     if (bundle["characters"] is JsonObject characters)
                     {
                         try
@@ -625,16 +495,8 @@ namespace GI_Subtitles.Services.Translation
                         }
                     }
 
-                    // Optional sixth section — see the file header. Committed
-                    // LAST, after the five required files are on disk, so a
-                    // half-installed bundle never leaves a fresh TextMapEN
-                    // pointing at a stale graph.
-                    //
-                    // A bundle that HAD the section but couldn't land it fails
-                    // the whole install. Reporting success would stamp the
-                    // manifest, and the next launch would see a matching
-                    // version + sha and skip the re-download — leaving a graph
-                    // whose every hash resolves to nothing, permanently.
+                    // Commit the English map last so it never points to an old graph. A failed map write must block the manifest
+                    // update or the next sync could skip a bundle whose hashes cannot resolve.
                     if (stagedTextMapEn != null)
                     {
                         bool committed = CommitStagedTextMapEn(game, stagedTextMapEn);
@@ -665,35 +527,20 @@ namespace GI_Subtitles.Services.Translation
             }
             finally
             {
-                // Only non-null here if we bailed before committing it.
                 if (stagedTextMapEn != null) TryDelete(stagedTextMapEn);
             }
         }
 
-        /// <summary>
-        /// Parse the bundle into a JsonObject, EXCEPT for
-        /// <see cref="TextMapEnSection"/>, which is copied straight to
-        /// <paramref name="stagePath"/> without ever entering the DOM.
-        ///
-        /// That section is ~22 MB of flat string→string JSON for ZZZ; putting
-        /// it through the node DOM would add roughly 100 MB of transient heap
-        /// to a startup-path operation for no benefit, since its only
-        /// destination is a file. Bundles are emitted minified, so the byte
-        /// range copied here is exactly what a compact re-serialization would
-        /// produce. Every other section is read as a node, so Genshin/HSR
-        /// bundles behave identically.
-        /// </summary>
+        // Copy the minified 22 MB ZZZ map directly to staging.
+        // Materializing it as JSON nodes costs about 100 MB extra.
         private static JsonObject ReadBundleStagingTextMap(
             string bundlePath, string stagePath, out bool hasTextMapEn)
         {
             hasTextMapEn = false;
             var bundle = new JsonObject();
 
-            // Memory-mapped, not File.ReadAllBytes: ZZZ bundles are ~58 MB and
-            // Genshin ~26 MB, so buffering one would put a large-object array on
-            // the heap during a startup-path install. Mapping keeps the bytes in
-            // the OS page cache, which is the same reason AesCtrFileProtection
-            // maps rather than reads.
+            // Memory-map the bundle to avoid large startup
+            // allocations (58 MB for ZZZ, 26 MB for Genshin).
             var fileInfo = new FileInfo(bundlePath);
             if (fileInfo.Length == 0)
                 throw new JsonException($"Bundle '{bundlePath}' is empty.");
@@ -776,12 +623,6 @@ namespace GI_Subtitles.Services.Translation
             return 0;
         }
 
-        /// <summary>
-        /// Move the staged TextMapEN into place and drop every cache derived
-        /// from the previous one. Returns false (and logs) on failure; the
-        /// caller then fails the whole install so the manifest is not stamped
-        /// and the next launch re-downloads.
-        /// </summary>
         private static bool CommitStagedTextMapEn(string game, string stagePath)
         {
             string finalPath = GameDataPaths.TextMapJson(game, "EN");
@@ -789,15 +630,11 @@ namespace GI_Subtitles.Services.Translation
             {
                 SafeFile.Replace(stagePath, finalPath);
 
-                // The sidecar belongs to the upstream-mirror path. Leaving a
-                // stale one behind would let a future mirrored fetch think it
-                // already has this content under an ETag that describes a
-                // completely different file.
+                // The old mirror ETag describes different content
+                // and could suppress a future fetch.
                 TryDelete(GameDataPaths.TextMapMetaJson(game, "EN"));
 
-                // Merged matcher caches and the serialized index were built
-                // against the previous EN corpus. Same sweep the upstream
-                // update path runs after it replaces a TextMap.
+                // Merged dictionaries and matcher indexes depend on the previous English map.
                 int invalidated = GameDataUpdateService.InvalidateDownstreamCaches(
                     GameDataPaths.GameDir(game), "EN");
 
@@ -817,18 +654,8 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>
-        /// Returns true when every bundle-derived .gisub exists on disk for
-        /// the game. If any is missing we need to redownload, even if the
-        /// manifest says we already installed this version — user may have
-        /// deleted files manually or disk may have gone bad.
-        ///
-        /// <paramref name="expectTextMapEn"/> comes from the manifest row and
-        /// extends the same reasoning to the bundle-carried TextMapEN: a user
-        /// who deletes it would otherwise be stuck with a graph whose every
-        /// hash resolves to nothing, and the manifest would happily say
-        /// "up-to-date" forever.
-        /// </summary>
+        // A current manifest does not prove the files still exist.
+        // Require the English map too when the bundle supplied it.
         private bool LocalBundleIsComplete(string game, bool expectTextMapEn)
         {
             if (expectTextMapEn && !File.Exists(GameDataPaths.TextMapJson(game, "EN")))
@@ -841,10 +668,7 @@ namespace GI_Subtitles.Services.Translation
                 && _protector.FileExists(GameDataPaths.QuestInfoJson(game));
         }
 
-        /// <summary>
-        /// Asks the next <see cref="SyncAsync"/> for the installed bundle again, its files staying in place until then.
-        /// True when there is a row to mark.
-        /// </summary>
+        // Keep installed files in place pending repair.
         internal static bool MarkForRepair(string game, FileRepair repair, string manifestPath)
         {
             if (string.IsNullOrWhiteSpace(game))
@@ -867,14 +691,13 @@ namespace GI_Subtitles.Services.Translation
             if (repair == FileRepair.Damaged) row.RepairedSha256 = row.FileSha256;
         }
 
-        /// <summary>False once the installed bundle has been downloaded a second time for having broken files.</summary>
+        // Allow one repeat download per damaged publication.
         internal static bool MayRepairDamage(string game) =>
             !LoadManifest().TryGetValue(ManifestKey(game), out var row) || row == null || row.Refetch
             || string.IsNullOrEmpty(row.RepairedSha256) || !string.Equals(row.RepairedSha256, row.FileSha256, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// The machine-bound files a bundle install writes for <paramref name="game"/>: the five
-        /// dialogue sections and the BundleMeta sidecar. Not TextMapEN.json (plaintext) or Characters.
+        /// The protected set excludes plaintext TextMapEN and optional character data.
         /// </summary>
         public static IReadOnlyList<string> MachineBoundDialogueFiles(string game) => new[]
         {
@@ -948,37 +771,23 @@ namespace GI_Subtitles.Services.Translation
             catch (UnauthorizedAccessException ex) { Logger.Log.Warn($"GamedataSync: access denied deleting {path}: {ex.Message}"); }
         }
 
-        /// <summary>
-        /// Row shape of <c>gamedata-manifest.json</c>. Kept distinct from
-        /// DictionarySync's <c>ManifestEntry</c> so a schema change on one
-        /// side can't silently break the other.
-        /// </summary>
+        /// <summary>Keep gamedata and pack manifest schemas independent.</summary>
         public sealed class GamedataManifestEntry
         {
             public string Game { get; set; }
             public string Version { get; set; }
             public string GamedataVersionId { get; set; }
-            /// <summary>
-            /// sha256 (hex) of the encrypted .gisub-dist bytes on R2.
-            /// Primary "has this bundle changed?" signal — see SyncAsync
-            /// for rationale. Null on manifests from builds before this
-            /// field existed; treated as "force one re-download".
-            /// </summary>
             public string FileSha256 { get; set; }
             public long DownloadedAtUnix { get; set; }
             public long FileSizeBytes { get; set; }
 
             /// <summary>
-            /// True when this bundle carried the <c>textmap_en</c> section and
-            /// we wrote <c>TextMapEN.json</c> from it. Drives the completeness
-            /// check on subsequent launches. Absent (false) on manifests
-            /// written before the section existed and on Genshin/HSR, where
-            /// TextMapEN comes from the public mirror instead.
+            /// A missing flag means the upstream mirror supplies the English map.
             /// </summary>
             public bool TextMapEnFromBundle { get; set; }
-            /// <summary>The installed files cannot be read: the next sync downloads the bundle again whatever its version.</summary>
+            /// <summary>Unreadable files override a matching version.</summary>
             public bool Refetch { get; set; }
-            /// <summary>The <see cref="FileSha256"/> already downloaded again once because its files were broken.</summary>
+            /// <summary>Track the digest already retried for damage.</summary>
             public string RepairedSha256 { get; set; }
         }
     }

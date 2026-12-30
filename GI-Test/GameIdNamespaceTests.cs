@@ -1,28 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  GameIdNamespaceTests.cs
-//  ---------------------------------------------------------------------------
-//  A game id lives in three namespaces at once and NOTHING in the build makes
-//  them agree:
-//
-//    1. wire id   — `zzz`. R2 key, D1 `game`, CLI `--game`, and the value
-//                   GameDialogueContextFactory gates the bundle on. Derived as
-//                   GameId.ToLowerInvariant().
-//    2. folder id — `ZZZ`. GameRegionProfile.GameId, which also names
-//                   %APPDATA%\Kaption\<GameId>\.
-//    3. resource  — `Game_ZZZ`. Built at RUNTIME by L("Game_" + tag, tag) and
-//                   therefore invisible to the XAML resource check,
-//                   which only walks literal {StaticResource ...} references.
-//
-//  Namespace 1 already has cover (StrategyUnitTests.Factory_EveryRegisteredGame_*).
-//  Namespace 3 had none, and it is the one that fails SILENTLY: WPF resource
-//  keys are case-sensitive, L() swallows the miss and returns its fallback, so
-//  a `Game_zzz` / `Game_ZZZ` mismatch surfaces as a restart prompt reading
-//  "Switching from Genshin Impact to ZZZ" — a cosmetic-looking symptom nobody
-//  traces back to a key.
-//
-//  Data-driven off GameRegionProfile.RegisteredProfiles so game #4 is covered
-//  the moment it is registered, without anyone remembering to come back here.
-// ─────────────────────────────────────────────────────────────────────────────
+// WPF silently falls back on a case mismatch. Runtime keys such as Game_ZZZ bypass static XAML checks.
 
 using System;
 using System.Collections.Generic;
@@ -37,40 +13,18 @@ namespace GI_Test
     [TestClass]
     public class GameIdNamespaceTests
     {
-        /// <summary>
-        /// The two shipped UI dictionaries. Only one is merged at a time
-        /// (App.xaml.cs swaps the Source on the single Strings entry), so a key
-        /// missing from any one of them degrades for the users on that locale
-        /// and for nobody else — exactly the kind of gap that survives a manual
-        /// check.
-        /// </summary>
+        // The app loads one locale at a time, so check both dictionaries.
         private static readonly string[] Cultures = { "en-US", "pl-PL" };
 
-        /// <summary>
-        /// Load a compiled Strings dictionary out of the GI-Subtitles assembly.
-        ///
-        /// <para>The BAML that ships in the assembly is what gets asserted, not
-        /// the .xaml on disk: a file can be present and correct while being
-        /// excluded from the build, and it is the compiled copy that
-        /// <c>L()</c> reads at runtime.</para>
-        /// </summary>
+        // Load compiled BAML to catch dictionaries left out of the assembly.
         private static ResourceDictionary LoadStrings(string culture)
         {
-            // The "pack" WebRequest prefix is registered by Application's static
-            // constructor, which in a normal run fires when the app starts. A
-            // test host never constructs an Application, so without this the
-            // load dies on NotSupportedException("The URI prefix is not
-            // recognized") — a message that reads like a bad Uri rather than a
-            // missing initialisation. Running the class constructor is enough;
-            // instantiating Application would need an STA thread and would
-            // publish a global Application.Current the rest of the suite can see.
+            // Application's static constructor registers pack URIs.
+            // Creating an instance would require STA and leak Application.Current.
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
                 typeof(Application).TypeHandle);
 
-            // Asked of a type in the assembly rather than written out: the
-            // project is GI-Subtitles but the assembly is Kaption, and a
-            // hardcoded name here would break on the next rename with an
-            // "unable to locate resource" that reads like a missing file.
+            // The GI-Subtitles project builds the Kaption assembly.
             string assembly = typeof(GameRegionProfile).Assembly.GetName().Name;
 
             var uri = new Uri(
@@ -110,11 +64,7 @@ namespace GI_Test
         [TestMethod]
         public void EveryRegisteredGame_DisplayNameKeyMatchesTheRegistryDisplayName()
         {
-            // en-US is the authoring locale, so DisplayName in the registry and
-            // Game_<GameId> in Strings.en-US.xaml are two copies of one string
-            // read by different call sites (the Dashboard strip vs. the restart
-            // prompt). If they drift, the user sees two names for one game
-            // inside a single session.
+            // Dashboard and restart prompts must agree on the English name.
             ResourceDictionary dict = LoadStrings("en-US");
 
             foreach (var profile in GameRegionProfile.RegisteredProfiles)
@@ -130,11 +80,7 @@ namespace GI_Test
         [TestMethod]
         public void EveryRegisteredGame_GameIdSurvivesTheAppDataPathSanitiser()
         {
-            // The second namespace. GameDataPaths.Sanitise strips path-hostile
-            // characters and preserves case verbatim, so %APPDATA%\Kaption\<dir>\
-            // is the GameId spelled exactly as the registry spells it. A GameId
-            // that did NOT survive would split one game's data across two
-            // folders — the bundle written to one, the engine reading the other.
+            // Sanitizing a game ID differently can split bundle writes and engine reads across folders.
             foreach (var profile in GameRegionProfile.RegisteredProfiles)
             {
                 string dir = GameDataPaths.GameDir(profile.GameId);
@@ -147,11 +93,7 @@ namespace GI_Test
         [TestMethod]
         public void EveryRegisteredGame_WireIdIsTheLowercasedGameId()
         {
-            // Pins the derivation the other two namespaces are defined against.
-            // Anything that makes ToLowerInvariant() lossy or ambiguous — a
-            // GameId carrying padding, or two profiles collapsing onto one wire
-            // id — breaks the R2 key, the D1 row and the bundle gate together,
-            // in three different-looking ways.
+            // Lowercase wire IDs must stay unique across R2, D1 and bundle lookup.
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var profile in GameRegionProfile.RegisteredProfiles)

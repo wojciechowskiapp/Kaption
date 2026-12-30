@@ -5,48 +5,31 @@ using GI_Subtitles.Services.QuickTranslate;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>What a line of the hint card is.</summary>
     public enum HintEntryKind
     {
-        /// <summary>A shortcut and what it does, on the sheet.</summary>
         SheetRow,
-        /// <summary>The sheet's last line: the way back to it.</summary>
         SheetFooter,
-        /// <summary>The answer to a key the player has just pressed.</summary>
         Echo,
-        /// <summary>Why no line shows right now.</summary>
         StateTip,
         /// <summary>A shortcut nobody asked about; the only kind with a lifetime budget.</summary>
         TeachingTip,
     }
 
-    /// <summary>A string of the card that names no shortcut: its key in the Strings dictionaries and the English text.</summary>
     public readonly record struct HintText(string Key, string Fallback);
 
-    /// <summary>
-    /// One line the card can say. <see cref="KeyId"/> is the shortcut it names (0: none): a sheet row draws the
-    /// player's own binding beside its label, every other line holds {0} where the binding goes.
-    /// <see cref="LeadKey"/> is a first sentence borrowed from another screen, so the game and Kaption's window never
-    /// say two different things.
-    /// </summary>
+    // Sheet rows show the binding separately. Other lines use {0} for the player's binding.
+    // Reuse the Start card's wording so both surfaces agree.
     public sealed record HintEntry(string Id, HintEntryKind Kind, int KeyId, string TextKey, string Fallback,
         string LeadKey = null, string LeadFallback = null, double Seconds = 0);
 
-    /// <summary>
-    /// The player's shortcuts as text ("Ctrl+Shift+H"), by hotkey id. A shortcut that is not bound, or that Windows
-    /// refused to register, has no text, and nothing that names it is shown.
-    /// </summary>
+    // Hide lines naming an unbound shortcut or one Windows refused to register.
     public readonly struct HintBindings
     {
         private readonly IReadOnlyDictionary<int, string> _byId;
 
         public HintBindings(IReadOnlyDictionary<int, string> byId) => _byId = byId;
 
-        /// <summary>
-        /// Reads the shortcuts the card names, once. <paramref name="describe"/> is
-        /// <see cref="HotkeySettingsManager.DescribeBinding"/> in the app; it reads the settings file, so the caller
-        /// keeps the result and reads again when the shortcuts change.
-        /// </summary>
+        // Cache bindings until they change because each lookup reads the settings file.
         public static HintBindings From(Func<int, string> describe)
         {
             var byId = new Dictionary<int, string>(HintCatalog.KeyIds.Count);
@@ -56,26 +39,19 @@ namespace GI_Subtitles.Services.Hints
             return new HintBindings(byId);
         }
 
-        /// <summary>"Ctrl+Q" for a bound shortcut, else null.</summary>
         public string Of(int keyId) =>
             _byId != null && _byId.TryGetValue(keyId, out string text) && !string.IsNullOrEmpty(text) ? text : null;
 
-        /// <summary>Whether the line can be said: it names no shortcut, or one the player can press.</summary>
         public bool Allows(HintEntry entry) => entry != null && (entry.KeyId == 0 || Of(entry.KeyId) != null);
     }
 
-    /// <summary>
-    /// Everything the in-game hint card says: the
-    /// sheet's rows, the echoes, the tips and the strip's buttons. Local, no network. The card's view reads each text
-    /// with its key and falls back to the English here.
-    /// </summary>
+    // Resolve hints locally with an English fallback. No network access.
     public static class HintCatalog
     {
-        // The ids HotkeySettingsManager.GetDefaultSettings gives its shortcuts.
+        // IDs must match HotkeySettingsManager.GetDefaultSettings.
         public const int KeyToggleTranslation = 9000, KeyHideSubtitles = 9002, KeyShowDialogueFrame = 9003,
             KeyQuickTranslate = 9005, KeyFixLine = HotkeySettingsManager.FixLineHotkeyId;
 
-        /// <summary>Every shortcut the card names: what <see cref="HintBindings.From"/> reads.</summary>
         public static IReadOnlyList<int> KeyIds { get; } =
             new[] { KeyToggleTranslation, KeyHideSubtitles, KeyShowDialogueFrame, KeyQuickTranslate, KeyFixLine };
 
@@ -85,7 +61,6 @@ namespace GI_Subtitles.Services.Hints
 
         public static readonly HintText SheetHeader = new("Hint_Sheet_Header", "Kaption · shortcuts");
 
-        /// <summary>The sheet's rows, in the order they are drawn.</summary>
         public static IReadOnlyList<HintEntry> SheetRows { get; } = new[]
         {
             new HintEntry("key-quick-translate", HintEntryKind.SheetRow, KeyQuickTranslate, "Hint_Key_9005", "Translate any text on screen"),
@@ -118,7 +93,6 @@ namespace GI_Subtitles.Services.Hints
         public static readonly HintEntry TipNoMatch = new("no-match", HintEntryKind.StateTip, 0,
             "Hint_Tip_NoMatch", "Check that the game's text is in English.",
             LeadKey: "shell_Card_NoMatch", LeadFallback: "Kaption sees text but can't find the line");
-        // Why reads wait, while Kaption keeps the frame on a window that cannot carry it (MainWindow.HoldRead).
         public static readonly HintEntry TipAreaHeldSmall = new("area-held-small", HintEntryKind.StateTip, 0,
             "Hint_Tip_AreaSmall", "The game's window is too small, so Kaption can't read the dialogue. Make it bigger.");
         public static readonly HintEntry TipAreaHeldOff = new("area-held-off", HintEntryKind.StateTip, 0,
@@ -128,7 +102,6 @@ namespace GI_Subtitles.Services.Hints
         public static readonly HintEntry TipFixLine = new("fix-line", HintEntryKind.TeachingTip, KeyFixLine,
             "Hint_Tip_FixLine", "A line reads wrong? Press {0} and write a better one. It works right away.");
 
-        /// <summary>The two tips nobody asked for, in the order they are considered.</summary>
         public static IReadOnlyList<HintEntry> TeachingTips { get; } = new[] { TipQuickTranslate, TipFixLine };
 
         public static readonly HintText StripPin = new("Hint_Strip_Pin", "Keep on screen");
@@ -139,7 +112,6 @@ namespace GI_Subtitles.Services.Hints
         public static readonly HintText StripNeverThis = new("Hint_Strip_NeverThis", "Don't show this again");
         public static readonly HintText StripNever = new("Hint_Strip_Never", "Don't show again");
 
-        /// <summary>Every line that can name a shortcut.</summary>
         public static IReadOnlyList<HintEntry> Entries { get; } = new[]
         {
             SheetRows[0], SheetRows[1], SheetRows[2], SheetRows[3], SheetFooter,
@@ -147,7 +119,6 @@ namespace GI_Subtitles.Services.Hints
             TipSubtitlesHidden, TipNoDialogue, TipNoMatch, TipAreaHeldSmall, TipAreaHeldOff, TipQuickTranslate, TipFixLine,
         };
 
-        /// <summary>Every string without a shortcut in it.</summary>
         public static IReadOnlyList<HintText> Labels { get; } =
             new[] { SheetHeader, SheetFooterNoKey, StripPin, StripUnpin, StripMove, StripHide, StripNeverThis, StripNever };
 
@@ -159,7 +130,6 @@ namespace GI_Subtitles.Services.Hints
             return false;
         }
 
-        /// <summary>The rows whose shortcut the player can press, in order.</summary>
         public static List<HintEntry> RowsFor(HintBindings bindings)
         {
             var rows = new List<HintEntry>(SheetRows.Count);
@@ -168,11 +138,10 @@ namespace GI_Subtitles.Services.Hints
             return rows;
         }
 
-        /// <summary>How long a tip of this many characters stays: the Ctrl+Q popup's reading rule, within the tip's bounds.</summary>
+        // Use the Ctrl+Q reading rate within the hint duration limits.
         public static double TipSeconds(int chars) =>
             Math.Clamp(ReadingTime.BaseSeconds + Math.Max(0, chars) / ReadingTime.CharsPerSecond, MinTipSeconds, MaxTipSeconds);
 
-        /// <summary>A borrowed first sentence and the tip's own, as one text.</summary>
         public static string Compose(string lead, string text)
         {
             lead = lead?.Trim().TrimEnd('.');

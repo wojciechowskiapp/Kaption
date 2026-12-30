@@ -12,7 +12,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The desktop E2E suite's mode (Kaption.DesktopE2E): off in a normal run, and app.log follows the data root.</summary>
     [TestClass]
     public class E2EModeTests
     {
@@ -117,7 +116,7 @@ namespace GI_Test
             File.WriteAllText(file, "");
             try
             {
-                // With the profile there: a stream on the folder, under which no file could ever be created.
+                // A stream on an existing directory cannot contain files.
                 foreach (string value in new[] { live + ":e2e", live + "::$INDEX_ALLOCATION", live + ":$I30:$INDEX_ALLOCATION",
                                                  file + ":e2e", file + "::$DATA", Path.Combine(root, "else:where", "data") })
                     Assert.IsNotNull(E2EMode.Decide(value, live).Refusal, value);
@@ -163,14 +162,13 @@ namespace GI_Test
             const string Mine = @"C:\tests\mine", Theirs = @"\??\C:\tests\theirs";
             var devices = new FakeDosDevices();
 
-            // A letter in use is neither offered nor taken, and stays as it was.
             devices.Put("Q:", Theirs);
             CollectionAssert.DoesNotContain(SubstDrive.FreeLetters(devices).ToList(), 'Q');
             Assert.IsNull(SubstDrive.TryCreate('Q', Mine, out string whyNot, devices));
             Assert.AreEqual("the letter is in use", whyNot);
             CollectionAssert.AreEqual(new[] { Theirs }, devices.Stack("Q:"));
 
-            // Two runs saw the letter free and the other one defined it last: it is theirs, and ours comes off again.
+            // Another run claimed the same free letter last. Remove only our mapping.
             devices.AfterNextDefine = name => devices.Put(name, Theirs);
             Assert.IsNull(SubstDrive.TryCreate('R', Mine, out whyNot, devices));
             StringAssert.Contains(whyNot, "another process");
@@ -184,25 +182,22 @@ namespace GI_Test
             drive.Dispose();
             CollectionAssert.AreEqual(new[] { Theirs }, devices.Stack("S:"));
 
-            // The other run got in between our look at the letter and our mapping, so ours landed on top of theirs.
-            // They would now see our folder: the letter is theirs, and ours comes off at once.
+            // Another process can claim a letter between lookup and mapping.
+            // Remove our mapping immediately if it hides theirs.
             devices.BeforeNextDefine = name => devices.Put(name, Theirs);
             Assert.IsNull(SubstDrive.TryCreate('U', Mine, out whyNot, devices));
             StringAssert.Contains(whyNot, "another process");
             CollectionAssert.AreEqual(new[] { Theirs }, devices.Stack("U:"));
             Assert.AreEqual(0, devices.Locked.Count, "a refused or finished letter keeps no lock");
 
-            // A letter another test run is using is left alone before anything is looked at or mapped.
             devices.Locked.Add("T:");
             Assert.IsNull(SubstDrive.TryCreate('T', Mine, out whyNot, devices));
             StringAssert.Contains(whyNot, "another test run");
             Assert.AreEqual(0, devices.Stack("T:").Length);
             Assert.IsTrue(devices.Locked.Contains("T:"), "the other run's lock is not released for it");
 
-            // An account that may not map drives: the reason comes back and the checks never run.
             var denied = new FakeDosDevices { DefineError = "DefineDosDevice: Access is denied." };
             StringAssert.Contains(SubstDrive.RunOnHeldDrive(Mine, _ => Assert.Fail("ran without a drive"), denied), "Access is denied.");
-            // The same with every letter in use.
             var full = new FakeDosDevices();
             for (char letter = 'A'; letter <= 'Z'; letter++) full.Put(letter + ":", Theirs);
             Assert.AreEqual("no letter is free", SubstDrive.RunOnHeldDrive(Mine, _ => Assert.Fail("ran without a drive"), full));
@@ -213,7 +208,6 @@ namespace GI_Test
         {
             const string Mine = @"C:\tests\mine", Theirs = @"\??\C:\tests\theirs";
 
-            // Another run maps over the letter while the checks run and they fail because of it: the next letter decides.
             var devices = new FakeDosDevices();
             var tried = new List<string>();
             Assert.IsNull(SubstDrive.RunOnHeldDrive(Mine, drive =>
@@ -229,8 +223,7 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { Theirs }, devices.Stack(tried[0]), "the lost letter keeps the other mapping, and only it");
             Assert.AreEqual(0, devices.Stack(tried[1]).Length, "the letter that counted is free again");
 
-            // The same, but the other mapping is gone again before the failure is handled (a finally runs after the
-            // exception filter has looked): the checks still stopped half way, so that letter must not count.
+            // Exception filters run before finally. A conflicting mapping can disappear before the failed check is handled.
             devices = new FakeDosDevices();
             tried.Clear();
             Assert.IsNull(SubstDrive.RunOnHeldDrive(Mine, drive =>
@@ -249,7 +242,7 @@ namespace GI_Test
             }, devices));
             Assert.AreEqual(2, tried.Count, "a letter that was lost and came back does not count");
 
-            // The checks pass, but the letter is not ours at the end: no result from that letter either.
+            // Discard even a successful check if ownership changed.
             devices = new FakeDosDevices();
             tried.Clear();
             Assert.IsNull(SubstDrive.RunOnHeldDrive(Mine, drive =>
@@ -259,7 +252,6 @@ namespace GI_Test
             }, devices));
             Assert.AreEqual(2, tried.Count, "a pass on a letter lost by the end does not count");
 
-            // On a letter held from start to end a failure is the test's result.
             Assert.ThrowsExactly<AssertFailedException>(
                 () => SubstDrive.RunOnHeldDrive(Mine, _ => Assert.Fail("a real failure"), new FakeDosDevices()));
         }
@@ -267,9 +259,7 @@ namespace GI_Test
         [TestMethod]
         public void SubstDrive_RealMappingsStackAndComeOffByExactMatch()
         {
-            // What the in-memory table below assumes of DefineDosDevice, checked on the real one. A process that takes
-            // no letter lock can map or remove a letter at the same moment, so one letter where everything held is the
-            // proof and a letter that went wrong is followed by the next; only "wrong on every letter" is a failure.
+            // Uncoordinated processes can change DefineDosDevice mappings. Retry on another letter to confirm the result.
             string root = Path.Combine(Path.GetTempPath(), "kaption-tests", "e2e-subst-" + Guid.NewGuid().ToString("N"));
             string mine = Path.Combine(root, "mine"), theirs = Path.Combine(root, "theirs");
             Directory.CreateDirectory(mine);
@@ -322,7 +312,6 @@ namespace GI_Test
         [TestMethod]
         public void SubstDrive_ALetterBelongsToOneTestRunAtATime()
         {
-            // The real lock, on a name no drive test uses, so nothing else on the machine can be holding it.
             string name = "lock-test-" + Guid.NewGuid().ToString("N") + ":";
             using var taken = new ManualResetEventSlim();
             using var done = new ManualResetEventSlim();
@@ -351,21 +340,16 @@ namespace GI_Test
             Assert.IsNotNull(again, "free again once the first run is done: " + after);
         }
 
-        /// <summary>A mapping table in memory, with what another process can do to it.</summary>
         private sealed class FakeDosDevices : IDosDevices
         {
             private readonly Dictionary<string, List<string>> _stacks = new(StringComparer.OrdinalIgnoreCase);
 
-            /// <summary>What Define answers instead of mapping anything: an account that may not map drives.</summary>
             public string DefineError { get; set; }
 
-            /// <summary>Runs once, right before the next Define maps anything: another process a moment earlier.</summary>
             public Action<string> BeforeNextDefine { get; set; }
 
-            /// <summary>Runs once, right after the next Define: another process defining the same letter a moment later.</summary>
             public Action<string> AfterNextDefine { get; set; }
 
-            /// <summary>The letters a test run holds the lock of right now.</summary>
             public HashSet<string> Locked { get; } = new(StringComparer.OrdinalIgnoreCase);
 
             public IDisposable TryLock(string name, out string whyNot)
@@ -382,7 +366,6 @@ namespace GI_Test
             /// <summary>The letter's mappings, newest first.</summary>
             public string[] Stack(string name) => _stacks.TryGetValue(name, out var stack) ? [.. stack] : [];
 
-            /// <summary>Another process's mapping, on top of whatever the letter has.</summary>
             public void Put(string name, string target)
             {
                 if (!_stacks.TryGetValue(name, out var stack)) _stacks[name] = stack = [];
@@ -452,7 +435,7 @@ namespace GI_Test
         public void TestRun_KeepsItsDataOutOfTheRealProfile()
         {
             Assert.AreEqual(TestEnvironment.DataDir, GameDataPaths.Root);
-            // The mode's own guard is the judge of "outside the profile", whatever links the temporary folder sits behind.
+            // Temporary paths may themselves pass through links. Use the app's profile guard.
             Assert.IsNull(E2EMode.Decide(TestEnvironment.DataDir, E2EMode.LiveProfile()).Refusal);
             StringAssert.StartsWith(GameDataPaths.GameDir("Genshin"), TestEnvironment.DataDir + Path.DirectorySeparatorChar);
         }
@@ -464,7 +447,7 @@ namespace GI_Test
             var config = new XmlDocument();
             config.Load(Path.Combine(root, "GI-Subtitles", "app.config"));
             var section = (XmlElement)config.SelectSingleNode("/configuration/log4net");
-            // The shipped <file> element as is, on an appender that records the path instead of opening the real log.
+            // Capture the configured path without opening the real log.
             foreach (XmlElement appender in section.SelectNodes("appender").Cast<XmlElement>().ToList())
             {
                 if (appender.GetAttribute("name") == "LogFileAppender")

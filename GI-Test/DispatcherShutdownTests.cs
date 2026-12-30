@@ -1,12 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DispatcherShutdownTests.cs
-//  ---------------------------------------------------------------------------
-//  GlitchTip 7891420: "DialogueContextEngine load failed: A task was canceled."
-//  The user closed Kaption while the dialogue engine was still preparing, and
-//  WPF aborted the background thread's Dispatcher.Invoke. These tests pin that
-//  behaviour on a real dispatcher, and the predicate SettingsWindow uses to log
-//  it as Info instead of sending it to GlitchTip.
-// ─────────────────────────────────────────────────────────────────────────────
+// WPF can cancel Dispatcher.Invoke during shutdown. Closing during graph preparation should not report an error.
 
 using System;
 using System.Threading;

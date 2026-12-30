@@ -20,11 +20,8 @@ namespace GI_Subtitles.Services.Community
         ExtraMarkup,
     }
 
-    /// <summary>
-    /// The server's rules for a suggested line (its <c>cleanSuggestion</c>): the
-    /// same tags, {placeholders}, Star Rail number tokens and line breaks as the English, and at most 3 × English + 40
-    /// characters. Checked in the fix window, so a fix the server would refuse is caught there, not dropped later.
-    /// </summary>
+    // Match cleanSuggestion before queuing. Preserve English markup, placeholders, Star Rail tokens and line breaks.
+    // The server caps suggestions at three times the English length plus 40 characters.
     public static class SuggestionRules
     {
         public const int MaxLength = 4000;
@@ -50,16 +47,11 @@ namespace GI_Subtitles.Services.Community
 
         public const int MaxEnglishLength = 2000;
 
-        /// <summary>
-        /// A language the community reviews for some game: the manifests' translation blocks, as the backend's
-        /// <c>COMMUNITY_LANGS</c> (the server's list comes from the same files).
-        /// </summary>
+        // Derive supported languages from the same manifests as COMMUNITY_LANGS.
         public static bool TakesLanguage(string lang) => lang != null && GameRegistry.Current.CommunityLanguages.Contains(lang);
 
-        /// <summary>The server reviews fixes for this game and language, so they are sent and its overlay is fetched.</summary>
         public static bool TakesSuggestions(string wireGame, string lang) => GameRegistry.Current.TakesCommunityFixes(wireGame, lang);
 
-        /// <summary>A fix for this line goes to review: the pair is taken and the English is a line the server accepts.</summary>
         public static bool CanSuggest(string wireGame, string lang, string en) => TakesSuggestions(wireGame, lang) && EnglishAccepted(en);
 
         public static string NormaliseNewlines(string s)
@@ -70,14 +62,14 @@ namespace GI_Subtitles.Services.Community
             catch (ArgumentException) { return v; }
         }
 
-        /// <summary>The server takes suggestions only for an English line it accepts (cleanEnText): 1-2000 characters, no controls.</summary>
+        // The server accepts 1–2,000 English characters without control codes.
         public static bool EnglishAccepted(string en)
         {
             string v = NormaliseNewlines(en);
             return v.Trim().Length > 0 && v.Length <= MaxEnglishLength && !v.Any(c => c != '\n' && c != '\t' && char.IsControl(c));
         }
 
-        /// <summary>The text as the server stores it: invisible characters, '#' and markup the English lacks removed.</summary>
+        // Strip invisible characters, # and extra markup as the server does.
         public static string Clean(string en, string suggestion)
         {
             string english = NormaliseNewlines(en);
@@ -133,7 +125,6 @@ namespace GI_Subtitles.Services.Community
             return tokens;
         }
 
-        // Removes every match the English has no unused copy of.
         private static string KeepOnly(string s, Regex re, string english)
         {
             var left = new Dictionary<string, int>(StringComparer.Ordinal);

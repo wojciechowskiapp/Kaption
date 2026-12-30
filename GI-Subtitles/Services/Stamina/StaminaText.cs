@@ -4,13 +4,9 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>A tray notice: title and body.</summary>
     public sealed record StaminaNoticeText(string Title, string Body);
 
-    /// <summary>
-    /// The words for the stamina timer, shared by the Start card and the tray notice. The pool's name is the game's own
-    /// English one (the manifest's) in every interface language. <c>l</c> looks a string up by key with a fallback.
-    /// </summary>
+    // Keep the game's English pool name in every interface language.
     public static class StaminaText
     {
         /// <summary>A length of time in whole minutes, rounded up: "7 h 36 min", "1 d 2 h", "5 min".</summary>
@@ -39,7 +35,6 @@ namespace GI_Subtitles.Services.Stamina
             };
         }
 
-        /// <summary>The notice for a pool that is nearly full, or full by the time it could be shown.</summary>
         public static StaminaNoticeText Notice(GameStamina stamina, StaminaReading reading, DateTimeOffset now,
             Func<string, string, string> l, CultureInfo culture)
         {

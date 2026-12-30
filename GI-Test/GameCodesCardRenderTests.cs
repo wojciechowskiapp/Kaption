@@ -13,11 +13,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Start page's codes card, filled through the card's own Apply with a list shaped like the live answer: on its
-    /// own (dark and light, Polish and English, folded, Wuthering Waves with its in-game path) and in place on the Start
-    /// page. Output: %TEMP%\kaption-render\codes-card-*.png and codes-start-*.png.
-    /// </summary>
+    // The fixture follows the live codes response.
     [TestClass]
     public class GameCodesCardRenderTests
     {
@@ -43,7 +39,7 @@ namespace GI_Test
             new RedeemCode("WUTHERINGGIFT", new[] { new CodeReward("Astrite", 50), new CodeReward("Premium Resonance Potion", 2), new CodeReward("Shell Credit", 10000) }, Now.AddDays(-5), null),
         });
 
-        /// <summary>The date words of a language, from its own dictionary (call on the STA thread).</summary>
+        // Load localized date resources on the STA thread.
         private static CodeDateWords Words(string lang)
         {
             var host = new Border();
@@ -92,7 +88,6 @@ namespace GI_Test
                     if (c.Name == "genshin-pl" && palette == "Dark") written.Add(Save(Snapshot(host, 1.5), $"codes-card-{c.Name}-{palette.ToLowerInvariant()}@150.png"));
                 }
 
-                // Text checks on one Polish render: title, plural count, the link with the remainder, the in-game path.
                 var probe = new GameCodesCard();
                 var strings = new Border { Child = probe };
                 foreach (var d in Strings("pl-PL")) strings.Resources.MergedDictionaries.Add(d);
@@ -103,14 +98,13 @@ namespace GI_Test
                 Assert.AreEqual("Kody do Genshin Impact", title);
                 StringAssert.EndsWith(count, "4 aktywne");
                 Assert.AreEqual("Wszystkie kody (+1)", ((Button)probe.FindName("AllCodesButton")).Content);
-                // The rows: the code ending soon leads with its mark, then the new one; each says its dates in Polish.
                 var rows = probe.Current.Rows;
                 CollectionAssert.AreEqual(new[] { "MIJIQ23V2437", "CDOF4X83H7X2", "GENSHINGIFT" }, rows.Select(r => r.Code).ToArray());
                 Assert.AreEqual("Kończy się za 7 h", rows[0].EndsIn);
                 Assert.IsTrue(rows[1].IsNew);
                 Assert.AreEqual("Dodany 8 listopada · bez podanej daty końca", rows[1].Dates);
                 StringAssert.StartsWith(rows[2].Dates, "Dodany 10 października · ważny do 21 listopada, ");
-                // The same codes with a countdown an hour on: the row objects stay (focus and "Copied" with them), their text moves.
+                // Reuse rows on countdown updates so focus and “Copied” survive.
                 var list = (ItemsControl)probe.FindName("Rows");
                 var shownBefore = list.ItemsSource.Cast<GameCodesCard.CodeRowView>().ToList();
                 var changed = new List<string>();
@@ -122,7 +116,6 @@ namespace GI_Test
                 Assert.IsTrue(shownBefore.SequenceEqual(shownAfter), "the same row objects after a countdown change");
                 Assert.AreEqual("Kończy się za 6 h", shownAfter[0].EndsIn);
                 CollectionAssert.AreEqual(new[] { "EndsIn" }, changed, "only what changed is announced");
-                // Another list of codes replaces the rows.
                 probe.Apply(View("zzz", Zzz(), "pl-PL"), false, Lpl, new CultureInfo("pl-PL"));
                 Assert.IsFalse(list.ItemsSource.Cast<GameCodesCard.CodeRowView>().Any(r => shownBefore.Contains(r)));
                 probe.Apply(View("wuwa", WuWa(), "pl-PL"), false, Lpl, new CultureInfo("pl-PL"));
@@ -156,11 +149,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// The clock moves a row (a code starts ending soon and goes first) while the keyboard is on another row's Copy:
-        /// that row keeps its object and the card gives the keyboard back to its Copy; a countdown that only changes text
-        /// asks for nothing; a code that leaves hands the keyboard to the first row.
-        /// </summary>
+        // Restore focus by code after a reorder. If that code disappears, focus the first Copy button.
         [TestMethod]
         public void KeepsTheKeyboardOnTheSameCodeWhenTheClockReordersTheRows()
         {
@@ -194,14 +183,11 @@ namespace GI_Test
                 Button copy = card.RowButton(rows[0], GameCodesCard.CopyPart);
                 Assert.IsNotNull(copy, "the row's Copy button is on screen");
                 Assert.IsNotNull(card.RowButton(rows[0], GameCodesCard.RedeemPart), "and its Redeem button");
-                // The keyboard lands on that Copy.
                 copy.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, null, copy) { RoutedEvent = Keyboard.GotKeyboardFocusEvent });
 
-                // Five minutes on nothing moves: nothing is asked.
                 card.Apply(At(Now.AddMinutes(5), stays, other, rises), false, L, pl);
                 Assert.AreEqual(0, asked.Count, "the same rows in the same order: the keyboard is left alone");
 
-                // Twenty minutes on RISESLATER ends soon and goes first; the focused code is second now.
                 card.Apply(At(Now.AddMinutes(20), stays, other, rises), false, L, pl);
                 var after = list.ItemsSource.Cast<GameCodesCard.CodeRowView>().ToList();
                 CollectionAssert.AreEqual(new[] { "RISESLATER", "STAYSFOCUSED", "OTHERCODE" }, after.Select(r => r.Code).ToArray());
@@ -214,7 +200,6 @@ namespace GI_Test
                 Assert.AreEqual("STAYSFOCUSED", ((GameCodesCard.CodeRowView)back.DataContext).Code);
                 Assert.AreSame(card.RowButton(after[1], GameCodesCard.CopyPart), back, "the button of the row as it is on screen now");
 
-                // The focused code leaves the list: the keyboard goes to the first row's Copy, not into nowhere.
                 card.Apply(At(Now.AddMinutes(21), other, rises), false, L, pl);
                 Assert.AreEqual(2, asked.Count);
                 var fallback = (Button)asked[1];

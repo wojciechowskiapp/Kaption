@@ -16,7 +16,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- Pointed ears, cream ruff and a knotted scarf. -->
                 <GeometryDrawing Brush="#D55131" Geometry="M19,89 Q48,49 77,89 L79,99 H17 Z"/>
                 <GeometryDrawing Brush="#AF3923" Geometry="M17,46 Q7,23 17,11 Q32,13 41,32 L58,31 Q67,14 80,12 Q87,26 78,47 Z"/>
                 <GeometryDrawing Brush="#462338" Geometry="M19,18 Q15,24 21,39 L33,29 Z M77,19 Q82,26 75,40 L63,30 Z"/>
@@ -54,7 +53,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- Round ears, bamboo leaves and a little pink tongue. -->
                 <GeometryDrawing Brush="#25263F" Geometry="M6,32 A15,15 0 1 1 36,32 A15,15 0 1 1 6,32 M60,32 A15,15 0 1 1 90,32 A15,15 0 1 1 60,32 M13,95 Q21,66 48,68 Q75,66 83,95 Z"/>
                 <GeometryDrawing Brush="#53526A" Geometry="M13,31 A7,7 0 1 1 27,31 A7,7 0 1 1 13,31 M69,31 A7,7 0 1 1 83,31 A7,7 0 1 1 69,31"/>
                 <GeometryDrawing Brush="#D5DFEF" Geometry="M29,96 Q30,73 48,73 Q66,73 67,96 Z M10,58 Q13,22 48,22 Q83,22 86,58 Q87,81 48,82 Q9,81 10,58 Z"/>
@@ -93,7 +91,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- Raised eyes, a broad grin and a daisy over the left eye. -->
                 <GeometryDrawing Brush="#37924F" Geometry="M19,96 Q16,68 48,68 Q80,68 77,96 Z"/>
                 <GeometryDrawing Brush="#FFF1AA" Geometry="M28,96 C28,72 68,72 68,96 Z"/>
                 <GeometryDrawing Brush="#277C4A" Geometry="M7,59 Q7,47 15,42 Q10,15 29,15 Q42,15 46,27 L50,27 Q54,15 67,15 Q86,15 81,42 Q89,47 89,59 Q89,83 48,83 Q7,83 7,59 Z"/>
@@ -131,7 +128,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- A night-blue cat with golden eyes and a star tag. -->
                 <GeometryDrawing Brush="#282241" Geometry="M19,96 C19,60 77,60 77,96 Z"/>
                 <GeometryDrawing Brush="#FD796B" Geometry="M24,70 Q48,79 72,70 L69,82 Q48,89 27,82 Z"/>
                 <GeometryDrawing Geometry="M12,54 Q7,33 16,13 Q26,13 38,25 Q48,22 58,25 Q70,13 80,13 Q88,32 84,54 Q84,76 48,78 Q12,76 12,54 Z">
@@ -168,7 +164,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- A chestnut owl with a heart-shaped facial disk. -->
                 <GeometryDrawing Brush="#773644" Geometry="M11,92 Q9,72 19,63 Q4,45 18,19 Q32,27 48,21 Q64,27 78,19 Q92,45 77,63 Q87,72 85,92 Z"/>
                 <GeometryDrawing Geometry="M17,60 Q11,51 17,37 L16,14 Q29,17 34,23 Q49,16 62,23 Q67,17 80,14 L79,37 Q86,51 79,60 Q71,79 48,79 Q25,79 17,60 Z">
                     <GeometryDrawing.Brush>
@@ -204,7 +199,6 @@
                         </LinearGradientBrush>
                     </GeometryDrawing.Brush>
                 </GeometryDrawing>
-                <!-- Coral gills, bubbles and a wink. -->
                 <GeometryDrawing Brush="#EAFDFF" Geometry="M30,15 A4.5,4.5 0 1 1 39,15 A4.5,4.5 0 1 1 30,15 M45,9 A2.8,2.8 0 1 1 50.6,9 A2.8,2.8 0 1 1 45,9 M55,19 A3.5,3.5 0 1 1 62,19 A3.5,3.5 0 1 1 55,19"/>
                 <GeometryDrawing Brush="#E577A4" Geometry="M24,96 C24,63 72,63 72,96 Z"/>
                 <GeometryDrawing Brush="#FFE0E6" Geometry="M33,96 C33,77 63,77 63,96 Z"/>

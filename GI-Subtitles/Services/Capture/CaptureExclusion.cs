@@ -4,12 +4,8 @@ using System.Runtime.InteropServices;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// Leaves one of Kaption's own windows out of Desktop Duplication, the screen read the app reads the dialogue with,
-    /// while the window stays on the monitor and in every other kind of capture (WCA_EXCLUDED_FROM_DDA, Windows 10 1709
-    /// and later). Windows 10 22H2 accepts it for the see-through overlay, which it refuses to hide with
-    /// WDA_EXCLUDEFROMCAPTURE. An accepted call is not proof that the reader stopped seeing the window: the picture
-    /// Desktop Duplication hands out changes only where the screen is drawn again, so <see cref="OverlayReadCheck"/>
-    /// decides.
+    /// Windows 10 22H2 accepts WCA_EXCLUDED_FROM_DDA for transparent overlays even when display affinity fails.
+    /// Only redrawn pixels change in Desktop Duplication, so OverlayReadCheck must verify the result.
     /// </summary>
     public static class CaptureExclusion
     {
@@ -32,13 +28,9 @@ namespace GI_Subtitles.Services.Capture
         private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
 
         /// <summary>
-        /// Asks Windows to leave the window out of Desktop Duplication (or to put it back). False when Windows refuses
-        /// or does not know the attribute.
+        /// Without a frame change on a static desktop, exclusion took
+        /// over three seconds in one of five trials.
         /// </summary>
-        /// <param name="nudge">
-        /// Also tell Windows the window's frame changed. Over a screen that is not being redrawn the attribute alone
-        /// did not reach the frames within three seconds in one try of five (probe 6).
-        /// </param>
         public static bool TrySetOutOfDesktopDuplication(IntPtr hwnd, bool on, bool nudge = true)
         {
             if (hwnd == IntPtr.Zero) return false;

@@ -19,13 +19,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Renders the character page to PNG in its three hosts: the Ctrl+Q popup (dark, 420 px), the Characters tab
-    /// (light, at 820×760 and 1280×800 windows) and the tab's loading / empty / error states. States per sample:
-    /// full data (AI notes, teams, ambience, images), no AI, no images. Output: %TEMP%\kaption-render\.
-    /// Images come from the app's own cache; set KAPTION_RENDER_FETCH=1 to download missing ones first.
-    /// Inconclusive when there is no built character data, except the goal-table render, which has its own fixture.
-    /// </summary>
+    // Renders use the app's image cache. Set KAPTION_RENDER_FETCH=1 to fetch missing images.
     [TestClass]
     public class CharacterOverviewRenderTests
     {
@@ -41,6 +35,7 @@ namespace GI_Test
             public bool NoImages;
             public bool NoSplash;
             public bool Expand;
+            public bool Guide;       // the site's long build guide on top, from tools/out/build-guides/<game>/
         }
 
         private static readonly Sample[] Samples =
@@ -83,6 +78,36 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
+        /// <summary>
+        /// The site's long build guide on the page: a character per game, and Xiao, whose guide leads with another set than the
+        /// build table. Copy landing/dist/data/build-guides to tools/out/build-guides first.
+        /// </summary>
+        [TestMethod]
+        public void RendersTheLongBuildGuide()
+        {
+            string root = RepoRoot();
+            if (root == null) Assert.Inconclusive("Repository root not found.");
+            var written = new List<string>();
+            RunSta(() =>
+            {
+                foreach (var (game, name) in new[] { ("genshin", "Raiden Shogun"), ("starrail", "Kafka"), ("zzz", "Ellen"), ("genshin", "Xiao") })
+                {
+                    var model = BuildModel(root, new Sample { Game = game, Character = name, Guide = true });
+                    if (model?.BuildGuide == null) continue;
+                    foreach (string language in new[] { "pl-PL", "en-US" })
+                    {
+                        string file = $"guide-{game}-{name.Split(' ')[0].ToLowerInvariant()}";
+                        written.Add(Save(RenderView(model, dark: false, language, expand: false), $"{file}-page-{language[..2]}.png"));
+                        if (language != "pl-PL") continue;
+                        written.Add(Save(RenderView(model, dark: false, language, expand: true), $"{file}-page-{language[..2]}-expanded.png"));
+                        written.Add(Save(RenderView(model, dark: true, language, expand: false), $"{file}-popup-{language[..2]}.png"));
+                    }
+                }
+            });
+            if (written.Count == 0) Assert.Inconclusive("No character data or no guide files under tools/out.");
+            foreach (string p in written) Console.WriteLine(p);
+        }
+
         [TestMethod]
         public void RendersTheCharactersTab()
         {
@@ -103,7 +128,6 @@ namespace GI_Test
                     written.Add(Save(Snapshot(host), $"tab-characters-{w + 16:0}x{h + 39:0}-pl.png"));
                 }
                 {
-                    // The same page in a dark-themed host: it picks the dark character palette by itself.
                     var page = Page(catalog, "Chiori", out var host, dark: true);
                     Layout(host, 1264, 761);
                     var list = (ListBox)page.FindName("CharacterList");
@@ -113,7 +137,6 @@ namespace GI_Test
                 }
                 foreach (bool dark in new[] { false, true })
                 {
-                    // Settings, Characters: the goal table and the team rank badges scrolled into view, in both palettes.
                     var page = Page(catalog, "Chiori", out var host, dark);
                     Layout(host, 1264, 761);
                     var view = (CharacterOverviewView)((ContentControl)page.FindName("OverviewHost")).Content;
@@ -166,9 +189,8 @@ namespace GI_Test
                 host.Resources.MergedDictionaries.Add(resources);
                 foreach (var d in Strings("pl-PL")) host.Resources.MergedDictionaries.Add(d);
                 Layout(host, 520);
-                written.Add(Save(Snapshot(host), "popup-translation-pl.png")); // nothing recognised: no strip
+                written.Add(Save(Snapshot(host), "popup-translation-pl.png"));
 
-                // A skill screen: the character is recognised, the skill title is marked, the strip offers the card.
                 var model = BuildModel(root, Samples[0]);
                 var catalog = LoadCatalog(root, "genshin", injectAiFor: "Chiori");
                 var record = catalog?.Characters.FirstOrDefault(c => c.Name == "Chiori");
@@ -197,7 +219,6 @@ namespace GI_Test
                     Layout(host2, 520);
                     written.Add(Save(Snapshot(host2), "popup-recognised-pl.png"));
 
-                    // "Otwórz kartę": the page opens inline, the strip heads it, "Wróć do tłumaczenia" on top.
                     ((Button)recognised.FindName("OpenCardButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     chrome2.MaxHeight = 900;
                     Layout(host2, 452);
@@ -211,11 +232,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// Goal stats and team ranks from a built-in fixture (no built data needed): the goal table in the build section and
-        /// the rank badges on the team cards and the "Gra też w drużynach" row, in the popup (dark) and on the page (light
-        /// and dark), Polish and English. Writes char-goals-*.png (whole page, the table, the teams).
-        /// </summary>
+        // Goal stats and team ranks come from the built-in fixture so renders work without a generated bundle.
         [TestMethod]
         public void RendersTheGoalTableAndRankBadges()
         {
@@ -234,7 +251,7 @@ namespace GI_Test
 
                     var table = (FrameworkElement)view.FindName("StatGoalsTable");
                     Assert.IsTrue(Shown(table), $"{name}: the goal table shows");
-                    // Values are drawn in runs (with a spacer before each thousands gap); their accessible name is the text.
+                    // WPF draws values in separate runs. Use the complete text for the accessible name.
                     var texts = Descendants<TextBlock>(table).Where(Shown)
                         .Select(t => System.Windows.Automation.AutomationProperties.GetName(t) is { Length: > 0 } n ? n : t.Text).ToList();
                     string thousands = polish ? "2" + thin + "500" + dash + "3" + thin + "000+" : "2,500" + dash + "3,000+";
@@ -244,7 +261,7 @@ namespace GI_Test
                         .Select(t => System.Windows.Automation.AutomationProperties.GetName(t)).FirstOrDefault(n => n.StartsWith("Fluttering", StringComparison.Ordinal));
                     Assert.AreEqual(polish ? "Fluttering Hasode (E) liczy obrażenia z DEF i ATK." : "Fluttering Hasode (E) scales with DEF and ATK.", note, name);
 
-                    // The thousands gaps: one spacer before each U+202F in Polish, none in English; the runs keep the text.
+                    // Polish thousands use a spacer before U+202F. English has no gap.
                     var value = Descendants<TextBlock>(table).Single(t => System.Windows.Automation.AutomationProperties.GetName(t) == thousands);
                     Assert.AreEqual(polish ? 2 : 0, value.Inlines.OfType<System.Windows.Documents.InlineUIContainer>().Count(), name);
                     Assert.AreEqual(thousands, string.Concat(value.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text)), name);
@@ -268,12 +285,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// Rotations from a built-in fixture (no built data): Varka's card with the owner's example and a second rotation, popup
-        /// and page, both palettes, PL and EN; Chiori's Geo card with the skill icons the app's cache holds. Writes
-        /// char-rotations-*.png and a -team close-up of each; checks "ze Skirk" / "with Skirk", the headings with their tooltips and
-        /// source link ("Rotacja · wg KQM ↗"), and Chiori's card with a rotation suggested from the kits (char-rotations-model-*.png).
-        /// </summary>
+        // Varka uses the KQM rotation sample. Chiori uses skill icons from the local cache.
         [TestMethod]
         public void RendersTeamRotations()
         {
@@ -281,7 +293,7 @@ namespace GI_Test
             var cache = CharacterImageCache.ForGame("Genshin");
             var written = new List<string>();
             var icons = new List<string>();
-            // A text built from runs (the tag "z" + " " + "Prune", a chip "CA" + " ×2") has no Text of its own: read the runs.
+            // WPF leaves Text empty for these composite labels. Read the runs instead.
             static string TextOf(TextBlock t) =>
                 t.Text.Length > 0 ? t.Text : string.Concat(t.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
             RunSta(() =>
@@ -308,7 +320,6 @@ namespace GI_Test
                     Assert.IsTrue(Shown(strip), $"{name}: the rotations show under the team's why");
                     var texts = Descendants<TextBlock>(strip).Where(Shown).Select(TextOf).ToList();
                     string all = string.Join(" | ", texts);
-                    // One heading per rotation; Varka's first names its guide in the heading ("Rotacja · wg KQM ↗"), the second has none.
                     var headings = Headings(strip);
                     string guide = polish ? "Rotacja" : "Rotation";
                     bool varkaPage = id == CharacterRotationTests.Varka;
@@ -338,7 +349,7 @@ namespace GI_Test
                         Assert.AreEqual(2, texts.Count(t => t == "×2"), $"{name}: the badges on Durin's E and Varka's N: {all}");
                     }
 
-                    // Never wider than the card: every turn sits inside the strip, wrapping instead of scrolling.
+                    // Turns must wrap so players never need to scroll horizontally.
                     foreach (var turn in Descendants<DockPanel>(strip).Where(Shown))
                     {
                         var box = turn.TransformToAncestor(strip).TransformBounds(new Rect(turn.RenderSize));
@@ -366,8 +377,7 @@ namespace GI_Test
                     CollectionAssert.Contains(tags, expected, string.Join(" | ", tags));
                 }
 
-                // A rotation composed from the kits (origin "model"): "Suggested rotation", its own tooltip, the same chips; adapted
-                // from a guide's rotation for a similar team, that guide follows the heading ("Proponowana rotacja · wg KQM ↗").
+                // A rotation adapted from a similar team still credits the guide but is labeled as suggested.
                 var suggested = CharacterRotationOriginTests.Mixed();
                 var adaptedCatalog = CharacterRotationOriginTests.Adapted();
                 foreach (var (name, dark, popup, lang, fromGuide) in new[]
@@ -415,23 +425,16 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        // The strip's headings: the TextBlocks that carry the source link (empty and disabled when there is none).
         private static List<TextBlock> Headings(FrameworkElement strip) =>
             Descendants<TextBlock>(strip).Where(Shown).Where(t => t.Name == "RotationHeading").ToList();
 
-        // The runs' text, links included.
         private static string FullText(TextBlock t) => InlineText(t.Inlines);
 
         private static string InlineText(IEnumerable<System.Windows.Documents.Inline> inlines) =>
             string.Concat(inlines.Select(i => i is System.Windows.Documents.Run r ? r.Text
                 : i is System.Windows.Documents.Span s ? InlineText(s.Inlines) : ""));
 
-        /// <summary>
-        /// Rotation flags from a built-in fixture (no built data): held skills ("H" on the icon), optional inputs (dashed, a whole
-        /// optional turn too), choices (two icons in one pill, "N / CA" as text) and a turn's note, on Varka's card (letters on
-        /// the discs) and Chiori's (the cached skill icons); popup and page, both palettes, PL and EN. Writes
-        /// char-rotations-flags-*.png with a -team close-up and a -team@2x one.
-        /// </summary>
+        // Varka exercises letter fallbacks and Chiori uses cached icons.
         [TestMethod]
         public void RendersRotationFlags()
         {
@@ -475,7 +478,6 @@ namespace GI_Test
                                  : new[] { "Combo*", "Hold only on the first rotation" })
                         CollectionAssert.Contains(texts, expected, $"{name}: {all}");
 
-                    // Optional inputs: dashed and unfilled. Varka: Durin's Q, Prune's D, Nicole's whole turn; Chiori: Itto's Q.
                     var dashed = Descendants<System.Windows.Shapes.Shape>(strip).Where(Shown).Where(s => s.StrokeDashArray?.Count > 0).ToList();
                     Assert.AreEqual(varka ? 4 : 1, dashed.Count, $"{name}: dashed outlines");
                     Assert.IsTrue(dashed.All(s => s.Fill is SolidColorBrush b && b.Color.A == 0), $"{name}: an optional chip is unfilled");
@@ -486,7 +488,6 @@ namespace GI_Test
                     foreach (string ending in new[] { polish ? "(opcjonalnie)" : "(optional)", polish ? "(do wyboru)" : "(either)", " ×2 (hold)" })
                         Assert.IsTrue(tips.Any(t => t.EndsWith(ending, StringComparison.Ordinal)), $"{name}: no tooltip ends with {ending}: {tipList}");
 
-                    // Never wider than the card: every turn sits inside the strip, notes included.
                     foreach (var turn in Descendants<DockPanel>(strip).Where(Shown))
                     {
                         var box = turn.TransformToAncestor(strip).TransformBounds(new Rect(turn.RenderSize));
@@ -526,7 +527,7 @@ namespace GI_Test
             return (host, view);
         }
 
-        // The element's box on the whole-page render, with a margin, for a close-up; scale matches a Snapshot taken at that scale.
+        // Use the snapshot scale to convert the element bounds to pixels.
         private static BitmapSource Crop(BitmapSource full, FrameworkElement element, FrameworkElement host, double pad = 12, double scale = 1)
         {
             var box = element.TransformToAncestor(host).TransformBounds(new Rect(element.RenderSize));
@@ -537,8 +538,6 @@ namespace GI_Test
             crop.Freeze();
             return crop;
         }
-
-        // ── hosts ───────────────────────────────────────────────────────────
 
         private static BitmapSource RenderView(CharacterOverviewModel model, bool dark, string lang, bool expand)
         {
@@ -583,8 +582,7 @@ namespace GI_Test
                 GameSource = () => "Genshin", PackSource = () => null, PackReady = () => true, FetchImages = Fetch,
                 LookupOverride = catalog.IsEmpty ? null : PackLookup.For("genshin", catalog),
             };
-            // As in Settings: the app palette (ThemeService's slot), the control styles and the strings come from the
-            // host, which has them before the page joins it.
+            // Settings supplies the palette, styles and strings before attaching the page.
             host = new Border { Padding = new Thickness(20, 16, 20, 12), UseLayoutRounding = true };
             host.Resources.MergedDictionaries.Add(Dictionary($"Themes/Palette.{(dark ? "Dark" : "Light")}.xaml"));
             host.Resources.MergedDictionaries.Add(Dictionary("Resources/ModernStyles.xaml"));
@@ -626,8 +624,6 @@ namespace GI_Test
             return true;
         }
 
-        // ── models ──────────────────────────────────────────────────────────
-
         internal static CharacterCatalog LoadCatalog(string root, string game, string injectAiFor = null)
         {
             string dir = Path.Combine(root, "tools", "out", game);
@@ -646,6 +642,9 @@ namespace GI_Test
             var record = catalog?.Characters.FirstOrDefault(c => c.Name == sample.Character);
             if (record == null) return null;
             var model = CharacterOverviewBuilder.Build(record, catalog, PackLookup.For(sample.Game, catalog));
+            string guide = Path.Combine(root, "tools", "out", "build-guides", sample.Game, CharacterPageLink.SlugFor(record, catalog) + ".json");
+            if (sample.Guide && File.Exists(guide))
+                CharacterOverviewBuilder.AddGuide(model, BuildGuide.Parse(File.ReadAllText(guide), sample.Game, record.Id), record, catalog);
             if (sample.NoImages) return model;
 
             var cache = CharacterImageCache.ForGame(ProfileId(sample.Game));
@@ -660,10 +659,7 @@ namespace GI_Test
         private static string ProfileId(string wire) =>
             wire == "starrail" ? "StarRail" : wire == "zzz" ? "ZZZ" : "Genshin";
 
-        /// <summary>
-        /// Stand-in for the updater's ambience image (an element-mood picture, no likeness or text): soft light in the
-        /// element's colour over ink, drawn here so the test needs no binary fixture.
-        /// </summary>
+        // Draw an element-colored backdrop to avoid a binary fixture.
         private static string AmbienceFixture(string element, string game)
         {
             string path = Path.Combine(OutputDir, "fixtures", $"ambience-{element}.png");
@@ -691,7 +687,7 @@ namespace GI_Test
             return path;
         }
 
-        /// <summary>Adds an `ai` block (contract: plan, Phases C2-D) to one character, from real ids.</summary>
+        // Use real character IDs for the synthetic AI data.
         private static string InjectAi(string json, string character)
         {
             var root = JsonNode.Parse(json).AsObject();
@@ -772,9 +768,7 @@ namespace GI_Test
                         ["roles"] = new JsonObject { [self] = Text("Sub DPS", "Drugi DPS"), [CharId("Gorou")] = Text("Buffer", "Wzmocnienia") },
                         ["why"] = Text("Gorou's buffs need a full Geo team. Navia works at C0; Gorou at C6 adds Geo CRIT DMG.",
                             "Gorou wzmacnia tylko pełną drużynę Geo. Navii wystarczy C0, a Gorou z C6 dokłada Geo CRIT DMG."),
-                        // The rank the team assumes per member (teams v3): badges after the names.
                         ["ranks"] = new JsonObject { [CharId("Navia")] = 0, [CharId("Gorou")] = 6 },
-                        // Rotations (round 3): two strips under the why, the second with a variant tag and a combo footnote.
                         ["rotations"] = JsonNode.Parse($$"""
                             [ { "variant": null,
                                 "steps": [ { "member": "{{CharId("Zhongli")}}", "actions": [ { "a": "E" } ] },
@@ -788,7 +782,6 @@ namespace GI_Test
                                 "combo": { "{{CharId("Navia")}}": "N3 > E > N3 > E" } } ]
                             """),
                     }),
-                // Goal stats (ai.stat_goals): the table in the build section.
                 ["stat_goals"] = JsonNode.Parse(CharacterStatGoalsTests.ChioriGoals),
             };
             // Navia's team assumes Chiori at C1: the badge on Chiori's "Gra też w drużynach" row.
@@ -827,10 +820,7 @@ namespace GI_Test
             return root.ToJsonString();
         }
 
-        /// <summary>
-        /// Polish text for previews, from the local PL pack joined to the installed English TextMap.
-        /// Exact match only, like MatcherTranslationLookup. Null (English) when either file is missing.
-        /// </summary>
+        // Preview translations join the installed English TextMap to the local Polish pack by exact match.
         internal sealed class PackLookup : ITranslationLookup
         {
             private static readonly Dictionary<string, PackLookup> Cache = new Dictionary<string, PackLookup>();
@@ -848,7 +838,6 @@ namespace GI_Test
                 string pl = Path.Combine(RepoRoot() ?? "", "tools", "out", "TextMapPL-6.6-final.json");
                 if (!File.Exists(en) || !File.Exists(pl)) return Cache[game] = null;
 
-                // The app's plain form: markup, '#', device wording and the literal "\n" style removed.
                 string Plain(string s) => MatcherTranslationLookup.PlainText(s);
                 var needed = new HashSet<string>(StringComparer.Ordinal);
                 void Add(string s) { if (!string.IsNullOrEmpty(s)) needed.Add(Plain(s)); }
@@ -862,7 +851,7 @@ namespace GI_Test
                 foreach (var label in catalog.Stats.Values) Add(label);
 
                 // Every id per English string: the first one the PL pack translates wins.
-                var ids = new Dictionary<string, string>(StringComparer.Ordinal); // id -> english
+                var ids = new Dictionary<string, string>(StringComparer.Ordinal);
                 using (var doc = JsonDocument.Parse(File.ReadAllBytes(en)))
                     foreach (var p in doc.RootElement.EnumerateObject())
                         if (p.Value.ValueKind == JsonValueKind.String && needed.Contains(Plain(p.Value.GetString())))

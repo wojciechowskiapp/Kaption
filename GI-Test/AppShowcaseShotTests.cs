@@ -22,15 +22,8 @@ using Border = System.Windows.Controls.Border;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The screenshots kaption.one shows on its home page ("Tak wygląda Kaption") and ships in the media kit's app
-    /// folder: Start while translating and while waiting for the game, Wygląd napisów, Postacie, the first setup step
-    /// and the Ctrl+Q popup, Polish interface, both palettes, drawn at 200 % (a 1280×800 window is 2560×1600 px).
-    /// Publishing renders, not checks (one guard on the UID row aside): they run only with KAPTION_RENDER_SHOWCASE=1 and
-    /// write PNGs to KAPTION_SHOWCASE_DIR (default %TEMP%\kaption-showcase\renders\); the site's build turns
-    /// them into the site's JPEGs. Postacie and the popup read this machine's Genshin data and the pictures already on
-    /// disk (read only, nothing is fetched), so they show what the app shows; without that data those two say so and skip.
-    /// </summary>
+    // Site and media kit screenshots use 200% scale.
+    // Character and popup shots use local Genshin data without downloads.
     [TestClass]
     public class AppShowcaseShotTests
     {
@@ -122,11 +115,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// Ctrl+Q over Bennett's first constellation, the screen of the owner's own capture: the two lines the game shows
-        /// there, with the Polish pack's text for them (TextMap 519686444 and 2073824575), and the strip that recognises
-        /// Bennett and offers his card.
-        /// </summary>
+        // Bennett's first constellation from a gameplay capture, with Polish TextMap entries 519686444 and 2073824575.
         [TestMethod]
         public void Showcase_QuickTranslatePopup()
         {
@@ -159,16 +148,13 @@ namespace GI_Test
                 var context = new QuickTranslateContext(model, record, constellationScreen.Select(s => s.Source).ToList());
                 popup.SetCharacter(new CharacterOverviewView(model), context, () => model.ToPlainText());
                 Layout(host, 520);
-                // A close-up: the popup at 1.6× its size (drawn at that scale, not enlarged), alone on the stage. It has
-                // one palette, the dark one, over any game.
+                // Render at 1.6× to keep text sharp. The popup always uses the dark palette.
                 const double zoom = 1.6;
                 written.Add(Write(OnStage(Snapshot(host, Scale * zoom), dark: true, radius: 12 * zoom, clip: false), "quick-translate-popup-dark.png"));
                 popup.Close();
             });
             foreach (string p in written) Console.WriteLine(p);
         }
-
-        // ── the shell, filled as the app fills it ─────────────────────────────
 
         private static Border Shell(string palette, ShellRenderTests.Scene scene, out Window window)
         {
@@ -179,11 +165,7 @@ namespace GI_Test
             return host;
         }
 
-        /// <summary>
-        /// Test data for Start › Zaawansowane, whose build card row prints the remembered UID in full: the site's shots fill
-        /// it from here, never from a Config.json, so no player's UID (the owners' showcase accounts included) reaches a
-        /// published render. 123456789 is the plain placeholder, not an account the cards come from.
-        /// </summary>
+        // Published screenshots must use a placeholder UID because the build card displays it in full.
         internal const string ShowcaseUid = "123456789";
 
         private static void RememberedUid(Border host, Window window)
@@ -192,10 +174,7 @@ namespace GI_Test
             SettingsWindow.ApplyBuildCardMemoryTo(window.FindName, new[] { ("Genshin", ShowcaseUid) }, L, new CultureInfo(Lang));
         }
 
-        /// <summary>
-        /// Always on, unlike the renders: the shell the showcase draws holds the test UID in the build card row and nothing
-        /// else; where the site's list of sample accounts is present (the private repository), the UID is none of them.
-        /// </summary>
+        // Check the UID even when showcase rendering is disabled.
         [TestMethod]
         public void TheShowcaseShell_HoldsTestDataInTheUidRow_NeverARealUid()
         {
@@ -217,11 +196,11 @@ namespace GI_Test
             });
         }
 
-        /// <summary>The packs card and the subtitles chip as the other shell renders have them (RenderFixtures: one row per live game).</summary>
         private static void CurrentPacks(Border host, Window window)
         {
             string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
-            ((ItemsControl)window.FindName("PacksCardList")).ItemsSource = RenderFixtures.PackRows(host, new CultureInfo(Lang));
+            foreach (string tiles in new[] { "StartGameTiles", "GamePicker" })
+                GameTiles.ShowPacks(((Panel)window.FindName(tiles)).Children.OfType<Button>(), RenderFixtures.PackRows(host, new CultureInfo(Lang)), L);
             ((TextBlock)window.FindName("DashDictStatus")).Text = EngineLabels.SubtitlesChip(loaded: true, packMissing: false, packComing: false, L);
         }
 
@@ -231,7 +210,7 @@ namespace GI_Test
             tabs.SelectedItem = tabs.Items.OfType<TabItem>().First(t => (string)t.Tag == page);
         }
 
-        /// <summary>The page as the app fills it, plus the sliders (code-behind keeps them in step in the app).</summary>
+        // The app normally synchronizes the sliders in code-behind.
         private static void ApplyLook(Border host, Window window, OverlayStyle look)
         {
             string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
@@ -241,8 +220,6 @@ namespace GI_Test
             ((Slider)window.FindName("PadHorizontalSlider")).Value = look.PadHorizontal;
         }
 
-        // ── Postacie: this machine's data, read only ──────────────────────────
-
         private static CharacterCatalog LiveCatalog()
         {
             var catalog = CharacterCatalogService.GetAsync("Genshin").GetAwaiter().GetResult();
@@ -250,7 +227,6 @@ namespace GI_Test
             return catalog;
         }
 
-        // The page as the app fills it: this machine's catalog, pictures already on disk, no downloads.
         private static ListBox ShowCharacter(Window window, CharacterCatalog catalog, string name)
         {
             var page = (CharactersPage)window.FindName("CharactersPage");
@@ -271,11 +247,7 @@ namespace GI_Test
             return list;
         }
 
-        /// <summary>
-        /// Scrolls the list so its top row starts on the list's top edge (no half-cut row) with <paramref name="rowsAbove"/>
-        /// rows above the selected one. The list scrolls by pixel and virtualises, so the row is found, measured and
-        /// scrolled to a few times until it sits exactly at the top.
-        /// </summary>
+        // WPF virtualizes rows and scrolls by pixel. Remeasure after scrolling to avoid clipping the first row.
         private static void ScrollToRow(ListBox list, int rowsAbove)
         {
             var scroller = Descendants<ScrollViewer>(list).First();
@@ -293,14 +265,7 @@ namespace GI_Test
             }
         }
 
-        // ── composition ───────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Something smaller than the frame, centred on a 1280×800 stage as it sits on a desktop: a soft shadow and a
-        /// hairline edge over a quiet ink backdrop with one blue light, the site's own stage. Setup is a fixed 1000×720
-        /// window, so it gets the corners Windows 11 gives a window (<paramref name="clip"/>); the Ctrl+Q popup draws
-        /// its own. <paramref name="radius"/> is in DIP of what is drawn.
-        /// </summary>
+        // Simulate Windows 11 corners for Setup. The popup draws its own. The radius is in DIPs.
         private static BitmapSource OnStage(BitmapSource content, bool dark, double radius, bool clip)
         {
             int w = (int)(Width * Scale), h = (int)(Height * Scale);

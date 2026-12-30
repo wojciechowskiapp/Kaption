@@ -8,12 +8,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Wuthering Waves' speaker/body split (<see cref="SpeakerRowTextBlockClassifier"/>) and the opt-in junk filter on
-    /// the accent path. Text and boxes are OCR blocks recorded from gameplay footage at the measured region
-    /// size; the colours are painted: pale gold for a name the gate sees, warm orange
-    /// for a body row over sunlit scenery (it passes the gate), near-white for a name over pale art (it does not).
-    /// </summary>
+    // WuWa text and boxes come from recorded gameplay at the measured crop size. Colors are synthetic.
+    // Gold names and sunlit orange dialogue pass the accent gate. Near-white names fail it.
     [TestClass]
     public class SpeakerRowClassifierTests
     {
@@ -21,8 +17,8 @@ namespace GI_Test
         private static readonly Scalar SunlitScenery = new Scalar(60, 170, 230);
         private static readonly Scalar PaleArt = new Scalar(225, 235, 240);
 
-        /// <summary>21:9 free roam (3440x1440, crop 1714x524). The first body row sits on warm scenery and passes the
-        /// accent gate; the accent name band, stretched by WuWa's larger name font, takes it into the name.</summary>
+        // In 3440×1440 free roam (1714×524 crop), the large name font widens the speaker band
+        // enough to catch the first sunlit body row.
         [TestMethod]
         public void FreeRoam_SunlitFirstRow_StaysInTheBody_AndHudReadoutsAreDropped()
         {
@@ -93,8 +89,7 @@ namespace GI_Test
             Assert.AreEqual("How are things in the Hold these days? Is the Land of Xuanfang still\nsafe?", rows.DialogueText);
         }
 
-        /// <summary>The name row was not detected and the first body row passes the gate: a row longer than any
-        /// speaker name is never the speaker.</summary>
+        // A missing name and a warm first row can mimic a speaker. Reject implausibly long names.
         [TestMethod]
         public void LongTopRow_StaysDialogue_EvenWhenAccentColoured()
         {
@@ -113,7 +108,7 @@ namespace GI_Test
             Assert.AreEqual(2, rows.DialogueBlocks.Count);
         }
 
-        /// <summary>A short white first row the same height as the next is body text, not a speaker.</summary>
+        // A short white row at body height can be dialogue.
         [TestMethod]
         public void ShortWhiteFirstRow_OfBodyHeight_StaysDialogue()
         {

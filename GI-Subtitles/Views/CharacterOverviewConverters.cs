@@ -11,11 +11,8 @@ using System.Windows.Media.Imaging;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// TextBlock text from a resource key picked at runtime ("Char_Kind_" + kind). Resolves through the
-    /// element tree like DynamicResource, so it follows a language switch and works in any host.
-    /// Unknown keys show a readable tail ("Char_Kind_dash" → "Dash").
-    /// </summary>
+    // Resolve through the host tree so labels follow language changes.
+    // Unknown keys show their readable suffix.
     public static class Loc
     {
         public static readonly DependencyProperty KeyProperty = DependencyProperty.RegisterAttached(
@@ -49,7 +46,6 @@ namespace GI_Subtitles.Views
         }
     }
 
-    /// <summary>Local icon files as small frozen bitmaps. Never touches the network; any failure gives null.</summary>
     public static class IconImages
     {
         private const int CacheLimit = 512;
@@ -57,7 +53,7 @@ namespace GI_Subtitles.Views
         private static readonly ConcurrentDictionary<string, ImageSource> Loaded =
             new ConcurrentDictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
 
-        /// <param name="displaySize">Size on screen in DIP; decoded at twice that to stay sharp on high-DPI screens.</param>
+        // Decode at twice the display size in DIPs for high-DPI screens.
         public static ImageSource Load(string path, int displaySize)
         {
             if (string.IsNullOrWhiteSpace(path) || displaySize <= 0) return null;
@@ -97,7 +93,6 @@ namespace GI_Subtitles.Views
         private static readonly System.Collections.Generic.LinkedList<(string Key, ImageSource Image)> Large =
             new System.Collections.Generic.LinkedList<(string, ImageSource)>();
 
-        /// <summary>A local image decoded to <paramref name="decodeHeight"/> pixels high, kept in a small LRU.</summary>
         public static ImageSource LoadLarge(string path, int decodeHeight)
         {
             if (string.IsNullOrWhiteSpace(path) || decodeHeight <= 0) return null;
@@ -151,14 +146,12 @@ namespace GI_Subtitles.Views
             }
             catch (Exception)
             {
-                // treat as not cached
             }
             return null;
         }
 
         private static string LargeKey(FileInfo file, int h) => file.FullName + "|" + h + "|" + file.LastWriteTimeUtc.Ticks;
 
-        /// <summary>The image if <see cref="Load"/> already decoded it at this size; never decodes.</summary>
         public static ImageSource CachedOrNull(string path, int displaySize)
         {
             if (string.IsNullOrWhiteSpace(path) || displaySize <= 0) return null;
@@ -180,7 +173,7 @@ namespace GI_Subtitles.Views
             : 32;
     }
 
-    /// <summary>Icon file path → image. ConverterParameter is the display size in DIP.</summary>
+    // ConverterParameter is the display size in DIPs.
     public sealed class IconImageConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
@@ -190,7 +183,6 @@ namespace GI_Subtitles.Views
             Binding.DoNothing;
     }
 
-    /// <summary>Visible when the icon can't be shown, for the initial-letter fallback underneath it.</summary>
     public sealed class MissingIconConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
@@ -200,7 +192,6 @@ namespace GI_Subtitles.Views
             Binding.DoNothing;
     }
 
-    /// <summary>Product of the bound numbers (a size times a factor).</summary>
     public sealed class ScaleConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -218,11 +209,7 @@ namespace GI_Subtitles.Views
             throw new NotSupportedException();
     }
 
-    /// <summary>
-    /// The part of the ambience image the header shows. The band is wider than the picture, so a strip of it fills the
-    /// band at the picture's own proportions, centred on its focal point and kept inside it (a narrower band takes a
-    /// column instead). Relative units, for an ImageBrush with Stretch Fill.
-    /// </summary>
+    // Use relative ImageBrush coordinates and crop around the focal point to avoid stretching.
     public static class HeroArtFrame
     {
         public static Rect Viewbox(double areaWidth, double areaHeight, double imageWidth, double imageHeight, Point focal)
@@ -241,7 +228,6 @@ namespace GI_Subtitles.Views
         }
     }
 
-    /// <summary>[band width, band height, image, focal point] → the ImageBrush viewbox (<see cref="HeroArtFrame"/>).</summary>
     public sealed class HeroArtFrameConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -257,7 +243,6 @@ namespace GI_Subtitles.Views
             throw new NotSupportedException();
     }
 
-    /// <summary>Collapses empty strings and empty lists.</summary>
     public sealed class EmptyToCollapsedConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

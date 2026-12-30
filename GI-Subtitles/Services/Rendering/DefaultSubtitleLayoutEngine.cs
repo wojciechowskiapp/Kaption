@@ -4,31 +4,22 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// Default subtitle layout: positions overlay above the dialogue area with safe zone protection.
-    /// Prevents overlay from growing unbounded and overlapping game UI (dialogue response options).
-    ///
-    /// Key behaviors:
-    /// - Respects MaxHeight to prevent unbounded growth
-    /// - Auto-shrinks font size when text exceeds MaxHeight (optional)
-    /// - Centers horizontally on capture region
-    /// - Positions vertically using user's Pad offset
-    /// - Clamps to screen bounds (prefers moving up over clipping)
-    /// </summary>
+    // Keep subtitles clear of dialogue and response options as the panel grows.
     public class DefaultSubtitleLayoutEngine : ISubtitleLayoutEngine
     {
         // Overlay border padding (must match MainWindow.xaml Border Padding="16,8,16,12")
         private const double PaddingHorizontal = 32; // 16 left + 16 right
         private const double PaddingVertical = 20;   // 8 top + 12 bottom
-        private const double HeaderEstimatedHeight = 24; // approximate header line height + margin
-        private const double WindowMargin = 10;      // extra margin around content
-        private const double ExtraWidthPadding = 200; // extra width beyond capture region
+        private const double WindowMargin = 10;
+        private const double ExtraWidthPadding = 200;
 
-        /// <summary>
-        /// Default max height as fraction of screen height.
-        /// Used when user hasn't configured a specific MaxHeight.
-        /// </summary>
         public const double DefaultMaxHeightScreenFraction = 0.25;
+
+        // Allow extra height in automatic mode to avoid cutting off the end of a sentence.
+        public const double LongTextScreenFraction = 0.45;
+
+        // Allow for the name, padding and window margin in addition to the text.
+        private const double OneLineExtra = 50;
 
         public SubtitleLayoutResult CalculateLayout(SubtitleLayoutParams p)
         {
@@ -37,24 +28,22 @@ namespace GI_Subtitles.Services.Rendering
 
             double scale = p.Scale > 0 ? p.Scale : 1.0;
 
-            // Calculate screen-relative positions in WPF logical pixels
+            // Convert physical screen pixels to WPF logical pixels.
             double regionX = p.CaptureRegion[0] / scale;
             double regionY = p.CaptureRegion[1] / scale;
             double regionW = p.CaptureRegion[2] / scale;
 
-            // Determine max width for text (clamped to overlay window width)
             double overlayWidth = regionW + ExtraWidthPadding;
             double windowTextWidth = overlayWidth - PaddingHorizontal;
             double maxTextWidth = p.MaxWidth > 0 ? Math.Min(p.MaxWidth, windowTextWidth) : windowTextWidth;
 
-            // Determine max height
             double maxHeight = p.MaxHeight;
             if (maxHeight <= 0)
             {
-                maxHeight = p.ScreenBounds.Height * DefaultMaxHeightScreenFraction;
+                // Past the free room the screen's edge would push the panel over the dialogue, and reading would stop.
+                maxHeight = Math.Min(p.ScreenBounds.Height * DefaultMaxHeightScreenFraction, p.RoomForPanel ?? double.MaxValue);
             }
 
-            // Measure text and auto-shrink if needed
             double fontSize = p.FontSize > 0 ? p.FontSize : 16;
             double minFontSize = p.MinFontSize > 0 ? p.MinFontSize : 12;
             bool textClipped = false;
@@ -64,11 +53,20 @@ namespace GI_Subtitles.Services.Rendering
             int maxLines = p.PreferredMaxLines;
             bool TooLong(int lines) => maxLines > 0 && lines > maxLines;
 
+            // Respect an explicit height. Automatic height can use the available room before clipping.
+            // Keep at least one line visible so the overlap warning can guide the player.
+            double Cut(double needed)
+            {
+                double longText = Math.Min(p.ScreenBounds.Height * LongTextScreenFraction, p.RoomForPanel ?? double.MaxValue);
+                double limit = p.MaxHeight > 0 ? maxHeight : Math.Max(longText, fontSize + OneLineExtra);
+                textClipped = needed > limit;
+                return Math.Min(needed, limit);
+            }
+
             if ((contentHeight > maxHeight || TooLong(first.Lines)) && p.AutoShrinkText)
             {
-                // Smaller in 1px steps: the largest size that fits the height and the preferred line count wins. The
-                // line count may cost at most a fifth of the size (three lines at 22 read better than two at 14); past
-                // that only the height counts, and text is never cut short to save a line.
+                // Try smaller sizes in one-pixel steps. Sacrifice at most 20% for fewer lines, then prioritize height.
+                // Never truncate text just to save a line.
                 double linesFloor = Math.Max(minFontSize, Math.Floor(fontSize * 0.8));
                 double? best = null, heightOnly = null;
                 double bestHeight = 0, heightOnlyHeight = 0;
@@ -80,7 +78,7 @@ namespace GI_Subtitles.Services.Rendering
                     if (m.Height > maxHeight) continue;
                     if (!heightOnly.HasValue) { heightOnly = tryFontSize; heightOnlyHeight = m.Height; }
                     if (tryFontSize >= linesFloor && !TooLong(m.Lines)) { best = tryFontSize; bestHeight = m.Height; break; }
-                    if (!TooLong(first.Lines)) break; // only the height was the problem, and it is solved
+                    if (!TooLong(first.Lines)) break;
                 }
 
                 if (best.HasValue) { fontSize = best.Value; contentHeight = bestHeight; }
@@ -88,25 +86,20 @@ namespace GI_Subtitles.Services.Rendering
                 else
                 {
                     fontSize = minFontSize;
-                    textClipped = true;
-                    contentHeight = maxHeight; // Hard clamp
+                    contentHeight = Cut(Measure(p, minFontSize, maxTextWidth).Height);
                 }
             }
             else if (contentHeight > maxHeight)
             {
-                textClipped = true;
-                contentHeight = maxHeight;
+                contentHeight = Cut(contentHeight);
             }
 
-            // Calculate position
             double baseTop = regionY + p.PadVertical;
 
-            // Center horizontally on screen that contains the capture region
             double screenLeft = p.ScreenBounds.Left;
             double screenWidth = p.ScreenBounds.Width;
             double left = screenLeft + (screenWidth - overlayWidth) / 2 + p.PadHorizontal;
 
-            // Clamp to screen bounds
             double screenTop = p.ScreenBounds.Top;
             double screenBottom = p.ScreenBounds.Bottom;
 
@@ -132,7 +125,6 @@ namespace GI_Subtitles.Services.Rendering
             };
         }
 
-        /// <summary>Panel height (with the window margin) and line count at <paramref name="fontSize"/>.</summary>
         private (double Height, int Lines) Measure(SubtitleLayoutParams p, double fontSize, double maxTextWidth)
         {
             if (p.MeasureContent != null)
@@ -153,7 +145,6 @@ namespace GI_Subtitles.Services.Rendering
             double totalHeight = 0;
             double maxContentWidth = 0;
 
-            // Measure header if present
             if (!string.IsNullOrEmpty(header))
             {
                 double headerFontSize = Math.Max(fontSize - 2, 10);
@@ -164,7 +155,6 @@ namespace GI_Subtitles.Services.Rendering
                 maxContentWidth = Math.Max(maxContentWidth, headerSize.Width);
             }
 
-            // Measure main text
             if (!string.IsNullOrEmpty(text))
             {
                 var textSize = OutlinedTextBlock.MeasureText(

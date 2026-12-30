@@ -6,11 +6,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// DecodeText's argmax per time step must pick the same class as the plain loop it replaced, on every row: the
-    /// first index among equal maxima, NaN never chosen, +0 and -0 equal, nothing above float.MinValue meaning blank.
-    /// The reference below is that loop, word for word.
-    /// </summary>
+    // The scalar reference takes the first maximum, treats signed zeros equally and ignores NaN.
+    // A row with no score above float.MinValue decodes as blank.
     [TestClass]
     public class OcrDecodeArgmaxTests
     {
@@ -34,9 +31,8 @@ namespace GI_Test
         [TestMethod]
         public void DecodeText_TakesTheFirstOfEqualMaxima_InEveryLaneAndInTheTail()
         {
-            // Widths around the vector sizes (8 floats in 256 bits, 16 in 512) and the real width, so ties land in
-            // the same lane, in other lanes and in the back-shifted last vector that reads some elements twice.
-            // Which path this run takes (DOTNET_EnableAVX2=0 or DOTNET_EnableHWIntrinsic=0 select the others):
+            // Test around 8- and 16-float vector widths so ties cross lanes and the overlapping final vector.
+            // DOTNET_EnableAVX2=0 and DOTNET_EnableHWIntrinsic=0 exercise the other paths.
             Console.WriteLine($"argmax ties on Vector512 {System.Runtime.Intrinsics.Vector512.IsHardwareAccelerated}, " +
                 $"Vector256 {System.Runtime.Intrinsics.Vector256.IsHardwareAccelerated}, Vector128 {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}");
             foreach (int width in new[] { 2, 7, 8, 9, 15, 16, 17, 31, 33, 64, 65, RealClassCount })
@@ -62,7 +58,7 @@ namespace GI_Test
 
                 foreach (float[] row in rows)
                     AssertSameDecode(row, 1, width, labels);
-                // As one tensor too, so the CTC collapse sees the tie-broken indices in sequence.
+                // Decode the rows together so CTC collapse sees tie decisions in sequence.
                 if (rows.Count > 0)
                     AssertSameDecode(Concat(rows, width), rows.Count, width, labels);
             }
@@ -78,7 +74,7 @@ namespace GI_Test
                 Row(width, 0.01f, (3, float.NaN), (9, 0.9f)),                       // NaN before the maximum
                 Row(width, 0.01f, (9, 0.9f), (30, float.NaN)),                      // NaN after it
                 Row(width, float.NaN),                                              // only NaN
-                Row(width, -0f, (4, 0f)),                                           // -0 first, then +0: equal for the loop
+                Row(width, -0f, (4, 0f)),
                 Row(width, 0f, (2, -0f)),                                           // +0 first
                 Row(width, -1f, (5, -0f), (6, 0f)),                                 // the maximum is zero, both signs
                 Row(width, float.NegativeInfinity),                                 // nothing above float.MinValue
@@ -112,7 +108,7 @@ namespace GI_Test
                 $"score {expected.Score:R} vs {actual.Score:R}, {steps} step(s) of width {width}");
         }
 
-        // PaddleOCREngine.DecodeText before the vectorised argmax, word for word (the DenseTensor branch).
+        // Reference from the DenseTensor branch of PaddleOCREngine.DecodeText.
         private static (string Text, float Score) ReferenceDecode(DenseTensor<float> output, IReadOnlyList<string> labels)
         {
             var charCount = output.Dimensions[1];
@@ -153,7 +149,7 @@ namespace GI_Test
             return (text.ToString(), validChars > 0 ? score / validChars : 0f);
         }
 
-        // A softmax over random logits, with the blank class often winning, as the recogniser's rows look.
+        // Simulate recognizer scores with frequent blank predictions.
         private static void FillSoftmaxLike(Span<float> row, Random random)
         {
             int peak = random.Next(4) == 0 ? 0 : random.Next(row.Length);

@@ -3,11 +3,8 @@ using GI_Subtitles.Services.Detection;
 
 namespace GI_Subtitles.Services.Games
 {
-    /// <summary>
-    /// Turns a manifest into the <see cref="GameRegionProfile"/> the OCR, detection and layout code read. Values are
-    /// applied onto <c>new GameRegionProfile()</c>, so a vision key the manifest leaves out keeps the property
-    /// initializer (the shipping accent behaviour) and an absent pacing key stays null (the global default).
-    /// </summary>
+    // Omitted vision fields retain profile defaults.
+    // Missing pacing fields stay null so global defaults apply.
     public static class GameProfileBuilder
     {
         public static GameRegionProfile Build(GameManifest m)
@@ -17,7 +14,7 @@ namespace GI_Subtitles.Services.Games
             {
                 GameId = m.GameId,
                 DisplayName = m.Name,
-                // No aliases is null, as the hand-written profiles had it.
+                // Profiles without aliases use null.
                 Aliases = m.Aliases is { Length: > 0 } aliases ? aliases : null,
                 ProcessNames = m.Detect?.ProcessNames ?? Array.Empty<string>(),
                 WindowTitles = m.Detect?.WindowTitles ?? Array.Empty<string>(),
@@ -27,10 +24,6 @@ namespace GI_Subtitles.Services.Games
                 DialogueWPct = d.Dialogue.W,
                 DialogueHPct = d.Dialogue.H,
                 DialogueText = d.Dialogue.Text is GameRect t ? new RegionFraction(t.X, t.Y, t.W, t.H) : null,
-                AnswerXPct = d.Answer.X,
-                AnswerYPct = d.Answer.Y,
-                AnswerWPct = d.Answer.W,
-                AnswerHPct = d.Answer.H,
                 OcrIntervalMs = d.Pacing?.OcrIntervalMs,
                 StabilityWindowFrames = d.Pacing?.StabilityWindowFrames,
                 StableFramesChain = d.Pacing?.StableFramesChain,
@@ -52,6 +45,8 @@ namespace GI_Subtitles.Services.Games
             {
                 p.UsesGeometryClassifier = string.Equals(v.Classifier, GameVision.Geometry, StringComparison.Ordinal);
                 p.UsesSpeakerRowClassifier = string.Equals(v.Classifier, GameVision.SpeakerRow, StringComparison.Ordinal);
+                p.UsesInlineSpeakerClassifier = string.Equals(v.Classifier, GameVision.InlineSpeaker, StringComparison.Ordinal);
+                p.UsesCentredRowClassifier = string.Equals(v.Classifier, GameVision.CentredRow, StringComparison.Ordinal);
             }
             if (v.StripsSpeakerNameDecoration is bool strip) p.StripsSpeakerNameDecoration = strip;
             if (v.SubtitlePadVertical is int pad) p.SubtitlePadVertical = pad;

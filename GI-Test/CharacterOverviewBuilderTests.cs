@@ -11,7 +11,6 @@ namespace GI_Test
     [TestClass]
     public class CharacterOverviewBuilderTests
     {
-        /// <summary>Exact-key dictionary standing in for the Polish pack.</summary>
         private sealed class DictLookup : ITranslationLookup
         {
             private readonly Dictionary<string, string> _d;
@@ -105,7 +104,7 @@ namespace GI_Test
             Assert.AreEqual("MysteryStat", CharacterOverviewBuilder.Build(c.Find("1001"), c, null).SubStats[0]);
         }
 
-        /// <summary>Genshin and Star Rail have no role text: the character's role in its best team stands in, as on the site.</summary>
+        // Genshin and Star Rail lack role text. Use the character's role on its best team.
         [TestMethod]
         public void NoGameRole_UsesRoleInBestTeam_BySlotThenDataOrder()
         {
@@ -122,6 +121,11 @@ namespace GI_Test
                 "best slot first, skipping a team without a role for this character");
             Assert.AreEqual("Budżetowa", RoleOf(Roster(T(null, "Bez slotu"), T("budget", "Budżetowa"))));
             Assert.AreEqual("Bez slotu", RoleOf(Roster(T(null, "Bez slotu"))));
+
+            string[] Labels(CharacterCatalog roster) => new GI_Subtitles.Views.CharacterOverviewViewModel(CharacterOverviewBuilder.Build(roster.Find(Flins), roster, null))
+                .Teams.Select(t => t.SlotKey).ToArray();
+            CollectionAssert.AreEquivalent(new[] { "Char_TeamSlot_best", "Char_TeamSlot_earlier", "" },
+                Labels(Roster(T("best", "a"), T("earlier", "b"), T("surprise", "c"))));
             Assert.AreEqual("", RoleOf(Roster()), "no role and no team: none");
         }
 

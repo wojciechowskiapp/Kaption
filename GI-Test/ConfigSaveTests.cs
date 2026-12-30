@@ -14,21 +14,52 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Config.json is the player's settings. Every save must leave the old file or the new one on disk, whole: a save cut
-    /// by a crash, a forced stop (the updater ends what is left of the app) or a power loss must never truncate it.
-    /// </summary>
+    // A crash, power loss or forced updater stop must leave one complete settings file.
     [TestClass]
     [DoNotParallelize] // the settings file is one per test process
     public class ConfigSaveTests
     {
         private const string BlobKey = "ConfigSaveTests.Blob";
 
-        /// <summary>
-        /// A file rewritten in place is empty, then partial, while it is written; anything that reads it then (or a stop
-        /// that lands then) gets a broken document. A reader polling the file through a run of saves must only ever
-        /// see whole ones.
-        /// </summary>
+        [TestMethod]
+        public void ClosingBeforeTheSliderSettlesSavesItsLatestValue()
+        {
+            const string key = "ConfigSaveTests.Slider";
+            try
+            {
+                AppConfig.SetDeferred(key, 1);
+                AppConfig.SetDeferred(key, 2);
+                Assert.AreEqual(2, AppConfig.Get<int>(key));
+                AppConfig.FlushPending();
+                using var saved = JsonDocument.Parse(File.ReadAllText(AppConfig.SettingsFilePath));
+                Assert.AreEqual(2, saved.RootElement.GetProperty(key).GetInt32());
+            }
+            finally { AppConfig.Remove(key); }
+        }
+
+        [TestMethod]
+        public void SliderChangesReachDiskWithoutClosingSettings()
+        {
+            const string key = "ConfigSaveTests.Position";
+            try
+            {
+                AppConfig.SetDeferred(key, 1);
+                AppConfig.SetDeferred(key, 2);
+                Assert.IsTrue(SpinWait.SpinUntil(() =>
+                {
+                    try
+                    {
+                        using var file = File.Open(AppConfig.SettingsFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var saved = JsonDocument.Parse(file);
+                        return saved.RootElement.TryGetProperty(key, out var value) && value.GetInt32() == 2;
+                    }
+                    catch (IOException) { return false; } // not there yet, or being replaced right now
+                }, TimeSpan.FromSeconds(5)));
+            }
+            finally { AppConfig.Remove(key); }
+        }
+
+        // A concurrent reader can see a truncated document during an in-place write.
         [TestMethod]
         public void Save_NeverExposesAPartialFile()
         {
@@ -92,12 +123,8 @@ namespace GI_Test
             finally { AppConfig.Remove(key); }
         }
 
-        /// <summary>
-        /// A process stopped inside File.Replace leaves ReplaceFileW's own "~RF" temp file (seen in the update lab: 11 of 40
-        /// forced stops); the next save deletes it. A save that never got swapped in leaves "Config.json.&lt;id&gt;.tmp", which
-        /// may be the only copy of the settings: the next save moves it aside under a name no cleanup matches, and never
-        /// deletes it.
-        /// </summary>
+        // Forced stops inside File.Replace left ~RF files in 11 of 40 update lab runs.
+        // An unswapped Config.json.<id>.tmp can be the only copy. Preserve it outside the cleanup pattern.
         [TestMethod]
         public void Save_DeletesReplaceTemps_AndKeepsUnfinishedSavesAside()
         {
@@ -116,11 +143,7 @@ namespace GI_Test
             Assert.AreEqual("Other.json~RFa827004.TMP", names[2]);
         }
 
-        /// <summary>
-        /// Two failures in a row: a save whose swap failed left the only copy of the settings in its temp file, and at the
-        /// next start something holds that file, so it cannot be put back. The saves that follow must never delete it:
-        /// while it is held it stays, and once free it goes aside under a name no cleanup matches.
-        /// </summary>
+        // A lock can outlast recovery. Preserve the unfinished save even after the lock clears.
         [TestMethod]
         public void UnfinishedSave_ThatCannotBeRestored_IsNeverDeleted()
         {
@@ -140,10 +163,7 @@ namespace GI_Test
             Assert.AreEqual(0, Directory.GetFiles(dir.Root, "Config.json.*.tmp").Length, "no temp file is left");
         }
 
-        /// <summary>
-        /// The same two failures, but the app ends before the hold does. The next start finds a Config.json (the defaults the
-        /// first one saved), so nothing restores; the unfinished save must still never be deleted once it is free.
-        /// </summary>
+        // Defaults saved by a previous run can hide the only recoverable settings on restart.
         [TestMethod]
         public void UnfinishedSave_ThatCannotBeRestored_SurvivesARestart()
         {
@@ -156,14 +176,13 @@ namespace GI_Test
                 Assert.AreEqual(AtomicFile.RestoreResult.Unreadable, AtomicFile.RestoreInterruptedSave(target));
                 AtomicFile.WriteAllText(target, "{}");
             }
-            // The next process: nothing in memory says the file is precious; the rule alone keeps it.
             AtomicFile.WriteAllText(target, "{\"After\":1}");
             string[] kept = Directory.GetFiles(dir.Root).Where(f => File.ReadAllText(f) == "{\"Kept\":2}").ToArray();
             Assert.AreEqual(1, kept.Length, "the unfinished save survives the restart: " + string.Join(", ", Directory.GetFiles(dir.Root).Select(System.IO.Path.GetFileName)));
             StringAssert.StartsWith(System.IO.Path.GetFileName(kept[0]), "Config.json.unrestored-");
         }
 
-        /// <summary>A partial Config.json that something holds cannot be moved: what was read is kept as .bad instead.</summary>
+        // A lock can prevent renaming a damaged Config.json. Save the readable bytes as .bad.
         [TestMethod]
         public void ReadSettings_KeepsACopy_WhenTheBrokenFileCannotBeMoved()
         {
@@ -178,10 +197,6 @@ namespace GI_Test
             Assert.AreEqual("{\"Game\": \"WuWa\", \"Volu", File.ReadAllText(target + ".bad"), "a later save leaves the copy");
         }
 
-        /// <summary>
-        /// The load gives a held file a few short tries; one released in that time is restored. One still held after them
-        /// is reported (settings start from defaults and the run saves nothing) and kept, as the test above shows.
-        /// </summary>
         [TestMethod]
         public void ReadSettings_RetriesABriefHold_ThenStartsFromDefaultsAndKeepsTheFile()
         {
@@ -204,7 +219,7 @@ namespace GI_Test
             Assert.IsTrue(File.Exists(onlyCopy), "the unfinished save is kept");
         }
 
-        /// <summary>A scanner that blocks the rename but not a read: the unfinished save is copied into place.</summary>
+        // A scanner can block renaming while still allowing recovery by copying.
         [TestMethod]
         public void ReadSettings_RestoresByCopy_WhenOnlyTheRenameIsBlocked()
         {
@@ -218,7 +233,6 @@ namespace GI_Test
             Assert.AreEqual("{\"Game\":\"WuWa\"}", File.ReadAllText(target));
         }
 
-        /// <summary>A partial Config.json still holds most settings: it is kept as .bad before defaults are written.</summary>
         [TestMethod]
         public void ReadSettings_KeepsAFileThatDoesNotParse()
         {
@@ -235,10 +249,7 @@ namespace GI_Test
             Assert.IsTrue(File.Exists(target));
         }
 
-        /// <summary>
-        /// Something (a scanner, a backup, the copy of the app a new start is closing) holds Config.json past the load's
-        /// retries. The run starts on defaults, and nothing it saves may replace the player's file: the next start reads it.
-        /// </summary>
+        // If a lock outlasts retries, this run must never overwrite unread settings with defaults.
         [TestMethod]
         public void HeldSettingsFile_IsNeverReplaced_InThatRun()
         {
@@ -263,10 +274,7 @@ namespace GI_Test
             Assert.AreEqual("ZZZ", next.Values["Game"]!.GetValue<string>());
         }
 
-        /// <summary>
-        /// Windows denies the file's reads and the folder's listing. The load must neither take that for "missing" nor let
-        /// a save write defaults over the file (the read decides, not File.Exists, which can say false for a denied file).
-        /// </summary>
+        // File.Exists can report false on access denied. Only a read distinguishes denial from a missing file.
         [TestMethod]
         public void DeniedSettingsFile_IsNeverWrittenOver()
         {
@@ -307,7 +315,7 @@ namespace GI_Test
             Assert.AreEqual(players, File.ReadAllText(target));
         }
 
-        /// <summary>A damaged Config.json that can be neither moved nor copied aside is the only copy: the run saves nothing.</summary>
+        // If even a backup fails, preserve the damaged original.
         [TestMethod]
         public void DamagedFile_ThatCannotBeKeptAside_IsNotWrittenOver()
         {
@@ -323,8 +331,6 @@ namespace GI_Test
             Assert.AreEqual(damaged, File.ReadAllText(target));
         }
 
-        /// <summary>A settings folder where no file can be created (a read-only profile) does not stop the start; the save
-        /// after it tries again and lands once the folder can be written.</summary>
         [TestMethod]
         public void UnwritableFolder_DoesNotStopTheStart_AndALaterSaveLands()
         {
@@ -343,8 +349,24 @@ namespace GI_Test
             Assert.AreEqual("WuWa", JsonNode.Parse(File.ReadAllText(target))!["Game"]!.GetValue<string>());
         }
 
-        /// <summary>The same start, but a Config.json appears before the folder can be written again (another start, a sync
-        /// tool): this run never read it, so its next save must not replace it.</summary>
+        [TestMethod]
+        public void ASliderMovedJustBeforeAFailedSave_IsStillWrittenAtTheExit()
+        {
+            using var dir = new ScratchFolder();
+            var folder = Directory.CreateDirectory(dir.Path("Kaption"));
+            string target = System.IO.Path.Combine(folder.FullName, "Config.json");
+            var store = new SettingsStore(target);
+            using (new NoNewFiles(folder))
+            {
+                store.Load();
+                store.SetDeferred("Size", JsonValue.Create(28));
+                Assert.IsFalse(store.Save(), "another setting, saved at once");
+            }
+            store.FlushPending();
+            Assert.AreEqual(28, JsonNode.Parse(File.ReadAllText(target))!["Size"]!.GetValue<int>());
+        }
+
+        // A sync tool can create a file after startup. Never overwrite settings this run hasn't read.
         [TestMethod]
         public void AFileThatAppearsWhileTheFolderIsUnwritable_IsKept()
         {
@@ -362,7 +384,6 @@ namespace GI_Test
             Assert.AreEqual(theirs, File.ReadAllText(target));
         }
 
-        /// <summary>Denies creating files in a folder for this user until disposed.</summary>
         private sealed class NoNewFiles : IDisposable
         {
             private readonly DirectoryInfo _folder;
@@ -386,7 +407,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>A restore takes the newest unfinished save that parses as settings, never a half-written one.</summary>
         [TestMethod]
         public void Restore_SkipsAnUnfinishedSaveThatDoesNotParse()
         {
@@ -410,10 +430,7 @@ namespace GI_Test
             Assert.AreEqual("{\"Game\":\"Wu", File.ReadAllText(newer), "the half-written save is left as it is");
         }
 
-        /// <summary>
-        /// Two starts at once: one restores Config.json while the other has just found it missing. The second must read the
-        /// restored file, and its first write must never land on it.
-        /// </summary>
+        // Another instance can restore the file between the existence check and the first write.
         [TestMethod]
         public void AFileThatAppearsDuringTheLoad_IsReadNotReplaced()
         {
@@ -428,7 +445,6 @@ namespace GI_Test
             Assert.IsFalse(AtomicFile.SetAside(dir.Path("gone.json")), "set aside only once it is really moved");
         }
 
-        /// <summary>Kept-aside copies of a damaged file stay bounded: the newest few, the oldest removed.</summary>
         [TestMethod]
         public void KeptAsideCopies_AreBounded_ToTheNewest()
         {
@@ -461,7 +477,7 @@ namespace GI_Test
             public void Dispose() { try { Directory.Delete(Root, recursive: true); } catch (IOException) { } }
         }
 
-        /// <summary>Saves from several threads at once (the UI and background readers both write settings) all land.</summary>
+        // Both UI and background readers save settings.
         [TestMethod]
         public void ConcurrentSaves_AllSucceed_AndTheFileHoldsEveryKey()
         {
@@ -484,7 +500,7 @@ namespace GI_Test
         }
     }
 
-    /// <summary>The E2E mode's never-installed app gets a Velopack locator that opens no log file.</summary>
+    // The E2E locator must work without an installation or an open log.
     [TestClass]
     public class VelopackStartupTests
     {

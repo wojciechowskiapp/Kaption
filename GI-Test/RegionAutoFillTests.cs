@@ -4,11 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the Start card says about the dialogue area Kaption keeps by itself (design 2.4): its own frame is named so
-    /// a wrong one gets fixed, a drawing it widened is said, and a game that never showed a usable window offers the
-    /// picker instead of a silent closed gate. The placing rules themselves are in <see cref="DialogueAreaTests"/>.
-    /// </summary>
+    // Identify automatically widened frames and offer the picker when the game never exposes a usable window.
     [TestClass]
     public class RegionAutoFillTests
     {
@@ -30,7 +26,6 @@ namespace GI_Test
             Assert.IsTrue(widened.ShowRegionAutoSetNote && widened.RegionAdjusted, "a drawing Kaption changed is never changed silently");
         }
 
-        /// <summary>The note's two answers: Kaption's widen is kept or undone; a frame that is too big or outside is replaced or kept.</summary>
         [TestMethod]
         public void TheNote_OffersTwoAnswers_ForAWidenedFrame_AndForTheTwoWarnings()
         {

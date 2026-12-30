@@ -1,20 +1,14 @@
 namespace GI_Subtitles.Services.Translation.Strategies
 {
-    /// <summary>
-    /// Strategy: map a quest id to a display (title, type) pair for the
-    /// overlay quest banner. The default impl reads the engine's
-    /// QuestInfo index and resolves the title through TextMapEN — exactly
-    /// what Genshin's current pipeline does. Per-game overrides can remap
-    /// quest-type codes ("AQ" → "Archon Quest" etc.) or merge title parts.
-    /// </summary>
     public interface IQuestBannerFormatter
     {
-        /// <summary>Return (title, type) for <paramref name="questId"/>, or
-        /// null when the id is unknown or the title hash is missing.</summary>
+        /// <summary>An unknown quest or missing title hash has no banner.</summary>
         (string title, string type)? Format(long questId, IDialogueGraphAccessor graph);
     }
 
-    /// <summary>Default: resolve title via TextMapEN, forward quest-type code as-is.</summary>
+    /// <summary>
+    /// Preserve the game-specific type code when resolving the English title.
+    /// </summary>
     public sealed class DefaultQuestBannerFormatter : IQuestBannerFormatter
     {
         public (string title, string type)? Format(long questId, IDialogueGraphAccessor graph)

@@ -7,7 +7,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>"Send usage counts" in Help › Privacy, and what this window counts for it (Services/Usage/UsageCounters.cs).</summary>
     public partial class SettingsWindow
     {
         private bool _syncingUsageCounts;
@@ -33,7 +32,7 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>Shows the stored answer without answering anything (the privacy question and setup change it too).</summary>
+        // Displaying the saved switch must never count as a new answer.
         private void SyncUsageCountsCheckBox()
         {
             _syncingUsageCounts = true;

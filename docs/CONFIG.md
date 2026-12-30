@@ -17,20 +17,14 @@ The keys a private fork needs to stop talking to `api.kaption.one`.
 
 Change them while the app is closed; the next start picks them up.
 
-## Subtitle indexes
-
-Normal Windows downloads use the built-in GSMX index. If a previous build set `UseMatcherBlob` to `true`, the standard build ignores that setting and can rebuild the index from the installed language pack. You don't need to edit your settings or copy DLLs into the app. A local language pair still uses its own files.
-
-The experimental KMX index needs Lucene.Net, J2N and ZstdSharp. Developer builds keep it available for tests. Use `dotnet publish GI-Subtitles/GI-Subtitles.csproj -c Release -r win-x64 -p:KaptionIncludeKmx=true` only for an intentional build with those dependencies. Use a fresh output directory for each variant. Keep Windows security checks enabled.
-
 ## Crash reporting
 
-Off by default. The setup window asks once; afterwards the switch is in Pomoc › Prywatność (Help › Privacy). Every place that asks writes the answer through `Services/Observability/CrashConsent.cs`, which stamps it with the consent text it was given to. A yes to the first text (2.7.0 and older) sends only what that text named: the error and the Windows version, no PC facts. A yes to the current text (version 2) also sends memory, cores, processor and graphics card names, the reader and its read times. A profile that answered an older text, or never answered, gets the privacy question once from the main window: never in the tray start, never while subtitles run, all switches off. Closing it keeps the old answer. The same window asks about usage counts, once, when that was never asked.
+Off by default. The setup window asks once; afterwards the switch is in Więcej › Pomoc › Prywatność (More › Help › Privacy). Every place that asks writes the answer through `Services/Observability/CrashConsent.cs`, which stamps it with the consent text it was given to. A yes to the first text (2.7.0 and older) sends only what that text named: the error and the Windows version, no PC facts. A yes to the second text (2.8 to 2.9.2) also sends memory, cores, processor and graphics card names, the reader and its read times. A yes to the current text (version 3) adds one report per run of the app: the PC, the game, how reading went, settings and the newest warnings, no game dialogue, kept with the account for 30 days. A note the player sends carries the same report whatever this switch says, with the last lines that were not translated, for 90 days. A profile that answered an older text, or never answered, gets the privacy question once from the main window: never in the tray start, never while subtitles run, all switches off. Closing it keeps the old answer. The same window asks about usage counts, once, when that was never asked.
 
 | Key | Default | What it does |
 |---|---|---|
 | `CrashReportingEnabled` | `false` | Master switch. When `false`, crashes still go to `app.log` but nothing is sent. |
-| `CrashReportingConsentVersion` | absent (read as 1 when the question was answered before versions were kept) | Which consent text the answer was given to. 2 and up, with `CrashReportingPcFacts`, sends PC facts with every report. |
+| `CrashReportingConsentVersion` | absent (read as 1 when the question was answered before versions were kept) | Which consent text the answer was given to. 2 and up, with `CrashReportingPcFacts`, sends PC facts with every report; 3 and up also sends one report per run, kept with the account for 30 days (`Services/Diagnostics/PlayerReport.cs`). |
 | `CrashReportingPcFacts` | `false` | The answer to consent text 2 itself, written on every answer. Older versions write only `CrashReportingEnabled`, so a box ticked there after a no here sends only what their text said. |
 | `CrashReportingPromptShown` | `false` | Set once the question has been answered. |
 | `CrashReportingPromptShownAtUnix` | `0` | When the answer was given, in Unix seconds. |
@@ -39,12 +33,15 @@ Off by default. The setup window asks once; afterwards the switch is in Pomoc �
 
 ## Usage counts
 
-Off by default, with its own switch beside the crash reports in Pomoc › Prywatność (Help › Privacy). Setup asks once; a profile set up before that gets the row once in the privacy question. On, Kaption counts fixed things (`Services/Usage/UsageItems.cs` is the whole list) and adds them to the hourly licence call. Counts still waiting between runs are in `usage-counts/pending.json` under the data folder. Switching it off deletes that folder at once.
+Off by default, with its own switch beside the crash reports in Więcej › Pomoc › Prywatność (More › Help › Privacy). Setup asks once; a profile set up before that gets the row once in the privacy question. On, Kaption counts fixed things (`Services/Usage/UsageItems.cs` is the whole list) and adds them to the hourly licence call. Counts still waiting between runs are in `usage-counts/pending.json` under the data folder. Switching it off deletes that folder at once.
 
 | Key | Default | What it does |
 |---|---|---|
 | `SendUsageCounts` | `false` | "Send usage counts". When `false`, nothing is counted, kept or sent. |
-| `SendUsageCountsAsked` | `false` | The question was answered or closed. It is not asked again. |
+| `SendUsageCountsAsked` | `false` | The question was answered or closed. It is not asked again, with one exception in the next row. |
+| `SendUsageCountsAskAfterPlay` | `false` | Usage counts were left off in the first setup, so Start asks once more after a good session. Any answer clears it. |
+| `AfterPlay.NoFeedbackQuestions` | `false` | "Don't ask again" on the question how the subtitles were. |
+| `AfterPlay.*` (the others) | none | Written by Kaption: how many sessions of 20 lines or more there were, which question waits on Start, and when a note was last asked for. The next one comes 10 sessions and 14 days later at the earliest. |
 
 ## PC check
 
@@ -62,8 +59,9 @@ Kaption watches how long each read of the game's text takes (`Services/Diagnosti
 
 | Key | Default | What it does |
 |---|---|---|
-| `AutoStartTranslation` | `true` | Start translating by itself when the game is on screen, and stop when the game closes. The switch "Tłumacz sam, gdy gra jest na ekranie" ("Translate by itself when the game is on screen") is on Gra i napisy (Game and subtitles). The setup window and the "Nowość w 2.5" card on Start write the same key. |
-| `AutoStartRequireFocus` | `true` | Only start while the game window is active. Turn it off under Gra i napisy › Zaawansowane (Advanced) if you play in a window next to other apps. |
+| `AutoStartTranslation` | `true` | Start translating by itself when the game is on screen, and stop when the game closes. The switch "Tłumacz sam, gdy gra jest na ekranie" ("Translate by itself when the game is on screen") is on Napisy (Subtitles). The setup window and the "Nowość w 2.5" card on Start write the same key. |
+| `AutoSwitchGame` | `true` | When another supported game is in front for about four seconds and the loaded one is not running, Kaption restarts in the tray with that game's subtitles. It ends subtitles you started by hand. Never while a dialog, the fix window, the chat or the setup is open, a download runs, or the dialogue area is set to exactly as drawn; nor with subtitles on for a game streamed from the cloud. |
+| `AutoStartRequireFocus` | `true` | Only start while the game window is active. Turn it off under Napisy › Zaawansowane (Advanced) if you play in a window next to other apps. |
 
 Auto-start checks the same things as the Start button before it starts. If you stop translating yourself, it waits until you start again.
 
@@ -71,8 +69,8 @@ Auto-start checks the same things as the Start button before it starts. If you s
 
 | Key | Default | What it does |
 |---|---|---|
-| `Appearance.Theme` | `"Auto"` | `"Auto"` follows the Windows app theme, `"Dark"` and `"Light"` pin one. Set it under Wygląd napisów › Wygląd aplikacji (Subtitle style › Kaption's look). Windows high contrast always wins. |
-| `Ui.AdvancedMode` | `false` | Pomoc › Tryb zaawansowany (Help › Advanced mode): opens every Zaawansowane section and shows technical details on Start and in the status bar. |
+| `Appearance.Theme` | `"Auto"` | `"Auto"` follows the Windows app theme, `"Dark"` and `"Light"` pin one. Set it under Więcej › Aplikacja (More › App). Windows high contrast always wins. |
+| `Ui.AdvancedMode` | `false` | Więcej › Pomoc › Tryb zaawansowany (More › Help › Advanced mode): opens every Zaawansowane section and shows technical details on Start and in the status bar. |
 | `Ui.Intro25Seen` | `false` | Set when the "Nowość w 2.5" card on Start is dismissed with "Rozumiem" ("Got it"). New installs never see that card. |
 | `Ui.IntrosSeen` | none | Written by Kaption: the first-visit cards that are done with (`"Learn"`, `"Characters"`) and `"LessonBadge"`, the "1" on Nauka (Learn). A finished first setup writes `[]`. Without the key Kaption was set up before the cards existed and counts as `["Characters"]`. |
 | `Ui.WhatsNewSeen` | none | The subtitle update whose "Co nowego" ("What's new") card was dismissed on Start. |
@@ -145,7 +143,7 @@ Every new list leaves one line in `app.log` starting `Codes:` with the server's 
 
 ## Guess game and Start notices
 
-Kaption's guess game lives on kaption.one (Gendle, Stardle, Zendle, Wuwdle). The app can tell you, at most once a day, when someone passes you in this month's ranked leaderboard. It reads your place from `api.kaption.one/api/app/guess/standing` about 2 minutes after start and then every 4 hours (every 12 hours while you have played nothing this month; after an error it tries again in 15 minutes, then an hour, then 4 hours), and only while you are signed in. The server can change the two read intervals (`poll` in its answer); a key below pins a value on this PC instead. A drop on the selected game's board or on the overall board becomes one tray notice, never while subtitles run, while a game is in front, or while Windows is in a full-screen app, presentation mode or quiet time; a waiting notice is checked again every 60 seconds. A drop is measured from the newer of two places: the one Kaption last saw, and your place right after your last puzzle that scored, which the server works out from the month's results. So a pass made while Kaption was closed still becomes a notice the next time it runs. Notices count only once you have points this month, and only when the player now just ahead of you has more points than you (a tie-break at equal points is no notice). Start repeats the notice in a strip with "Zobacz swoje miejsce" ("See your place") and "Wyłącz" ("Turn off"); the switch is in Pomoc › Społeczność (Help › Community). If the server turns the request down, Kaption only notes it in the log: your sign-in is never touched. Every read leaves one line in `app.log` starting `Guess standing`: each watched board's place, what it was measured from, the notice it found (if any) and when the next read is.
+Kaption's guess game lives on kaption.one (Gendle, Stardle, Zendle, Wuwdle). The app can tell you, at most once a day, when someone passes you in this month's ranked leaderboard. It reads your place from `api.kaption.one/api/app/guess/standing` about 2 minutes after start and then every 4 hours (every 12 hours while you have played nothing this month; after an error it tries again in 15 minutes, then an hour, then 4 hours), and only while you are signed in. The server can change the two read intervals (`poll` in its answer); a key below pins a value on this PC instead. A drop on the selected game's board or on the overall board becomes one tray notice, never while subtitles run, while a game is in front, or while Windows is in a full-screen app, presentation mode or quiet time; a waiting notice is checked again every 60 seconds. A drop is measured from the newer of two places: the one Kaption last saw, and your place right after your last puzzle that scored, which the server works out from the month's results. So a pass made while Kaption was closed still becomes a notice the next time it runs. Notices count only once you have points this month, and only when the player now just ahead of you has more points than you (a tie-break at equal points is no notice). Start repeats the notice in a strip with "Zobacz swoje miejsce" ("See your place") and "Wyłącz" ("Turn off"); the switch is in Więcej › Pomoc › Społeczność (More › Help › Community). If the server turns the request down, Kaption only notes it in the log: your sign-in is never touched. Every read leaves one line in `app.log` starting `Guess standing`: each watched board's place, what it was measured from, the notice it found (if any) and when the next read is.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -171,7 +169,7 @@ When a subtitle pack for a new game version installs (7.1 to 7.2), Kaption says 
 
 | Key | Default | What it does |
 |---|---|---|
-| `NewStory.Enabled` | `true` | Off stops the line and the tray notice. The switch "Daj znać, gdy fabuła nowej wersji gry jest już po polsku" ("Tell me when a new game version's story is in Polish") under Gra i napisy writes it. Turning it off also closes the line on Start; versions that arrive while it is off are not announced later. |
+| `NewStory.Enabled` | `true` | Off stops the line and the tray notice. The switch "Daj znać, gdy fabuła nowej wersji gry jest już po polsku" ("Tell me when a new game version's story is in Polish") under Napisy writes it. Turning it off also closes the line on Start; versions that arrive while it is off are not announced later. |
 | `NewStory.Noticed` | none | Written by Kaption: per game, the highest game version already announced (`"genshin/7.2"`, one entry per game), so that version and any below it is never announced again. |
 | `NewStory.Acknowledged` | none | Written by Kaption: per game, the highest game version whose notice you closed or opened (`"genshin/7.2"`). The "Co nowego" ("What's new") card for the same version's article then stays closed too. |
 | `NewStory.Pending` | none | Written by Kaption: lines still on Start, one per game (`"genshin/7.2@1793891896"`: the version and when it was raised). |
@@ -179,7 +177,7 @@ When a subtitle pack for a new game version installs (7.1 to 7.2), Kaption says 
 
 ## Experiments
 
-Things still being tried live in Pomoc › Eksperymenty (Help › Experiments), each with its name, one sentence on what it reads and its own switch. Every experiment is off until you switch it on, and while it is off nothing of it shows or runs anywhere: no button, no look at the screen, no download, no shortcut, no timer, no notice. The first time you switch one on, its row asks once what it will do, with "Włącz" ("Turn on") and "Nie teraz" ("Not now"); "Not now" leaves it off and the next switch-on asks again, "Turn on" is remembered and later switches go straight through. Today there is one experiment, "Odczyt ekranu gry" ("Read game screen"): its button on the Postacie (Characters) page opens the scan, which reads the character names (for your roster) or, in Genshin Impact, the quest in your quest log (for its guide on kaption.one) when you start a read there. A reader of the in-game helper that a game's manifest marks experimental is listed here too, with the key it always had (`Assist.Reader.<id>`); no game has one yet.
+Things still being tried live in Więcej › Pomoc › Eksperymenty (More › Help › Experiments), each with its name, one sentence on what it reads and its own switch. Every experiment is off until you switch it on, and while it is off nothing of it shows or runs anywhere: no button, no look at the screen, no download, no shortcut, no timer, no notice. The first time you switch one on, its row asks once what it will do, with "Włącz" ("Turn on") and "Nie teraz" ("Not now"); "Not now" leaves it off and the next switch-on asks again, "Turn on" is remembered and later switches go straight through. Today there is one experiment, "Odczyt ekranu gry" ("Read game screen"): its button on the Postacie (Characters) page opens the scan, which reads the character names (for your roster) or, in Genshin Impact, the quest in your quest log (for its guide on kaption.one) when you start a read there. A reader of the in-game helper that a game's manifest marks experimental is listed here too, with the key it always had (`Assist.Reader.<id>`); no game has one yet.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -194,7 +192,7 @@ Things still being tried live in Pomoc › Eksperymenty (Help › Experiments), 
 
 ## Tavern chat and subtitle time (2.6.6)
 
-The Tavern (Ogólny and Party) opens over the game with Ctrl+K, the chat button on the status bar or the tray icon's menu. Chat is on unless you switch it off (the Czat switch at the top of its window, or Pomoc › Prywatność / Help › Privacy, which the 2.6.6 news card's "Ustawienia czatu" button opens), and it sends nothing until its window is open. Off, Kaption sends no chat request and does not hold Ctrl+K. Reading needs a signed-in Kaption account; writing and listing yourself in Party need a verified email address.
+The Tavern (Ogólny and Party) opens over the game with Ctrl+K, the chat button on the status bar or the tray icon's menu. Chat is on unless you switch it off (the Czat switch at the top of its window, or Więcej › Pomoc › Prywatność / More › Help › Privacy, which the 2.6.6 news card's "Ustawienia czatu" button opens), and it sends nothing until its window is open. Off, Kaption sends no chat request and does not hold Ctrl+K. Reading needs a signed-in Kaption account; writing and listing yourself in Party need a verified email address.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -202,18 +200,19 @@ The Tavern (Ogólny and Party) opens over the game with Ctrl+K, the chat button 
 | `PlayerChatLowPower` | `false` | Low power mode in the chat profile: avatars stay still and the room is read every 30 seconds instead of 5. |
 | `PlayerChatAnimations` | `true` | Avatar animations in the chat. |
 | `PlayerChatPosition` | none | Written by Kaption: where you left the chat window, as the centre's share of the monitor's work area. |
-| `TrackSubtitleUsage` | `true` | "Track subtitle time on this PC": counts the time subtitles run while the game is in front, per account and year, in `usage/v1` under the data folder. Nothing is sent; the totals show only in your chat profile. Off keeps the totals already counted. |
+| `TrackSubtitleUsage` | `true` | "Play statistics on my account" in Help › Privacy: counts per day and game the time subtitles run while the game is in front, the lines shown, quick translations, the hours of play and the lines per character. The local history is in `usage/v1` under the data folder and shows in your chat profile. What waits for your account is in `usage/v2` and goes with the hourly licence call, numbers only, while the account's own switch is on. Nothing counted before this version is sent. Nothing is counted for the account before the player was told (`PlayStats.Told`). Off stops the counting and the sending; delete what your account has on the account page. |
+| `PlayStats.Told` | `false` | Written by Kaption once the play statistics were on screen: their line in the privacy question, or their entry in "New in Kaption". Until then the numbers stay in the local history. |
 
 ## In-game helper
 
-Besides the dialogue, Kaption can read a few things off the game screen for you. Each one is a "reader" with its own switch in Ustawienia › Gra i napisy › Pomocnik w grze (Settings › Game and subtitles › In-game helper), and every reader is off until you switch it on. Readers look only while subtitles run and the game is in front, they read the frame the subtitles already captured (the app never takes a second screenshot for them), and what they read stays on this PC. Nothing is sent anywhere, no key or click is ever sent to the game, and the game's files and memory are not touched. A reader that is not sure refuses: a number outside its range, a cap that is not the game's, or a window whose shape was not measured gives no reading. Today there is one reader, the stamina timer (next section).
+Besides the dialogue, Kaption can read a few things off the game screen for you. Each one is a "reader" with its own switch in Napisy › Pomocnik w grze (Subtitles › In-game helper), and every reader is off until you switch it on. Readers look only while subtitles run and the game is in front, they read the frame the subtitles already captured (the app never takes a second screenshot for them), and what they read stays on this PC. Nothing is sent anywhere, no key or click is ever sent to the game, and the game's files and memory are not touched. A reader that is not sure refuses: a number outside its range, a cap that is not the game's, or a window whose shape was not measured gives no reading. Today there is one reader, the stamina timer (next section).
 
 What was read is kept per game in `%APPDATA%\Kaption\<Game>\assist.json`: the value, when it was seen, and for each reader when it last read anything and how many app sessions it has been switched on since (so a reader that a game update broke shows up in a diagnostic bundle as "not seen for N sessions"). "Usuń odczytane dane" ("Delete what was read") on the same card removes that file, the stamina timer's reading and any sample pictures for the selected game.
 
 | Key | Default | What it does |
 |---|---|---|
 | `Assist.Reader.<id>` | `false` | A reader's switch (`<id>` as in the game's manifest). The stamina reader uses `Stamina.Enabled` instead, the key it shipped with; the switch on the Start card and the one in Settings write the same key. |
-| `Assist.SaveSamples` | `false` | Testing aid; the checkbox is in Pomoc › Zaawansowane (Help › Advanced). Keeps a small cut-out of every read, every refused read and every near miss of a screen anchor, never a whole screen: the stamina reader's go to `%APPDATA%\Kaption\<Game>\stamina-samples\`, screen anchors' to `%APPDATA%\Kaption\assist-samples\<Game>\`. Send the folder when a read is wrong. |
+| `Assist.SaveSamples` | `false` | Testing aid; the checkbox is in Więcej › Pomoc › Zaawansowane (More › Help › Advanced). Keeps a small cut-out of every read, every refused read and every near miss of a screen anchor, never a whole screen: the stamina reader's go to `%APPDATA%\Kaption\<Game>\stamina-samples\`, screen anchors' to `%APPDATA%\Kaption\assist-samples\<Game>\`. Send the folder when a read is wrong. |
 | `Assist.SampleLimit` | `200` | The most pictures kept per folder, oldest out first (10 to 5000). |
 | `Assist.SampleMegabytes` | `20` | The most a sample folder may hold, in megabytes (1 to 500). |
 
@@ -232,7 +231,7 @@ Kaption can keep a timer for the selected game's stamina (Original Resin, Trailb
 | `Stamina.Reading.<game>` | none | Written by Kaption: the reading the timer runs from, as `value|moment in Unix milliseconds|seconds to the next point` (`<game>` is `genshin`, `starrail`, `wuwa`). |
 | `Stamina.Seen.<game>` | none | Written by Kaption: when the number on screen last agreed with the timer, in Unix milliseconds (the card's "read … ago"). |
 | `Stamina.NoticeArmed.<game>` | `false` | Written by Kaption: a notice is still owed for the current fill. |
-| `Stamina.SaveSamples` | `false` | Testing aid, the older key for the same pictures as `Assist.SaveSamples`: while it is `true` the checkbox in Pomoc › Zaawansowane shows ticked, and unticking it removes this key. Keeps a small picture of every number read, every refused read and, once a minute, the strip where no icon was found, in `%APPDATA%\Kaption\<Game>\stamina-samples\`. Send the folder when a read is wrong. |
+| `Stamina.SaveSamples` | `false` | Testing aid, the older key for the same pictures as `Assist.SaveSamples`: while it is `true` the checkbox in Więcej › Pomoc › Zaawansowane shows ticked, and unticking it removes this key. Keeps a small picture of every number read, every refused read and, once a minute, the strip where no icon was found, in `%APPDATA%\Kaption\<Game>\stamina-samples\`. Send the folder when a read is wrong. |
 | `Stamina.SampleLimit` | `200` | The most pictures kept per game; the oldest are deleted first (10 to 5000). |
 
 Where the icon is looked for and how the number is checked comes with the app per game (`games/<id>.json`, `desktop.staminaScreen`), not from this file. Every ten minutes of looking leaves one line in `app.log` starting `Stamina reader cost`.
@@ -245,7 +244,7 @@ A small card over the game: the four shortcuts a player needs most, each with yo
 |---|---|---|
 | `Hints.Enabled` | `true` (absent) | The card shows on its own. "Podpowiedzi w grze" on the Skróty tab and "Nie pokazuj więcej" on the card write it. Off, nothing shows unasked, the answers to keys included; asking for the sheet still works. |
 | `Hints.Pinned` | `false` | The sheet stays up while translation runs and the game is in front (the pin on the card). Hiding a pinned sheet unpins it. |
-| `Hints.Place.<game>` | `left` | Where the card goes first for that game (`left` or `top`); the move button writes it. `<game>` is the wire id (`genshin`, `starrail`, `zzz`, `wuwa`, `endfield`). |
+| `Hints.Place.<game>` | `left` | Where the card goes first for that game (`left` or `top`); the move button writes it. `<game>` is the wire id (`genshin`, `starrail`, `zzz`, `wuwa`, `endfield`, `silverpalace`, `nte`). |
 | `Hints.State` | none | Written by Kaption: the days the welcome sheet showed, which shortcuts you have ever used, and how often each of the two tips that teach a shortcut showed. A day or a showing counts once the sheet or the tip has been up for three seconds, or you hid it yourself; one that a new line took down sooner is not counted and comes again. Removing it starts the card over as on an install that already had Kaption. |
 | `Hints.InE2E` | `false` | Testing: lets the card out in the end-to-end test mode, where it is otherwise silent. |
 
@@ -253,11 +252,11 @@ When translation stops, `app.log` gets one line of counts: `Hints: sheet N (welc
 
 ## New in Kaption
 
-On the first start after an update the Start page leads with the two or three new things that matter for the selected game, each in a sentence or two. Where a thing is yours to switch on (the stamina notice, subtitles in recordings) the card asks: "Włącz" ("Turn on"), "Nie teraz" ("Not now") or "Nie pytaj więcej" ("Don't ask again"). Whatever you answer, Kaption does not ask about that thing again on its own, in this release or a later one; a thing that is already on is not offered at all. Starting with Windows is the exception since 2.6.5: it is on by default, so the card announces it and offers one button, "Switch off start with Windows" (an older "Turn on" question about it, answered "not now" or "never", is still respected: the setting then stays off). The card is shown once per release: after the start on which it was on screen, later starts do not lead with it, also if you closed Kaption without answering. A new install starts from the current release and is shown nothing. Started with Windows, Kaption opens no window: the tray says once that there is news, and the card waits on Start until you open the window. Help › "Pokaż nowości" ("Show what's new") opens the whole list at any time, each row with its switch, questions you left open included.
+On the first start after an update the Start page leads with the two or three new things that matter for the selected game, each in a sentence or two. Where a thing is yours to switch on (the stamina notice, subtitles in recordings) the card asks: "Włącz" ("Turn on"), "Nie teraz" ("Not now") or "Nie pytaj więcej" ("Don't ask again"). Whatever you answer, Kaption does not ask about that thing again on its own, in this release or a later one; a thing that is already on is not offered at all. Starting with Windows is the exception since 2.6.5: it is on by default, so the card announces it and offers one button, "Switch off start with Windows" (an older "Turn on" question about it, answered "not now" or "never", is still respected: the setting then stays off). The card is shown once per release: after the start on which it was on screen, later starts do not lead with it, also if you closed Kaption without answering. A new install starts from the current release and is shown nothing. Started with Windows, Kaption opens no window: the tray says once that there is news, and the card waits on Start until you open the window. Więcej › "Nowości w Kaption" ("What's new in Kaption") opens the whole list at any time, each row with its switch, questions you left open included.
 
 | Key | Default | What it does |
 |---|---|---|
-| `WhatsNew.Enabled` | `true` | Show the card after an update; "Pokazuj nowości po aktualizacji" on Gra i napisy writes it. Off, a release still counts as shown, so switching it on later brings no old news. |
+| `WhatsNew.Enabled` | `true` | Show the card after an update; "Pokazuj nowości po aktualizacji" on Napisy writes it. Off, a release still counts as shown, so switching it on later brings no old news. |
 | `WhatsNew.SeenThrough` | none | Written by Kaption: the newest release whose card was shown (`"2.6.1"`). |
 | `WhatsNew.Answers` | none | Written by Kaption: what you answered, one item per thing (`"stamina-notice=on"`, `"start-with-windows=later"`, `"show-in-recordings=never"`). Removing an item lets a later release ask about that thing again. |
 | `WhatsNew.TrayTold` | none | Written by Kaption: the release the tray announced on a start with Windows. |
@@ -270,7 +269,7 @@ On the first start of a game day Kaption sends one tray notice with what is wort
 
 | Key | Default | What it does |
 |---|---|---|
-| `DayNotice.Enabled` | `true` | Send the notice; "Przy pierwszym uruchomieniu dnia powiedz, co dziś warto zrobić" on Gra i napisy writes it. |
+| `DayNotice.Enabled` | `true` | Send the notice; "Przy pierwszym uruchomieniu dnia powiedz, co dziś warto zrobić" on Napisy writes it. |
 | `DayNotice.LastDay` | none | Written by Kaption: the game day the notice last went out (`"2026-11-11"`). |
 | `DayNotice.DelaySeconds` | `20` | Seconds after the start before the first look (5 to 600). |
 | `DayNotice.RetrySeconds` | `60` | Seconds between checks while the notice waits for subtitles to stop, the game to leave the front or Windows to accept notices (15 to 3600). |
@@ -281,16 +280,14 @@ The per-game defaults come from `GameRegionProfile`. Override them only for spec
 
 | Key | Default | What it does |
 |---|---|---|
-| `Game` | `"Genshin"` | Active game: `"Genshin"`, `"StarRail"`, `"ZZZ"`, `"WuWa"` or `"Endfield"` (the manifests' `gameId`). Also names the per-game data folder (`%APPDATA%\Kaption\ZZZ\` and so on), created with exactly this spelling. |
+| `Game` | `"Genshin"` | Active game: `"Genshin"`, `"StarRail"`, `"ZZZ"`, `"WuWa"`, `"Endfield"`, `"SilverPalace"` or `"NTE"` (the manifests' `gameId`). Also names the per-game data folder (`%APPDATA%\Kaption\ZZZ\` and so on), created with exactly this spelling. |
 | `Input` | `"EN"` | Language the game text is read in. |
 | `Output` | `"PL"` | Language shown in the overlay. |
-| `Output2` | `""` | Second language for dual display. Empty means off. |
-| `ShowSecondLang` | `false` | Show the second language under the first. |
-| `OcrInterval` | per game | Milliseconds between reads, clamped to 50 to 1000. Genshin 100, Honkai: Star Rail 60, Zenless Zone Zero 60. |
-| `StabilityWindow` | per game | Frames that must match before a read counts. Genshin 5, Honkai: Star Rail 2, Zenless Zone Zero 2. |
+| `OcrInterval` | per game | Milliseconds between reads, clamped to 50 to 1000. 60, Arknights: Endfield 100 (`desktop.pacing` in `games/*.json`). |
+| `StabilityWindow` | per game | Frames that must match before a read counts. Honkai: Star Rail and Zenless Zone Zero 2, every other game 5. |
 | `UseSymSpell` | `true` | Fast spelling-correction step in the matcher. |
 | `OcrWeightedDistance` | `true` | Cheaper edit distance for common misreads such as `l` and `1`. |
-| `OcrModelProfile` | `"ppocr-v6-small"` | Text recognition model: the recommended `"ppocr-v6-small"` or the older `"ppocr-v4-mobile"`. Pomoc › Zaawansowane › Model rozpoznawania tekstu (Text recognition model). |
+| `OcrModelProfile` | `"ppocr-v6-small"` | Text recognition model: the recommended `"ppocr-v6-small"` or the older `"ppocr-v4-mobile"`. Więcej › Pomoc › Zaawansowane › Model rozpoznawania tekstu (Text recognition model). |
 | `UseGpuOcr` | `true` | Read on the graphics card through DirectML, with an automatic fallback to the processor. The checkbox sits in the same card; ticking it also gives the graphics card a fresh try. |
 | `OcrGpuStrikes` | none | Written by Kaption: slow graphics-card starts counted in a row. Two in a row set the quarantine below. |
 | `OcrGpuStrikesVersion` | none | App version the strikes belong to. |
@@ -315,25 +312,24 @@ usual dialogue game selected. The item glossary works on demand and provides no 
 | `QuickTranslateCloseMode` | `"Auto"` | How the popup closes: `"Auto"` after a reading time based on the text, `"Timed"` after a fixed time, `"Manual"` only when you close it. |
 | `QuickTranslateSeconds` | `8` | Seconds for `"Timed"`, 2 to 120. |
 | `QuickTranslateFontSize` | `16` | Popup text size, 12 to 28. |
-| `QuickTranslateAutoGuide` | `true` | Since 2.6.5: when the selected text is one character's name or an exact skill title, the popup opens that character's guide by itself, with the translation underneath. `false`: the popup shows the translation and a "Show guide" button. The box is "Open the guide when a character or skill is recognized" on the Subtitle style page. |
+| `QuickTranslateAutoGuide` | `true` | Since 2.6.5: when the selected text is one character's name or an exact skill title, the popup opens that character's guide by itself, with the translation underneath. `false`: the popup shows the translation and a "Show guide" button. The box is "Open the guide when a character or skill is recognized" on the Subtitles › Look page. |
 | `QuickTranslateLastArea.<GameId>` | none | The last selection for the current dialogue game or the detected item game, such as `Genshin`, `StarRail`, `PoE` or `PoE2`. |
 | `QuickTranslateLastArea` | none | Kept from older versions. A dialogue game can use it until you make a selection for that game. |
 
 ## Overlay and layout
 
-Wygląd napisów (Subtitle style) sets these with a true-scale preview. Its three styles write a set of values at once: Klasyczny (Classic) is size 22, panel 176 and outline 1; Kontrast (Contrast) is size 22, panel 230 and outline 2; Kino (Cinema) is size 26, panel 179, outline 1 and letter spacing 0.03, placed low and centred above the dialogue. Changing a value afterwards makes the style custom. The exact numbers sit under Wygląd napisów › Zaawansowane.
+Napisy › Wygląd (Subtitles › Look) sets these with a true-scale preview. Its three styles write a set of values at once: Klasyczny (Classic) is size 22, panel 176 and outline 1; Kontrast (Contrast) is size 22, panel 230 and outline 2; Kino (Cinema) is size 26, panel 179, outline 1 and letter spacing 0.03, placed low and centred above the dialogue. Changing a value afterwards makes the style custom. The exact numbers sit under Napisy › Wygląd › Zaawansowane.
 
 | Key | Default | What it does |
 |---|---|---|
 | `Region` | `""` | Dialogue area as `x,y,width,height` in screen pixels. Empty on a new install: Kaption places the game's measured frame on the game's window when it first sees it. |
-| `Region.Mode` | absent | How the area is kept. `"auto"`: the game's own frame (`games/<id>.json`, `desktop.dialogue`), placed again when the game's window moves or changes size (reading pauses until the window has been still for about half a second). `"hand"`: drawn with the picker; once a session, when the game's window is seen, Kaption checks it against the game's measured text and widens it only when it cuts the text, never shrinks or moves it. `"exact"`: typed under Zaawansowane, never changed. Absent (an older install): `"auto"` when nothing is saved or `Region` equals `RegionAutoFilled`, otherwise `"hand"`. "Ustaw automatycznie" on Gra i napisy switches back to `"auto"`. Nothing is placed under `DevSkipGameGate` or after "Continue anyway" for cloud gaming. |
+| `Region.Mode` | absent | How the area is kept. `"auto"`: the game's own frame (`games/<id>.json`, `desktop.dialogue`), placed again when the game's window moves or changes size (reading pauses until the window has been still for about half a second). `"hand"`: drawn with the picker; once a session, when the game's window is seen, Kaption checks it against the game's measured text and widens it only when it cuts the text, never shrinks or moves it. `"exact"`: typed under Zaawansowane, never changed. Absent (an older install): `"auto"` when nothing is saved or `Region` equals `RegionAutoFilled`, otherwise `"hand"`. "Ustaw automatycznie" on Napisy switches back to `"auto"`. Nothing is placed under `DevSkipGameGate` or after "Continue anyway" for cloud gaming. |
 | `RegionAutoFilled` | absent | The last area Kaption saved by itself; an older install whose `Region` equals it reads as automatic. |
 | `Region.Previous` | absent | The drawing a widen replaced, for the way back. |
 | `Region.Widened` | absent | The area a widen saved; while `Region` is still that one the Start card says Kaption adjusted the frame and offers "Keep it" (clears this and `Region.Previous`) or "Keep exactly my frame" (brings `Region.Previous` back). |
 | `Region.Accepted` | absent | The frame the player kept after the too-big or outside-the-game warning ("Keep mine"); that frame is not warned about again. |
 | `Area.FirstRunPending` | absent | Set when setup finishes the first time; the first stop of translation after it writes the first-run report into `area.json` and clears it. |
 | `Region2` | `""` | Second area for two-box layouts. Empty means one area. |
-| `AnswerRegion` | `""` | Area of the answer choices, for translating them. Empty means off. |
 | `Size` | `22` | Subtitle size, 10 to 36. |
 | `Overlay.Font` | `"Source Sans 3"` | Subtitle typeface. Source Sans 3 and Inter Tight come with the app; any installed font name works too. |
 | `FontFamily` | none | The font key of 2.4 and 2.5. Read only when `Overlay.Font` is missing, and `"Segoe UI"` there means the old default, so it becomes Source Sans 3. |
@@ -345,7 +341,7 @@ Wygląd napisów (Subtitle style) sets these with a true-scale preview. Its thre
 | `MaxOverlayHeight` | `0` | Maximum overlay height in pixels; `0` means no limit. |
 | `MaxOverlayWidth` | `900` | Maximum overlay width in pixels. |
 | `AutoShrinkText` | `true` | Make the text smaller when a line would need more than two rows. |
-| `Pad` | per game | `[vertical, horizontal]` offset from the dialogue area. Negative vertical puts the overlay above the game text: -140 for Genshin and Honkai: Star Rail, -180 for Zenless Zone Zero, whose lines often wrap to four or five rows. |
+| `Pad` | per game | `[vertical, horizontal]` offset from the dialogue area. Negative vertical puts the overlay above the game text: -140 for Genshin and Honkai: Star Rail, -180 for Zenless Zone Zero, whose lines often wrap to four or five rows. Put on the game text itself, the overlay stays there with a darker background once Kaption has checked that its own screen read misses it. |
 | `PlayerName` | `""` | Your name, used where the dialogue addresses the Traveler. |
 
 Kaption keeps local numbers about the dialogue area per game in `%APPDATA%\Kaption\<Game>\area.json`: how each area came to be (placed, followed, widened, drawn, typed), the window shape at each placement (16:9, 16:10, 21:9, 4:3, other), why it was placed again (moved, resized), what the check of a drawing found, and once, for the first session after setup, a first-run report (how the area came to be, the shape, whether the picker was opened, matched lines, how soon the first line came, whether the Start card had to explain anything). Counts and buckets only: no text, no coordinates, no window title. Nothing is sent; the "Translation stopped" log line carries a summary.
@@ -356,7 +352,6 @@ Kaption keeps local numbers about the dialogue area per game in `%APPDATA%\Kapti
 |---|---|---|
 | `ShowQuestBanner` | `true` | Show the quest title above the dialogue. |
 | `ShowNpcInfo` | `false` | Show an info card for the speaking character. |
-| `EnableAnswerTranslation` | `false` | Translate the answer choices. Needs `AnswerRegion`. |
 | `PredictivePreDisplay` | `false` | Show the likely next line before it is read. Off while it is being tested. |
 
 ## Startup and application
@@ -364,7 +359,7 @@ Kaption keeps local numbers about the dialogue area per game in `%APPDATA%\Kapti
 | Key | Default | What it does |
 |---|---|---|
 | `UILang` | Windows display language | App language: `"pl-PL"` or `"en-US"`. Japanese and Chinese still load for old settings but are no longer offered. |
-| `AutoStart` | `false` in code; written `true` once for a profile that never chose | Start Kaption with Windows. Since 2.6.5 a profile that never chose (the key absent, and the "New in Kaption" question not answered "not now" or "don't ask again") is switched on once (`ConfigMigrations` v6), new installs included: the setup window's last step shows the box ticked. Switching it off: one click on the button of the "New in Kaption" card that announces it; or right-click the tray icon and click the ticked "Uruchamiaj z systemem Windows"; or the box in the setup window's last step; or under Gra i napisy › Zaawansowane › Uruchamianie (Startup). All of them write this one setting; a choice made before, on or off, is kept. On, Kaption keeps one entry named `Kaption` in your Windows start-up list (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) that starts it in the tray (`--tray`): the icon appears next to the clock, the window stays closed, and translation starts by itself when the game is on screen. The entry is checked at every start and repaired if an older version left a broken one. Off, the entry is removed at once, along with any left by older versions. |
+| `AutoStart` | `false` in code; written `true` once for a profile that never chose | Start Kaption with Windows. Since 2.6.5 a profile that never chose (the key absent, and the "New in Kaption" question not answered "not now" or "don't ask again") is switched on once (`ConfigMigrations` v6), new installs included: the setup window's last step shows the box ticked. Switching it off: one click on the button of the "New in Kaption" card that announces it; or right-click the tray icon and click the ticked "Uruchamiaj z systemem Windows"; or the box in the setup window's last step; or under Napisy › Zaawansowane › Uruchamianie (Startup). All of them write this one setting; a choice made before, on or off, is kept. On, Kaption keeps one entry named `Kaption` in your Windows start-up list (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) that starts it in the tray (`--tray`): the icon appears next to the clock, the window stays closed, and translation starts by itself when the game is on screen. The entry is checked at every start and repaired if an older version left a broken one. Off, the entry is removed at once, along with any left by older versions. |
 | `SetupCompleted` | `false` | Set when the setup window has been finished. |
 | `SetupDismissed` | `false` | Left by the setup wizard of 2.4 and earlier. Like `SetupCompleted`, it keeps the setup window from opening by itself. |
 | `FullscreenTipAcknowledged` | `false` | Set once the Genshin display-mode tip has been read, in the setup window or on Start. |
@@ -391,7 +386,6 @@ Don't turn these on in builds for players. While `DevSkipGameGate` is `true`, ev
 | `SubtitleDebugMode` | `false` | Stop the video subtitle exporter after the first quick pass, to measure timings. |
 | `SubtitleDetectionFps` | `5` | Frames per second the video subtitle exporter samples. |
 | `SubtitleMinDurationMs` | `200` | Shortest subtitle the exporter writes, in milliseconds. |
-| `Overlay.Placement` | none | `"OverText"` switches on the groundwork for subtitles over the game's own text: Kaption keeps its overlay out of the screen read it reads the dialogue with, and checks by reading, at every start, that it no longer sees its own panel. The panel still sits beside the text and there is no setting for this yet. It does nothing while subtitles are shown in recordings. |
 
 For tests there is also the `KAPTION_CONFIG_DIR` environment variable: it moves `Config.json` to another folder (see [CONTRIBUTING](../.github/CONTRIBUTING.md)).
 
@@ -420,7 +414,7 @@ Close Kaption, edit `%APPDATA%\Kaption\Config.json`, then start it again:
 }
 ```
 
-The log in Pomoc › Dziennik (Help › Log) shows the values in effect at start-up, so you can check that the change took.
+The log in Więcej › Pomoc › Dziennik (More › Help › Log) shows the values in effect at start-up, so you can check that the change took.
 
 ## What this page is not
 

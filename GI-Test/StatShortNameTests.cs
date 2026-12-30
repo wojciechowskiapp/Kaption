@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>Lead's rule for the Characters page: percent stats use the game's short names, which need no gloss.</summary>
+    // Keep the game's short names for percentage stats without a gloss.
     [TestClass]
     public class StatShortNameTests
     {

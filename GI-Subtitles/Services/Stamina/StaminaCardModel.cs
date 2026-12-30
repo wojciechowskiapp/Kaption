@@ -10,19 +10,16 @@ namespace GI_Subtitles.Services.Stamina
         Hidden,
         /// <summary>The player has not switched the reader on: one sentence that says what it would read.</summary>
         Off,
-        /// <summary>Switched on, no number read yet: where the number shows.</summary>
         Waiting,
-        /// <summary>A reading: the value now, when it is full, how fresh the read is.</summary>
         Tracking,
     }
 
-    /// <summary>What the Start page's stamina card shows; every text is final.</summary>
     public sealed record StaminaCardView(
         StaminaCardState State,
         string PoolName,
-        string Number,   // "143/200" by the timer; null without a reading
+        string Number, // Timer estimate, absent until the first reading
         string Line,
-        string Fresh,    // "Read from the game 5 min ago."; null without a reading
+        string Fresh, // Last observed freshness, absent until the first reading
         string TimerUrl,
         string ToggleLabel,
         bool NoticeOn,
@@ -33,17 +30,15 @@ namespace GI_Subtitles.Services.Stamina
         public bool On => State is StaminaCardState.Waiting or StaminaCardState.Tracking;
     }
 
-    /// <summary>Builds the card for the selected game. Pure: the caller supplies the time and the strings.</summary>
     public static class StaminaCardModel
     {
         /// <summary>How often the card is drawn again while it is on screen: its texts count minutes.</summary>
         public static readonly TimeSpan RefreshEvery = TimeSpan.FromSeconds(30);
 
-        /// <summary>Whether the app can read this game's stamina at all (the card exists only then).</summary>
         public static bool Supports(GameManifest game) =>
             game?.Stamina != null && game.Desktop?.StaminaScreen != null && !string.IsNullOrWhiteSpace(game.Desktop.StaminaScreen.Icon);
 
-        /// <param name="seenAt">When the number on screen last agreed with the timer; null when not since the reading.</param>
+        // seenAt records the last time the screen confirmed the estimate.
         public static StaminaCardView Build(GameManifest game, bool enabled, bool noticeOn, TimeSpan noticeLead, StaminaReading reading,
             DateTimeOffset? seenAt, DateTimeOffset now, string uiLanguage, Func<string, string, string> l, CultureInfo culture)
         {

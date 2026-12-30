@@ -12,35 +12,21 @@ namespace GI_Subtitles.Services.Codes
 {
     public enum CodesFetchOutcome
     {
-        /// <summary>A list was read (with or without active codes).</summary>
         Read,
-        /// <summary>Nothing sent: no game with a codes page is selected, or the window is not on screen.</summary>
         Skipped,
         /// <summary>Another read was running: this one is remembered and runs after it (the timer is not rearmed).</summary>
         Busy,
-        /// <summary>Offline, DNS, TLS, a timeout or a dropped connection.</summary>
         NetworkFailed,
         /// <summary>429, or 503 with a Retry-After: the server asked for a wait.</summary>
         RateLimited,
-        /// <summary>Another 5xx.</summary>
         ServerFailed,
-        /// <summary>A body that is not the list, or a 4xx.</summary>
         BadResponse,
     }
 
-    /// <summary>A game's last good list and when it was read.</summary>
     public sealed record CodesSnapshot(string Game, RedeemCodeList List, DateTimeOffset ReadAt);
 
-    /// <summary>
-    /// Reads the selected game's codes for the Start page card on a <see cref="CodesSchedule"/>. Nothing is sent while
-    /// the window is off screen; <see cref="RequestRefresh"/> (window shown, game switched) reads at once when the
-    /// game's list is older than the interval and no backoff is running. Each game keeps its last good list, so a
-    /// failed read never blanks the card by itself (the card model hides a list past StaleAfter).
-    /// Logging (one line per failure kind, not per try): the first failure of a kind in a streak is a Warn, repeats
-    /// are Debug, the first good read after failures is an Info; a changed list is an Info with the Worker's counts;
-    /// the timing of every read is Debug. A failure kind that changes leaves a Sentry breadcrumb (game, kind, wait),
-    /// never an event, so a later crash report shows that the API was unreachable. No player data is sent or kept.
-    /// </summary>
+    // Poll only while visible. Keep each game's last good list until stale. Never send or store player data.
+    // Record changes in failure kind as breadcrumbs and keep repeated failures at Debug.
     public sealed class CodesPoller : IDisposable
     {
         private readonly Func<string, CancellationToken, Task<RedeemCodeList>> _fetch;
@@ -65,9 +51,6 @@ namespace GI_Subtitles.Services.Codes
         /// <summary>Raised on a thread-pool thread after a failed read, so the card can drop a list that went stale.</summary>
         public event Action<CodesFetchOutcome> ReadFailed;
 
-        /// <param name="fetch">Reads one game's list (wire id); throws on failure (KaptionApiClient.GetRedeemCodesAsync).</param>
-        /// <param name="game">The selected game's wire id when it has a codes page, else null.</param>
-        /// <param name="isActive">Whether the card can be seen (the window is on screen).</param>
         public CodesPoller(Func<string, CancellationToken, Task<RedeemCodeList>> fetch, Func<string> game, Func<bool> isActive = null,
                            Func<CodesSchedule> schedule = null, Func<DateTimeOffset> now = null)
         {
@@ -80,26 +63,21 @@ namespace GI_Subtitles.Services.Codes
 
         public CodesSchedule Schedule => _schedule();
 
-        /// <summary>Whether a read is in flight.</summary>
         public bool IsReading => Volatile.Read(ref _polling) == 1;
 
-        /// <summary>Failures in a row since the last good read.</summary>
         public int Failures => Volatile.Read(ref _failures);
 
-        /// <summary>No read is sent before this (a failure's wait); MinValue when none is running.</summary>
         public DateTimeOffset BackoffUntil
         {
             get { lock (_gate) return _backoffUntil; }
         }
 
-        /// <summary>The game's last good list, or null.</summary>
         public CodesSnapshot Last(string game)
         {
             if (game == null) return null;
             lock (_gate) return _lists.TryGetValue(game, out var s) ? s : null;
         }
 
-        /// <summary>Starts the schedule: the first read after FirstDelay.</summary>
         public void Start()
         {
             lock (_gate)
@@ -116,11 +94,8 @@ namespace GI_Subtitles.Services.Codes
             lock (_gate) StopLocked();
         }
 
-        /// <summary>
-        /// The window came on screen or the game changed: hands the cached list over at once (ListRead), and reads now
-        /// when it is older than the interval (or missing) and no backoff is running. During a read the request is
-        /// remembered and runs right after it, for whichever game is selected then. Returns whether a read is coming.
-        /// </summary>
+        // Show cached results immediately. A queued refresh uses the game
+        // selected when the current request finishes.
         public bool RequestRefresh()
         {
             string game = _game();
@@ -164,7 +139,7 @@ namespace GI_Subtitles.Services.Codes
             }
             catch (OperationCanceledException)
             {
-                return; // stopped
+                return;
             }
             catch (Exception ex)
             {
@@ -177,13 +152,11 @@ namespace GI_Subtitles.Services.Codes
             {
                 if (_timer == null || ct.IsCancellationRequested) return;
                 TimeSpan delay = result.delay;
-                // A refresh asked for during this read (a game switch, the window shown): now, when still needed.
                 if (Interlocked.Exchange(ref _refreshPending, 0) == 1 && NeedsRead()) delay = TimeSpan.Zero;
                 _timer.Change(delay, Timeout.InfiniteTimeSpan);
             }
         }
 
-        /// <summary>The selected game can be seen and its list is missing or older than the interval, with no backoff running.</summary>
         private bool NeedsRead()
         {
             string game = _game();
@@ -194,7 +167,7 @@ namespace GI_Subtitles.Services.Codes
             return cached == null || now - cached.ReadAt >= Schedule.Interval;
         }
 
-        /// <summary>One read and the wait before the next. Thrown only for cancellation; every failure is an outcome.</summary>
+        // Only cancellation propagates. Network and server failures affect the retry schedule.
         public async Task<(CodesFetchOutcome Outcome, TimeSpan Next)> PollOnceAsync(CancellationToken ct)
         {
             CodesSchedule schedule = Schedule;
@@ -309,7 +282,6 @@ namespace GI_Subtitles.Services.Codes
             catch (Exception ex) { Logger.Log.Warn($"Codes: card update failed: {ex.Message}"); }
         }
 
-        /// <summary>The failure kind of an exception from the fetch.</summary>
         public static CodesFetchOutcome Classify(Exception ex) => ex switch
         {
             RateLimitedException => CodesFetchOutcome.RateLimited,
@@ -318,7 +290,6 @@ namespace GI_Subtitles.Services.Codes
             _ => CodesFetchOutcome.BadResponse,
         };
 
-        /// <summary>The wait before the next read after <paramref name="outcome"/>; failures count this one.</summary>
         public static TimeSpan NextDelay(CodesFetchOutcome outcome, int failures, TimeSpan? serverWait, CodesSchedule schedule)
         {
             schedule ??= CodesSchedule.Default;

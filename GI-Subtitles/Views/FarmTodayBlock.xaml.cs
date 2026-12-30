@@ -13,10 +13,7 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The farm card's place in Settings › Characters (Genshin only): today's books, "Show the card", and the UID
-    /// (saved only on the player's own click, with the consent line beside it), the server and the startup switch.
-    /// </summary>
+    // Save the UID only when the player explicitly requests it beside the consent text.
     public partial class FarmTodayBlock : UserControl
     {
         private bool _filling;
@@ -27,7 +24,6 @@ namespace GI_Subtitles.Views
             InitializeComponent();
         }
 
-        /// <summary>Shown only for Genshin; reloads today's books and the saved settings.</summary>
         public void Refresh(string game)
         {
             bool genshin = FarmCardSettings.IsGame(game);
@@ -37,7 +33,6 @@ namespace GI_Subtitles.Views
             _ = LoadBooksAsync(++_refresh);
         }
 
-        /// <summary>Opens the settings with the UID field focused ("Add UID" on the card).</summary>
         public void OpenSettings(bool focusUid)
         {
             SettingsToggle.IsChecked = true;
@@ -86,7 +81,6 @@ namespace GI_Subtitles.Views
                     return;
                 }
                 var catalog = await CharacterCatalogService.GetAsync(FarmCardSettings.GameId);
-                // The books only: the player's rows belong to the card.
                 var model = FarmCardBuilder.Build(schedule, day, now, hasUid: false, roster: null, catalog, lang);
                 var cache = CharacterImageCache.ForGame(FarmCardSettings.GameId);
                 var missing = model.Books.Select(b => b.IconUrl).Where(u => u != null && cache.CachedPathOrNull(u) == null).Select(u => cache.GetAsync(u)).ToList();
@@ -144,7 +138,7 @@ namespace GI_Subtitles.Views
             else Note(L("FarmBlock_ForgetFailed", "Windows is still holding a file with your data. Try again in a moment."), muted: false);
         }
 
-        // The UID may change the server and with it the day: this block, Start's block and its build card row follow.
+        // A new UID can change the server and game day. Refresh all three views.
         private void ShowChange()
         {
             FillSettings();

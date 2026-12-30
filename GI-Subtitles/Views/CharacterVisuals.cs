@@ -4,16 +4,13 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Element colours keyed by the English element name. Mid-tones that read as solid fills on both the dark
-    /// popup and the light Settings page; text on a fill picks dark or white by contrast.
-    /// </summary>
+    // English element names key the colours shared by dark and light hosts.
     public static class ElementPalette
     {
         private static readonly Color Neutral = Color.FromRgb(0x9C, 0xA3, 0xAF);
         private static readonly Color DarkInk = Color.FromRgb(0x15, 0x16, 0x1B);
 
-        // Order = the games' own element order, used to sort the filter.
+        // Preserve the game's element order in filters.
         private static readonly (string Name, Color Hue)[] Shared =
         {
             ("Pyro", Rgb(0xEC, 0x6A, 0x3F)), ("Hydro", Rgb(0x3E, 0x92, 0xE6)), ("Anemo", Rgb(0x35, 0xB8, 0x9F)),
@@ -24,14 +21,13 @@ namespace GI_Subtitles.Views
             ("Imaginary", Rgb(0xE6, 0xC5, 0x40)),
             ("Electric", Rgb(0x3E, 0x9B, 0xF0)), ("Ether", Rgb(0xE8, 0x55, 0x8E)), ("Frost", Rgb(0x9A, 0xD8, 0xEC)),
             ("Auric Ink", Rgb(0xC9, 0xA1, 0x4A)), ("Honed Edge", Rgb(0xB8, 0xBE, 0xC8)), ("Lumiflux", Rgb(0xD9, 0x8A, 0xE8)),
-            // Wuthering Waves, the game's own colours toned to mid-tones; its Electro is the shared purple above.
             ("Glacio", Rgb(0x3E, 0x9F, 0xE0)), ("Fusion", Rgb(0xE6, 0x6B, 0x47)), ("Aero", Rgb(0x38, 0xC2, 0x8E)),
             ("Spectro", Rgb(0xD8, 0xBE, 0x48)), ("Havoc", Rgb(0xD4, 0x47, 0x98)),
         };
 
         private static readonly Dictionary<string, (int Order, Color Hue)> ByName = Index();
 
-        // A game's own element colours (its manifest's look.elementHues: ZZZ draws Physical in yellow), parsed once.
+        // Manifest hues can override shared colours, as with yellow Physical in ZZZ.
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GI_Subtitles.Services.Games.GameManifest, Dictionary<string, Color>> GameHues =
             new System.Runtime.CompilerServices.ConditionalWeakTable<GI_Subtitles.Services.Games.GameManifest, Dictionary<string, Color>>();
 
@@ -58,14 +54,12 @@ namespace GI_Subtitles.Views
             return hues;
         }
 
-        /// <summary>Sort position in the game's own element order; unknown elements go last.</summary>
         public static int Order(string element) =>
             element != null && ByName.TryGetValue(Canon(element), out var e) ? e.Order : int.MaxValue;
 
-        /// <summary>The game's own text spells "Auric Ink" with a no-break space; the hue tables are keyed with plain spaces.</summary>
+        // The game spells “Auric Ink” with a nonbreaking space. Hue keys use plain spaces.
         private static string Canon(string element) => element.Replace(' ', ' ').Trim();
 
-        /// <summary>Dark or white text on <paramref name="fill"/>, whichever contrasts more.</summary>
         public static Color InkOn(Color fill)
         {
             double l = Luminance(fill);
@@ -74,7 +68,6 @@ namespace GI_Subtitles.Views
             return onDark >= onWhite ? DarkInk : Colors.White;
         }
 
-        /// <summary>The hue darkened for a light surface or lightened for a dark one, for text and line icons.</summary>
         public static Color Readable(Color hue, bool darkSurface)
         {
             Color target = darkSurface ? Colors.White : Color.FromRgb(0x11, 0x18, 0x27);
@@ -113,10 +106,7 @@ namespace GI_Subtitles.Views
         }
     }
 
-    /// <summary>
-    /// Line glyphs per skill kind on a 16×16 grid, shown when the game data names no skill icon (ZZZ today).
-    /// Our own shapes, no game artwork.
-    /// </summary>
+    // Original 16×16 glyphs for skills without game icons.
     public static class SkillGlyphs
     {
         private static readonly Dictionary<string, Geometry> Glyphs = new Dictionary<string, Geometry>(StringComparer.OrdinalIgnoreCase)
@@ -132,7 +122,6 @@ namespace GI_Subtitles.Views
             ["chain"] = G("M7,9 L9,7 M6.2,6 L4.4,7.8 A2.4,2.4 0 0 0 7.8,11.2 L9.6,9.4 M9.8,10 L11.6,8.2 A2.4,2.4 0 0 0 8.2,4.8 L6.4,6.6"),
             ["special"] = G("M9.5,1.5 L3.5,9 H8 L6.5,14.5 L12.5,7 H8 Z"),
             ["core"] = G("M8,1.5 L13.6,4.75 V11.25 L8,14.5 L2.4,11.25 V4.75 Z M9.5,8 A1.5,1.5 0 1 1 6.5,8 A1.5,1.5 0 1 1 9.5,8 Z"),
-            // Wuthering Waves: Liberation as the burst star, Forte as the core hexagon, Intro/Outro as arrows in and out.
             ["liberation"] = G("M8,1.5 L9.9,6.1 L14.5,8 L9.9,9.9 L8,14.5 L6.1,9.9 L1.5,8 L6.1,6.1 Z"),
             ["forte"] = G("M8,1.5 L13.6,4.75 V11.25 L8,14.5 L2.4,11.25 V4.75 Z M9.5,8 A1.5,1.5 0 1 1 6.5,8 A1.5,1.5 0 1 1 9.5,8 Z"),
             ["intro"] = G("M1.5,8 H10 M7,5 L10,8 L7,11 M12.5,2.5 V13.5"),
@@ -153,14 +142,13 @@ namespace GI_Subtitles.Views
         }
     }
 
-    /// <summary>Per-game accents from the game manifests (the site's colours too), used only on game items.</summary>
     public static class GameAccents
     {
-        /// <param name="game">Profile id ("StarRail"), wire id ("starrail") or alias; unknown gives the first game's.</param>
+        // Accept profile IDs, wire IDs and aliases. Unknown games use the first game's accent.
         public static Color For(string game) => GI_Subtitles.Themes.GameLook.AccentOf(game);
     }
 
-    /// <summary>Line icons for gear slots, drawn on a 16×16 grid. Our own shapes, no game artwork.</summary>
+    // Original gear glyphs on a 16×16 grid.
     public static class SlotIcons
     {
         private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, Geometry>(StringComparer.OrdinalIgnoreCase)

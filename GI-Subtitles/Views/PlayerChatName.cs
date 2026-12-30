@@ -9,8 +9,7 @@ namespace GI_Subtitles.Views;
 /// <summary>A display name only. The original alias remains the key for all chat actions.</summary>
 internal readonly record struct ChatHandle(string Name, string Tag, int Color)
 {
-    // Generated from landing/src/components/lounge/handles.json. The public desktop mirror omits the site.
-    // PlayerChatViewTests checks all 256 combinations against the source in the full repository.
+    // Keep the 256 generated names in sync with the web lounge.
     private static readonly string[] Prefixes = ["Mist", "Pixel", "Nova", "Sunny", "Night", "Frost", "Luna", "Echo", "Peach", "Cloud", "Star", "Mint", "Dusk", "Sky", "Neon", "Ember"];
     private static readonly string[] Suffixes = ["Fox", "Kit", "Moth", "Lynx", "Bun", "Paw", "Panda", "Finch", "Cat", "Bat", "Wolf", "Bear", "Fawn", "Ray", "Bee", "Pup"];
 
@@ -25,7 +24,6 @@ internal readonly record struct ChatHandle(string Name, string Tag, int Color)
     }
 }
 
-/// <summary>Shared by the timeline, party, hidden players and private profile.</summary>
 public sealed class PlayerChatName : TextBlock
 {
     public static readonly DependencyProperty AliasProperty = DependencyProperty.Register(

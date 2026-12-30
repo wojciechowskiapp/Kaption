@@ -5,10 +5,7 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Announcements the player closed on Start (what migration 006 promised): their ids under
-    /// <see cref="Key"/>, newest last, at most <see cref="Cap"/>, so a closed banner never comes back.
-    /// </summary>
+    // Keep dismissed IDs newest last. At capacity, evict the oldest dismissal.
     public static class AnnouncementDismissals
     {
         public const string Key = "Ui.DismissedAnnouncements";
@@ -18,7 +15,6 @@ namespace GI_Subtitles.Views.Shell
 
         public static void Dismiss(string id) => Config.Set(Key, Add(Load(), id).ToArray());
 
-        /// <summary>The list with <paramref name="id"/> added at the end (moved there when present), the oldest dropped past the cap.</summary>
         public static IReadOnlyList<string> Add(IReadOnlyList<string> ids, string id)
         {
             var list = (ids ?? Array.Empty<string>()).Where(x => !string.IsNullOrEmpty(x) && !string.Equals(x, id, StringComparison.Ordinal)).ToList();
@@ -26,7 +22,7 @@ namespace GI_Subtitles.Views.Shell
             return list.Count > Cap ? list.Skip(list.Count - Cap).ToList() : list;
         }
 
-        /// <summary>The announcements still to show: an item without an id cannot be closed for good, so it stays.</summary>
+        // Announcements without an ID cannot be dismissed permanently.
         public static IReadOnlyList<T> Visible<T>(IEnumerable<T> items, Func<T, string> id, IReadOnlyCollection<string> dismissed)
         {
             var gone = new HashSet<string>(dismissed ?? Array.Empty<string>(), StringComparer.Ordinal);

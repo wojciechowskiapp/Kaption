@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using GI_Subtitles.Services.Experiments;
+using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Characters
 {
@@ -60,7 +61,6 @@ namespace GI_Subtitles.Services.Characters
                 if (!title && parts.Length == 0 && hits.Length == 0 && !quest.Aliases.Any(a => Visible(Key(a)))) continue;
 
                 int? step = hits.Length == 1 && hits[0].Step is > 0 and <= 1000 ? hits[0].Step : null;
-                // Keep only the visible labels that independently justify this anchor.
                 string[] evidence = step.HasValue ? Names(hits[0]).Where(ClearGoal).ToArray() : [];
                 if (parts.Length == 1)
                 {
@@ -78,8 +78,8 @@ namespace GI_Subtitles.Services.Characters
                 if (step.HasValue) anchors.Add((matches.Count, evidence));
                 matches.Add(step == quest.MatchedStep ? quest : quest with { MatchedStep = step });
             }
-            // A chapter can also be another guide's title, alias or objective. Count each guide once
-            // and discard an anchor only when every visible label behind it also belongs to another guide.
+            // Labels can belong to several guides. Keep an anchor only
+            // if at least one visible label distinguishes it.
             if (chapterKeys.Count > 0 && matches.Count > 1 && anchors.Count > 0)
             {
                 IEnumerable<string> Evidence(QuestGuide q) => q.Aliases.Append(q.Title).Append(q.TitlePl)
@@ -106,8 +106,8 @@ namespace GI_Subtitles.Services.Characters
     {
         internal QuestGoal[] Chapters { get; private init; }
 
-        // Treat chapters as an optional extension. Bad metadata must not discard the entire
-        // index or disable older alias and objective links. Match the website's one-based anchors.
+        // Respect one-based website anchors.
+        // Invalid chapters must not disable alias and objective links.
         [JsonPropertyName("chapters")]
         public JsonElement ChapterData
         {
@@ -145,29 +145,25 @@ namespace GI_Subtitles.Services.Characters
     internal static class QuestGuides
     {
         private sealed record Index(int Schema, string Game, QuestGuide[] Quests);
-        private const string Feed = "https://kaption.one/data/quests/genshin.json";
+        internal static string Feed(string game) => $"{CharacterPageLink.Site}/data/quests/{game}.json";
         private static readonly HttpClient Client = new(new HttpClientHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false
         }) { MaxResponseContentBufferSize = 1024 * 1024, Timeout = TimeSpan.FromSeconds(10) };
 
-        /// <summary>The guide list's download; the tests count the calls through it.</summary>
         internal static Func<string, CancellationToken, Task<string>> Download { get; set; } =
             (url, cancel) => Client.GetStringAsync(url, cancel);
 
-        // This request has no arguments derived from the screen. Only the player's quest button starts it, and only
-        // while the scan's experiment is switched on.
-        internal static async Task<QuestGuide[]> LoadAsync(CancellationToken cancel)
+        // Fetch only on an explicit quest request with scanning enabled. Never include screen data.
+        internal static async Task<QuestGuide[]> LoadAsync(GameManifest game, CancellationToken cancel)
         {
-            if (!ExperimentSwitches.ScreenScanOn) return [];
-            string body = await Download(Feed, cancel).ConfigureAwait(false);
-            return Parse(body);
+            if (!ExperimentSwitches.ScreenScanOn || game == null) return [];
+            string body = await Download(Feed(game.Id), cancel).ConfigureAwait(false);
+            return Parse(body, game.Id, game.Site.Hub);
         }
 
-        internal static QuestGuide[] Parse(string body) => Parse(body, "genshin", "genshin-impact");
-
-        /// <summary>The list of the game with this manifest id; every link must be a page under its <paramref name="hub"/>.</summary>
+        // Every guide link must stay under the requested game's hub.
         internal static QuestGuide[] Parse(string body, string game, string hub)
         {
             try

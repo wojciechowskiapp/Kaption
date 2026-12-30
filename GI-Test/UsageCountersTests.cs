@@ -15,10 +15,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test;
 
-/// <summary>
-/// "Send usage counts": a player who did not switch it on sends nothing and has nothing kept, and no count of a player
-/// who did reaches the daily totals twice.
-/// </summary>
+// Without opt-in, neither store nor send counts. Accepted batches must never count twice.
 [TestClass]
 [DoNotParallelize] // the sign-in is one activation.dat per test process
 public sealed class UsageCountersTests
@@ -67,7 +64,7 @@ public sealed class UsageCountersTests
 
         consent.Answer(true, "test");
         Play();
-        await license.RefreshHeartbeatAsync(CancellationToken.None); // stored nothing: it waits again
+        await license.RefreshHeartbeatAsync(CancellationToken.None);
         consent.Answer(false, "test");
         Assert.IsFalse(Directory.Exists(_folder.FullName), "off deletes what waited");
         await license.RefreshHeartbeatAsync(CancellationToken.None);
@@ -91,10 +88,8 @@ public sealed class UsageCountersTests
         Assert.IsNull(counts.Take());
     }
 
-    /// <summary>
-    /// The five ways one licence call ends. Only a 200 to the first attempt without usage_ok brings the counts back;
-    /// a retry never carries them, and they are off the disk before they leave.
-    /// </summary>
+    // Remove counts from disk before sending. Only an initial 200 without usage_ok can restore them.
+    // Retries never include usage data.
     [TestMethod]
     [DataRow("stored", 0)]
     [DataRow("not stored", 7)]
@@ -132,7 +127,7 @@ public sealed class UsageCountersTests
         Assert.AreEqual(linesLeft, Lines(Counters()), "what the next run would send");
     }
 
-    /// <summary>The first call of a start often runs before the network is up: nothing left the PC, so nothing is lost.</summary>
+    // A failed connection at startup leaves unsent counts available for retry.
     [TestMethod]
     public async Task CountsThatNeverReachedAConnection_AreKept()
     {
@@ -141,7 +136,7 @@ public sealed class UsageCountersTests
         using var stop = new CancellationTokenSource();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        // Hangs up before the TLS handshake; the second call ends the test instead of waiting for all four.
+        // Disconnect before the TLS handshake to simulate a request that never left the client.
         var hangUp = Task.Run(async () =>
         {
             (await listener.AcceptTcpClientAsync()).Dispose();
@@ -174,7 +169,7 @@ public sealed class UsageCountersTests
         Assert.IsTrue(await license.RefreshHeartbeatAsync(CancellationToken.None));
     }
 
-    /// <summary>A start that could not read Config.json does not know the answer: it counts nothing and forgets nothing.</summary>
+    // If Config.json is unreadable, consent is unknown. Neither collect nor discard counts.
     [TestMethod]
     public void AStartWithoutItsSettings_KeepsAYesPlayersCounts_UntilANo()
     {
@@ -192,10 +187,7 @@ public sealed class UsageCountersTests
         Assert.IsFalse(Directory.Exists(_folder.FullName), "a no still deletes at once");
     }
 
-    /// <summary>
-    /// One install is one install that day, also after a restart and a new batch, and again the next day. The Thai
-    /// calendar counts other years, and the waiting file must not be read with it.
-    /// </summary>
+    // Count each install once per day across restarts. Read stored dates independently of the Thai calendar.
     [TestMethod]
     [DataRow("en-US")]
     [DataRow("th-TH")]

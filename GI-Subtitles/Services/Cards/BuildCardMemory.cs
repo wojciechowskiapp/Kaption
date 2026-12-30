@@ -6,21 +6,16 @@ using GI_Subtitles.Services.Today;
 
 namespace GI_Subtitles.Services.Cards
 {
-    /// <summary>
-    /// The last UID read for each game, so the next build card opens with it at once. Config.json keys
-    /// <c>BuildCard.Uid.Genshin</c>, <c>BuildCard.Uid.StarRail</c> and <c>BuildCard.Uid.ZZZ</c> (docs/CONFIG.md); the
-    /// "Zapomnij UID" action under Start › Zaawansowane forgets them all. A value that is not a UID (an edited file) is
-    /// ignored, never sent.
-    /// </summary>
+    // Save one UID per game in Config.json. Never send a malformed saved value.
     public static class BuildCardMemory
     {
         public const string KeyPrefix = "BuildCard.Uid.";
 
-        /// <summary>The Config key for a game (its profile id, aliases folded); null for a game the maker has no cards for.</summary>
+        // Fold aliases into the same profile key.
         public static string KeyFor(string gameId) =>
             BuildCardLink.CardGame(gameId) == null ? null : KeyPrefix + GameRegionProfile.Get(gameId).GameId;
 
-        /// <summary>The UID remembered for the game, or null. For Genshin the one typed for the farm card comes first.</summary>
+        // A typed Genshin farm UID takes precedence over a screen reading.
         public static string Recall(string gameId)
         {
             string key = KeyFor(gameId);
@@ -30,7 +25,6 @@ namespace GI_Subtitles.Services.Cards
             return BuildCardLink.IsUid(uid) ? uid : null;
         }
 
-        /// <summary>Keeps <paramref name="uid"/> for the game; false (and nothing written) when either is not valid.</summary>
         public static bool Remember(string gameId, string uid)
         {
             string key = KeyFor(gameId);
@@ -39,7 +33,6 @@ namespace GI_Subtitles.Services.Cards
             return true;
         }
 
-        /// <summary>Every game's remembered UID, in the app's game order.</summary>
         public static IReadOnlyList<(string GameId, string Uid)> All()
         {
             var all = new List<(string, string)>();
@@ -48,16 +41,14 @@ namespace GI_Subtitles.Services.Cards
             return all;
         }
 
-        /// <summary>Forgets the UID of every game, Genshin's with the showcase read for it; returns how many games had one.</summary>
+        // Forget every game's UID and the associated Genshin showcase.
         public static int ForgetAll() => ForgetAll(out _);
 
-        // The last "Zapomnij UID" left something on the disk, maybe another game's UID.
         private static bool _removalOwed;
 
-        /// <summary>A removal is not finished, although nothing is remembered any more: the button stays on for the next try.</summary>
+        // Keep deletion available while any data remains on disk.
         public static bool RemovalOwed => _removalOwed || FarmTodayData.RemovalOwed;
 
-        /// <param name="gone">False when some of it is still on the disk (a file held open): asking again tries again.</param>
         public static int ForgetAll(out bool gone)
         {
             string farm = KeyFor(FarmCardSettings.GameId);

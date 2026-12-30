@@ -11,11 +11,8 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The update step at the very start (2026-12-02): a start that something later stops (a refused sign-in, a missing
-    /// file key, a held settings file) must still receive the release that repairs it. Nothing here calls the network:
-    /// the updater is a fake, and the attempt file lives in a folder of the test's own.
-    /// </summary>
+    // Check for updates before sign-in or settings failures can block the release that repairs them.
+    // Use a fake updater and a temporary attempt file.
     [TestClass]
     public class StartupUpdateTests
     {
@@ -24,7 +21,7 @@ namespace GI_Test
             CheckBudget: TimeSpan.FromSeconds(10), SkipAfter: TimeSpan.Zero, DownloadBound: TimeSpan.FromSeconds(5),
             StopGrace: TimeSpan.FromMilliseconds(300));
 
-        /// <summary>For a check that never answers; a healthy one gets the long budget, or a busy PC fails it.</summary>
+        // Only the unresponsive check uses a short deadline. Healthy checks need time on busy machines.
         private static readonly StartupUpdateOptions ShortCheck = Fast with { CheckBudget = TimeSpan.FromMilliseconds(200) };
 
         private string _dir;
@@ -41,7 +38,7 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
+            try { Directory.Delete(_dir, recursive: true); } catch { }
         }
 
         private StartupUpdate Make(FakeUpdater updater, FakeUi ui, bool enabled = true, StartupUpdateOptions options = null) =>
@@ -256,13 +253,10 @@ namespace GI_Test
             Assert.IsNull(_store.Load());
         }
 
-        // ── Second review round ──
-
         [TestMethod]
         public void VelopackNeverInstallsAStagedPackageOnItsOwn_TheStepDecides()
         {
-            // A package left staged (a download that finished after Skip, a failed apply) is installed only through the
-            // step's loop guard and the banner's deferral, or by the banner; Velopack's launch auto-apply is off.
+            // Velopack auto-apply would bypass the restart loop guard and banner deferral for staged packages.
             string main = Method(App(), "Main");
             StringAssert.Contains(main, ".SetAutoApplyOnStartup(false)");
         }
@@ -270,7 +264,7 @@ namespace GI_Test
         [TestMethod]
         public void ADownloadFinishingAfterItsBound_IsNotApplied_EvenWithinTheGrace()
         {
-            // The start went on at the bound: a download that ignores its token and finishes in the grace installs nothing.
+            // A download can ignore cancellation and finish during the grace period. Do not install after startup resumes.
             var updater = new FakeUpdater { Offer = "2.6.3", FinishAfter = TimeSpan.FromMilliseconds(250) };
             var options = Fast with { DownloadBound = TimeSpan.FromMilliseconds(100), StopGrace = TimeSpan.FromSeconds(1) };
             var step = Make(updater, new FakeUi(), options: options);
@@ -340,8 +334,6 @@ namespace GI_Test
             _store.Clear();
             Assert.IsNull(_store.Load());
         }
-
-        // ── First review round ──
 
         [TestMethod]
         public void ALateEarlyAnswer_IsUsedByTheExitRepair_WithoutASecondRequest()
@@ -444,8 +436,6 @@ namespace GI_Test
             CollectionAssert.DoesNotContain(updater.Calls, "apply");
         }
 
-        // ── The start itself (App.OnStartup reads in order; its gates live in App.xaml.cs) ──
-
         [TestMethod]
         public void OnStartup_TheUpdateStepComesBeforeEveryGateThatCanStopAStart()
         {
@@ -457,7 +447,7 @@ namespace GI_Test
             foreach (string gate in new[]
                      {
                          "AppControlBlock.FindBlockedReference", "CloseBecauseSettingsAreHeld()", "RunFirstRunSetup()",
-                         // The crash-report question moved to the main window (PrivacyQuestionWindow): no gate before it.
+                         // The main window asks for crash consent, so it must not block startup.
                          "EnsureEulaAccepted()", "EnsureActivated()",
                          "EnsureFileProtectionSecret()", "new Views.MainWindow()",
                      })
@@ -483,9 +473,9 @@ namespace GI_Test
         private static string App() =>
             File.ReadAllText(Path.Combine(RepoRoot(), "GI-Subtitles", "App.xaml.cs")).Replace("\r\n", "\n");
 
-        private static string OnStartupBody() => Method(App(), "RunStart");   // OnStartup itself only catches
+        private static string OnStartupBody() => Method(App(), "RunStart");
 
-        /// <summary>The text of a method of App: from its signature to the next member at the same indent.</summary>
+        // Method boundaries follow the indentation of the next member.
         private static string Method(string source, string name)
         {
             var sig = Regex.Match(source, @"\n        [^\n]*\b" + name + @"\([^\n]*\)\s*\n        \{");
@@ -493,8 +483,6 @@ namespace GI_Test
             int end = source.IndexOf("\n        }\n", sig.Index, StringComparison.Ordinal);
             return source.Substring(sig.Index, end - sig.Index);
         }
-
-        // ── Fakes ──
 
         private sealed class FakeUpdater : IAppUpdater
         {
@@ -505,7 +493,6 @@ namespace GI_Test
             /// <summary>Ignores its token and finishes whole after this long.</summary>
             public TimeSpan? FinishAfter;
             public bool DownloadSucceeds = true, ApplySucceeds = true;
-            /// <summary>Per call (1, 2, ...): a check that answers when the test says so; null = the fields above.</summary>
             public Func<int, Task<UpdateCheckResult>> OnCheck;
             public int Checks, InstalledReads;
             public volatile bool DownloadCancelled;
@@ -568,7 +555,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>The window without a window: the real window's wait, Skip pressed after 20 ms if asked.</summary>
+        // Simulate Skip after 20 ms while using the window's actual wait logic.
         private sealed class FakeUi : IStartupUpdateUi
         {
             public bool PressSkip, Throw;

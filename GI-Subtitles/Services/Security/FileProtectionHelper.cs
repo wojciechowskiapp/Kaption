@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -8,14 +9,6 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Security
 {
-    /// <summary>
-    /// High-level helper that wraps IFileProtectionService with convenience methods
-    /// for the specific file types used in the app. Handles:
-    ///   - Smart file resolution (try .gisub first, fallback to .json)
-    ///   - Transparent migration (encrypt unprotected files on first access)
-    ///   - Streaming JSON deserialization from encrypted data
-    ///   - Parallel migration of multiple files
-    /// </summary>
     public sealed class FileProtectionHelper
     {
         private readonly IFileProtectionService _protection;
@@ -25,10 +18,6 @@ namespace GI_Subtitles.Services.Security
             _protection = protection ?? throw new ArgumentNullException(nameof(protection));
         }
 
-        /// <summary>
-        /// Resolve the actual file path: prefer .gisub if it exists, fallback to .json.
-        /// Returns (path, isEncrypted).
-        /// </summary>
         public (string path, bool isEncrypted) ResolveFile(string jsonPath)
         {
             string gisubPath = _protection.GetProtectedPath(jsonPath);
@@ -43,10 +32,7 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Read a JSON file that may or may not be encrypted.
-        /// If unencrypted, reads normally. If encrypted, decrypts to memory first.
-        /// Returns a Stream the caller can parse JSON from.
-        /// Caller must dispose the returned stream.
+        /// The caller owns the returned stream, including when reading plaintext.
         /// </summary>
         public Stream OpenForReading(string jsonPath)
         {
@@ -61,15 +47,10 @@ namespace GI_Subtitles.Services.Security
             }
             else
             {
-                // Plain file — read into MemoryStream for consistent behavior
                 return File.OpenRead(resolvedPath);
             }
         }
 
-        /// <summary>
-        /// Load a Dictionary&lt;string, string&gt; from a potentially encrypted JSON file.
-        /// Uses streaming JSON parsing for memory efficiency.
-        /// </summary>
         public Dictionary<string, string> LoadDictionary(string jsonPath,
             IProgress<(int percent, string message)> progress = null,
             int progressMin = 0, int progressMax = 100)
@@ -171,8 +152,7 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Save a dictionary as encrypted JSON if the language is custom,
-        /// or as plain JSON if public.
+        /// Protect custom translations. Public language maps may stay plaintext.
         /// </summary>
         public void SaveDictionary(Dictionary<string, string> dict, string jsonPath,
             string outputLanguage)
@@ -185,7 +165,6 @@ namespace GI_Subtitles.Services.Security
                 string gisubPath = _protection.GetProtectedPath(jsonPath);
                 _protection.EncryptBytes(jsonBytes, gisubPath);
 
-                // Remove plaintext if it exists
                 if (File.Exists(jsonPath))
                 {
                     try { File.Delete(jsonPath); } catch { }
@@ -197,10 +176,7 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        /// <summary>
-        /// Save raw compact JSON bytes as encrypted .gisub (for graph files).
-        /// Always encrypts — graph files are always protected.
-        /// </summary>
+        /// <summary>Generated graph data always requires protection.</summary>
         public void SaveProtectedJson(string jsonPath, object data)
         {
             var json = JsonSerializer.Serialize(data, data?.GetType() ?? typeof(object), JsonDefaults.Options);
@@ -209,45 +185,27 @@ namespace GI_Subtitles.Services.Security
             string gisubPath = _protection.GetProtectedPath(jsonPath);
             _protection.EncryptBytes(jsonBytes, gisubPath);
 
-            // Remove plaintext if it exists
             if (File.Exists(jsonPath))
             {
                 try { File.Delete(jsonPath); } catch { }
             }
         }
 
-        /// <summary>
-        /// Check whether a file exists in either encrypted or plaintext form.
-        /// </summary>
         public bool FileExists(string jsonPath)
         {
             string gisubPath = _protection.GetProtectedPath(jsonPath);
             return File.Exists(gisubPath) || File.Exists(jsonPath);
         }
 
-        /// <summary>
-        /// Migrate existing plaintext files to encrypted format.
-        /// Runs in parallel for speed. Only migrates files that should be protected.
-        /// </summary>
         public void MigrateExistingFiles(string gameDataDir, string outputLanguage)
         {
-            if (!Directory.Exists(gameDataDir))
-                return;
-
-            var filesToMigrate = new List<string>();
-
-            foreach (string file in Directory.GetFiles(gameDataDir, "*.json"))
+            List<string> filesToMigrate;
+            try { filesToMigrate = FilesToMigrate(gameDataDir, outputLanguage); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                string fileName = Path.GetFileName(file);
-                if (LanguageClassification.ShouldProtectFile(fileName, outputLanguage))
-                {
-                    string gisubPath = _protection.GetProtectedPath(file);
-                    // Only migrate if .gisub doesn't already exist
-                    if (!File.Exists(gisubPath))
-                    {
-                        filesToMigrate.Add(file);
-                    }
-                }
+                // The subtitles are read by name and may still open.
+                Logger.Log.Warn($"Could not list {gameDataDir}, files of an old version stay as they are: {ex.Message}");
+                return;
             }
 
             if (filesToMigrate.Count == 0)
@@ -255,7 +213,6 @@ namespace GI_Subtitles.Services.Security
 
             Logger.Log.Info($"Migrating {filesToMigrate.Count} files to encrypted format...");
 
-            // Encrypt in parallel for speed
             Parallel.ForEach(filesToMigrate,
                 new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
                 file =>
@@ -265,7 +222,6 @@ namespace GI_Subtitles.Services.Security
                         string gisubPath = _protection.GetProtectedPath(file);
                         _protection.EncryptFile(file, gisubPath);
 
-                        // Delete the plaintext original
                         File.Delete(file);
 
                         Logger.Log.Info($"Migrated: {Path.GetFileName(file)} -> {Path.GetFileName(gisubPath)}");
@@ -279,9 +235,13 @@ namespace GI_Subtitles.Services.Security
             Logger.Log.Info("File migration complete");
         }
 
-        /// <summary>
-        /// Delete both .json and .gisub variants of a file (used when cache needs refresh).
-        /// </summary>
+        /// <summary>Plain files of old versions that have no protected copy yet.</summary>
+        internal List<string> FilesToMigrate(string gameDataDir, string outputLanguage) => !Directory.Exists(gameDataDir) ? [] :
+            Directory.GetFiles(gameDataDir, "*.json")
+                .Where(file => LanguageClassification.ShouldProtectFile(Path.GetFileName(file), outputLanguage)
+                    && !File.Exists(_protection.GetProtectedPath(file)))
+                .ToList();
+
         public void DeleteBothVariants(string jsonPath)
         {
             try

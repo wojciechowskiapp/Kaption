@@ -8,12 +8,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Star Rail's read area (x 0.10-0.90 of the screen) takes in the free-roam prompts at its right edge, the choice
-    /// options above the speaker and the energy counter. Text and boxes are OCR blocks recorded at that area on 1920x1080
-    /// footage (crop 1536x252); the colours are the median bright pixel of each box
-    /// in the recorded frame: gold names, near-white body and prompts, a dim grey choice option.
-    /// </summary>
+    // Recorded Star Rail OCR at 1920×1080 uses the central 10–90% of screen width (1536×252 crop).
+    // Box colors come from the median bright pixel in the frame, including near-white prompts and dim choices.
     [TestClass]
     public class StarRailSideRowTests
     {
@@ -54,8 +50,7 @@ namespace GI_Test
             Assert.IsFalse(StarRail.Classify(frame, blocks).DialogueText.Contains("Navigat"));
         }
 
-        /// <summary>The widest recorded row (x 0.124-0.876 of the screen) and its speaker. The reader can split a long
-        /// row; a piece that starts right of the line still belongs to a row that starts left of it.</summary>
+        // The widest recorded row spans 12.4–87.6% of the screen. A right-hand fragment still belongs to that row.
         [TestMethod]
         public void WidestRow_StaysWhole_AndTheSpeakerStaysTheName()
         {
@@ -88,8 +83,7 @@ namespace GI_Test
             StringAssert.Contains(whole.DialogueText, "Many of my patients can't");
         }
 
-        /// <summary>A choice option ends beside the name, a little higher. Before, it shared the name's height and the
-        /// name was not separated from the "body": the line was read as "Farewell, Natasha. Natasha Of course, ...".</summary>
+        // A nearby choice can merge the name into dialogue and duplicate “Natasha” in the match input.
         [TestMethod]
         public void ChoiceOptionBesideTheName_NoLongerPullsTheNameIntoTheBody()
         {

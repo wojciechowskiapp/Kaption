@@ -5,35 +5,29 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Notices.WhatsNew
 {
-    /// <summary>What "New in Kaption" remembers; Config in the app, fields in tests.</summary>
     public interface IWhatsNewMemory
     {
         bool Enabled { get; set; }
         /// <summary>The newest release whose card this profile was shown (or that needed none).</summary>
         Version SeenThrough { get; set; }
-        /// <summary>What the player said about a feature; null when it was never asked or answered.</summary>
         WhatsNewAnswer? AnswerOf(string feature);
         void Answer(string feature, WhatsNewAnswer answer);
         /// <summary>The level the tray was told about on a start without a window.</summary>
         Version TrayTold { get; set; }
     }
 
-    /// <summary>
-    /// docs/CONFIG.md, "New in Kaption". An answer is one value written once (the feature and what was said), so a stop
-    /// at any moment leaves either the whole answer or none of it.
-    /// </summary>
+    // Save the feature and answer together so interruption cannot leave a partial choice.
     public sealed class ConfigWhatsNewMemory : IWhatsNewMemory
     {
         public const string EnabledKey = "WhatsNew.Enabled";
         public const string SeenThroughKey = "WhatsNew.SeenThrough";
         public const string AnswersKey = "WhatsNew.Answers";
         public const string TrayToldKey = "WhatsNew.TrayTold";
-        /// <summary>Features remembered; far above what the app has, so nothing is ever forgotten in practice.</summary>
         public const int Cap = 500;
 
         public static ConfigWhatsNewMemory Default { get; } = new();
 
-        /// <summary>Raised after <see cref="Enabled"/> changes, from the thread that changed it.</summary>
+        // Raised on the thread that changed the setting.
         public static event Action EnabledChanged;
 
         public bool Enabled
@@ -87,7 +81,7 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
             return found;
         }
 
-        /// <summary>The list with the feature's answer replaced, newest last, the oldest dropped past the cap.</summary>
+        // Keep the most recent answers when the list reaches its limit.
         public static string[] With(IEnumerable<string> answers, string feature, WhatsNewAnswer answer)
         {
             string word = answer switch { WhatsNewAnswer.On => "on", WhatsNewAnswer.Later => "later", _ => "never" };

@@ -13,20 +13,17 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The notice of the day is built for one snapshot (the games, the server, each game's day, the saved UID) and
-    /// sent only if that snapshot still holds after the last wait (Services/Notices/DayNoticeLoader). The regression
-    /// here: the player saves another account's UID on the same server while the showcase is still on its way. The
-    /// notice then named the old account's characters, and the day was used up, so the right one never came.
-    /// </summary>
+    // Recheck the account after waiting. A stale notice shows another account's characters
+    // and uses up today's notice.
     [TestClass]
-    [DoNotParallelize] // the game, the server, the UID and "shown today" are Config keys
+    [DoNotParallelize] // The tests share Config keys in an isolated profile.
     public class DayNoticeLoaderTests
     {
         private const string First = "700000001", Second = "700000002";
         private static readonly CultureInfo En = new("en-US");
         private static readonly DateTimeOffset Wednesday = FarmCardSamples.Wednesday;
-        /// <summary>Monday 01:00 UTC: 02:00 on Europe, still Sunday's game day; 09:00 on Asia, already Monday's.</summary>
+        // At 01:00 UTC on Monday, Europe is still on Sunday's game day (02:00).
+        // Asia has reached Monday (09:00).
         private static readonly DateTimeOffset AcrossTheBoundary = DateTimeOffset.Parse("2026-11-16T01:00:00Z", CultureInfo.InvariantCulture);
 
         private static string Fallback(string key, string fallback) => fallback;
@@ -39,7 +36,6 @@ namespace GI_Test
             StaminaSettings.EnabledKey, "Stamina.Reading.genshin", "Stamina.Seen.genshin", "Stamina.Reading.starrail", "Stamina.Seen.starrail",
         };
 
-        // The suite's Config is a folder of its own (TestEnvironment): the keys are cleared, not restored.
         [TestInitialize]
         public void StartFromGenshinOnEurope()
         {
@@ -56,7 +52,6 @@ namespace GI_Test
                 if (AppConfig.Has(k)) AppConfig.Remove(k);
         }
 
-        /// <summary>Sources whose showcase answers only when the test lets it, and that note which UID was asked for.</summary>
         private sealed class DelayedShowcase
         {
             public readonly TaskCompletionSource<ShowcaseRead> Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -71,7 +66,6 @@ namespace GI_Test
                 Seen: _ => Array.Empty<AssistStoredReading>());
         }
 
-        // What MainWindow.StartupNotices does, with the test's clock and sources.
         private static DayNoticeRequest Capture(DateTimeOffset now) =>
             DayNoticeRequest.Capture(GameRegistry.Current.Listed, TodayCardSettings.ActiveGame(), TodayCardSettings.ServerId,
                 FarmCardSettings.Uid, GI_Subtitles.Views.MainWindow.LastPlayedWithKaption, TodayCardSettings.LastShownDay, "en-US", now);
@@ -92,10 +86,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// The sequence of the defect: the notice starts for the first account, the player saves the second account's
-        /// UID (same server) while the showcase is on its way, the first account's showcase arrives.
-        /// </summary>
         private static async Task<(DayNoticeOutcome Outcome, Delivery Delivery, DayNoticeRequest Request)> SwitchAccountsWhileTheShowcaseLoads(
             Func<DayNoticeRequest, bool> check)
         {
@@ -116,8 +106,7 @@ namespace GI_Test
         [TestMethod]
         public async Task TheUidChangesWhileTheShowcaseLoads_TheNoticeIsNotSent_AndTheDayIsNotUsed()
         {
-            // The defect, reproduced with what the reviewed head checked after the wait (the server and the day): both
-            // still hold, so the notice goes out, with the first account's characters, while the second's UID is saved.
+            // The server and game day can still match after an account switch.
             bool ServerAndDayOnly(DayNoticeRequest r) =>
                 string.Equals(r.ServerId, TodayCardSettings.ServerId, StringComparison.Ordinal)
                 && string.Equals(r.DayKey, TodayCardSettings.DayKey(r.Selected, Wednesday, TodayCardSettings.ServerId), StringComparison.Ordinal);
@@ -126,13 +115,11 @@ namespace GI_Test
             Assert.AreEqual(Second, FarmCardSettings.Uid);
             StringAssert.StartsWith(old.Delivery.Sent.Single().Body, "Books for your characters: ", "the first account's showcase, sent to the second");
 
-            // The request's own check knows the account the notice was built for.
             var now = await SwitchAccountsWhileTheShowcaseLoads(r => StillCurrent(r, Wednesday));
             Assert.AreEqual(DayNoticeOutcome.Stale, now.Outcome, "a notice built for another account is not the one to send");
             Assert.AreEqual(0, now.Delivery.Sent.Count, "nothing reached the tray, so nothing remembered the day");
             Assert.AreNotEqual(now.Request.Uid, FarmCardSettings.Uid);
 
-            // The next look takes a fresh snapshot: the second account's UID is the one asked for, and that notice goes out.
             var again = new DelayedShowcase();
             again.Gate.SetResult(ShowcaseRead.None);
             DayNoticeRequest fresh = Capture(Wednesday);
@@ -148,7 +135,6 @@ namespace GI_Test
         [TestMethod]
         public async Task TheUidGoesAwayAndComesBackWhileItLoads_TheShowcaseAskedForIsStillTheRequests()
         {
-            // The schedule waits too here: the card's loader reaches the showcase only after it.
             var schedule = new TaskCompletionSource<TodaySchedule>(TaskCreationOptions.RunContinuationsAsynchronously);
             var showcase = new DelayedShowcase();
             TodayCardSources sources = showcase.Sources with { Schedule = _ => schedule.Task };
@@ -157,14 +143,14 @@ namespace GI_Test
             Task<DayNoticeOutcome> run = DayNoticeLoader.PrepareAndDeliverAsync(request, r => Build(r, sources),
                 r => StillCurrent(r, Wednesday), delivery.Take);
 
-            // First -> Second while the schedule is on its way: a loader reading the setting would now ask for the second account.
+            // Switching accounts while the schedule loads must not change the requested UID.
             Assert.IsTrue(FarmCardSettings.SaveUid(Second));
             schedule.SetResult(FarmCardSamples.Schedule());
             await Task.Run(() => System.Threading.SpinWait.SpinUntil(() => showcase.Asked > 0, TimeSpan.FromSeconds(10)));
             Assert.AreEqual(1, showcase.Asked);
             Assert.AreEqual(First, showcase.AskedUid, "the showcase asked for is the account the notice was started for");
 
-            // Second -> First before the showcase arrives: the final check sees the request's UID again.
+            // Switching back before delivery hides the intermediate change from the final UID check.
             Assert.IsTrue(FarmCardSettings.SaveUid(First));
             showcase.Gate.SetResult(new ShowcaseRead(FarmCardSamples.Roster(Wednesday), false));
             Assert.AreEqual(DayNoticeOutcome.Delivered, await run, "the saved account is the request's again, and so is every name in the text");
@@ -174,9 +160,8 @@ namespace GI_Test
         [TestMethod]
         public void TheDaysEnd_WhenMidnightComesTwice_IsItsFirstOccurrence()
         {
-            // A zone whose clocks go back from 01:00 to 00:00 on the first Sunday of November (Cuba's rule), made here
-            // so the test does not depend on the PC's time zone data. On 2026-11-01 midnight comes twice: first at
-            // UTC-4 (04:00 UTC), when the local date turns, and again an hour later at UTC-5.
+            // Model Cuba's clock change without the host's time zone data.
+            // On November 1, 2026 midnight occurs twice, at 04:00 and 05:00 UTC.
             var spring = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 0, 0, 0), 3, 2, DayOfWeek.Sunday);
             var autumn = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 1, 0, 0), 11, 1, DayOfWeek.Sunday);
             var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1), spring, autumn);
@@ -186,7 +171,7 @@ namespace GI_Test
             DateTimeOffset evening = new(2026, 10, 31, 20, 0, 0, TimeSpan.Zero); // 16:00 local, still daylight time
             Assert.AreEqual(new DateTimeOffset(2026, 11, 1, 4, 0, 0, TimeSpan.Zero), DayNoticeContent.LocalDayEnds(evening, zone),
                 "the day ends when the date turns, not an hour later at the repeated midnight");
-            // So what happens at 00:30 on the new date (04:30 UTC) is tomorrow's, not today's "last day".
+            // The first midnight already changed the date, so 00:30 belongs to tomorrow.
             var late = new[] { new TodayPeriod("event", "Ends after midnight", "", new DateTimeOffset(2026, 11, 1, 4, 30, 0, TimeSpan.Zero), "https://kaption.one/news/e/") };
             Assert.IsNull(DayNoticeContent.EndsToday(late, evening, DayNoticeContent.LocalDayEnds(evening, zone), Fallback, En));
             // The day after, with no repeated hour: the next midnight at the standard offset.
@@ -204,14 +189,12 @@ namespace GI_Test
                 r => StillCurrent(r, Wednesday), delivery.Take);
             Assert.IsFalse(run.IsCompleted, "the notice waits for the showcase");
 
-            // The game came to the front meanwhile and its Today card showed by itself (the watcher's own write);
-            // the player then left the game again before the showcase arrived.
+            // The watcher's Today card can consume the notice while the showcase loads.
             TodayCardSettings.SetLastShownDay(Game("genshin"), request.DayKey);
             showcase.Gate.SetResult(new ShowcaseRead(FarmCardSamples.Roster(Wednesday), false));
             Assert.AreEqual(DayNoticeOutcome.Stale, await run, "the card has just said it: the notice does not say it again");
             Assert.AreEqual(0, delivery.Sent.Count, "nothing reached the tray, so no slot of the day's notices was taken");
 
-            // The next look starts from the card being shown: nothing to add, and nothing fetched.
             var again = new DelayedShowcase();
             Assert.AreEqual(DayNoticeOutcome.Nothing,
                 await DayNoticeLoader.PrepareAndDeliverAsync(Capture(Wednesday), r => Build(r, again.Sources), r => StillCurrent(r, Wednesday), delivery.Take));
@@ -222,25 +205,22 @@ namespace GI_Test
         [TestMethod]
         public void TheDaysEnd_AndTheClick_FollowTheClockAndTheSelection()
         {
-            // Warsaw, the night the clocks go forward (2027-03-28, 02:00 -> 03:00). At 00:30 local the next midnight
-            // is 23.5 hours away, at +02:00; today's +01:00 would put it an hour late.
+            // Warsaw's spring change puts the next midnight 23.5 hours away at UTC+2.
             TimeZoneInfo warsaw = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
             DateTimeOffset spring = new(2027, 3, 27, 23, 30, 0, TimeSpan.Zero);
             Assert.AreEqual(new DateTimeOffset(2027, 3, 28, 22, 0, 0, TimeSpan.Zero), DayNoticeContent.LocalDayEnds(spring, warsaw));
-            // And the night they go back (2027-10-31, 03:00 -> 02:00): 24.5 hours to the next midnight, at +01:00.
+            // The autumn change puts it 24.5 hours away at UTC+1.
             DateTimeOffset autumn = new(2027, 10, 30, 22, 30, 0, TimeSpan.Zero);
             Assert.AreEqual(new DateTimeOffset(2027, 10, 31, 23, 0, 0, TimeSpan.Zero), DayNoticeContent.LocalDayEnds(autumn, warsaw));
-            // An ordinary day.
             Assert.AreEqual(new DateTimeOffset(2027, 6, 10, 22, 0, 0, TimeSpan.Zero),
                 DayNoticeContent.LocalDayEnds(new DateTimeOffset(2027, 6, 10, 9, 0, 0, TimeSpan.Zero), warsaw));
 
-            // A click, perhaps hours later: the card opens only for the game the notice was about, still selected.
+            // A delayed click must not open another game's card.
             Assert.IsTrue(DayNoticeContent.ClickOpensCard(true, "genshin", "genshin"));
             Assert.IsFalse(DayNoticeContent.ClickOpensCard(true, "genshin", "starrail"), "another game selected since: Start, not that game's card");
             Assert.IsFalse(DayNoticeContent.ClickOpensCard(false, "genshin", "genshin"), "the notice promised no card");
             Assert.IsFalse(DayNoticeContent.ClickOpensCard(true, null, null));
 
-            // The tray's news line while it waits: sent, unless the card was opened meanwhile or nothing is left.
             Assert.AreEqual(StartNoticePlanner.NewsTrayStep.Send, StartNoticePlanner.NewsTray(cardPresented: false, rowsLeft: 3));
             Assert.AreEqual(StartNoticePlanner.NewsTrayStep.CardSaidIt, StartNoticePlanner.NewsTray(cardPresented: true, rowsLeft: 3),
                 "the player opened the window while it waited: the card was the notice, no tray line and no slot of the day's notices");
@@ -275,7 +255,6 @@ namespace GI_Test
         [TestMethod]
         public async Task TheServerTheGameOrTheDayChangesWhileItLoads_TheNoticeIsNotSent()
         {
-            // Another server, across the two servers' day boundary.
             var showcase = new DelayedShowcase();
             var delivery = new Delivery();
             DayNoticeRequest request = Capture(AcrossTheBoundary);
@@ -287,7 +266,6 @@ namespace GI_Test
             showcase.Gate.SetResult(ShowcaseRead.None);
             Assert.AreEqual(DayNoticeOutcome.Stale, await run);
 
-            // Another game selected.
             AppConfig.Set(FarmCardSettings.RegionKey, "europe");
             showcase = new DelayedShowcase();
             request = Capture(Wednesday);
@@ -296,7 +274,6 @@ namespace GI_Test
             showcase.Gate.SetResult(ShowcaseRead.None);
             Assert.AreEqual(DayNoticeOutcome.Stale, await run);
 
-            // The game day turned while the data was on its way.
             AppConfig.Set("Game", "Genshin");
             showcase = new DelayedShowcase();
             request = Capture(Wednesday);
@@ -311,7 +288,6 @@ namespace GI_Test
         [TestMethod]
         public async Task NothingToSay_IsNotANotice_AndACardThatShowedTodaySaysItAlready()
         {
-            // Genshin's card already came up by itself today: the notice has nothing to add, and asks for nothing.
             TodayCardSettings.SetLastShownDay(Game("genshin"), Capture(Wednesday).DayKey);
             DayNoticeRequest request = Capture(Wednesday);
             CollectionAssert.AreEqual(new[] { "genshin" }, request.CardsShown.ToList());
@@ -326,7 +302,7 @@ namespace GI_Test
         [TestMethod]
         public async Task ASecondGameReadLately_GetsItsOwnLine_AndTheClickStillOpensTheSelectedGamesCard()
         {
-            // Star Rail's Trailblaze Power was read this morning and has filled since; Genshin is the selected game.
+            // Star Rail's power filled since the morning reading while Genshin was selected.
             GameManifest hsr = Game("starrail");
             AppConfig.Set(StaminaSettings.EnabledKey, true);
             StaminaSettings.SaveReading("starrail", new StaminaReading(hsr.Stamina.Max - 5, Wednesday.AddHours(-4), 0));
@@ -336,8 +312,7 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { "genshin", "starrail" }, request.Games.Select(g => g.Game.Id).ToList());
 
             DayNoticeText text = await Build(request, showcase.Sources);
-            // Both games were asked. The books for three series fill the toast, so Star Rail's sentence stays on its
-            // card and the notice is Genshin's own: whole, under its own title, no game name before the line.
+            // Three book series fill the toast. Keep Star Rail's update on its own card.
             Assert.AreEqual("Genshin Impact today, Wednesday", text.Title);
             StringAssert.StartsWith(text.Body, "Books for your characters: ");
             StringAssert.EndsWith(text.Body, ".");
@@ -345,8 +320,7 @@ namespace GI_Test
             Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
             Assert.IsTrue(text.OpensCard);
 
-            // Star Rail selected instead (Genshin was never read on this PC, so it is not one of the player's games
-            // then): the notice is Star Rail's alone, and it has a card to open.
+            // An unselected game with no prior readings does not count as one of the player's games.
             AppConfig.Set("Game", "StarRail");
             DayNoticeRequest other = Capture(Wednesday);
             Assert.AreEqual("starrail", other.Selected.Id);
@@ -375,7 +349,6 @@ namespace GI_Test
             Assert.AreEqual("Last day: Castorice's banner.", section.Lines[1], "only what ends before the game day does, in this game");
             Assert.IsTrue(section.HasCard);
 
-            // No data at all, or a card that already showed: the game says nothing.
             Assert.AreEqual(0, DayNoticeContent.Section(null, hsr, opensCard: true, Fallback, En).Lines.Count);
 
             // Several things on their last day: two are named, the rest counted.
@@ -395,7 +368,7 @@ namespace GI_Test
             var inGame = new NoticeScreen(false, true, GI_Subtitles.Services.Guess.GuessNoticeGate.QunsAcceptsNotifications);
             DateTimeOffset t = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
-            // Over a game both wait; once the screen is free the story's notice goes first, the day's after the gap.
+            // Defer both notices during play, then respect the gap after the story notice.
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.StoryReady, true, false, t, () => inGame));
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.Today, true, false, t, () => inGame));
             t = t.AddMinutes(1);
@@ -407,11 +380,10 @@ namespace GI_Test
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.Today, true, false, t, () => clear));
             gate.Shown(NoticeKind.Today, t);
 
-            // The day's two notices are used: the tray's news line stays on Start's card.
+            // After two daily notices, keep news on Start.
             Assert.AreEqual(NoticeGateResult.CapReached, gate.Ask(NoticeKind.KaptionNews, true, false, t.AddMinutes(5), () => clear));
             Assert.AreEqual(2, ledger.Count);
-            // The news line goes before the day's notice when both wait.
-            // Read the order at run time: a comparison of constants is folded by the compiler (MSTEST0032).
+            // Compare priorities at runtime to avoid constant folding (MSTEST0032).
             NoticeKind[] byValue = Enum.GetValues<NoticeKind>();
             Assert.IsTrue(Array.IndexOf(byValue, NoticeKind.StaminaNearlyFull) < Array.IndexOf(byValue, NoticeKind.KaptionNews)
                 && Array.IndexOf(byValue, NoticeKind.KaptionNews) < Array.IndexOf(byValue, NoticeKind.Today));

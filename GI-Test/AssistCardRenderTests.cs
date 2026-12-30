@@ -13,11 +13,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Settings, "Pomocnik w grze": the card on the Game page with a reader's switch and sentence, what was read and
-    /// the delete button, in both languages and palettes, and the empty state of a game with nothing measured.
-    /// Pictures go to %TEMP%\kaption-render\assist\.
-    /// </summary>
     [TestClass]
     public class AssistCardRenderTests
     {
@@ -38,17 +33,17 @@ namespace GI_Test
                     foreach (TabItem t in tabs.Items) if ((string)t.Tag == SettingsNavigation.Game) tabs.SelectedItem = t;
                     Func<string, string, string> l = (key, fallback) => host.TryFindResource(key) as string ?? fallback;
 
-                    // A game with a reader, switched on, with a reading.
                     GameManifest genshin = GameRegistry.Current.FindByWireId("genshin");
                     AssistCardModel model = AssistCardModel.Build(genshin, _ => true,
                         new[] { new AssistStoredReading(AssistStore.LocalAccount, "stamina", "121/200", "", at) }, l, culture);
                     SettingsWindow.ApplyAssistCardTo(window.FindName, model, l, null);
                     Layout(host, 1280, 1500);
 
-                    var card = (FrameworkElement)window.FindName("AssistCard");
+                    var card = (Expander)window.FindName("AssistCard");
+                    card.IsExpanded = true;
                     card.BringIntoView();
                     Layout(host, 1280, 1500);
-                    Assert.IsTrue(card.ActualHeight > 0 && card.ActualWidth > 0, "on the page, not behind Zaawansowane");
+                    Assert.IsTrue(card.ActualHeight > 0 && card.ActualWidth > 0, "on the page");
                     var readers = (Panel)window.FindName("AssistReaderList");
                     var toggle = readers.Children.OfType<CheckBox>().Single();
                     Assert.AreEqual(true, toggle.IsChecked);
@@ -60,19 +55,17 @@ namespace GI_Test
                     Assert.IsTrue(line.ActualWidth <= card.ActualWidth, "the line stays inside the card");
                     written.Add(SaveReview(Snapshot(host), $"assist/card-on-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
 
-                    // A new reading arrives while the keyboard is on the switch: the switch stays the control it is.
+                    // A refresh must preserve keyboard focus on the switch.
                     SettingsWindow.ApplyAssistCardTo(window.FindName, AssistCardModel.Build(genshin, _ => true,
                         new[] { new AssistStoredReading(AssistStore.LocalAccount, "stamina", "122/200", "", at.AddMinutes(8)) }, l, culture), l, null);
                     Assert.AreSame(toggle, readers.Children.OfType<CheckBox>().Single(), "a refresh does not take the focused switch away");
 
-                    // Off, nothing read yet: the delete button has nothing to delete.
                     SettingsWindow.ApplyAssistCardTo(window.FindName, AssistCardModel.Build(genshin, _ => false, null, l, culture), l, null);
                     Layout(host, 1280, 1500);
                     Assert.AreEqual(false, readers.Children.OfType<CheckBox>().Single().IsChecked, "off until the player switches it on");
                     Assert.IsFalse(((Button)window.FindName("AssistDeleteButton")).IsEnabled);
                     written.Add(SaveReview(Snapshot(host), $"assist/card-off-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
 
-                    // A game with nothing measured says so.
                     SettingsWindow.ApplyAssistCardTo(window.FindName, AssistCardModel.Build(GameRegistry.Current.FindByWireId("zzz"), _ => true, null, l, culture), l, null);
                     Layout(host, 1280, 1500);
                     var none = (TextBlock)window.FindName("AssistNone");

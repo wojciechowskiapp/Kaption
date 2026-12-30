@@ -8,37 +8,28 @@ using System.Threading;
 
 namespace GI_Test
 {
-    /// <summary>The system's table of drive-letter mappings, as <see cref="SubstDrive"/> needs it; tests swap in their own.</summary>
     internal interface IDosDevices
     {
-        /// <summary>
-        /// The letter's lock among test runs on this machine, for the whole time a run uses the letter. Null when
-        /// another run holds it or it cannot be taken, with the reason.
-        /// </summary>
+        // Hold the letter's lock for the entire test. A failed acquisition returns null and a reason.
         IDisposable TryLock(string name, out string whyNot);
 
-        /// <summary>Puts a mapping on top of whatever <paramref name="name"/> already has. Null, or why it failed.</summary>
+        // DefineDosDevice pushes onto the existing stack. Null indicates success.
         string Define(string name, string target);
 
-        /// <summary>Removes the mapping of <paramref name="name"/> to exactly <paramref name="target"/>, wherever it sits in the stack.</summary>
+        // Remove only the exact target even when another mapping covers it.
         bool Remove(string name, string target);
 
-        /// <summary>The mappings of <paramref name="name"/>, the one in effect first; empty when there is none.</summary>
+        // List the active target first.
         IReadOnlyList<string> Targets(string name);
 
-        /// <summary>Whether the drive's root folder opens.</summary>
         bool Opens(string name);
     }
 
-    /// <summary>
-    /// A drive letter mapped to a folder for one test, the way subst.exe does it (<c>DefineDosDevice</c>), made safe next
-    /// to other test runs on the same machine. Runs that use this class take turns on a letter (a lock per letter);
-    /// towards everything else it takes only a free letter and removes only its own mapping.
-    /// </summary>
+    // Reserve a free drive letter under a per-letter lock. Other programs can still stack their own mappings.
     internal sealed class SubstDrive : IDisposable
     {
         private readonly IDosDevices _devices;
-        // The device target as the system stores it ("\??\C:\folder"): what a removal has to match exactly.
+        // Removal must match the system's raw target path exactly.
         private readonly string _target;
         private IDisposable _letterLock;
 
@@ -50,19 +41,14 @@ namespace GI_Test
             _letterLock = letterLock;
         }
 
-        /// <summary>The real table: <c>DefineDosDevice</c>, <c>QueryDosDevice</c> and a named mutex per letter.</summary>
         public static IDosDevices Real { get; } = new NativeDosDevices();
 
-        /// <summary>The drive, as <c>X:</c>.</summary>
         public string Name { get; }
 
         /// <summary>False once another process has mapped the letter over this one, or removed it.</summary>
         public bool IsOurs => string.Equals(_devices.Targets(Name).FirstOrDefault(), _target, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// The letters with no device behind them right now. Each process starts at a different one, so two test runs
-        /// on one machine seldom reach for the same letter.
-        /// </summary>
+        // Vary the starting letter by process to reduce contention.
         public static IReadOnlyList<char> FreeLetters(IDosDevices devices)
         {
             // A and B stay with floppy drives and C with the system, as subst users expect.
@@ -71,13 +57,8 @@ namespace GI_Test
             return [.. free.Skip(start), .. free.Take(start)];
         }
 
-        /// <summary>
-        /// Runs <paramref name="checks"/> on a drive mapped to <paramref name="folder"/> until they have run on one held
-        /// from start to end, then returns null; a failure there is thrown. A process that does not take the letter's
-        /// lock (an older copy of these tests, any other program) can still map or remove the letter, so a letter that
-        /// is taken, or lost while the checks run (their failure then says nothing), is skipped for the next one. With
-        /// no letter left it returns why each was skipped.
-        /// </summary>
+        // Trust the result only while the mapping stays ours.
+        // Retry another letter if a process outside the lock changed it.
         public static string RunOnHeldDrive(string folder, Action<string> checks, IDosDevices devices)
         {
             var skipped = new List<string>();
@@ -96,8 +77,7 @@ namespace GI_Test
                 }
                 catch (Exception) when (!drive.IsOurs)
                 {
-                    // The drive went away or changed under the checks. Getting it back later does not undo that:
-                    // the checks stopped half way, so this letter never counts.
+                    // Restoring a lost mapping cannot validate a check that stopped midway.
                     lost = true;
                 }
                 if (!lost && drive.IsOurs) return null;
@@ -106,10 +86,7 @@ namespace GI_Test
             return skipped.Count == 0 ? "no letter is free" : string.Join("; ", skipped);
         }
 
-        /// <summary>
-        /// Maps <paramref name="letter"/> to <paramref name="folder"/>, or returns null and says why not. The letter's
-        /// lock is taken before the letter is looked at and kept until <see cref="Dispose"/>.
-        /// </summary>
+        // Lock before checking availability and hold through disposal.
         public static SubstDrive TryCreate(char letter, string folder, out string whyNot, IDosDevices devices)
         {
             string name = letter + ":";
@@ -117,8 +94,8 @@ namespace GI_Test
             if (letterLock == null) return null;
             var drive = new SubstDrive(name, folder, devices, letterLock);
             whyNot = devices.Targets(name).Count > 0 ? "the letter is in use" : devices.Define(name, drive._target);
-            // Defining never refuses a letter, it stacks. A process without the lock that took the letter a moment
-            // ago is now under our mapping (and would see our folder) or on top of it: either way it is theirs.
+            // DefineDosDevice stacks mappings even for an occupied letter.
+            // Yield to other processes whether their mappings are above or below ours.
             whyNot ??= !(drive.IsOurs && devices.Targets(name).Count == 1) ? "another process took the letter at the same moment"
                 : !devices.Opens(name) ? "the drive was defined but does not open"
                 : null;
@@ -127,7 +104,7 @@ namespace GI_Test
             return null;
         }
 
-        /// <summary>Removes this mapping and no other (a letter someone else holds now stays theirs), then frees the letter's lock.</summary>
+        // Remove the exact mapping before releasing the lock.
         public void Dispose()
         {
             _devices.Remove(Name, _target);
@@ -144,7 +121,7 @@ namespace GI_Test
             private const uint NoBroadcastSystem = 0x8;    // DDD_NO_BROADCAST_SYSTEM: no WM_DEVICECHANGE to every window
             private const int ErrorFileNotFound = 2;
             private const int MaxPath = 32_768;            // the longest extended-length path
-            // Global: a service account's letters are machine-wide, so its runs and a desktop run share one lock.
+            // Service accounts can use machine-wide letters. Share a global lock with desktop runs.
             private const string LockPrefix = @"Global\kaption-tests-drive-";
 
             public IDisposable TryLock(string name, out string whyNot)
@@ -160,7 +137,7 @@ namespace GI_Test
                     }
                     catch (AbandonedMutexException)
                     {
-                        // Its last holder died mid-test; the wait still gave it to this thread.
+                        // Windows transfers an abandoned mutex to the waiting thread.
                         held = true;
                     }
                     if (held)
@@ -172,7 +149,6 @@ namespace GI_Test
                 }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
                 {
-                    // Another account's run owns the lock object, or this account may not create one.
                     whyNot = "the letter's lock cannot be taken: " + ex.Message;
                 }
                 mutex?.Dispose();
@@ -194,7 +170,7 @@ namespace GI_Test
                 if (length == 0)
                 {
                     int error = Marshal.GetLastWin32Error();
-                    // Only "no such device" means free; a letter that cannot be queried is treated as someone else's.
+                    // Only a missing device proves the letter is free. Treat query errors as occupied.
                     return error == ErrorFileNotFound ? [] : ["?" + error];
                 }
                 // The mapping in effect, then the earlier ones it covers, each ended by a null.
@@ -203,7 +179,7 @@ namespace GI_Test
 
             public bool Opens(string name) => Directory.Exists(name + Path.DirectorySeparatorChar);
 
-            /// <summary>A mutex belongs to the thread that took it: release it there, as a test's using block does.</summary>
+            // Release the mutex on the acquiring thread.
             private sealed class HeldMutex(Mutex mutex) : IDisposable
             {
                 public void Dispose()

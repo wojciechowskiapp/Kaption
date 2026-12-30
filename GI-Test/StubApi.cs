@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 
 namespace GI_Test
 {
-    /// <summary>Answers every request on a loopback port with what the test says, and records the paths.</summary>
     internal sealed class StubApi : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -31,7 +30,6 @@ namespace GI_Test
 
         public IReadOnlyList<string> Paths { get { lock (_paths) return _paths.ToList(); } }
 
-        /// <summary>What each request carried, in order.</summary>
         public IReadOnlyList<string> Bodies { get { lock (_paths) return _bodies.ToList(); } }
 
         private async Task ServeAsync(Func<string, (int Status, byte[] Body)> answer)

@@ -4,11 +4,7 @@ using PaddleOCRSharp;
 
 namespace GI_Subtitles.Services.OCR
 {
-    /// <summary>
-    /// Stable, user-facing OCR model profiles. The persisted value is the
-    /// profile id, never a model path, so release layouts can change without
-    /// invalidating Config.json.
-    /// </summary>
+    // Persist profile IDs so changing model paths does not invalidate saved settings.
     internal sealed class OcrModelProfile
     {
         public string Id { get; init; }
@@ -39,13 +35,8 @@ namespace GI_Subtitles.Services.OCR
         }
     }
 
-    /// <summary>
-    /// Resolves the configured OCR profile and its language-specific assets.
-    /// PP-OCRv6 Small uses one unified 50-language recognizer for EN and JP.
-    /// The compatibility profile keeps the PP-OCRv4 detector; English reads
-    /// with en_PP-OCRv5 (about half the wrong-line frames of v4 on
-    /// CPU, no slower), Japanese keeps the PP-OCRv4 Japanese recognizer.
-    /// </summary>
+    // V6 shares a 50-language recognizer. Compatibility keeps V4 detection and Japanese recognition.
+    // English V5 halved wrong-line frames on CPU versus V4 with no slowdown.
     internal static class OcrModelProfiles
     {
         public const string RecommendedId = "ppocr-v6-small";
@@ -72,9 +63,8 @@ namespace GI_Subtitles.Services.OCR
                     // The official V6 ONNX package stores its 18,708-character
                     // dictionary directly in inference.yml next to the model.
                     RecognitionDictionaryRelativePath = null,
-                    // Model-specific values from PP-OCRv6_small_det's official
-                    // inference.yml. Recognition confidence remains a separate
-                    // product policy (0.50) in SettingsWindow.LoadEngine.
+                    // Detection values follow PP-OCRv6_small_det inference.yml.
+                    // The 0.50 recognition threshold is separate.
                     DetectionThreshold = 0.20f,
                     DetectionBoxThreshold = 0.45f,
                     DetectionUnclipRatio = 1.40f,
@@ -87,8 +77,7 @@ namespace GI_Subtitles.Services.OCR
 
             return new OcrModelProfile
             {
-                // The id stays "ppocr-v4-mobile": it is the persisted Config value.
-                // ModelName must not contain "v6" (MainWindow's CPU recovery keys off it).
+                // Keep the saved ID ppocr-v4-mobile. CPU recovery detects v6 by model name.
                 Id = CompatibilityId,
                 ModelName = japanese ? "PP-OCRv4 Mobile (Japanese)" : "PP-OCRv5 Mobile (English)",
                 DetectionModelRelativePath = Path.Combine(

@@ -13,24 +13,15 @@ using GI_Subtitles.Services.Security;
 namespace GI_Subtitles.Services.Translation
 {
     /// <summary>
-    /// Downloads raw game data from Dimbreath/animegamedata2 and builds
-    /// compact preprocessed dialogue graph files for the prediction engine.
-    ///
-    /// (It replaced an offline graph script, deleted on 2026-11-09.)
-    /// Runs on first launch (when DialogGraph.json doesn't exist) and
-    /// downloads ~93MB of raw dialog data, processes it into ~25MB of
-    /// compact files, then saves them alongside the TextMap files.
+    /// Build about 25 MB of prediction indexes from
+    /// Dimbreath/animegamedata2 when a prebuilt graph is unavailable.
     /// </summary>
     public static class DialogGraphDownloader
     {
         private const string GENSHIN_RAW = "https://gitlab.com/Dimbreath/animegamedata2/-/raw/main";
 
-        // Net8: WebClient is obsolete (SYSLIB0014). Single static HttpClient
-        // (correct net8 singleton pattern — see KaptionApiClient.CreateHttpClient
-        // for the same rationale) with SocketsHttpHandler + Brotli + pooled
-        // connection lifetime for CF-edge friendliness. Timeout is infinite
-        // because dialog-graph builds pull ~93 MB of raw dialog data in one
-        // pass and the orchestrator times out around it.
+        // The caller owns the deadline because the dialogue download alone is about 93 MB.
+        // Recycle connections for edge DNS.
         private static readonly HttpClient _http = new HttpClient(new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
@@ -43,10 +34,6 @@ namespace GI_Subtitles.Services.Translation
         // Known obfuscated dialog ID field names (changes with game versions)
         private static readonly string[] DialogIdCandidates = { "GFLDJMJKIKE" };
 
-        /// <summary>
-        /// Check if dialogue graph files exist in the data directory.
-        /// Checks both encrypted (.gisub) and plaintext (.json) variants.
-        /// </summary>
         public static bool GraphExists(string gameDataDir, FileProtectionHelper protectionHelper = null)
         {
             var jsonPath = Path.Combine(gameDataDir, "DialogGraph.json");
@@ -56,25 +43,8 @@ namespace GI_Subtitles.Services.Translation
         }
 
         /// <summary>
-        /// Download raw ExcelBin data from Dimbreath's GitLab and build the dialogue graph.
-        /// Downloads DialogExcelConfigData.json (~93MB), NpcExcelConfigData.json
-        /// (~14MB), and TalkExcelConfigData files (~127MB total).
-        ///
-        /// Since 2026-04-16 this path is now a FALLBACK. The preferred
-        /// source is <see cref="GamedataSyncService"/>, which pulls a prebuilt
-        /// bundle from Kaption R2 (version-locked to the translation pack, so
-        /// there's no drift between graph and pack). The bundle sync runs in
-        /// GameDataBootstrapService BEFORE DialogueContextEngine.Load, and
-        /// writes the same five filenames this method produces. So by the
-        /// time DialogueContextEngine calls DownloadAndBuild, the files
-        /// usually already exist and <see cref="GraphExists"/> short-circuits.
-        ///
-        /// DownloadAndBuild still runs when:
-        ///   * Bundle hasn't been published yet for the user's game/version.
-        ///   * User is offline or has no session (bundle sync skipped).
-        ///   * User is on a build older than the bundle publish date.
-        /// In those cases we need SOMETHING to populate the prediction
-        /// indexes, and Dimbreath's repository is the only source of truth. Keep it.
+        /// Prefer the bundle paired with the translation pack. If sync leaves files missing, build the same five locally
+        /// from Dimbreath's dialogue, NPC and talk tables (about 93, 14 and 127 MB respectively).
         /// </summary>
         public static void DownloadAndBuild(string gameDataDir, string textMapEnPath,
             IProgress<(int percent, string message)> progress = null,
@@ -88,7 +58,6 @@ namespace GI_Subtitles.Services.Translation
             var cacheDir = Path.Combine(gameDataDir, "cache");
             Directory.CreateDirectory(cacheDir);
 
-            // Step 1: Download raw files
             progress?.Report((1, "Downloading dialogue data from Dimbreath GitLab..."));
 
             var dialogPath = Path.Combine(cacheDir, "DialogExcelConfigData.json");
@@ -130,7 +99,6 @@ namespace GI_Subtitles.Services.Translation
                     questPath, "MainQuestExcelConfigData", progress, 60, 63);
             }
 
-            // Step 2: Build graph
             progress?.Report((65, "Building dialogue graph..."));
             BuildGraph(dialogPath, npcPath, talk0Path, talk1Path, questPath,
                 textMapEnPath, gameDataDir, progress, protectionHelper);
@@ -141,10 +109,7 @@ namespace GI_Subtitles.Services.Translation
         private static void DownloadFile(string url, string destPath, string label,
             IProgress<(int percent, string message)> progress, int pctStart, int pctEnd)
         {
-            // Net8: WebClient (SYSLIB0014) replaced with HttpClient stream-to-
-            // file pattern. HttpCompletionOption.ResponseHeadersRead keeps peak
-            // RAM flat during download (no full-body materialization before
-            // disk write). This matches the KaptionApiClient download pattern.
+            // Stream directly to disk to avoid buffering the full response.
             string tmpPath = destPath + ".tmp";
             try
             {
@@ -179,7 +144,6 @@ namespace GI_Subtitles.Services.Translation
             IProgress<(int percent, string message)> progress,
             FileProtectionHelper protectionHelper = null)
         {
-            // Load TextMapEN for name resolution
             Dictionary<string, string> textMapEN = null;
             if (File.Exists(textMapEnPath))
             {
@@ -190,7 +154,6 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            // Parse DialogExcelConfigData (streaming for memory efficiency)
             progress?.Report((70, "Parsing dialog data..."));
             var dialogGraph = new Dictionary<string, object>();
             var hashToDialogs = new Dictionary<string, List<long>>();
@@ -203,7 +166,6 @@ namespace GI_Subtitles.Services.Translation
                 {
                     if (element is JsonObject entry)
                     {
-                        // Detect dialog ID field on first entry
                         if (idField == null)
                         {
                             foreach (var candidate in DialogIdCandidates)
@@ -214,7 +176,8 @@ namespace GI_Subtitles.Services.Translation
                                     break;
                                 }
                             }
-                            // Fallback: find first int field > 0 that's not a known field
+                            // For unknown obfuscation, use the first unrecognized
+                            // positive integer field as the dialogue ID.
                             if (idField == null)
                             {
                                 foreach (var prop in entry)
@@ -266,7 +229,6 @@ namespace GI_Subtitles.Services.Translation
 
                         dialogGraph[dialogId.ToString()] = node;
 
-                        // Build reverse hash index
                         if (contentHash != 0)
                         {
                             string hKey = contentHash.ToString();
@@ -284,7 +246,6 @@ namespace GI_Subtitles.Services.Translation
             Logger.Log.Info($"Built dialog graph: {dialogGraph.Count:N0} nodes, {hashToDialogs.Count:N0} hashes");
             progress?.Report((80, $"Dialog graph: {dialogGraph.Count:N0} nodes"));
 
-            // Parse NPC names
             var npcNames = new Dictionary<string, long>();
             if (File.Exists(npcPath))
             {
@@ -304,7 +265,6 @@ namespace GI_Subtitles.Services.Translation
             }
             progress?.Report((85, $"NPC names: {npcNames.Count:N0}"));
 
-            // Parse Talk data
             var talkIndex = new Dictionary<string, object>();
             foreach (var talkPath in new[] { talk0Path, talk1Path })
             {
@@ -348,7 +308,6 @@ namespace GI_Subtitles.Services.Translation
             }
             progress?.Report((90, $"Talk index: {talkIndex.Count:N0} entries"));
 
-            // Parse Quest data
             var questInfo = new Dictionary<string, object>();
             if (File.Exists(questPath))
             {
@@ -373,7 +332,6 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            // Save compact files — encrypted if protection is available
             progress?.Report((93, "Saving preprocessed files..."));
 
             if (protectionHelper != null)

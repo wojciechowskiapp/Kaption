@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GI_Subtitles.Services.Characters;
+using GI_Subtitles.Services.Data;
 using GI_Subtitles.Views;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
@@ -16,12 +17,7 @@ using Border = System.Windows.Controls.Border;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Characters page header over the character's ambience image, and "Gra też w drużynach". The header's text is
-    /// measured against what is drawn behind it in both palettes, over a deliberately harsh picture (black, white and
-    /// saturated blobs), so a bright or a dark scene from the updater cannot take the name or the small print below
-    /// 4.5:1. Review renders go to %TEMP%\kaption-w26\renders\&lt;run&gt;\characters\.
-    /// </summary>
+    // Check header contrast over black, white and saturated patches to cover extreme updater images.
     [TestClass]
     public class CharacterHeroRenderTests
     {
@@ -55,7 +51,7 @@ namespace GI_Test
                     {
                         double ratio = ContrastRatio(RelativeLuminance(colours[t.Name]), BrightestLuminance(backdrop, InkBox(t.Text, host), 0.95));
                         report.Add($"{palette,-5} {name,-5} {t.Name,-10} {ratio,5:0.0}:1");
-                        // Text needs 4.5:1; the stars are a picture of the rarity (a graphic: 3:1).
+                        // Text requires 4.5:1 contrast. Rarity stars are graphics and require 3:1.
                         double needed = t.Name == "HeroStars" ? 3 : 4.5;
                         Assert.IsTrue(ratio >= needed, $"{palette} over the {name} picture: {t.Name} has {ratio:0.0}:1 (needs {needed}:1)");
                     }
@@ -145,7 +141,6 @@ namespace GI_Test
                 Assert.AreEqual("Columbina", ((CharacterOverviewViewModel)((FrameworkElement)overview.Content).DataContext).Name);
                 Assert.AreEqual("Columbina", (((ListBox)page.FindName("CharacterList")).SelectedItem as CharacterListItem)?.Name, "the list follows");
 
-                // A search that hides the host is cleared first.
                 var search = (TextBox)page.FindName("SearchBox");
                 search.Text = "Flins";
                 Assert.IsTrue(page.OpenCharacter(CharacterTeamIndexTests.Nefer));
@@ -155,17 +150,25 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// Review only (KAPTION_RENDER_LIVE=1, with KAPTION_RENDER_FETCH=1 to fetch missing pictures): the Characters tab
-        /// with this machine's own Genshin bundle and its real ambience pictures (kept in the game's icon folder as the
-        /// app keeps them), in both palettes. Reads the bundle only; nothing is written to the profile but those pictures.
-        /// </summary>
+        // Live renders read the local Genshin bundle and copy its pictures to the test folder. The profile stays as it is.
         [TestMethod]
         public void Live_CharactersTab_ReviewRenders()
         {
             if (Environment.GetEnvironmentVariable("KAPTION_RENDER_LIVE") != "1") Assert.Inconclusive("Set KAPTION_RENDER_LIVE=1 for the live review renders.");
-            var catalog = CharacterCatalogService.GetAsync("Genshin").GetAwaiter().GetResult();
+            CharacterCatalog catalog;
+            string pictures, testRoot = GameDataPaths.TestRoot;
+            try
+            {
+                GameDataPaths.TestRoot = null; // the real profile, for this one read
+                pictures = Path.Combine(GameDataPaths.GameDir("Genshin"), "icons");
+                catalog = CharacterCatalogService.GetAsync("Genshin").GetAwaiter().GetResult();
+                CharacterCatalogService.Invalidate("Genshin");
+            }
+            finally { GameDataPaths.TestRoot = testRoot; }
             if (catalog.IsEmpty) Assert.Inconclusive("No Genshin character data on this machine.");
+            string copies = Directory.CreateDirectory(Path.Combine(GameDataPaths.GameDir("Genshin"), "icons")).FullName;
+            if (Directory.Exists(pictures))
+                foreach (string file in Directory.GetFiles(pictures)) File.Copy(file, Path.Combine(copies, Path.GetFileName(file)), overwrite: true);
             var report = new List<string>();
             RunSta(() =>
             {
@@ -173,7 +176,6 @@ namespace GI_Test
                 foreach (string name in new[] { "Flins", "Columbina", "Chiori", "Kamisato Ayaka" })
                 {
                     if (catalog.Characters.All(c => c.Name != name)) continue;
-                    // With KAPTION_RENDER_FETCH=1 the page fetches missing pictures as the app does; wait for the backdrop.
                     var page = CharacterOverviewRenderTests.Page(catalog, name, out var host, dark);
                     var overview = (ContentControl)page.FindName("OverviewHost");
                     for (int i = 0; i < 300 && !((overview.Content as FrameworkElement)?.DataContext is CharacterOverviewViewModel { HasHeroAmbience: true }); i++)
@@ -181,6 +183,9 @@ namespace GI_Test
                         DoEvents();
                         System.Threading.Thread.Sleep(50);
                     }
+                    Layout(host, 1264, 761);
+                    var list = (ListBox)page.FindName("CharacterList");
+                    list.ScrollIntoView(list.SelectedItem); // needs a laid-out list
                     Layout(host, 1264, 761);
                     string slug = name.ToLowerInvariant().Replace(' ', '-');
                     SaveReview(Snapshot(host), $"characters/live-{slug}-{(dark ? "dark" : "light")}.png");
@@ -197,14 +202,12 @@ namespace GI_Test
             foreach (string line in report.Distinct()) Console.WriteLine(line);
         }
 
-        // ── fixtures and hosts ──────────────────────────────────────────
-
         private static CharacterOverviewModel FlinsWithAmbience(string path)
         {
             var roster = CharacterTeamIndexTests.Roster();
             var model = CharacterOverviewBuilder.Build(roster.Find(CharacterTeamIndexTests.Flins), roster, null);
             model.AmbiencePath = path;
-            model.NameGloss = "W napisach: Flins"; // a gloss line, to measure it too
+            model.NameGloss = "W napisach: Flins";
             model.Rarity = 5;
             model.RarityText = "★★★★★";
             CharacterOverviewViewModel.PrepareVisuals(model);
@@ -237,7 +240,7 @@ namespace GI_Test
             return (host, view);
         }
 
-        // In a render test nothing is on screen (IsVisible stays false): visible means no collapsed or hidden ancestor.
+        // Off-screen IsVisible stays false. Check for hidden or collapsed ancestors instead.
         private static bool Shown(UIElement e)
         {
             for (DependencyObject d = e; d != null; d = VisualTreeHelper.GetParent(d))
@@ -247,7 +250,6 @@ namespace GI_Test
 
         private static string AutomationName(DependencyObject d) => System.Windows.Automation.AutomationProperties.GetName(d);
 
-        /// <summary>A harsh stand-in for an ambience picture: black, white and saturated blobs everywhere.</summary>
         private static string BusyFixture() => Fixture("ambience-busy.png", dc =>
         {
             var rnd = new Random(11);
@@ -261,7 +263,7 @@ namespace GI_Test
             }
         });
 
-        /// <summary>A scene like the updater's: a dark sky, a lit horizon, a bright glow on the right.</summary>
+        // The updater backdrop has a dark sky and a bright horizon.
         private static string NightFixture() => Fixture("ambience-night.png", dc =>
         {
             dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x14, 0x18, 0x3A), Color.FromRgb(0x06, 0x07, 0x0E), 90), null, new Rect(0, 0, 1216, 688));

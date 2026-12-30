@@ -34,7 +34,6 @@
         <shell:TitleBar Title="Kaption" CanMinimize="False" CanMaximize="False" CanClose="False"/>
 
         <Grid Grid.Row="1" Margin="32,20,32,24">
-            <!-- Working (default) -->
             <StackPanel x:Name="WorkingPanel" VerticalAlignment="Center">
                 <Grid HorizontalAlignment="Center" Margin="0,0,0,16" Width="32" Height="32">
                     <Ellipse Stroke="{DynamicResource SkeletonBrush}" StrokeThickness="3"/>
@@ -52,7 +51,6 @@
                            HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"/>
             </StackPanel>
 
-            <!-- Error after the retries -->
             <StackPanel x:Name="ErrorPanel" VerticalAlignment="Center" Visibility="Collapsed">
                 <TextBlock Text="{DynamicResource shell_Protect_Error_Title}" Style="{StaticResource SectionTitle}"
                            HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Assertive"/>

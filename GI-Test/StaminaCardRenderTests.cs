@@ -13,11 +13,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Start page's stamina card, drawn through the card's own Apply: switched off (the sentence that says what
-    /// would be read), waiting for the first number, tracking and full, in Polish and English, dark and light, on its
-    /// own and in place on Start; and the tray notice's words. Output: %TEMP%\kaption-render\stamina-*.png.
-    /// </summary>
     [TestClass]
     public class StaminaCardRenderTests
     {
@@ -86,7 +81,7 @@ namespace GI_Test
                     written.Add(Save(Snapshot(host), $"stamina-card-{c.Game}-{c.State}-{c.Lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
                 }
 
-                // The switches report only the player's own flip, and a game without a measured screen has no card.
+                // Only a player's own toggle should change consent. Games without a measured screen have no card.
                 var probe = new StaminaCard();
                 Border probeHost = Host(probe, "Dark", "en-US");
                 string Len(string key, string fallback) => probeHost.TryFindResource(key) as string ?? fallback;
@@ -126,7 +121,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The tray notice is drawn by Windows; this renders its two texts, as the app hands them over.</summary>
+        // Windows draws the tray notice, so render just the supplied text.
         [TestMethod]
         public void RendersTheNoticeWords()
         {

@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Assist;
 using GI_Subtitles.Services.Capture;
 using GI_Subtitles.Services.Detection;
@@ -21,19 +21,11 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The in-game hint card's seat in the app: it reads
-    /// what the app knows once a second (and at once on a key), asks <see cref="HintPlanner"/> what to do, finds a
-    /// place with <see cref="HintPlacement"/>, and shows or hides the two windows. It also answers the Start card's
-    /// check, which asks here before it sends its tray balloon. The card never takes a click or the focus from the
-    /// game and never starts or stops translation; nothing here reads the screen or touches the game. Everything
-    /// stays on this PC.
-    /// </summary>
+    // Hints use local app state only.
+    // Never read the screen, control translation or take focus from the game.
     public partial class MainWindow
     {
-        /// <summary>A pinned sheet goes to its resting strength after this long without a pointer on it.</summary>
         private const int HintRestAfterMs = 6000;
-        /// <summary>How long "Don't show again" stays after a sheet was hidden.</summary>
         private const int HintNeverMs = 5000;
         /// <summary>DIPs between the card and its strip.</summary>
         private const double HintStripGapDip = 6;
@@ -57,7 +49,8 @@ namespace GI_Subtitles.Views
         private HintStripWindow _hintStrip;
         private HintTally _hintTally = new();
 
-        // Settings and shortcuts as last read: the tick never goes to Config or to the shortcuts file.
+        // Settings and shortcuts as last read: the tick never goes
+        // to Config or to the shortcuts file.
         private bool _hintsBlocked, _hintsEnabled, _hintsPinned;
         private HintPlace _hintsPlace;
         private string _hintsGame, _hintsWireId;
@@ -67,7 +60,6 @@ namespace GI_Subtitles.Views
         private HintRun _hintRun;
         private readonly List<int> _hintKeysBeforeState = new();
 
-        // What is up.
         private HintShowing _hintShowing;
         private HintEntry _hintEntry;
         private HintCardViewModel _hintModel;
@@ -76,20 +68,13 @@ namespace GI_Subtitles.Views
         private double _hintSecondsLeft, _hintSecondsTotal;
         private long _hintLastStepMs, _hintFullSinceMs, _hintShownAtMs, _hintNeverUntilMs;
         private HintPointerState _hintPointer;
-        /// <summary>
-        /// A welcome sheet or a tip is up and nobody has had the time to read it yet (HintPlanner.CountsAfterSeconds):
-        /// it is not counted, and taken down now it comes again.
-        /// </summary>
+        // A tip removed before the player has time to read it is eligible again.
         private bool _hintUncounted;
-        /// <summary>The tip that was taken down with a fade; it is on screen until the card says it is no longer up.</summary>
         private HintEntry _hintLeaving;
-        // The card that had no place at the last try, and the two sizes measured for it then: while it still has
-        // none, the next look places with those and builds and measures nothing.
+        // Cache both measured sizes so repeated placement failures need no layout work.
         private (HintShowing What, HintEntry Entry)? _hintNoPlaceFor;
         private (System.Windows.Size Full, System.Windows.Size Compact)? _hintNoPlaceSizes;
 
-        // The scene the card was placed in; the parts that cost a Config read are kept while the game's window and
-        // the dialogue area stay where they were.
         private Rectangle _hintClient, _hintDialogue, _hintReserve;
         private List<Rectangle> _hintGameAreas;
         private double _hintScale = 1;
@@ -99,8 +84,8 @@ namespace GI_Subtitles.Views
         private long? _hintLineGoneAtMs, _hintHiddenEchoAtMs;
         private (HintEntry Tip, long AtMs)? _hintLastTip;
 
-        // What the tips wait for. When the hide shortcut hid the subtitles (null while they show, and when Kaption's
-        // own window hid them: that player knows); when a line was last matched; lines painted in this run.
+        // Only the hide shortcut needs a reminder.
+        // Players who hid subtitles in Settings already know.
         private long? _hintHiddenByKeyAtMs, _hintMatchedAtMs;
         private int _hintMatchedReads, _hintLinesShown;
 
@@ -149,23 +134,19 @@ namespace GI_Subtitles.Views
             _hintsGame = Config.Get<string>("Game", Game ?? "Genshin");
             _hintsWireId = GameRegistry.Current.Find(_hintsGame)?.Id;
             _hintsPlace = HintSettings.Place(_hintsWireId);
-            _hintNoPlaceSizes = null; // a setting or a key: the next try for a place starts from a fresh look
+            _hintNoPlaceSizes = null;
         }
 
         private HintBindings HintBindingsNow => _hintBindings ??= HintBindings.From(HotkeySettingsManager.DescribeBinding);
 
-        /// <summary>Diagnostics: on or off, pinned, the place and what the card remembers. No text the player read.</summary>
+        // Diagnostics must exclude the text players read.
         private string DescribeHints() =>
             $"{(_hintsEnabled ? "on" : "off")}, pinned {(_hintsPinned ? "yes" : "no")}, place {HintPlacement.NameOf(_hintsPlace)} ({_hintsWireId ?? "no game"}), "
             + $"card {(_hintCard == null ? "not shown yet" : "Windows: " + _hintCard.HideAnswer)}, state {_hintState?.ToJson().ToJsonString() ?? "not loaded"}";
 
-        // ── What the rest of the window tells the card ─────────────────────────────────────────────
-
-        /// <summary>Translation started: a new run for the card, and the timer that looks once a second.</summary>
         private void OnHintRunStarted()
         {
-            // A card that failed starts no run of its own. What it said belongs to the run before: asked in this
-            // one, it has said nothing, and the balloon goes out as it did before there was a card.
+            // After a card failure, clear the previous run's answers so the tray can take over.
             if (_hintsBlocked) _hintRun = null;
             GuardHints(StartHintRun);
         }
@@ -175,7 +156,8 @@ namespace GI_Subtitles.Views
             var now = DateTimeOffset.Now;
             if (_hintState == null)
             {
-                // The first start is the moment that tells a new install (setup done, no line ever) from an old one.
+                // The first start is the moment that tells a new install (setup done,
+                // no line ever) from an old one.
                 HintState loaded = HintSettings.LoadState(Config.Get(SettingsWindow.FirstLinePendingKey, false), now);
                 HintState state = loaded;
                 foreach (int key in _hintKeysBeforeState) state = state.WithKeyUsed(key);
@@ -187,7 +169,6 @@ namespace GI_Subtitles.Views
             _hintLineWasUp = false;
             _hintLineGoneAtMs = null;
             _hintNoPlaceFor = null;
-            // StartOcrTimers has just emptied the session's counters: the matched lines count from nothing again.
             _hintMatchedReads = 0;
             _hintMatchedAtMs = null;
             _hintLinesShown = 0;
@@ -195,7 +176,7 @@ namespace GI_Subtitles.Views
             _hintTimer.Start();
         }
 
-        /// <summary>A shortcut was pressed: remembered, so a player is never taught a key they already use.</summary>
+        // Never teach a shortcut the player already uses.
         private void NoteHintKey(int keyId) => GuardHints(() => NoteHintKeyCore(keyId));
 
         private void NoteHintKeyCore(int keyId)
@@ -216,16 +197,14 @@ namespace GI_Subtitles.Views
             HintSettings.SaveState(state);
         }
 
-        /// <summary>A new line was painted (not a restore of the one before). One that is hidden was not read, and is not counted.</summary>
+        // Count only new visible lines, excluding restorations.
         private void NoteHintLineShown()
         {
             if (ShowText) _hintLinesShown++;
         }
 
-        /// <summary>The subtitles were shown or hidden in Kaption's own window: that player knows, and is not told.</summary>
         private void OnHintSubtitlesToggledInWindow() => _hintHiddenByKeyAtMs = null;
 
-        /// <summary>The hide shortcut was pressed and <paramref name="shown"/> is what the subtitles are now.</summary>
         private void OnHintSubtitlesToggledByKey(bool shown)
         {
             _hintHiddenByKeyAtMs = shown ? null : Environment.TickCount64;
@@ -234,31 +213,26 @@ namespace GI_Subtitles.Views
             RequestHint(shown ? HintRequest.SubtitlesBack : HintRequest.SubtitlesHidden);
         }
 
-        /// <summary>The player did something the card answers at once. One-shot: it is asked once and not kept.</summary>
+        // A key press gets one immediate response. Never queue it for a later tick.
         private void RequestHint(HintRequest request) => GuardHints(() =>
         {
-            LoadHintSettings(); // the selected game may have changed since the last look; a key press is rare
+            LoadHintSettings();
             StepHintsCore(request);
         });
 
-        /// <summary>
-        /// The Start card's check asks before its tray balloon goes out: does the card say it in the game? Asked
-        /// once a second while the check is on the Start card and the player is not in Kaption's window;
-        /// <paramref name="waitedSeconds"/> is how long it has been asking (the Start card keeps that clock: it
-        /// knows when the player was in its window). A check the card gives up on (no free place, or it waited too
-        /// long for its moment) is the balloon's from then on, so the two never say the same thing. A card that
-        /// failed still answers for what it said before it did.
-        /// </summary>
+        // Start tracks waiting time outside Kaption. Once the tray takes a check, the card stays silent for this run.
+        // A failed card still accounts for messages the player already read.
         private HintCheckAnswer AnswerSessionCheck(SessionCheckKind kind, double waitedSeconds)
         {
-            if (_hintTimer == null) return HintCheckAnswer.Cannot; // the end-to-end mode: there is no card
+            if (_hintTimer == null) return HintCheckAnswer.Cannot;
             try
             {
                 bool noPlace = _hintNoPlaceFor is (HintShowing.Tip, HintEntry missed) && ReferenceEquals(missed, HintPlanner.TipFor(kind));
                 var signals = new HintSignals
                 {
                     Blocked = _hintsBlocked, Enabled = _hintsEnabled, Translating = OCRTimer.IsEnabled, Showing = _hintShowing, ShowingEntry = _hintEntry,
-                    // Taken down a moment ago and still fading: on screen, so the balloon waits for that too.
+                    // Taken down a moment ago and still fading: on screen,
+                    // so the balloon waits for that too.
                     LeavingEntry = _hintCard?.IsUp == true ? _hintLeaving : null,
                     AreaHold = _areaHold,
                 };
@@ -268,15 +242,12 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                if (!_hintsBlocked) HintsFailed(ex); // asked every second: a card that is off already has said so
+                if (!_hintsBlocked) HintsFailed(ex);
                 return HintCheckAnswer.Cannot;
             }
         }
 
-        /// <summary>
-        /// Everything the rest of the app calls here goes through this, and so does every button of the strip: a
-        /// hint is never worth a crash or a stuck card.
-        /// </summary>
+        // Guard all entry points and buttons so a hint failure cannot interrupt play.
         private void GuardHints(Action step)
         {
             if (_hintsBlocked || _hintTimer == null) return;
@@ -290,10 +261,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Said once, with the stack, for a person to look at; the card stays away until Kaption starts again
-        /// rather than fail on every look.
-        /// </summary>
+        // Report once and disable hints until restart to avoid failing every tick.
         private void HintsFailed(Exception ex)
         {
             Logger.Log.Error("The hint card failed and is off until the next start.", ex);
@@ -310,9 +278,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // ── One look ───────────────────────────────────────────────────────────────────────────────
-
-        /// <summary>The timer's look, once a second: no delegate is made for it.</summary>
         private void StepHints(HintRequest request)
         {
             try
@@ -333,13 +298,12 @@ namespace GI_Subtitles.Views
             bool stoppedNow = _hintWasTranslating && !translating;
             _hintWasTranslating = translating;
 
-            // A line is up whether or not it is painted: someone is talking. The panel's "ready" line is not one.
+            // Hidden dialogue still counts as speech. The ready placeholder does not.
             bool lineUp = translating && (!string.IsNullOrEmpty(lastContent) || !string.IsNullOrEmpty(lastHeader));
             if (_hintLineWasUp && !lineUp) _hintLineGoneAtMs = nowMs;
             _hintLineWasUp = lineUp;
 
-            // "Someone is talking": the reading loop found a line since the last look. A count that fell is the
-            // session's counters starting over (the dialogue area changed), not a line.
+            // A falling count means the area changed and reset the session.
             int matched = _sessionEvidence.MatchedReads;
             if (translating && matched > _hintMatchedReads) _hintMatchedAtMs = nowMs;
             _hintMatchedReads = matched;
@@ -401,13 +365,13 @@ namespace GI_Subtitles.Views
                     if (up) KeepHintInPlace(gameInFront, held, nowMs);
                     break;
             }
-            // Counted by a look that keeps it: whatever took the card down in this look (the planner, the clock, a
-            // place lost) has cleared the flag, and a card shown in this look has been up for no time at all.
+            // Count only cards retained by this tick.
+            // Replacements have had no reading time yet.
             if (_hintUncounted && HintPlanner.CountsNow(decision, (nowMs - _hintShownAtMs) / 1000.0)) CountHint(now);
 
             if (stoppedNow)
             {
-                // After the look, so the answer to the stop shortcut is in the run's line.
+                // Include the stop shortcut's reply in this run.
                 if (!_hintTally.IsEmpty) Logger.Log.Info(_hintTally.Describe(_hintsPinned) + ".");
                 _hintTally = new HintTally();
             }
@@ -422,30 +386,22 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// One of Kaption's windows that the card must not show beside: the area picker, the Ctrl+Q popup, the fix
-        /// window, the overlap alert, a dialog. A list by name, never "any window of ours": Kaption's main window
-        /// behind the game and the dialogue frame of Ctrl+Shift+D are not in it, and neither are the card's own two.
-        /// </summary>
+        // Check specific windows. A blanket check would hide hints behind the overlay
+        // or the frame that requested them.
         private bool HintOwnWindowUp() =>
             ChooseRegion || _quickTranslateBusy || _quickTranslatePopup?.IsVisible == true
             || _suggestFixWindow?.IsVisible == true || _overlapAlertOverlay?.IsShown == true
             || ComponentDispatcher.IsThreadModal;
 
-        // ── Showing, keeping, hiding ───────────────────────────────────────────────────────────────
-
         private void ShowHint(HintDecision decision, bool gameInFront, DateTimeOffset now, long nowMs)
         {
             bool wasUp = _hintShowing != HintShowing.None;
             bool sheet = decision.Entry == null;
-            // What replaces a card shows where that card was; so does the answer to "Don't show again" on a card just hidden.
             bool whereItWas = wasUp || ReferenceEquals(decision.Entry, HintCatalog.EchoHintsOff);
             HintPlace first = whereItWas ? _hintPlaced.Place : _hintsPlace;
             (HintShowing, HintEntry) card = (decision.What, decision.Entry);
             if (_hintNoPlaceFor == card && _hintNoPlaceSizes is { } kept)
             {
-                // The planner asks for a card with no place again every second (a pinned sheet, for the whole run):
-                // with the sizes measured then, nothing is built or measured until a place is free.
                 HintScene asItWas = BuildHintScene(gameInFront, fresh: false);
                 if (!HintPlacement.TryPlace(asItWas, first, HintPixels(kept.Full, asItWas.Scale), HintPixels(kept.Compact, asItWas.Scale), out _)) return;
             }
@@ -465,7 +421,7 @@ namespace GI_Subtitles.Views
             if (!HintPlacement.TryPlace(scene, first, full, compact, out HintPlaced placed))
             {
                 _hintNoPlaceSizes = (fullDip, compactDip);
-                // Counted once per card, not once per look: the planner asks again every second while it is due.
+                // Count a placement failure once per card despite the one-second retries.
                 if (_hintNoPlaceFor != card)
                 {
                     _hintNoPlaceFor = card;
@@ -479,13 +435,13 @@ namespace GI_Subtitles.Views
             CloseHintStrip();
             _hintCard.SetContent(model, accent, placed.Compact);
             _hintCard.Present(placed.Bounds.Location, fade: !wasUp);
-            // On screen from now, not from the start of this look: building and placing the card (its window, the
-            // first time) is neither reading time nor time off its clock.
+            // Start reading time after layout and placement,
+            // which can include creating the window.
             long shownMs = Environment.TickCount64;
 
             // What was up and not yet counted is replaced uncounted, and comes again.
             _hintRun = HintPlanner.Shown(decision, _hintRun, now);
-            _hintLeaving = null; // the card on screen is this one now
+            _hintLeaving = null;
 
             _hintShowing = decision.What;
             _hintEntry = decision.Entry;
@@ -501,21 +457,16 @@ namespace GI_Subtitles.Views
             _hintNoPlaceFor = null;
             _hintNoPlaceSizes = null;
             _hintTally.Shown(decision.What, decision.Entry, placed.Place);
-            if (decision.What == HintShowing.AskedSheet) Count(UsageItems.FrameSheet); // a card that comes by itself is no use
+            if (decision.What == HintShowing.AskedSheet) Count(UsageItems.FrameSheet); // Only an explicit request counts as use.
             if (ReferenceEquals(decision.Entry, HintCatalog.EchoSubtitlesHidden)) _hintHiddenEchoAtMs = nowMs;
             if (decision.What == HintShowing.Tip) _hintLastTip = (decision.Entry, nowMs);
         }
 
-        /// <summary>
-        /// A card that is up stays where it is while it touches nothing, moves to a free place when something came
-        /// under it (a subtitle, the Ctrl+Q popup, the game's window moved), and goes when there is none.
-        /// </summary>
         private void KeepHintInPlace(bool gameInFront, bool held, long nowMs)
         {
             HintScene scene = BuildHintScene(gameInFront, fresh: false);
             if (!HintPlacement.TryKeep(scene, _hintPlaced, HintPixels(_hintFullDip, scene.Scale), HintPixels(_hintCompactDip, scene.Scale), out HintPlaced placed))
             {
-                // Counted here; the planner asking for the same card again a second later is not a second miss.
                 _hintNoPlaceFor = (_hintShowing, _hintEntry);
                 _hintNoPlaceSizes = (_hintFullDip, _hintCompactDip);
                 _hintTally.NoPlace();
@@ -535,15 +486,12 @@ namespace GI_Subtitles.Views
             _hintCard.SetResting(_hintShowing == HintShowing.PinnedSheet && !held && nowMs - _hintFullSinceMs >= HintRestAfterMs);
         }
 
-        /// <summary>
-        /// The welcome sheet or the tip was up long enough to be read, or the player hid it themselves: it counts
-        /// (the day, a teaching tip's showing, a "why no line" sentence said in this run). One that a new line took
-        /// down at once does not, and comes again at the next quiet moment.
-        /// </summary>
+        // Count a tip after enough reading time or an explicit dismissal.
+        // A line that interrupts it leaves it eligible.
         private void CountHint(DateTimeOffset now, bool closed = false)
         {
             _hintUncounted = false;
-            if (_hintState == null) return; // no run yet: nothing Kaption shows on its own is up
+            if (_hintState == null) return;
             (HintState after, HintRun run) = closed
                 ? HintPlanner.Closed(_hintShowing, _hintEntry, _hintState, _hintRun, now)
                 : HintPlanner.Stayed(_hintShowing, _hintEntry, _hintState, _hintRun, now);
@@ -555,8 +503,8 @@ namespace GI_Subtitles.Views
 
         private void TakeHintDown(bool fade)
         {
-            // With a fade the card is on screen a moment longer (HintCardWindow.FadeOutMs); at once, it is gone.
-            // Asked again with nothing up, it leaves alone what is still fading.
+            // Keep tracking a fade until the card disappears,
+            // even across repeated hide requests.
             if (_hintShowing != HintShowing.None) _hintLeaving = fade && _hintShowing == HintShowing.Tip ? _hintEntry : null;
             _hintCard?.Dismiss(fade);
             _hintUncounted = false;
@@ -570,16 +518,8 @@ namespace GI_Subtitles.Views
         private static Size HintPixels(System.Windows.Size dips, double scale) =>
             new((int)Math.Ceiling(dips.Width * scale), (int)Math.Ceiling(dips.Height * scale));
 
-        // ── Where ──────────────────────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// What the card is placed against: the game's client and everything it must keep clear of, or, for a card shown
-        /// outside the game, the work area of the screen where the translation is: the dialogue area's screen, else the
-        /// game window's, else Kaption's window's, else the primary (HintPlacement.ScreenOutsideGame). <paramref name="fresh"/>:
-        /// a card is being placed, so the parts that cost a Config read (the game's own areas, the subtitle panel's
-        /// reserve) are read now; a card that is only being kept reuses them while the game's window and the dialogue
-        /// area stay where they were.
-        /// </summary>
+        // Outside the game prefer the dialogue monitor, then game, app and primary monitors.
+        // Reuse cached settings while the window and dialogue area stay put.
         private HintScene BuildHintScene(bool gameInFront, bool fresh)
         {
             Rectangle client = Rectangle.Empty, dialogue = Rectangle.Empty;
@@ -592,7 +532,8 @@ namespace GI_Subtitles.Views
                     if (area.IntersectsWith(client)) dialogue = area;
                 }
             }
-            // Outside the game: worked out when a card is placed and kept while it stays (the game window's lookup lists processes).
+            // Cache the monitor while visible
+            // because looking up the game window enumerates processes.
             else client = fresh || _hintInGame || _hintClient.IsEmpty ? ScreenOfTheTranslation() : _hintClient;
 
             if (fresh || inGame != _hintInGame || client != _hintClient || dialogue != _hintDialogue || _hintGameAreas == null)
@@ -616,7 +557,7 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                // Outside the game the card may be on the game's screen: it keeps off the dialogue and the subtitles there too.
+                // Keep dialogue and subtitles clear even when the game loses focus.
                 if (CaptureRegionValidator.TryParse(notify?.Region, out int x, out int y, out int w, out int h))
                 {
                     var area = new Rectangle(x, y, w, h);
@@ -627,14 +568,14 @@ namespace GI_Subtitles.Views
             return new HintScene(client, dialogue, keepClear, _hintScale);
         }
 
-        /// <summary>The work area of the screen the translation is on, for a card shown while the game is not in front.</summary>
         private Rectangle ScreenOfTheTranslation()
         {
             var screens = new List<(Rectangle Bounds, Rectangle WorkArea, bool Primary)>();
             foreach (Screen s in Screen.AllScreens) screens.Add((s.Bounds, s.WorkingArea, s.Primary));
             Rectangle area = CaptureRegionValidator.TryParse(notify?.Region, out int x, out int y, out int w, out int h) ? new Rectangle(x, y, w, h) : Rectangle.Empty;
             Rectangle game = Rectangle.Empty;
-            // A saved area left on a monitor that is gone says nothing: the game's window decides then.
+            // A saved area left on a monitor that is gone says
+            // nothing: the game's window decides then.
             bool areaOnScreen = screens.Exists(s => s.Bounds.IntersectsWith(area));
             if (!areaOnScreen && _lastGameRunning)
             {
@@ -649,10 +590,7 @@ namespace GI_Subtitles.Views
             return HintPlacement.ScreenOutsideGame(screens, area, game, kaption);
         }
 
-        /// <summary>
-        /// The most the subtitle panel can cover while translation runs, so a card placed beside it is still beside it
-        /// when a long line comes. Read when the card is placed, not on every look.
-        /// </summary>
+        // Reserve the largest possible panel so a long line cannot displace a pinned sheet.
         private Rectangle SubtitlePanelReserve(Rectangle client)
         {
             try
@@ -677,11 +615,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// The card and its strip where a read of the screen can show them, for the mask and the screen watch: only
-        /// while Windows does not keep them out of the frame. Empty with no card up, so nothing changes for a player
-        /// who never sees one.
-        /// </summary>
+        // Mask each window only when it can appear in the captured frame.
         private IReadOnlyList<Rectangle> HintAreasInFrame()
         {
             if (!HintWindowsCanBeInFrame()) return Array.Empty<Rectangle>();
@@ -693,7 +627,7 @@ namespace GI_Subtitles.Views
             return areas;
         }
 
-        /// <summary>The capture tick's question, every tick: plain fields and no list, so it costs nothing with no card up.</summary>
+        // Avoid allocations on the capture path when no hints are visible.
         private bool HintWindowsCanBeInFrame()
         {
             if (_hintCard == null) return false;
@@ -701,16 +635,18 @@ namespace GI_Subtitles.Views
             return _hintCard.CanBeInFrame(honours) || _hintStrip?.CanBeInFrame(honours) == true;
         }
 
-        // ── The strip ──────────────────────────────────────────────────────────────────────────────
+        private static bool CursorShows()
+        {
+            var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+            return !GetCursorInfo(ref info) || (info.flags & CURSOR_SHOWING) != 0;
+        }
 
-        /// <summary>Looks where the pointer is; opens or closes the strip. True while the player is at the card.</summary>
         private bool StepHintPointer(long nowMs)
         {
             var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
             bool visible = GetCursorInfo(ref info) && (info.flags & CURSOR_SHOWING) != 0;
             Rectangle strip = _hintStrip?.IsVisible == true ? _hintStrip.PhysicalBounds : Rectangle.Empty;
             bool wasOpen = _hintPointer.StripOpen;
-            // The window as Windows has it; what was planned until then.
             Rectangle card = _hintCard.PhysicalBounds is { Width: > 0, Height: > 0 } real ? real : _hintPlaced.Bounds;
             _hintPointer = HintInteractivity.Next(_hintPointer, visible, info.ptScreenPos, card, strip, nowMs,
                 (int)Math.Ceiling(HintInteractivity.RestSlopDip * _hintScale));
@@ -752,26 +688,24 @@ namespace GI_Subtitles.Views
             if (_hintPointer.StripOpen) _hintPointer = default;
         }
 
-        /// <summary>Keep on screen, or let go: a sheet that is up becomes the pinned one, a pinned one goes.</summary>
         private void OnHintPinClicked()
         {
             bool pin = !_hintsPinned;
-            HintSettings.Pinned = pin; // Changed brings the kept values up to date
+            HintSettings.Pinned = pin;
             if (!pin)
             {
                 if (_hintShowing == HintShowing.PinnedSheet)
                 {
-                    // Let go of: it must not come back as this run's welcome sheet a second later.
+                    // Unpinning must not immediately trigger another welcome.
                     _hintRun = HintPlanner.SheetDismissed(_hintRun);
                     TakeHintDown(fade: true);
                 }
             }
             else if (_hintShowing is (HintShowing.WelcomeSheet or HintShowing.AskedSheet) && OCRTimer.IsEnabled && _hintInGame)
             {
-                // Over the game the sheet stays from now on. Asked for elsewhere, it runs out its ten seconds and
-                // the pin holds for the next time translation runs.
-                // The same sheet without its clock, so a later change of size does not bring the bar back.
-                _hintUncounted = false; // a pinned sheet is the welcome already; no day is spent on it
+                // Outside the game the sheet still times out after ten seconds.
+                // Pinning takes effect when translation resumes.
+                _hintUncounted = false; // A pinned sheet replaces the welcome without using a day.
                 _hintShowing = HintShowing.PinnedSheet;
                 _hintSecondsTotal = _hintSecondsLeft = 0;
                 _hintModel = HintCardViewModel.Sheet(HintBindingsNow, LocalizedString, clock: false);
@@ -783,7 +717,6 @@ namespace GI_Subtitles.Views
             if (_hintStrip?.IsVisible == true) _hintStrip.SetMode(HintStripMode.Sheet, pin);
         }
 
-        /// <summary>To the other place, for this game, when the card fits there now.</summary>
         private void OnHintMoveClicked()
         {
             if (_hintShowing == HintShowing.None || _hintModel == null) return;
@@ -800,23 +733,21 @@ namespace GI_Subtitles.Views
             _hintCard.MoveTo(placed.Bounds.Location);
         }
 
-        /// <summary>
-        /// ×: closes what is showing, a teaching tip for good. A pinned sheet is unpinned by it, or it would be back
-        /// in a second.
-        /// </summary>
+        // Closing a teaching tip suppresses it permanently.
+        // Closing a pinned sheet must also unpin it.
         private void OnHintCloseClicked()
         {
             bool wasSheet = _hintModel?.IsSheet == true;
             _hintTally.Hidden();
-            // The strip opens only under a pointer that rested on the card: this sheet or tip was seen.
-            // A teaching tip already counted still has its "never again" to save.
+            // A deliberate hover counts as seeing the tip.
+            // Save permanent dismissal even if already counted.
             if (_hintUncounted || TeachingTipUp) CountHint(DateTimeOffset.Now, closed: true);
             if (_hintsPinned && wasSheet) HintSettings.Pinned = false;
-            // Hidden by the player: no sheet comes back on its own in this run. The day's welcome is not spent by it.
+            // Manual dismissal suppresses automatic sheets for this run
+            // without using today's welcome.
             if (wasSheet) _hintRun = HintPlanner.SheetDismissed(_hintRun);
             _hintNeverUntilMs = wasSheet && _hintsEnabled ? Environment.TickCount64 + HintNeverMs : 0;
             TakeHintDown(fade: true);
-            // The strip stays a few seconds with the one way to stop the card for good.
             if (_hintNeverUntilMs > 0) OpenHintStrip(HintStripMode.Never);
         }
 

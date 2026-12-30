@@ -22,10 +22,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Where the Characters page gets the translation pack and the active game, and what opens the build card from its
-    /// header (the Settings window).
-    /// </summary>
     public interface ICharacterPageHost
     {
         OptimizedMatcher CharacterPack { get; }
@@ -33,23 +29,17 @@ namespace GI_Subtitles.Views
         string CharacterGame { get; }
         string QuickTranslateShortcut => null;
 
-        /// <summary>
-        /// "Karta buildu": opens the build card maker on kaption.one with the player's UID when one can be had.
-        /// <paramref name="showNote"/> gets the line to show under the header's buttons, or null to hide it.
-        /// </summary>
         Task OpenBuildCardAsync(Action<string> showNote);
     }
 
-    /// <summary>List row. Public so WPF binding can read it; IconPath updates in place once downloaded.</summary>
+    // WPF needs a public row type to bind icon updates.
     public sealed class CharacterListItem : INotifyPropertyChanged
     {
         private string _iconPath;
 
         public string Id { get; set; } = "";
-        /// <summary>Sort key: the English name, plus the Polish protagonist title when there is one.</summary>
         public string Display { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>Polish protagonist title ("Podróżnik"), else empty. See <see cref="CharacterNames"/>.</summary>
         public string Gloss { get; set; } = "";
         public string Initial { get; set; } = "";
         public string Rarity { get; set; } = "";
@@ -58,6 +48,7 @@ namespace GI_Subtitles.Views
         public Brush ElementInk { get; set; }
         public Brush ElementSoft { get; set; }
         public Brush ElementWash { get; set; }
+        public bool IsNew { get; set; }
         internal string ElementKey { get; set; } = "";
         internal string IconUrl { get; set; }
         internal string SearchKey { get; set; } = "";
@@ -79,7 +70,6 @@ namespace GI_Subtitles.Views
         public override string ToString() => Name;
     }
 
-    /// <summary>Element filter swatch. No selection means every element.</summary>
     public sealed class CharacterElementFilterItem
     {
         public string Key { get; set; } = "";
@@ -94,21 +84,29 @@ namespace GI_Subtitles.Views
         internal enum PageState { Loading, Ready, Empty, Error }
 
         private static readonly double[] SkeletonWidths = { 118, 84, 132, 96, 74, 124, 104, 90, 128, 82 };
-        // A load that finishes this fast never shows the skeleton, so quick tab switches do not flicker.
+        // A load that finishes this fast never shows the skeleton,
+        // so quick tab switches do not flicker.
         private static readonly TimeSpan SkeletonDelay = TimeSpan.FromMilliseconds(150);
         private static readonly TimeSpan SelectionSettle = TimeSpan.FromMilliseconds(90);
+        // A page drawn again under the reader's eyes costs more than a short wait for what is still missing.
+        private static readonly TimeSpan WaitForNew = TimeSpan.FromMilliseconds(600), WaitForNewer = TimeSpan.FromMilliseconds(150);
+        private static readonly TimeSpan PicturesWithText = TimeSpan.FromSeconds(2);
 
         private CharacterCatalog _catalog = CharacterCatalog.Empty;
         private List<CharacterListItem> _items = new List<CharacterListItem>();
         private MatcherTranslationLookup _lookup;
         private string _loadedFor;
         private int _loadVersion;
+        private int _loadDone;
+        private string _wantedId;
         private int _selectionVersion;
         private CharacterListItem _focusWhenReady;
         private string _shownId;
+        private TaskCompletionSource<bool> _waitingForView;
         private EndgameTeam _requestedTeam;
         private bool _hooked;
-        // Resolved on the UI thread: lookups run on worker threads and must not touch the visual tree.
+        // Resolved on the UI thread: lookups run on worker threads
+        // and must not touch the visual tree.
         private ICharacterPageHost _host;
         private object _translatedWith;
         private DispatcherTimer _packWatch;
@@ -119,17 +117,17 @@ namespace GI_Subtitles.Views
         {
             InitializeComponent();
             ListSkeleton.ItemsSource = SkeletonWidths;
-            SyncPaletteWithApp(); // the app's palette, before the first paint
-            // Subscribed for the page's life, not per Loaded: a tab page unloads whenever another tab is shown,
-            // and a data update while it is hidden must still mark it stale.
+            SyncPaletteWithApp();
+            // Switching tabs unloads the page.
+            // Stay subscribed so hidden pages still receive data changes.
             CharacterCatalogService.CatalogChanged += OnCatalogChanged;
             Loaded += (s, e) =>
             {
                 _host = _host ?? Window.GetWindow(this) as ICharacterPageHost;
                 if (_hooked || !(Window.GetWindow(this) is Window window)) return;
                 _hooked = true;
-                // With the window's own cleanup: a page that never joins a window never listens. A switch flipped
-                // before this still counts: every ShowState reads it.
+                // Tie the subscription to the host window's lifetime,
+                // even if the page never loads.
                 ExperimentSwitches.Changed += OnExperimentChanged;
                 window.Closed += (ws, we) =>
                 {
@@ -137,18 +135,15 @@ namespace GI_Subtitles.Views
                     ExperimentSwitches.Changed -= OnExperimentChanged;
                     _packWatch?.Stop();
                     _skeletonTimer?.Stop();
+                    InvalidateSelection();
                 };
             };
         }
 
-        /// <summary>
-        /// The screen scan's switch (Help › Experiments): off, the page has no Read game screen button and the endgame
-        /// panel's picker is a hand picker only.
-        /// </summary>
         internal Func<bool> ScanAllowed { get; set; } = () => ExperimentSwitches.ScreenScanOn;
 
-        // Raised on the thread that flipped the switch. Switched off, an open scan closes; the endgame panel's picker
-        // stays and only loses its reading controls.
+        // The event runs on the caller's thread.
+        // Disabling scans leaves manual roster selection available.
         private void OnExperimentChanged(string id)
         {
             if (id != ExperimentSwitches.ScreenScan || Dispatcher.HasShutdownStarted) return;
@@ -167,14 +162,12 @@ namespace GI_Subtitles.Views
             }));
         }
 
-        /// <summary>Overrides the host lookups (tests, or a host that is not the Settings window).</summary>
         internal Func<OptimizedMatcher> PackSource { get; set; }
         internal Func<bool> PackReady { get; set; }
         internal Func<string> GameSource { get; set; }
         internal ITranslationLookup LookupOverride { get; set; }
-        /// <summary>False keeps the page on images already on disk (render tests: no network, no stray work).</summary>
+        // Disk-only rendering must start no background downloads.
         internal bool FetchImages { get; set; } = true;
-        /// <summary>Overrides the host's build card (tests, or a host that is not the Settings window).</summary>
         internal Func<Action<string>, Task> BuildCardSource { get; set; }
         internal PageState State { get; private set; } = PageState.Loading;
 
@@ -185,12 +178,11 @@ namespace GI_Subtitles.Views
 
         private ITranslationLookup Lookup() => LookupOverride ?? _lookup ?? (_lookup = new MatcherTranslationLookup(() => Pack));
 
-        // ── loading ──────────────────────────────────────────────────────
-
         private void Page_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             if (!IsVisible) { CloseScan(); CloseEndgame(); _requestedTeam = null; }
             if (!(e.NewValue is bool visible) || !visible) return;
+            FinishVisibilityWait(true);
             _host = _host ?? Window.GetWindow(this) as ICharacterPageHost;
             ShowShortcut(Host?.QuickTranslateShortcut);
             string game = CurrentGame();
@@ -212,10 +204,8 @@ namespace GI_Subtitles.Views
         private string _shortcut;
         private bool _intro;
         internal bool IntroUp => Intro.Visibility == Visibility.Visible;
-        /// <summary>The first-visit card has come or gone.</summary>
         internal event Action IntroPlaced;
 
-        /// <summary>The first-visit card with the player's shortcut, once the list is there; null takes it away.</summary>
         internal void ShowIntro(string keys)
         {
             _intro = !string.IsNullOrWhiteSpace(keys);
@@ -241,9 +231,36 @@ namespace GI_Subtitles.Views
             if (up != was) IntroPlaced?.Invoke();
         }
 
-        /// <summary>True when text was built without the now-ready pack (or with an older one).</summary>
         internal static bool NeedsRetranslation(object translatedWith, object current, bool currentReady) =>
             currentReady && !ReferenceEquals(translatedWith, current);
+
+        /// <summary>A newer pack took over: an open page shows its texts, and nothing here keeps the old one in memory.</summary>
+        internal void PackChanged()
+        {
+            _lookup = null;
+            _translatedWith = null;
+            InvalidateCatalog();
+        }
+
+        private void InvalidateSelection()
+        {
+            _selectionVersion++;
+            FinishVisibilityWait(false);
+        }
+
+        private void FinishVisibilityWait(bool visible)
+        {
+            _waitingForView?.TrySetResult(visible);
+            _waitingForView = null;
+        }
+
+        private void InvalidateCatalog()
+        {
+            InvalidateSelection();
+            _loadedFor = null;
+            _loadVersion++;
+            if (IsVisible) _ = LoadAsync(CurrentGame());
+        }
 
         // Raised from the gamedata sync's background thread.
         private void OnCatalogChanged(string game)
@@ -251,12 +268,11 @@ namespace GI_Subtitles.Views
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!string.Equals(game, CurrentGame(), StringComparison.OrdinalIgnoreCase)) return;
-                _loadedFor = null;
-                if (IsVisible) _ = LoadAsync(game);
+                InvalidateCatalog();
             }));
         }
 
-        // While the page shows English because the pack is still loading, check again once a second.
+        // Recheck once a second while waiting for the translation pack.
         private void WatchForPack()
         {
             if (_packWatch != null || IsPackReady) return;
@@ -271,12 +287,12 @@ namespace GI_Subtitles.Views
             _packWatch.Start();
         }
 
-        /// <param name="catalogSource">Test seam; the app reads the installed file through CharacterCatalogService.</param>
         internal async Task LoadAsync(string game, Func<string, Task<CharacterCatalog>> catalogSource = null)
         {
             // Same-game background refreshes must not discard the open picker's snapshot.
             if (!string.Equals(game, _catalog?.Game, StringComparison.OrdinalIgnoreCase)) CloseScan();
-            // The panel stays only for a reload of the same game, and only while its manifest offers it.
+            // The panel stays only for a reload of the same game,
+            // and only while its manifest offers it.
             if (!ReferenceEquals(GameRegistry.Current.Find(game), GameRegistry.EndgameTeamsGame(_catalog?.Game))) DismissEndgame();
             EndgameButton.Visibility = Visibility.Collapsed;
             _requestedTeam = null;
@@ -284,8 +300,6 @@ namespace GI_Subtitles.Views
             int version = ++_loadVersion;
             _loadedFor = game;
             object translatedWith = IsPackReady ? Pack : null;
-            string selectedId = (CharacterList.SelectedItem as CharacterListItem)?.Id ?? _shownId;
-            string elementKey = (ElementFilter.SelectedItem as CharacterElementFilterItem)?.Key;
             if (_items.Count == 0) ShowStateSoon(PageState.Loading, version);
             try
             {
@@ -301,8 +315,11 @@ namespace GI_Subtitles.Views
                         .ToList();
                     return (catalog, items, filters: MakeFilters(catalog, lookup));
                 });
-                if (version != _loadVersion) return; // a newer load superseded this one
+                if (version != _loadVersion) return;
 
+                InvalidateSelection();
+                string selectedId = (CharacterList.SelectedItem as CharacterListItem)?.Id ?? _shownId;
+                string elementKey = (ElementFilter.SelectedItem as CharacterElementFilterItem)?.Key;
                 _catalog = loaded.catalog;
                 _items = loaded.items;
                 _translatedWith = translatedWith;
@@ -314,18 +331,27 @@ namespace GI_Subtitles.Views
                     return;
                 }
 
-                OverviewHost.Content = null;
+                // Keep the live page until its replacement is ready, including changes made during the load.
+                if (OverviewHost.Content is CharacterOverviewView { DataContext: CharacterOverviewViewModel current } &&
+                    (current.Game != _catalog.Game || _catalog.Find(current.Model.CharacterId) == null))
+                    OverviewHost.Content = null;
                 _shownId = null;
                 ElementFilter.ItemsSource = loaded.filters;
                 ElementFilter.SelectedItem =
                     loaded.filters.FirstOrDefault(f => string.Equals(f.Key, elementKey, StringComparison.OrdinalIgnoreCase));
                 ShowState(PageState.Ready);
                 ApplyFilter();
-                // Keep the open character after a refresh, else open the first one: the page is never blank.
+                _loadDone = version;
+                // Keep the open character after a refresh,
+                // else open the first one: the page is never blank.
                 var shown = CharacterList.ItemsSource as IList<CharacterListItem>;
                 var keep = shown?.FirstOrDefault(i => i.Id == selectedId) ??
                     shown?.FirstOrDefault(i => i.Id == Config.Get<string>(LastCharacterKey(game), null)) ?? shown?.FirstOrDefault();
-                if (keep != null)
+                string wanted = _wantedId;
+                _wantedId = null;
+                if (wanted != null && OpenCharacter(wanted))
+                    keep = CharacterList.SelectedItem as CharacterListItem;
+                else if (keep != null)
                 {
                     CharacterList.SelectedItem = keep;
                     CharacterList.ScrollIntoView(keep);
@@ -365,7 +391,6 @@ namespace GI_Subtitles.Views
             bool season = EndgameHost.Content != null;
             bool picking = ScanHost.Content != null;
             FarmHost.Visibility = season ? Visibility.Collapsed : Visibility.Visible;
-            // The roster picker opened from the panel covers it; the panel stays mounted and comes back.
             EndgameHost.Visibility = season && !picking ? Visibility.Visible : Visibility.Collapsed;
             EndgameButton.Visibility = state == PageState.Ready && GameRegistry.EndgameTeamsGame(_catalog.Game) != null
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -392,10 +417,10 @@ namespace GI_Subtitles.Views
             else pulse.Remove(skeleton);
         }
 
-        private static CharacterListItem MakeItem(CharacterRecord c, CharacterCatalog catalog,
+        internal static CharacterListItem MakeItem(CharacterRecord c, CharacterCatalog catalog,
             ITranslationLookup lookup, CharacterImageCache icons)
         {
-            string gloss = CharacterNames.Gloss(c.Name, e => lookup.TryTranslateExact(e, out string t) ? t : null);
+            string gloss = lookup == null ? "" : CharacterNames.Gloss(c.Name, e => lookup.TryTranslateExact(e, out string t) ? t : null);
             var hue = ElementPalette.For(catalog.Game, c.Element);
             string rarity = CharacterOverviewBuilder.RarityText(catalog.Game, c.Rarity);
             string url = catalog.IconUrl(IconKind.Character, c.Icon);
@@ -406,7 +431,7 @@ namespace GI_Subtitles.Views
                 Name = c.Name,
                 Gloss = gloss,
                 Initial = CharacterOverviewViewModel.InitialOf(c.Name),
-                // ZZZ ranks are letters; star games show "5★" rather than five stars in a narrow column.
+                // ZZZ uses letter ranks. Use compact star counts in the narrow list.
                 Rarity = rarity.Length == 1 && char.IsLetter(rarity[0]) ? rarity : c.Rarity > 0 ? c.Rarity + "★" : "",
                 RarityTier = CharacterOverviewViewModel.Tier(catalog.Game, c.Rarity),
                 ElementKey = c.Element ?? "",
@@ -434,7 +459,6 @@ namespace GI_Subtitles.Views
                 })
                 .ToList();
 
-        // Rows show what is on disk at once; the rest arrive in the background (the cache caps parallelism).
         private async Task FetchListIconsAsync(IReadOnlyList<CharacterListItem> items, CharacterImageCache icons, int version)
         {
             try
@@ -456,8 +480,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // ── filtering ────────────────────────────────────────────────────
-
         private void ApplyFilter()
         {
             string q = FoldForSearch(SearchBox.Text ?? "");
@@ -468,24 +490,28 @@ namespace GI_Subtitles.Views
                 (element == null || string.Equals(i.ElementKey, element, StringComparison.OrdinalIgnoreCase))).ToList();
             CharacterList.ItemsSource = shown;
             NoResults.Visibility = shown.Count == 0 && _items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (shown.Count == 0 && OverviewHost.Content == null) SetSkeleton(DetailSkeleton, false); // nothing will load
+            if (shown.Count == 0 && OverviewHost.Content == null) SetSkeleton(DetailSkeleton, false);
             CountText.Text = shown.Count == _items.Count
                 ? string.Format(CultureInfo.CurrentCulture, L("Char_Count_Format", "{0} characters"), _items.Count)
                 : string.Format(CultureInfo.CurrentCulture, L("Char_CountFiltered_Format", "{0} of {1}"), shown.Count, _items.Count);
-            // Keep the highlight on the character still on screen; it is not rebuilt (same id).
             var current = shown.FirstOrDefault(i => i.Id == _shownId);
             if (current != null) CharacterList.SelectedItem = current;
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            if (SearchBox.IsKeyboardFocused) _wantedId = null; // they look for someone else now
             bool empty = string.IsNullOrEmpty(SearchBox.Text);
             SearchPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             SearchClear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             ApplyFilter();
         }
 
-        private void ElementFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();
+        private void ElementFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (ElementFilter.IsKeyboardFocusWithin) _wantedId = null;
+            ApplyFilter();
+        }
 
         // A second click on the active swatch turns the filter off.
         private void ElementFilter_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -519,14 +545,11 @@ namespace GI_Subtitles.Views
 
         private void Retry_Click(object sender, RoutedEventArgs e)
         {
-            CharacterCatalogService.Invalidate(CurrentGame()); // drops the cached result; CatalogChanged reloads
+            CharacterCatalogService.Invalidate(CurrentGame());
             _loadedFor = null;
             _ = LoadAsync(CurrentGame());
         }
 
-        // ── keyboard ─────────────────────────────────────────────────────
-
-        // Ctrl+F searches from anywhere on the page; Esc in the detail returns to the list.
         private void Page_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             // The picker can sit over the endgame panel: Esc closes the top one first.
@@ -574,7 +597,6 @@ namespace GI_Subtitles.Views
             ShowState(State);
         }
 
-        // "Pick your characters" on the panel: the manual roster picker over it; its Back returns to the panel.
         private void PickRosterForEndgame()
         {
             if (EndgameHost.Content is not EndgameView || ScanHost.Content != null) return;
@@ -595,8 +617,7 @@ namespace GI_Subtitles.Views
             if (_shownId == team.HostId && OverviewHost.Content is CharacterOverviewView current) VisitTeam(current);
         }
 
-        // Every way onto the page's own content (a character, the farm settings) removes the panel first,
-        // without moving focus: the caller decides where focus goes.
+        // Leave focus to the caller when dismissing the endgame panel.
         private bool DismissEndgame()
         {
             if (EndgameHost?.Content is not EndgameView panel) return false;
@@ -608,7 +629,6 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>"Add UID" on the farm card: the farm block's settings, never hidden behind the endgame panel.</summary>
         internal void OpenFarmSettings(bool focusUid)
         {
             DismissEndgame();
@@ -650,7 +670,6 @@ namespace GI_Subtitles.Views
             ShowState(State);
             if (EndgameHost.Content is EndgameView panel)
             {
-                // Back to the panel it was opened from, sorted by whatever was just saved.
                 panel.Rematch();
                 if (IsVisible) panel.Back.Focus();
                 return;
@@ -674,7 +693,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // Enter or Right opens the page: focus moves to the first section link.
         private void CharacterList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key != Key.Enter && e.Key != Key.Right) return;
@@ -700,9 +718,6 @@ namespace GI_Subtitles.Views
             else CharacterList.Focus();
         }
 
-        // ── detail ───────────────────────────────────────────────────────
-
-        /// <summary>The character open last in a game, so the page opens on it after a restart or a game switch.</summary>
         private static string LastCharacterKey(string game) =>
             "Characters.Last." + GI_Subtitles.Services.Detection.GameRegionProfile.Get(game).GameId;
 
@@ -711,45 +726,95 @@ namespace GI_Subtitles.Views
         private void CharacterList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
             PendingSelection = ShowSelectionAsync();
 
+        internal Func<CharacterRecord, CharacterCatalog, ITranslationLookup, CharacterOverviewModel> BuildPage { get; set; } =
+            (record, catalog, lookup) => CharacterOverviewBuilder.Build(record, catalog, lookup);
+        internal Func<CharacterOverviewModel, DateTime, Task<BuildGuide>> LatestGuide { get; set; } = BuildGuides.LatestAsync;
+        internal Func<CharacterOverviewModel, CharacterImageCache, Task<bool>> FetchVisuals { get; set; } = CharacterOverviewViewModel.FetchVisualsAsync;
+
+        private void RetryPage_Click(object sender, RoutedEventArgs e) => PendingSelection = ShowSelectionAsync();
+
+        private void ShowPageError(bool on)
+        {
+            DetailError.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            OverviewHost.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private async Task ShowSelectionAsync()
         {
             _focusWhenReady = null;
+            ShowPageError(false);
+            int version = ++_selectionVersion;
+            bool shown = false;
             try
             {
                 var item = CharacterList.SelectedItem as CharacterListItem;
-                // A search that hides the open character selects nothing, and the guide stays usable.
-                OverviewHost.IsEnabled = item == null ? OverviewHost.Content != null : item.Id == _shownId;
+                // A search that hides the open character selects nothing,
+                // and the guide stays usable.
+                var previous = (OverviewHost.Content as CharacterOverviewView)?.DataContext as CharacterOverviewViewModel;
+                bool reloading = item != null && previous != null && previous.Model.CharacterId == item.Id && previous.Game == _catalog.Game;
+                OverviewHost.IsEnabled = item == null ? previous != null : reloading;
                 if (item == null || item.Id == _shownId) return;
+                shown = reloading;
                 var catalog = _catalog;
                 var record = catalog.Find(item.Id);
                 if (record == null) return;
 
-                int version = ++_selectionVersion;
-                // Arrow keys move through the list faster than a page lays out: build only where the user stops.
+                // Arrow keys move through the list faster than a page
+                // lays out: build only where the user stops.
                 if (_shownId != null) await Task.Delay(SelectionSettle);
                 if (version != _selectionVersion || CharacterList.SelectedItem != item) return;
                 var lookup = Lookup();
                 var icons = CharacterImageCache.ForGame(CurrentGame());
-                // Build, read cached images and decode them off the UI thread; the view then only lays out.
-                var model = await Task.Run(() =>
+                // Load and decode cached images on a worker so the UI only handles layout.
+                CharacterOverviewModel Page(Func<CharacterOverviewModel, BuildGuide> guide)
                 {
-                    var m = CharacterOverviewBuilder.Build(record, catalog, lookup);
+                    var m = BuildPage(record, catalog, lookup);
+                    CharacterOverviewBuilder.AddGuide(m, guide(m), record, catalog);
                     CharacterIcons.ApplyCached(m, icons);
                     CharacterOverviewViewModel.PrepareVisuals(m);
                     return m;
-                });
-                if (version != _selectionVersion || model == null || CharacterList.SelectedItem != item) return;
+                }
+                var model = await Task.Run(() => Page(BuildGuides.Cached));
+                bool Wanted() => version == _selectionVersion && CharacterList.SelectedItem == item;
+                if (!Wanted() || model == null) return;
 
-                var next = Overview(model);
-                next.Finder.RestoreFrom((OverviewHost.Content as CharacterOverviewView)?.Finder);
-                // The page opens on the last character by itself: only a character the player goes to is counted.
+                // The page picks a character by itself, also behind another tab: that one is asked about only once the player looks.
+                Task<bool> firstPictures = null;
+                Task<(CharacterOverviewModel Model, Task<bool> Pictures)> StartRefresh()
+                {
+                    firstPictures = PicturesAsync(model, icons);
+                    return WholeAsync(model, Page, icons, firstPictures);
+                }
+                var whole = FetchImages && _shownId != null && IsVisible ? StartRefresh() : null;
+                bool allPictures = false;
+                if (whole != null && await Task.WhenAny(whole, Task.Delay(model.BuildGuideBody == null ? WaitForNew : WaitForNewer)) == whole)
+                {
+                    (model, var here) = await whole;
+                    allPictures = here.IsCompleted;
+                }
+                else allPictures = firstPictures?.IsCompletedSuccessfully == true;
+                if (!Wanted()) return;
+
+                int load = _loadVersion;
+                // The page opens on the last character by itself: only
+                // a character the player goes to is counted.
                 if (_shownId != null) UsageCounters.Default.Add(UsageItems.CharacterView);
                 _shownId = item.Id;
                 string lastKey = LastCharacterKey(catalog.Game);
                 if (Host != null && Config.Get<string>(lastKey, null) != item.Id) Config.Set(lastKey, item.Id);
-                OverviewHost.Content = next;
-                VisitTeam(next);
-                OverviewHost.IsEnabled = true;
+                FinishVisibilityWait(false);
+                if (reloading && OverviewHost.Content is CharacterOverviewView { DataContext: CharacterOverviewViewModel before })
+                {
+                    if (!await RedrawAsync(before.Model, model, newText: true, wanted: () => load == _loadVersion && Wanted())) return;
+                }
+                else
+                {
+                    var next = Overview(model);
+                    next.Finder.RestoreFrom((OverviewHost.Content as CharacterOverviewView)?.Finder);
+                    OverviewHost.Content = next;
+                }
+                VisitTeam((CharacterOverviewView)OverviewHost.Content);
+                shown = OverviewHost.IsEnabled = true;
                 SetSkeleton(DetailSkeleton, false);
                 if (_focusWhenReady == item)
                 {
@@ -762,12 +827,89 @@ namespace GI_Subtitles.Views
                     }), DispatcherPriority.Loaded);
                 }
 
-                if (FetchImages) await RefreshMountedImagesAsync(model, CharacterOverviewViewModel.FetchVisualsAsync(model, icons));
+                if (!FetchImages) return;
+                if (whole == null)
+                {
+                    if (!await SeenAsync()) return;
+                    // A portrait on Start opens the page and picks another character at once: only the one the player wants is asked about.
+                    if (!OverviewHost.IsEnabled) await PendingSelection;
+                    if (load != _loadVersion || Mounted(model) == null || !OverviewHost.IsEnabled) return;
+                    whole = StartRefresh();
+                }
+                if (!allPictures && !whole.IsCompleted)
+                {
+                    await Task.WhenAny(whole, firstPictures);
+                    if (!whole.IsCompleted && await firstPictures)
+                        allPictures = await RedrawAsync(model, model, until: whole);
+                }
+
+                var (latest, pictures) = await whole;
+                if (model != latest)
+                {
+                    allPictures = pictures.IsCompleted;
+                    if (!await RedrawAsync(model, latest, newText: true)) return;
+                    model = latest;
+                }
+                if (!allPictures && await pictures) await RedrawAsync(model, model);
             }
             catch (Exception ex)
             {
                 Logger.Log.Warn($"Character page failed: {ex.Message}");
+                if (version != _selectionVersion) return;
+                if (shown)
+                {
+                    // The page stays, without its newest text, pictures or guide.
+                    _shownId ??= ((OverviewHost.Content as CharacterOverviewView)?.DataContext as CharacterOverviewViewModel)?.Model.CharacterId;
+                    return;
+                }
+                _shownId = null;                                     // so that Try again builds it
+                SetSkeleton(DetailSkeleton, false);
+                ShowPageError(true);
             }
+        }
+
+        private async Task<bool> PicturesAsync(CharacterOverviewModel model, CharacterImageCache icons)
+        {
+            try
+            {
+                if (!await FetchVisuals(model, icons).ConfigureAwait(false)) return false;
+                CharacterOverviewViewModel.PrepareVisuals(model);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Character pictures failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        // Only changed text needs a separate model. Its picture fetch shares downloads through the cache.
+        private Task<(CharacterOverviewModel Model, Task<bool> Pictures)> WholeAsync(
+            CharacterOverviewModel first, Func<Func<CharacterOverviewModel, BuildGuide>, CharacterOverviewModel> page,
+            CharacterImageCache icons, Task<bool> firstPictures) => Task.Run(async () =>
+        {
+            try
+            {
+                var guide = await LatestGuide(first, DateTime.UtcNow);
+                var model = guide?.Body == first.BuildGuideBody ? first : page(_ => guide);
+                var pictures = model == first ? firstPictures : PicturesAsync(model, icons);
+                if (!pictures.IsCompleted)
+                    await Task.WhenAny(pictures, firstPictures, Task.Delay(PicturesWithText));
+                return (model, pictures);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Character guide refresh failed: {ex.Message}");
+                return (first, firstPictures);
+            }
+        });
+
+        /// <summary>Until the player looks at this page. It picks a character by itself, also behind another tab, and that asks our server for nothing.</summary>
+        internal Task<bool> SeenAsync()
+        {
+            if (IsVisible) return Task.FromResult(true);
+            _waitingForView ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _waitingForView.Task;
         }
 
         private CharacterOverviewView Mounted(CharacterOverviewModel model) =>
@@ -775,35 +917,56 @@ namespace GI_Subtitles.Views
             view.DataContext is CharacterOverviewViewModel vm && vm.Model == model ? view : null;
 
         // A temporary selection can cancel a build without replacing the mounted model.
-        internal async Task RefreshMountedImagesAsync(CharacterOverviewModel model, Task<bool> fetch)
+        internal async Task<bool> RedrawAsync(CharacterOverviewModel shown, CharacterOverviewModel latest, bool newText = false, Task until = null,
+            Func<bool> wanted = null)
         {
-            if (!await fetch || Mounted(model) == null) return;
-            await Task.Run(() => CharacterOverviewViewModel.PrepareVisuals(model));
-            var previous = Mounted(model);
-            if (previous == null) return;
+            if (Mounted(shown) is not { } initial) return false;
+            await Task.Run(() => CharacterOverviewViewModel.PrepareVisuals(latest));
             // The rows snapshot their image paths. Delay rebuilding them until keyboard navigation
             // leaves the guide, preserving the actual focused control (including inside team lists).
-            while (previous.IsKeyboardFocusWithin)
+            // New text does not wait while the focus is on a button the new page has too (the first one, right after Enter
+            // in the list): the focus moves to its twin.
+            while (until?.IsCompleted != true && wanted?.Invoke() != false && Mounted(shown) is { } previous)
             {
+                // A concurrent redraw already took the same snapshot of these pictures.
+                if (!newText && shown == latest && previous != initial) return true;
+                if (!previous.IsKeyboardFocusWithin)
+                {
+                    Replace(previous, Overview(latest));
+                    return true;
+                }
+                if (newText && Keyboard.FocusedElement is FrameworkElement { Name.Length: > 0 } focused && previous.FindName(focused.Name) == focused)
+                {
+                    Replace(previous, Overview(latest), focused.Name);
+                    return true;
+                }
+
                 var left = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 void OnFocusLeft(object sender, DependencyPropertyChangedEventArgs args) => left.TrySetResult(true);
+                void OnFocusMoved(object sender, KeyboardFocusChangedEventArgs args) => left.TrySetResult(true); // perhaps to a button with a twin
+                void OnUnloaded(object sender, RoutedEventArgs args) => left.TrySetResult(true); // another page took its place
                 previous.IsKeyboardFocusWithinChanged += OnFocusLeft;
-                await left.Task;
+                previous.GotKeyboardFocus += OnFocusMoved;
+                previous.Unloaded += OnUnloaded;
+                if (until == null) await left.Task;
+                else await Task.WhenAny(left.Task, until);
                 previous.IsKeyboardFocusWithinChanged -= OnFocusLeft;
-                if (OverviewHost.Content != previous) return;
+                previous.GotKeyboardFocus -= OnFocusMoved;
+                previous.Unloaded -= OnUnloaded;
             }
-            var view = Overview(model);
-            view.Finder.RestoreFrom(previous.Finder);
-            view.RestoreSkills(previous);
-            double offset = previous.VerticalOffset;
-            OverviewHost.Content = view;
-            _ = Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (OverviewHost.Content == view && view.VerticalOffset < 1) view.ScrollTo(offset);
-            }), DispatcherPriority.Loaded);
+            return false;
         }
 
-        // The tab's page: a "Gra też w drużynach" row opens the host here, and the header has "Karta buildu".
+        // Laid out and scrolled before Windows draws it: shown from its top first, the page would jump there and back.
+        private void Replace(CharacterOverviewView previous, CharacterOverviewView view, string focused = null)
+        {
+            var place = previous.Place;
+            OverviewHost.Content = view;
+            view.Finder.RestoreFrom(previous.Finder);
+            view.RestoreSkills(previous);
+            view.ReturnTo(place, focused);
+        }
+
         private CharacterOverviewView Overview(CharacterOverviewModel model)
         {
             var view = new CharacterOverviewView(model);
@@ -820,18 +983,20 @@ namespace GI_Subtitles.Views
 
         private string _buildCardNote;
 
-        // The line belongs to the page, not to one character: it stays when another character opens, until the next
-        // click replaces it.
+        // Keep the page's message across character switches until the next request.
         private void ShowBuildCardNote(string text)
         {
             _buildCardNote = text;
             (OverviewHost.Content as CharacterOverviewView)?.ShowBuildCardNote(text);
         }
 
-        /// <summary>
-        /// Switches the page to another character, as picking it in the list would; a search or element filter that
-        /// hides it is cleared first, and an open endgame panel closes. False when the character is not in the list.
-        /// </summary>
+        internal void OpenWhenReady(string id)
+        {
+            bool here = State == PageState.Ready && _loadDone == _loadVersion &&
+                        string.Equals(_loadedFor, CurrentGame(), StringComparison.OrdinalIgnoreCase);
+            _wantedId = here && OpenCharacter(id) ? null : id;
+        }
+
         internal bool OpenCharacter(string id)
         {
             var item = _items.FirstOrDefault(i => i.Id == id);
@@ -848,7 +1013,6 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>Lower-case, no diacritics ("Łowca" → "lowca"), whitespace kept.</summary>
         internal static string FoldForSearch(string s)
         {
             if (string.IsNullOrWhiteSpace(s)) return "";
@@ -859,11 +1023,7 @@ namespace GI_Subtitles.Views
             return sb.ToString().Normalize(NormalizationForm.FormC);
         }
 
-        /// <summary>
-        /// Follows the app's palette: the dark character palette on a dark surface, the light one on a light surface.
-        /// The resolved colour decides, so a black high-contrast theme gets the dark page too. The shell calls this
-        /// when the theme changes; the page also checks when it is created and when it joins a host.
-        /// </summary>
+        // Choose by resolved colour so a black high-contrast theme gets the dark palette.
         public void SyncPaletteWithApp()
         {
             if (TryFindResource("BgColor") is Color surface) UsePalette(IsDarkSurface(surface));
@@ -877,10 +1037,6 @@ namespace GI_Subtitles.Views
             if (VisualParent != null) SyncPaletteWithApp();
         }
 
-        /// <summary>
-        /// Puts the page on the dark or light character palette and redraws the character shown, whose element
-        /// colours are tuned to the surface. Hosts normally call <see cref="SyncPaletteWithApp"/> instead.
-        /// </summary>
         public void UsePalette(bool dark)
         {
             string wanted = dark ? "CharacterPaletteDark.xaml" : "CharacterPaletteLight.xaml";
@@ -896,12 +1052,8 @@ namespace GI_Subtitles.Views
 
             if (OverviewHost.Content is CharacterOverviewView shown && shown.DataContext is CharacterOverviewViewModel vm)
             {
-                double offset = shown.VerticalOffset;
-                // Through Overview, so the redrawn page keeps its team links and the build card.
-                var redrawn = Overview(vm.Model);
-                redrawn.Finder.RestoreFrom(shown.Finder);
-                OverviewHost.Content = redrawn;
-                _ = Dispatcher.BeginInvoke(new Action(() => redrawn.ScrollTo(offset)), DispatcherPriority.Loaded);
+                // Rebuild through Overview to retain team links and the build card.
+                Replace(shown, Overview(vm.Model));
             }
         }
 

@@ -2,11 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Visibility="Collapsed">
-    <!-- Start › the selected game's active redeem codes (GameCodesCard.xaml.cs, Services/Codes). Shown only while the
-         codes worker has checked the game and something is active; three codes (ending soon first, then the newest) with their dates, Copy on each, the publisher's
-         redeem page for HoYoLAB games, the in-game path otherwise, and the game's codes page on kaption.one. The header
-         folds the list away (remembered). Every colour and size is a palette or token key, DynamicResource, because the
-         host supplies them (the Settings window, or a render test). -->
+    <!-- Only show verified active codes. List expiring codes first, then the newest, up to three. -->
     <UserControl.Resources>
         <Geometry x:Key="GcGift">M2.5,6 H13.5 V8.5 H2.5 Z M3.5,8.5 V13.5 H12.5 V8.5 M8,6 V13.5 M8,6 C6.6,6 5,5.5 5,4.2 C5,3.1 6.2,2.6 7.1,3.3 C7.7,3.8 8,5 8,6 C8,5 8.3,3.8 8.9,3.3 C9.8,2.6 11,3.1 11,4.2 C11,5.5 9.4,6 8,6 Z</Geometry>
         <Geometry x:Key="GcCopy">M6,5.5 H12 A1,1 0 0 1 13,6.5 V12.5 A1,1 0 0 1 12,13.5 H6 A1,1 0 0 1 5,12.5 V6.5 A1,1 0 0 1 6,5.5 Z M3,10.5 V3.5 A1,1 0 0 1 4,2.5 H10.5</Geometry>
@@ -14,7 +10,6 @@
         <Geometry x:Key="GcChevron">M4,6 L8,10 L12,6</Geometry>
         <Geometry x:Key="GcExternal">M7,3.5 H4.5 A1,1 0 0 0 3.5,4.5 V11.5 A1,1 0 0 0 4.5,12.5 H11.5 A1,1 0 0 0 12.5,11.5 V9 M9.5,3.5 H12.5 V6.5 M12.5,3.5 L7.5,8.5</Geometry>
 
-        <!-- The fold control: the chevron turns up while the list is open. -->
         <Style x:Key="GcFold" TargetType="ToggleButton">
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="32"/>
@@ -52,7 +47,6 @@
             </Setter>
         </Style>
 
-        <!-- Copy: a compact outline button; Tag "copied" swaps it to a check and "Copied" for a moment. -->
         <Style x:Key="GcCopyButton" TargetType="Button">
             <Setter Property="Height" Value="28"/>
             <Setter Property="Padding" Value="10,0"/>
@@ -96,8 +90,6 @@
             </Setter>
         </Style>
 
-        <!-- A row: the code and its rewards, then its dates (when it came onto the list, until when it works, or that
-             no end was announced) with "New" and "Ends in 7 h" before them. Copy and Redeem sit beside both lines. -->
         <DataTemplate x:Key="GcRow">
             <Grid MinHeight="48" Margin="0,3">
                 <Grid.RowDefinitions>

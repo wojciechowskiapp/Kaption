@@ -3,16 +3,12 @@ using GI_Subtitles.Services.Notices;
 
 namespace GI_Subtitles.Services.Guess
 {
-    /// <summary>What to do with a waiting ranking notice right now.</summary>
     public enum GuessDeliveryStep
     {
-        /// <summary>No notice waits.</summary>
         Idle,
-        /// <summary>Show the tray balloon, then mark it delivered.</summary>
         ShowBalloon,
         /// <summary>The notice is from an earlier day: no balloon any more; the strip keeps it until the next read.</summary>
         Expired,
-        /// <summary>The player turned notices off: clear everything.</summary>
         Disabled,
         /// <summary>A notice already reached the player today: no balloon; the strip keeps it.</summary>
         CappedToday,
@@ -22,39 +18,26 @@ namespace GI_Subtitles.Services.Guess
 
     public sealed record GuessDeliveryDecision(GuessDeliveryStep Step, GuessGateResult Gate);
 
-    /// <summary>
-    /// The ranking notice between a read and the player (design section 6, R4 section 2.2). Pure: MainWindow feeds in
-    /// the reads and what the screen looks like, and does what <see cref="Next"/> says (balloon, strip, logs).
-    /// A notice stays undelivered until its tray notice has shown; only then do its baselines move. The Start strip
-    /// shows the same text meanwhile and is never the delivery: Settings in front does not mean anyone read it
-    /// (2026-11-10: "delivered" there 33 s after it was found, never seen). The strip's own buttons still end it.
-    /// </summary>
+    // Advance baselines only after a balloon is shown or the player acts on the strip.
+    // A visible Settings window alone does not mean the player saw the notice.
     public sealed class GuessNoticeDelivery
     {
-        /// <summary>The last standing read; delivery re-bases from it (every read carries every game's board).</summary>
         public GuessStanding Standing { get; private set; }
 
-        /// <summary>What the Start strip shows; null when nothing.</summary>
         public GuessNotice Notice { get; private set; }
 
-        /// <summary>The notice has not reached the player yet (no balloon, strip not seen).</summary>
         public bool Undelivered { get; private set; }
 
         /// <summary>The local day the notice was found on; its balloon is only shown that day.</summary>
         public string PendingDay { get; private set; }
 
-        /// <summary>What the last read came to, board by board (for its log line).</summary>
         public GuessOvertakeRule.Outcome LastOutcome { get; private set; }
 
-        /// <summary>
-        /// A standing read. Returns the baselines to keep and the candidate it found (null for none, which also clears
-        /// the strip: this read replaces what it said).
-        /// </summary>
+        // A new read replaces the strip, clearing it when there is no candidate.
         public GuessBaselines Read(GuessBaselines baselines, GuessStanding standing, string gameBoard, string today,
                                    Func<GuessOvertake, GuessNotice> build, out GuessOvertake candidate) =>
             Read(baselines, standing, gameBoard, today, null, build, out candidate);
 
-        /// <param name="lastShownDay">The day the last notice reached the player (see <see cref="GuessOvertakeRule.Evaluate"/>).</param>
         public GuessBaselines Read(GuessBaselines baselines, GuessStanding standing, string gameBoard, string today, string lastShownDay,
                                    Func<GuessOvertake, GuessNotice> build, out GuessOvertake candidate)
         {
@@ -76,7 +59,6 @@ namespace GI_Subtitles.Services.Guess
             return outcome.Baselines;
         }
 
-        /// <summary>The next step for the waiting notice: its tray notice as soon as the gate lets it through, on the day it was found.</summary>
         public GuessDeliveryDecision Next(string today, bool enabled, string lastShownDay, bool translating, bool gameInFront, int quns)
         {
             if (Notice == null || !Undelivered) return new GuessDeliveryDecision(GuessDeliveryStep.Idle, GuessGateResult.Show);
@@ -92,10 +74,7 @@ namespace GI_Subtitles.Services.Guess
             };
         }
 
-        /// <summary>
-        /// The next step when the app's shared gate has answered (Services/Notices/NoticeGate): the same steps, with
-        /// the whole app's daily cap read like the ranking's own once a day (the strip keeps the notice).
-        /// </summary>
+        // Reaching the shared daily limit leaves the notice on the strip.
         public GuessDeliveryDecision Next(string today, bool enabled, NoticeGateResult gate)
         {
             if (Notice == null || !Undelivered) return new GuessDeliveryDecision(GuessDeliveryStep.Idle, GuessGateResult.Show);
@@ -112,10 +91,8 @@ namespace GI_Subtitles.Services.Guess
             };
         }
 
-        /// <summary>
-        /// The tray notice has shown: the selected game's board, the global board and the notice's own board start
-        /// again from the last read. The strip keeps its text until the next read.
-        /// </summary>
+        // Reset the selected, global and notified boards from the latest read.
+        // Keep the strip until the next read.
         public GuessBaselines Delivered(GuessBaselines baselines, string gameBoard)
         {
             Undelivered = false;

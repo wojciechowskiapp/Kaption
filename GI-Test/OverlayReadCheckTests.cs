@@ -6,23 +6,15 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The read check decides whether the subtitle overlay may sit on the text the app reads, so what matters here is
-    /// that it can never answer "out of the frame" without proof: each test is one way the proof could be missing.
-    /// </summary>
+    // Allow overlap only with proof that the reader excludes the overlay.
     [TestClass]
     public class OverlayReadCheckTests
     {
-        /// <summary>
-        /// A screen as the check sees it: an overlay with a strip, something that takes the overlay out of the reader's
-        /// frames (at once, late, or never), frames that arrive or do not, and a window that can move or go away.
-        /// </summary>
         private sealed class World : IOverlayReadHost
         {
             public long Now;
             public bool StripCanBeDrawn = true;
             public bool HidingWorks = true;
-            /// <summary>Hidden from the plain screen copy as well (Windows hides the window from every capture).</summary>
             public bool HidesFromGdiToo;
             /// <summary>Frames that pass before a show or hide request takes effect.</summary>
             public int ApplyAfterFrames;
@@ -31,15 +23,13 @@ namespace GI_Test
             /// <summary>Frames still to come before they stop arriving (null = no end).</summary>
             public int? FramesLeft;
             public Rectangle? Area = new Rectangle(100, 50, StripCode.Width, StripCode.Height);
-            /// <summary>Called each time the check asks to hide the overlay: where a test moves or removes things.</summary>
             public Action<World> OnHide;
             /// <summary>Frames (counted from the last request) in which the strip shows whatever the hiding says.</summary>
             public Func<int, bool> ShowsAnyway;
             /// <summary>Frames (counted from the last request) that are new pictures the reader could not hand over.</summary>
             public Func<int, bool> Unreadable;
-            /// <summary>Called after each new frame.</summary>
             public Action<World> OnFrame;
-            /// <summary>Something is over the strip, or the panel has faded: its place is the same and nothing shows it.</summary>
+            // The strip can fade or be covered without moving.
             public bool Covered;
 
             public bool Hidden;
@@ -156,8 +146,7 @@ namespace GI_Test
         [TestMethod]
         public void Frames_that_stop_after_the_switch_do_not_count_as_gone()
         {
-            // The strip is not in the old frame's place any more as far as the world goes, but no frame after the switch
-            // ever arrives: reading the same frame again and again must not add up to a verdict.
+            // Repeating the last frame after a switch gives no new evidence.
             var world = new World();
             world.OnHide = w => w.FramesArrive = false;
             OverlayReadResult result = OverlayReadCheck.Run(world);
@@ -167,8 +156,7 @@ namespace GI_Test
         [TestMethod]
         public void Too_few_new_frames_after_the_switch_prove_nothing()
         {
-            // Two frames after the switch miss the strip and then the screen stands still: not three, so no verdict,
-            // and not "in frame" either, because nothing showed the strip.
+            // Two clean frames fall short of the required three but do not prove the strip visible either.
             var world = new World();
             world.OnHide = w => w.FramesLeft = 2;
             OverlayReadResult result = OverlayReadCheck.Run(world);
@@ -215,8 +203,7 @@ namespace GI_Test
         [TestMethod]
         public void A_strip_taken_away_after_the_control_is_not_taken_for_gone()
         {
-            // Nothing hides the overlay here; the strip simply stops being drawn. The reader would miss it, and so does
-            // the plain screen copy: no proof.
+            // A missing strip in both captures can mean the app stopped drawing it.
             var world = new World { HidingWorks = false };
             world.OnHide = w => w.StripDrawn = false;
             OverlayReadResult result = OverlayReadCheck.Run(world);
@@ -226,10 +213,8 @@ namespace GI_Test
         [TestMethod]
         public void A_strip_covered_while_the_reader_is_watched_proves_nothing()
         {
-            // Nothing hides the overlay here either. The strip is on the screen when the hiding is asked for; with the
-            // next frame something covers it, or the window fades: its place stays the same and the reader's new frames
-            // miss it. Only the plain screen copy tells that it was not there to be seen. For good, or for just as long
-            // as the check counts its frames.
+            // Coverage or fading can coincide with the hide request.
+            // The plain capture must confirm the strip stayed visible.
             foreach (int? backAfter in new int?[] { null, 4 })
             {
                 var world = new World { HidingWorks = false };
@@ -243,8 +228,7 @@ namespace GI_Test
         [TestMethod]
         public void A_strip_that_a_plain_screen_copy_misses_too_proves_nothing()
         {
-            // Hidden from every capture, faded or covered: the reader misses the strip, but so does everything else,
-            // and "missed" is then no proof that the reader is kept out. Whether it applies at once or late.
+            // Windows may hide the overlay from every capture, leaving no independent evidence.
             foreach (int late in new[] { 0, 6 })
             {
                 var world = new World { HidesFromGdiToo = true, ApplyAfterFrames = late };
@@ -269,8 +253,7 @@ namespace GI_Test
         [TestMethod]
         public void A_new_picture_that_could_not_be_read_starts_the_count_again()
         {
-            // Frame 1 after the request is clean, frame 2 is a new picture the reader could not hand over, and nobody
-            // knows what it showed. Two more clean frames are not three in a row; three more are.
+            // A dropped frame breaks the sequence because it may have shown the strip.
             var world = new World { Unreadable = sinceRequest => sinceRequest == 2 };
             world.OnHide = w => w.FramesLeft = 4;
             OverlayReadResult result = OverlayReadCheck.Run(world);
@@ -280,6 +263,12 @@ namespace GI_Test
             result = OverlayReadCheck.Run(world);
             Assert.AreEqual(OverlayReadState.OutOfFrame, result.State, result.Reason);
             Assert.IsTrue(result.VerdictFrames.All(f => f - result.SwitchFrame > 2), "only frames after the unread one count");
+
+            // The last readable picture still showed the strip, but the one after it is unknown: ask again later.
+            world = new World { HidingWorks = false, Unreadable = sinceRequest => sinceRequest == 2 };
+            world.OnHide = w => w.FramesLeft = 2;
+            result = OverlayReadCheck.Run(world);
+            Assert.AreEqual(OverlayReadState.Unknown, result.State, "seen, unread, nothing more: " + result.Reason);
         }
 
         [TestMethod]
@@ -293,8 +282,6 @@ namespace GI_Test
             Assert.IsTrue(result.ElapsedMs <= limits.TotalMs + 50, $"stopped at {result.ElapsedMs} ms");
             Assert.IsFalse(world.StripDrawn);
         }
-
-        // ---------------------------------------------------------------- the strip's colours
 
         private static byte[] Strip((byte B, byte G, byte R) left, (byte B, byte G, byte R) right)
         {

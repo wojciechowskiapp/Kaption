@@ -113,7 +113,6 @@ namespace GI_Test
             Assert.AreEqual("First", EndgameTeams.Find(Mode(), Wave, c, [Flins], "en-US")[0].Name);
             Assert.AreEqual(0, EndgameTeams.Find(Mode(), NoRule, c, [Flins], "en-US").Count);
             Assert.AreEqual(0, EndgameTeams.Find(Mode(), null, c, [Flins], "en-US").Count);
-            // Nothing saved yet: every fitting lineup, in the guides' own order, none owned.
             var unsorted = EndgameTeams.Find(Mode(), Wave, c, [], "en-US");
             CollectionAssert.AreEqual(new[] { "First", "Other" }, unsorted.Select(t => t.Name).ToArray());
             Assert.IsTrue(unsorted.All(t => t.Owned == 0 && t.HostId == Flins));
@@ -277,6 +276,29 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ACharacterPageThatCannotBeBuilt_SaysSo_AndTryAgainOpensIt()
+        {
+            RunSta(() =>
+            {
+                var page = new CharactersPage { GameSource = () => "Genshin", FetchImages = false, PackReady = () => true };
+                Pump(page.LoadAsync("Genshin", _ => Task.FromResult(Lineups())));
+                Pump(page.PendingSelection);
+                var build = page.BuildPage;
+                page.BuildPage = (_, _, _) => throw new InvalidOperationException("broken");
+                Assert.IsTrue(page.OpenCharacter(Nahida));
+                Pump(page.PendingSelection);
+                Assert.AreEqual(Visibility.Visible, page.DetailError.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, page.DetailSkeleton.Visibility);
+
+                page.BuildPage = build;
+                page.DetailError.Action.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(page.PendingSelection);
+                Assert.AreEqual(Visibility.Collapsed, page.DetailError.Visibility);
+                Assert.IsTrue(page.OverviewHost.IsEnabled && page.OverviewHost.Content is CharacterOverviewView);
+            });
+        }
+
+        [TestMethod]
         public void CharactersPageKeepsSelectionAndClosesOnCatalogLoss()
         {
             RunSta(() =>
@@ -402,7 +424,6 @@ namespace GI_Test
             RunSta(() =>
             {
                 var catalog = Lineups();
-                // Mount without the Genshin farm block (no account settings or network), as above.
                 var page = new CharactersPage { GameSource = () => "StarRail", FetchImages = false, PackReady = () => true };
                 Pump(page.LoadAsync("StarRail", _ => Task.FromResult(CharacterCatalog.Empty)));
                 var window = new Window
@@ -427,7 +448,6 @@ namespace GI_Test
                     Pump(panel.PendingTeams);
                     window.UpdateLayout();
 
-                    // Nothing saved: the season's teams in the guides' order, none owned, one line and one button.
                     var rows = panel.Matches.Items.Cast<EndgameRow>().ToArray();
                     CollectionAssert.AreEqual(new[] { "First", "Other" }, rows.Select(r => r.Title).ToArray());
                     Assert.IsTrue(rows.All(r => r.Unowned && r.Status == "0 / 4"));
@@ -436,7 +456,6 @@ namespace GI_Test
                     var portrait = Descendants<Grid>(panel.Matches).First(g => g.Width == 32);
                     Assert.AreEqual(0.45, portrait.Opacity, 0.001);
 
-                    // One click: the picker over the panel, every character listed, its Back named for the panel.
                     panel.Pick.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     window.UpdateLayout();
                     var scan = (GuideScanView)page.ScanHost.Content;
@@ -446,7 +465,6 @@ namespace GI_Test
                     Assert.AreEqual(catalog.Characters.Count, scan.Choices.Items.Count);
                     Assert.AreEqual(panel.FindResource("Endgame_PickBack"), scan.Back.Content);
 
-                    // The picker saved four characters; Back returns to the same panel, now sorted.
                     roster = [Flins, Ineffa, Sucrose, Nahida];
                     scan.Back.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     Pump(panel.PendingTeams);
@@ -505,8 +523,7 @@ namespace GI_Test
             });
         }
 
-        // Opt-in check against the actual public build. Supply only bundled, public character
-        // records, with a deterministic subset as picks. Never open a player's local roster.
+        // Use bundled public characters and deterministic picks. Never read a player's roster.
         [TestMethod]
         public void RenderPublicSeason()
         {

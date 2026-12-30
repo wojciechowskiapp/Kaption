@@ -11,10 +11,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Goal stats (the updater's ai.stat_goals) and the rank a team assumes per member (teams[].ranks): tolerant loading,
-    /// the builder, the value format in both interface languages, the view model.
-    /// </summary>
     [TestClass]
     public class CharacterStatGoalsTests
     {
@@ -23,10 +19,6 @@ namespace GI_Test
         private const string Dash = "\u2013";   // en dash between the bounds
         private const string Thin = "\u202F";   // narrow no-break space between Polish thousands
 
-        /// <summary>
-        /// The four goals the render shows (stats by catalog key, as the bundle writes them): a % range, an open %, an
-        /// open flat range in thousands, a % range.
-        /// </summary>
         internal const string ChioriGoals = @"[
   { ""stat"": ""FIGHT_PROP_CRITICAL"", ""min"": 60, ""max"": 70, ""unit"": ""%"", ""open"": false,
     ""note"": { ""en"": ""Raise it before CRIT DMG."", ""pl"": ""Podnieś ją przed CRIT DMG."" } },
@@ -39,7 +31,7 @@ namespace GI_Test
         internal static string Character(string id, string name, string element, string extra = "") =>
             @"{ ""id"": """ + id + @""", ""name"": """ + name + @""", ""rarity"": 5, ""element"": """ + element + @""", ""weapon_type"": ""Sword""" + extra + " }";
 
-        /// <summary>A Genshin section: Chiori with goals and two teams (ranks on one), Navia whose team assumes Chiori at C1.</summary>
+        // Navia's team assumes Chiori at C1.
         internal static string GenshinJson(string goals = ChioriGoals, string game = "genshin") => @"{
   ""schema"": 1, ""game"": """ + game + @""", ""game_version"": ""7.2.0"",
   ""stats"": { ""FIGHT_PROP_CRITICAL"": ""CRIT Rate"", ""FIGHT_PROP_CRITICAL_HURT"": ""CRIT DMG"", ""FIGHT_PROP_DEFENSE"": ""DEF"",
@@ -73,8 +65,6 @@ namespace GI_Test
             CharacterCatalog.Load(new MemoryStream(Encoding.UTF8.GetBytes(json)), game);
 
         internal static CharacterCatalog Genshin(string goals = ChioriGoals) => Load(GenshinJson(goals));
-
-        // ── loading ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void Load_ReadsEveryGoalField_InDataOrder()
@@ -203,8 +193,6 @@ namespace GI_Test
             Assert.AreEqual(0, Load(notAnObject).Find(Chiori).Ai.Teams.Single(t => t.Source == "ai").Ranks.Count);
         }
 
-        // ── the value, as the site writes it ────────────────────────────────
-
         [TestMethod]
         public void Format_English_TheSitesExamples()
         {
@@ -236,7 +224,7 @@ namespace GI_Test
             Assert.AreEqual("0", StatGoalFormat.Number(0, "en"));
             Assert.AreEqual("70", StatGoalFormat.Number(70.0, "pl"), "no trailing zeros");
             Assert.AreEqual("0.33", StatGoalFormat.Number(1.0 / 3, "en"), "two decimals at most");
-            // The site's own rounding: cents = round(n * 100) half away from zero, then floor and remainder.
+            // Match the site's rounding to hundredths, halfway away from zero.
             Assert.AreEqual("0.13", StatGoalFormat.Number(0.125, "en"), "half away from zero");
             Assert.AreEqual("2.68", StatGoalFormat.Number(2.675, "en"), "2.675 * 100 is 267.5 in binary64, as in JS");
             Assert.AreEqual("1", StatGoalFormat.Number(1.005, "en"), "1.005 * 100 is 100.4999..., as in JS");
@@ -248,7 +236,7 @@ namespace GI_Test
             Assert.AreEqual("100,000", StatGoalFormat.Number(99999.999, "en"), "rounding carries into the whole part");
             Assert.AreEqual("", StatGoalFormat.Number(double.NaN, "en"));
             Assert.AreEqual("2,500", StatGoalFormat.Number(2500, null), "no language: English");
-            // The contract's own cases: ZZZ Energy Regen 1.2, Star Rail Energy Regeneration Rate 19.4%, large flat numbers.
+            // Contract examples include ZZZ Energy Regen 1.2 and Star Rail Energy Regeneration Rate 19.4%.
             Assert.AreEqual("1.2+", StatGoalFormat.Value(1.2, null, "", true, "en"));
             Assert.AreEqual("1,2+", StatGoalFormat.Value(1.2, null, "", true, "pl"));
             Assert.AreEqual("19.4%", StatGoalFormat.Value(19.4, 19.4, "%", false, "en"));
@@ -302,8 +290,6 @@ namespace GI_Test
             }
         }
 
-        // ── builder ─────────────────────────────────────────────────────────
-
         [TestMethod]
         public void Builder_ShowsEachKeysLabel_InDataOrder()
         {
@@ -343,12 +329,10 @@ namespace GI_Test
             Assert.AreEqual("Optional.", model.StatGoals[1].Note.En, "markup stripped");
             Assert.AreEqual("", model.StatGoals[1].Note.Pl);
 
-            // Without stats_short the label as the catalog writes it, exactly as the site shows it.
             var older = Load(GenshinJson(goals).Replace(@"""stats_short"": { ""FIGHT_PROP_ATTACK_PERCENT"": ""ATK%"" },", ""));
             Assert.AreEqual(0, older.StatsShort.Count);
             Assert.AreEqual("ATK Percentage", CharacterOverviewBuilder.Build(older.Find(Chiori), older, null).StatGoals[0].Stat);
 
-            // A short name that is not one ("ATK% <b>") is ignored, and so is one for a key the catalog lacks.
             var odd = Load(GenshinJson(goals).Replace(@"""stats_short"": { ""FIGHT_PROP_ATTACK_PERCENT"": ""ATK%"" },",
                 @"""stats_short"": { ""FIGHT_PROP_ATTACK_PERCENT"": ""ATK% <b>"", ""FIGHT_PROP_NOPE"": ""NOPE%"" },"));
             Assert.AreEqual(0, odd.StatsShort.Count);
@@ -467,8 +451,6 @@ namespace GI_Test
             Assert.AreEqual("", SkillMarkers.RankLabel("", 1), "a game without a rank letter shows no badge");
             Assert.AreEqual("", SkillMarkers.RankLabel(null, 1));
         }
-
-        // ── view model ──────────────────────────────────────────────────────
 
         private static CharacterOverviewViewModel ChioriPage()
         {

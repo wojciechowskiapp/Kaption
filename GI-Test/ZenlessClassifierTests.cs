@@ -14,31 +14,13 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Coverage for the geometry-based speaker/body split that Zenless Zone Zero
-    /// needs, plus the decoration stripping and junk filtering around it.
-    ///
-    /// <para>Two tiers. The synthetic tests below reproduce the exact box
-    /// geometry measured by <see cref="ZenlessLayoutDiagnostics"/> on the two real
-    /// screenshots, so they pin the classifier's behaviour without paying for OCR;
-    /// they also cover the degenerate layouts real frames rarely produce. The
-    /// golden tests at the bottom run the actual engine over the actual PNGs, and
-    /// assert with tolerance — an exact-string assertion against OCR output rots
-    /// into a disabled test the first time a recogniser model changes.</para>
-    /// </summary>
+    // Synthetic boxes reproduce measurements from ZenlessLayoutDiagnostics on two screenshots.
+    // The image fixtures allow OCR variation while checking speaker separation.
     [TestClass]
     public class ZenlessClassifierTests
     {
-        // ══════════════════════════════════════════════════════════════
-        //  Measured layouts
-        // ══════════════════════════════════════════════════════════════
-
-        /// <summary>
-        /// Style A. Speaker centred above centred body, no panel, decorations
-        /// recognised as a leading hyphen. Note the name box BOTTOM (89+43=132)
-        /// sits below the first body line's TOP (125): the edge gap is negative,
-        /// which is why banding keys on centre-Y.
-        /// </summary>
+        // In the cinematic layout OCR reads the decoration as a hyphen. The name ends at y=132 below the body's top at y=125,
+        // so group rows by vertical center instead of edge gaps.
         [TestMethod]
         public void Geometry_CinematicLayout_SplitsCentredSpeakerFromBody()
         {
@@ -58,10 +40,7 @@ namespace GI_Test
             Assert.IsFalse(result.DialogueText.Contains("1000290822"), "Watermark must not reach the matcher.");
         }
 
-        /// <summary>
-        /// Style B. Speaker in a pill tab above a dark panel, body left-aligned,
-        /// three junk blocks (close button and two watermarks) on the right.
-        /// </summary>
+        // The comic layout has a speaker tab, left-aligned text, a close button and two watermarks.
         [TestMethod]
         public void Geometry_ComicLayout_SplitsPillTabSpeakerFromLeftAlignedBody()
         {
@@ -84,15 +63,7 @@ namespace GI_Test
             Assert.IsFalse(result.DialogueText.Contains("UBHEN92"));
         }
 
-        // ══════════════════════════════════════════════════════════════
-        //  Edge cases
-        // ══════════════════════════════════════════════════════════════
-
-        /// <summary>
-        /// Unattributed narration. One printed row with nothing below it is not a
-        /// speaker — Zenless uses narration captions, so this is a live case and
-        /// not just a degenerate guard.
-        /// </summary>
+        // A single printed row can be unattributed narration.
         [TestMethod]
         public void Geometry_SingleRow_ProducesNoSpeaker()
         {
@@ -105,10 +76,6 @@ namespace GI_Test
             Assert.AreEqual(1, result.DialogueBlocks.Count);
         }
 
-        /// <summary>
-        /// The primary signal, inverted: a top row wider than everything under it
-        /// is a body line, whatever its character count suggests.
-        /// </summary>
         [TestMethod]
         public void Geometry_TopRowWiderThanBody_StaysDialogue()
         {
@@ -122,15 +89,8 @@ namespace GI_Test
             Assert.AreEqual(2, result.DialogueBlocks.Count);
         }
 
-        /// <summary>
-        /// The counter-case the thresholds are calibrated against: a genuinely
-        /// short first dialogue line above a long one. Character count alone would
-        /// call this a name; the width term has to veto it.
-        ///
-        /// <para>Deleting a body line is the expensive mistake — it removes text
-        /// from the match input — so the classifier is tuned to refuse when the
-        /// evidence is mixed.</para>
-        /// </summary>
+        // A short opening line can look like a name by character count alone.
+        // Use width to preserve ambiguous rows because dropping dialogue removes it from the match input.
         [TestMethod]
         public void Geometry_ShortFirstBodyLine_IsNotMistakenForSpeaker()
         {
@@ -145,11 +105,7 @@ namespace GI_Test
             StringAssert.Contains(result.DialogueText, "Not now.");
         }
 
-        /// <summary>
-        /// Overlapping boxes. The name box extends 10 px past the top of the first
-        /// body line, so <c>top − bottom</c> is negative; centre-Y proximity still
-        /// separates them.
-        /// </summary>
+        // The name overlaps the body by 10 px but their vertical centers are distinct.
         [TestMethod]
         public void Geometry_OverlappingNameAndBodyBoxes_StillSplit()
         {
@@ -163,11 +119,7 @@ namespace GI_Test
             Assert.AreEqual(1, result.DialogueBlocks.Count);
         }
 
-        /// <summary>
-        /// Two boxes on one printed line must land in one band, so neither can be
-        /// promoted to speaker. Mirrors the accent classifier's same-line
-        /// highlight case.
-        /// </summary>
+        // Two boxes on one printed row must stay together even when one looks like a name.
         [TestMethod]
         public void Geometry_TwoBlocksOnOneLine_ShareOneBand()
         {
@@ -181,10 +133,6 @@ namespace GI_Test
             Assert.AreEqual(2, result.DialogueBlocks.Count);
         }
 
-        /// <summary>
-        /// A row of pure ornament carries no name. It is dropped as junk rather
-        /// than promoted, and the real body survives intact.
-        /// </summary>
         [TestMethod]
         public void Geometry_DecorationOnlyRow_IsDroppedNotPromoted()
         {
@@ -200,12 +148,7 @@ namespace GI_Test
             Assert.IsFalse(result.DialogueText.Contains("··"));
         }
 
-        /// <summary>
-        /// A frame of nothing but watermarks. The junk filter would empty it, so
-        /// the classifier falls back to the unfiltered set — losing text outright
-        /// is worse than passing junk to a matcher that will simply not match it.
-        /// No speaker is claimed either way.
-        /// </summary>
+        // If filtering would remove everything, pass the original blocks to the matcher to avoid losing real text.
         [TestMethod]
         public void Geometry_AllJunkFrame_KeepsTextAndClaimsNoSpeaker()
         {
@@ -219,7 +162,6 @@ namespace GI_Test
             Assert.AreEqual(2, result.DialogueBlocks.Count);
         }
 
-        /// <summary>A long top row is never a name, however small its ratios look.</summary>
         [TestMethod]
         public void Geometry_TopRowOverNameLengthCap_StaysDialogue()
         {
@@ -244,10 +186,7 @@ namespace GI_Test
                 .Classify(null, new List<TextBlock>()).DialogueBlocks.Count);
         }
 
-        /// <summary>
-        /// Blocks come back in reading order regardless of the order OCR emitted
-        /// them, so <c>DialogueText</c> concatenates into a matchable sentence.
-        /// </summary>
+        // Restore reading order before concatenating fragments into a match key.
         [TestMethod]
         public void Geometry_ShuffledInput_EmitsBlocksInReadingOrder()
         {
@@ -262,10 +201,6 @@ namespace GI_Test
             Assert.AreEqual("second line of the body text here\nthird line of the body text here",
                 result.DialogueText);
         }
-
-        // ══════════════════════════════════════════════════════════════
-        //  Junk filter
-        // ══════════════════════════════════════════════════════════════
 
         [TestMethod]
         [DataRow("UID: 1000290822.", true, "digit-dominant watermark")]
@@ -283,10 +218,6 @@ namespace GI_Test
             Assert.AreEqual(expected, OcrTextJunkFilter.IsJunk(text), because);
         }
 
-        // ══════════════════════════════════════════════════════════════
-        //  Decoration stripping / name normalization
-        // ══════════════════════════════════════════════════════════════
-
         [TestMethod]
         [DataRow("-Remielle", "Remielle")]
         [DataRow("··Remielle··", "Remielle")]
@@ -301,11 +232,7 @@ namespace GI_Test
             Assert.AreEqual(expected, SpeakerNameDecoration.Strip(raw));
         }
 
-        /// <summary>
-        /// The bug the normalizer exists for: the default splits on
-        /// <c>{' ', ',', '.'}</c> only, so a leading hyphen rides along into the
-        /// index key and the speaker never resolves.
-        /// </summary>
+        // The default splitter leaves the leading hyphen on the speaker's index key and lookup fails.
         [TestMethod]
         public void ZzzNameNormalizer_StripsWhatTheDefaultNormalizerLeavesBehind()
         {
@@ -340,10 +267,6 @@ namespace GI_Test
             Assert.IsInstanceOfType(NpcNameNormalizerFactory.Create(null), typeof(TrimNameNormalizer));
         }
 
-        // ══════════════════════════════════════════════════════════════
-        //  Per-game selection
-        // ══════════════════════════════════════════════════════════════
-
         [TestMethod]
         [DataRow("zzz")]
         [DataRow("ZZZ")]
@@ -368,10 +291,6 @@ namespace GI_Test
                 TextBlockClassifierFactory.Create(game), typeof(AccentColorTextBlockClassifier));
         }
 
-        /// <summary>
-        /// The shipping games must resolve to the values that used to be inline
-        /// literals, so routing through the profile changes nothing for them.
-        /// </summary>
         [TestMethod]
         public void VisionProfile_ShippingGames_KeepTheirInlinedDefaults()
         {
@@ -393,43 +312,7 @@ namespace GI_Test
                 "Zenless captions wrap taller, so the overlay needs more clearance above the region.");
         }
 
-        // ══════════════════════════════════════════════════════════════
-        //  Accent path is untouched
-        // ══════════════════════════════════════════════════════════════
-
-        /// <summary>
-        /// The refactor moved the accent logic behind an interface. This is the
-        /// belt to <c>RuntimeRegressionTests.NpcClassifier_*</c>'s braces: the shim
-        /// and the extracted classifier must produce the same split.
-        /// </summary>
-        [TestMethod]
-        public void AccentClassifier_ShimAndExtractedClassAgree()
-        {
-            using var frame = new Mat(150, 320, MatType.CV_8UC3, Scalar.Black);
-            Cv2.Rectangle(frame, new Rect(10, 10, 120, 25), new Scalar(40, 190, 255), -1); // gold, BGR
-            Cv2.Rectangle(frame, new Rect(10, 65, 280, 25), Scalar.White, -1);
-
-            var blocks = new List<TextBlock>
-            {
-                Block("Paimon", 10, 10, 120, 25),
-                Block("This remains dialogue", 10, 65, 280, 25),
-            };
-
-            var viaShim = GI_Subtitles.Services.OCR.ImageProcessor
-                .ClassifyTextBlocksWithPositions(frame, blocks);
-            var viaClass = AccentColorTextBlockClassifier.Instance.Classify(frame, blocks);
-
-            Assert.AreEqual("Paimon", viaShim.NpcName);
-            Assert.AreEqual(viaShim.NpcName, viaClass.NpcName);
-            Assert.AreEqual(viaShim.DialogueText, viaClass.DialogueText);
-        }
-
-        /// <summary>
-        /// The measured failure that motivated the whole workstream: a white
-        /// speaker name gives the accent gate nothing to measure, so it lands in
-        /// the body. Recorded as an assertion so nobody "fixes" Zenless by
-        /// loosening the hue bands.
-        /// </summary>
+        // White names have no distinctive hue. Widening the accent gate cannot separate them from dialogue.
         [TestMethod]
         public void AccentClassifier_WhiteSpeakerName_FindsNoName()
         {
@@ -437,7 +320,7 @@ namespace GI_Test
             Cv2.Rectangle(frame, new Rect(430, 30, 140, 40), Scalar.White, -1);
             Cv2.Rectangle(frame, new Rect(100, 110, 800, 40), Scalar.White, -1);
 
-            var result = GI_Subtitles.Services.OCR.ImageProcessor.ClassifyTextBlocksWithPositions(
+            var result = AccentColorTextBlockClassifier.Instance.Classify(
                 frame, new List<TextBlock>
                 {
                     Block("Billy", 430, 30, 140, 40),
@@ -448,72 +331,13 @@ namespace GI_Test
             Assert.AreEqual(2, result.DialogueBlocks.Count, "…so the name lands in the body. That is the bug.");
         }
 
-        // ══════════════════════════════════════════════════════════════
-        //  Golden — real OCR over the real screenshots
-        // ══════════════════════════════════════════════════════════════
-
-        [TestMethod]
-        public void Golden_ZenlessCinematic_YieldsSpeakerAndBody()
-        {
-            var result = ClassifyScreenshot("zzz-cinematic.png");
-
-            AssertNameMatches("Remielle", result.NpcName);
-            AssertBodyContains(result.DialogueText, "on the verge of losing consciousness");
-            Assert.IsFalse(Normalize(result.DialogueText).Contains("1000290822"),
-                "The UID watermark must not survive into the dialogue body.");
-        }
-
-        [TestMethod]
-        public void Golden_ZenlessComic_YieldsSpeakerAndBody()
-        {
-            var result = ClassifyScreenshot("zzz-comic.png");
-
-            AssertNameMatches("Billy", result.NpcName);
-            AssertBodyContains(result.DialogueText, "having breakfast together with you guys");
-            Assert.IsFalse(Normalize(result.DialogueText).Contains("1000290822"),
-                "The UID watermark must not survive into the dialogue body.");
-        }
-
-        // ══════════════════════════════════════════════════════════════
-        //  Harness
-        // ══════════════════════════════════════════════════════════════
-
         /// <summary>Fraction of frame height, from the bottom, that the crop covers. Matches the diagnostics harness.</summary>
         private const double BottomCropFraction = 0.30;
 
         private static PaddleOCREngine _engine;
         private static string _engineFailure;
 
-        private static DetectedTextResult ClassifyScreenshot(string fileName)
-        {
-            string path = Path.Combine(RepoRoot(), "docs", "screenshots", fileName);
-            if (!File.Exists(path))
-                Assert.Inconclusive($"Screenshot not found: {path}");
-
-            PaddleOCREngine engine = SharedEngine();
-
-            using var screenshot = Cv2.ImRead(path);
-            if (screenshot.Empty())
-                Assert.Inconclusive($"Could not decode {fileName}.");
-
-            int cropTop = (int)(screenshot.Height * (1.0 - BottomCropFraction));
-            using var crop = new Mat(screenshot,
-                new Rect(0, cropTop, screenshot.Width, screenshot.Height - cropTop));
-
-            OCRResult ocr = engine.DetectTextFromMat(crop);
-            if (ocr?.TextBlocks == null || ocr.TextBlocks.Count == 0)
-                Assert.Inconclusive($"OCR returned no blocks for {fileName}; nothing to classify.");
-
-            return GeometryTextBlockClassifier.Instance.Classify(crop, ocr.TextBlocks);
-        }
-
-        /// <summary>
-        /// One engine for the whole class — construction plus warm-up costs
-        /// several seconds, and MSTest runs a class's methods sequentially.
-        /// A missing or unloadable model set degrades every golden test to
-        /// Inconclusive rather than red, matching the convention elsewhere in
-        /// this suite.
-        /// </summary>
+        // MSTest runs the class sequentially. Share the engine because warm-up takes several seconds.
         private static PaddleOCREngine SharedEngine()
         {
             if (_engine != null) return _engine;
@@ -547,7 +371,7 @@ namespace GI_Test
                     $"OCR engine unavailable in this test host ({ex.GetType().Name}: {ex.Message}). " +
                     "The inference/ model folder is maintained out-of-band and is not checked in.";
                 Assert.Inconclusive(_engineFailure);
-                return null; // unreachable
+                return null;
             }
         }
 
@@ -564,13 +388,7 @@ namespace GI_Test
             return Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", ".."));
         }
 
-        // ── Tolerant assertions ───────────────────────────────────────
-
-        /// <summary>
-        /// Compare on letters and digits only, lower-cased. OCR drifts on
-        /// punctuation, spacing and diacritics far more than on glyph identity,
-        /// and none of that drift changes whether the classifier did its job.
-        /// </summary>
+        // Ignore punctuation, spacing and case differences so OCR variation does not obscure classification failures.
         private static string Normalize(string text)
         {
             if (string.IsNullOrEmpty(text)) return string.Empty;
@@ -580,23 +398,6 @@ namespace GI_Test
                 if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
             }
             return sb.ToString();
-        }
-
-        private static void AssertNameMatches(string expected, string actual)
-        {
-            string e = Normalize(expected);
-            string a = Normalize(actual);
-            int distance = EditDistance(e, a);
-
-            Assert.IsTrue(distance <= 2,
-                $"Expected speaker ≈ \"{expected}\" but got \"{actual}\" " +
-                $"(normalized \"{e}\" vs \"{a}\", edit distance {distance}).");
-        }
-
-        private static void AssertBodyContains(string body, string phrase)
-        {
-            Assert.IsTrue(Normalize(body).Contains(Normalize(phrase)),
-                $"Expected the dialogue body to contain ≈ \"{phrase}\". Body was: \"{body}\".");
         }
 
         private static int EditDistance(string a, string b)

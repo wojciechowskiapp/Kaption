@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using GI_Subtitles.Services.Text;
 using GI_Subtitles.Services.Translation;
@@ -8,16 +9,12 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>Exact English → target lookup in the active translation pack. Never fuzzy.</summary>
     public interface ITranslationLookup
     {
         bool TryTranslateExact(string english, out string translated);
     }
 
-    /// <summary>
-    /// Exact original-key lookup in the live matcher (punctuation-only variants never answer):
-    /// a fuzzy hit would put another item's name on screen. Results are cached per matcher.
-    /// </summary>
+    // Require the original key. A fuzzy or punctuation-only match could show the wrong item name.
     public sealed class MatcherTranslationLookup : ITranslationLookup
     {
         private const int MaxCacheEntries = 20000;
@@ -28,13 +25,13 @@ namespace GI_Subtitles.Services.Characters
         private static readonly Regex SpaceBeforeBreak = new Regex(@"[ \t]+(?=\n)", RegexOptions.Compiled);
 
         private readonly Func<OptimizedMatcher> _current;
-        private readonly object _gate = new object();
-        private ConcurrentDictionary<string, string> _cache = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-        private OptimizedMatcher _cacheOwner;
-        // Keys with game markup or placeholders, by a hash of their plain text: the catalog stores descriptions
-        // plain, so an exact lookup misses them. Hashes, not strings, keep this small; built once per matcher.
-        private Dictionary<ulong, int> _plainKeys;
-        private OptimizedMatcher _plainKeysOwner;
+        private readonly ConditionalWeakTable<OptimizedMatcher, LookupCache> _caches = new();
+
+        private sealed class LookupCache(OptimizedMatcher matcher)
+        {
+            public readonly ConcurrentDictionary<string, string> Values = new(StringComparer.Ordinal);
+            public readonly Lazy<Dictionary<ulong, int>> PlainKeys = new(() => BuildPlainKeys(matcher));
+        }
 
         public MatcherTranslationLookup(Func<OptimizedMatcher> current)
         {
@@ -51,7 +48,8 @@ namespace GI_Subtitles.Services.Characters
             catch { return false; }
             if (matcher == null) return false; // pack still loading; don't cache the miss
 
-            var cache = CacheFor(matcher);
+            var lookup = _caches.GetValue(matcher, static m => new LookupCache(m));
+            var cache = lookup.Values;
             if (cache.TryGetValue(english, out string cached))
             {
                 translated = cached;
@@ -64,7 +62,7 @@ namespace GI_Subtitles.Services.Characters
                 // Catalog text has real line breaks where pack keys keep the game's literal "\n".
                 if (matcher.TryGetExactValue(english, out string value) ||
                     (english.IndexOf('\n') >= 0 && matcher.TryGetExactValue(english.Replace("\n", "\\n"), out value)) ||
-                    TryPlainKey(matcher, english, out value))
+                    TryPlainKey(matcher, lookup.PlainKeys.Value, english, out value))
                     result = ResolvePlaceholders(value);
             }
             catch (Exception ex)
@@ -77,10 +75,6 @@ namespace GI_Subtitles.Services.Characters
             return result != null;
         }
 
-        /// <summary>
-        /// The text with markup, Genshin's leading '#', device variants and extra spaces removed: the form the
-        /// character catalog stores. With <paramref name="keepPcVariant"/> the PC wording stays instead.
-        /// </summary>
         internal static string PlainText(string s, bool keepPcVariant = false)
         {
             if (string.IsNullOrEmpty(s)) return "";
@@ -92,7 +86,6 @@ namespace GI_Subtitles.Services.Characters
             return s.Trim();
         }
 
-        /// <summary>A pack value as the screen wants it: PC wording, real line breaks, no '#' marker.</summary>
         internal static string ResolvePlaceholders(string value)
         {
             if (string.IsNullOrEmpty(value)) return value;
@@ -109,19 +102,9 @@ namespace GI_Subtitles.Services.Characters
         private static bool NeedsPlainForm(string key) =>
             key.IndexOf('<') >= 0 || key.IndexOf('{') >= 0 || key.IndexOf("  ", StringComparison.Ordinal) >= 0;
 
-        private bool TryPlainKey(OptimizedMatcher matcher, string english, out string value)
+        private static bool TryPlainKey(OptimizedMatcher matcher, Dictionary<ulong, int> keys, string english, out string value)
         {
             value = null;
-            Dictionary<ulong, int> keys;
-            lock (_gate)
-            {
-                if (!ReferenceEquals(_plainKeysOwner, matcher))
-                {
-                    _plainKeysOwner = matcher;
-                    _plainKeys = BuildPlainKeys(matcher);
-                }
-                keys = _plainKeys;
-            }
             string plain = PlainText(english);
             if (plain.Length == 0 || !keys.TryGetValue(Hash(plain), out int slot)) return false;
             // A hash hit is confirmed against the slot's own key, so a collision can never answer.
@@ -151,7 +134,6 @@ namespace GI_Subtitles.Services.Characters
             return keys;
         }
 
-        // 64-bit FNV-1a: stable, cheap, and wide enough that the confirmation above almost never rejects.
         private static ulong Hash(string s)
         {
             ulong h = 14695981039346656037UL;
@@ -160,19 +142,6 @@ namespace GI_Subtitles.Services.Characters
                 h = (h ^ c) * 1099511628211UL;
             }
             return h;
-        }
-
-        private ConcurrentDictionary<string, string> CacheFor(OptimizedMatcher matcher)
-        {
-            lock (_gate)
-            {
-                if (!ReferenceEquals(_cacheOwner, matcher))
-                {
-                    _cacheOwner = matcher;
-                    _cache = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-                }
-                return _cache;
-            }
         }
     }
 }

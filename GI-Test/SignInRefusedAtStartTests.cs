@@ -10,12 +10,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A PC whose stored sign-in the server refuses must reach the sign-in, never the same dead window on every start
-    /// (2026-12-02: the device token died 30 days after its sign-in while heartbeats kept the device row and the PC's
-    /// own expiry alive). The stored activation lives in the
-    /// test run's temporary data root (TestEnvironment), never the real profile.
-    /// </summary>
+    // A rejected saved sign-in must return the player to sign-in.
+    // Test activation stays under the temporary data root.
     [TestClass]
     [DoNotParallelize] // one activation.dat per test process
     public class SignInRefusedAtStartTests
@@ -26,8 +22,7 @@ namespace GI_Test
         [TestMethod]
         public async Task PastItsExp_TheServerStillDecides_AndTheKeyItGivesIsStored()
         {
-            // Since 2026-12-02 the Worker accepts a signed token of a live, unrevoked device whatever its exp. The
-            // desktop must ask rather than send the player to the sign-in on its own clock.
+            // The Worker accepts signed tokens for active, unrevoked devices even past exp. Ask it before signing out.
             string jwt = Jwt(DateTimeOffset.UtcNow.AddDays(-20));
             ActivationStore.Save(Activation(jwt));
             string secret = Convert.ToBase64String(new byte[32]).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -102,10 +97,7 @@ namespace GI_Test
             finally { File.Delete(file); }
         }
 
-        /// <summary>
-        /// Back after more than the sign-in's 30 days: the server renews it without a window, only its refusal asks for a
-        /// sign-in, and without an answer the sign-in stays and Kaption opens.
-        /// </summary>
+        // After 30 days the server can renew silently. Keep the saved sign-in if the network is unavailable.
         [TestMethod]
         [DataRow(200, true, false)]
         [DataRow(401, false, true)]
@@ -124,7 +116,7 @@ namespace GI_Test
             Assert.AreEqual(!signedOut, ActivationStore.Load() != null);
         }
 
-        /// <summary>A sign-in made while the PC's clock ran ahead works again once the clock is right and the server answered.</summary>
+        // A corrected clock must allow a previously future-dated sign-in once the server accepts it.
         [TestMethod]
         public async Task ClockPutBack_TheNextAnswerOpensReadingAgain()
         {
@@ -139,7 +131,7 @@ namespace GI_Test
             Assert.IsFalse(license.ClockLooksWrong);
         }
 
-        /// <summary>The clock is put right while Kaption runs, after an answer it dated weeks ahead: "Try again" really asks.</summary>
+        // Correcting the clock after a future-dated response must not suppress a manual retry.
         [TestMethod]
         public async Task ClockPutBackWhileRunning_TryAgainAsksTheServer()
         {
@@ -156,7 +148,7 @@ namespace GI_Test
             Assert.AreEqual(2, server.Paths.Count);
         }
 
-        /// <summary>A PC months ahead: the server renews the sign-in, and here it is over already. The player hears about the date.</summary>
+        // A clock months ahead makes even a renewed token look expired. Report the date problem.
         [TestMethod]
         public async Task ClockMonthsAhead_IsSaid_NotTakenForASignOut()
         {
@@ -169,10 +161,7 @@ namespace GI_Test
             Assert.IsFalse(license.IsSignedOut);
         }
 
-        /// <summary>
-        /// The PC is removed on the site while the player plays: the running app learns it once, keeps the files it uses
-        /// open, and a late refusal of the old sign-in does not end the new one.
-        /// </summary>
+        // Device revocation must leave open files usable. A late refusal cannot invalidate a newer session.
         [TestMethod]
         public async Task RefusedWhilePlaying_IsASignOut_TheAppGoesOn_AndANewSignInStays()
         {
@@ -218,7 +207,7 @@ namespace GI_Test
             return a;
         }
 
-        /// <summary>A token shaped like the Worker's (HS256, exp in seconds); the signature is never checked here.</summary>
+        // The fixture follows the Worker's HS256 token format with exp in seconds. No signature check runs here.
         private static string Jwt(DateTimeOffset exp)
         {
             static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -226,7 +215,7 @@ namespace GI_Test
                    B64($"{{\"sub\":\"u\",\"purpose\":\"device_session\",\"jti\":\"j\",\"exp\":{exp.ToUnixTimeSeconds()}}}") + ".c2ln";
         }
 
-        /// <summary>Makes <paramref name="license"/> the app's own until disposed: FileProtectionFactory reads it there.</summary>
+        // FileProtectionFactory uses the app's active license.
         private static IDisposable UseLicense(LicenseService license)
         {
             var property = typeof(GI_Subtitles.App).GetProperty(nameof(GI_Subtitles.App.LicenseService));

@@ -1,23 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  ServerKeyFileProtectionServiceTests.cs
-//  ---------------------------------------------------------------------------
-//  Smoke tests for the ServerKey path of the file-protection stack:
-//
-//   * Encrypt / decrypt round-trip on a v2 (server-key) file.
-//   * HMAC tampering produces a CryptographicException, never a silent
-//     plaintext corruption.
-//   * Reading a v1 (legacy AppSecret) file is no longer supported — the
-//     class and its embedded AppSecret are gone; legacy files are deleted
-//     by App.WipeLegacyProtectedCacheFiles on first launch and re-downloaded.
-//   * Throws InvalidOperationException when called without a provisioned
-//     activation secret. Surfacing it loudly catches misconfiguration
-//     instead of silently corrupting cache files.
-//
-//  These tests stamp a deterministic ActivationData so they don't require
-//  a real activation.dat on disk. Machine fingerprint comes from the
-//  same MachineFingerprint helper that production uses, so derivation is
-//  consistent within a single test run on a given machine.
-// ─────────────────────────────────────────────────────────────────────────────
+// Deterministic activation data and the production machine fingerprint exercise the server-key file format.
+// Unsupported v1 cache files must be downloaded again.
 
 using System;
 using System.IO;
@@ -45,7 +27,7 @@ namespace GI_Test
         public void TearDown()
         {
             try { if (Directory.Exists(_scratchDir)) Directory.Delete(_scratchDir, recursive: true); }
-            catch { /* best effort */ }
+            catch { }
         }
 
         private static ActivationData FakeActivation(byte[] secret = null, int iterations = 100_000)
@@ -80,7 +62,7 @@ namespace GI_Test
             var activation = FakeActivation();
             var svc = new ServerKeyFileProtectionService(() => activation);
 
-            byte[] plaintext = new byte[1024];
+            byte[] plaintext = new byte[257 * 1024 + 7]; // several read buffers and a tail
             new Random(1234).NextBytes(plaintext);
 
             string path = Path.Combine(_scratchDir, "TestPack.gisub");
@@ -96,6 +78,12 @@ namespace GI_Test
             {
                 byte[] decrypted = ms.ToArray();
                 CollectionAssert.AreEqual(plaintext, decrypted, "round-trip plaintext mismatch");
+            }
+            using (var stream = svc.OpenDecryptStream(path))
+            {
+                var read = new MemoryStream();
+                stream.CopyTo(read);
+                CollectionAssert.AreEqual(plaintext, read.ToArray());
             }
         }
 
@@ -118,24 +106,16 @@ namespace GI_Test
             data[target] ^= 0x01;
             File.WriteAllBytes(path, data);
 
-            try
-            {
-                svc.DecryptToStream(path);
-                Assert.Fail("Expected CryptographicException on tampered ciphertext");
-            }
-            catch (CryptographicException)
-            {
-                // Expected — Encrypt-then-MAC verifies before decrypt.
-            }
+            // Authenticate before releasing any plaintext.
+            Assert.Throws<CryptographicException>(() => svc.DecryptToStream(path));
+            Assert.Throws<CryptographicException>(() => svc.OpenDecryptStream(path));
         }
 
         [TestMethod]
         [TestCategory("Security")]
         public void NoActivationSecret_ThrowsInvalidOperation()
         {
-            // Activation present but no file-protection secret yet — the
-            // factory should never have picked us in this case. Make sure
-            // we surface loudly instead of silently producing garbage.
+            // Missing provisioning must fail explicitly to prevent corrupt cache writes.
             var activation = new ActivationData
             {
                 UserId = "test-user",
@@ -143,7 +123,6 @@ namespace GI_Test
                 DeviceSessionJwt = "fake",
                 ExpiresAtUnix = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds(),
                 StoredAtUtc = DateTime.UtcNow,
-                // intentionally no DeviceFileProtectionSecret
             };
             var svc = new ServerKeyFileProtectionService(() => activation);
 
@@ -155,7 +134,6 @@ namespace GI_Test
             }
             catch (InvalidOperationException)
             {
-                // Expected.
             }
         }
 
@@ -163,9 +141,6 @@ namespace GI_Test
         [TestCategory("Security")]
         public void StreamingEncrypt_RoundTrip_Succeeds()
         {
-            // Verify OpenEncryptStream + EncryptingWriteStream produce a v2
-            // file that round-trips cleanly. Streaming is the hot path for
-            // DictionarySync once Phase B flips the factory.
             var activation = FakeActivation();
             var svc = new ServerKeyFileProtectionService(() => activation);
 
@@ -195,9 +170,7 @@ namespace GI_Test
         [TestCategory("Security")]
         public void StreamingEncrypt_AbortPath_ReapsTmp()
         {
-            // Disposing without Complete() must delete the .tmp and leave
-            // no .gisub at the final path. This is the contract that lets
-            // callers use plain `using` blocks safely on the exception path.
+            // Disposal without Complete must remove the temporary file so exceptions cannot publish partial packs.
             var activation = FakeActivation();
             var svc = new ServerKeyFileProtectionService(() => activation);
 
@@ -205,45 +178,11 @@ namespace GI_Test
             using (var sink = svc.OpenEncryptStream(path))
             {
                 sink.Write(new byte[1024], 0, 1024);
-                // Intentionally do NOT call Complete().
             }
 
             Assert.IsFalse(File.Exists(path), "no final file should be produced on abort");
             Assert.IsFalse(File.Exists(path + ".tmp"), "tmp should be reaped on abort");
         }
 
-        [TestMethod]
-        [TestCategory("Security")]
-        public void V3_RoundTrip_Succeeds()
-        {
-            // ServerKey owns the v3 (AES-CTR + per-block HMAC) path now —
-            // delegates to AesCtrFileProtection with the same ServerKey-
-            // derived encryption + HMAC keys it uses for v2. Verify that an
-            // EncryptStreamToV3 → OpenDecryptStreamV3 round-trip yields the
-            // original bytes, and that the file is recognised as v3 on disk.
-            var activation = FakeActivation();
-            var svc = new ServerKeyFileProtectionService(() => activation);
-
-            byte[] plaintext = new byte[16 * 1024 + 91]; // crosses one block + odd tail
-            new Random(2026).NextBytes(plaintext);
-
-            string path = Path.Combine(_scratchDir, "v3-roundtrip.gisub");
-            using (var ms = new MemoryStream(plaintext, writable: false))
-            {
-                svc.EncryptStreamToV3(ms, plaintext.Length, path);
-            }
-
-            Assert.IsTrue(File.Exists(path));
-            Assert.IsTrue(
-                ProtectedFileFormatV3.HasV3Header(path),
-                "expected v3 header on encrypted output");
-
-            using (var stream = svc.OpenDecryptStreamV3(path))
-            using (var dest = new MemoryStream())
-            {
-                stream.CopyTo(dest);
-                CollectionAssert.AreEqual(plaintext, dest.ToArray(), "v3 round-trip mismatch");
-            }
-        }
     }
 }

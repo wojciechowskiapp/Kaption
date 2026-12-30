@@ -10,13 +10,8 @@ using GI_Subtitles.Themes;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Setup's preview before the game is on screen: the picked game's sample line (games/&lt;id&gt;.json desktop.sample)
-    /// as it would play. A scene in the game's accent; at the bottom a dark dialogue band with the game's English line
-    /// under the speaker's name, as a game draws its dialogue box; above it the overlay's own
-    /// <see cref="SubtitleCard"/> with the speaker and the pack's Polish, shrunk to fit. The scene is the game's, so it
-    /// looks the same in both palettes. A chip says it is an example.
-    /// </summary>
+    // Use the selected game's manifest sample until a live preview is available.
+    // Label it as an example in both themes.
     public sealed class SampleLineFrame : Border
     {
         public static readonly DependencyProperty GameProperty = DependencyProperty.Register(nameof(Game), typeof(string),
@@ -28,32 +23,25 @@ namespace GI_Subtitles.Views.Shell
             {
                 var frame = (SampleLineFrame)d;
                 frame._chip.Text = (string)e.NewValue;
-                frame.Apply(); // the spoken name starts with it
+                frame.Apply();
             }));
 
-        /// <summary>Any GameId or alias of a listed game.</summary>
         public string Game { get => (string)GetValue(GameProperty); set => SetValue(GameProperty, value); }
-        /// <summary>The overlay's look (the player's own in a rerun, the default in a first run).</summary>
+        // First run uses the default style. Later previews use the player's settings.
         public OverlayStyle Look { get => (OverlayStyle)GetValue(LookProperty); set => SetValue(LookProperty, value); }
         public string Chip { get => (string)GetValue(ChipProperty); set => SetValue(ChipProperty, value); }
 
-        /// <summary>The line shown, or null when the game has none (the pane then keeps its empty text).</summary>
         public GameSampleLine Sample { get; private set; }
-        /// <summary>The scale the panel is drawn at after fitting.</summary>
         public double CardScale { get; private set; } = MaxScale;
-        /// <summary>The panel sits between the chip and the band at a readable scale, and the English line takes at most two rows.</summary>
         public bool Fits { get; private set; }
-        /// <summary>The game's speaker name shows in the band, as every listed game shows one in its dialogue box.</summary>
         public bool BandSpeakerShown => _bandSpeaker.Visibility == Visibility.Visible;
         public SubtitleCard Card { get; }
         public TextBlock English { get; }
         public Border Band { get; }
 
-        /// <summary>The largest the panel is drawn (PresetSwatch's scale), and the smallest before the Polish stops reading.</summary>
         public const double MaxScale = 0.46, MinScale = 0.4;
-        /// <summary>The game's line: about the Polish line's size at <see cref="MaxScale"/> (22 × 0.46 ≈ 10 px).</summary>
+        // Match the scaled Polish line at about 10 px (22 × 0.46).
         public const double EnglishSize = 10, BandSpeakerSize = 9;
-        /// <summary>The band: the game's dialogue box, near-opaque ink, so the white line reads on any scene.</summary>
         public static readonly Color BandColor = Color.FromArgb(0xEB, 0x07, 0x08, 0x0F);
         public static readonly Color EnglishColor = Color.FromRgb(0xF4, 0xF5, 0xF8);
         private const double Gap = 2, ChipReserve = 18, MaxEnglishRows = 2;
@@ -125,7 +113,6 @@ namespace GI_Subtitles.Views.Shell
             _bandSpeaker.Text = Sample?.Speaker ?? string.Empty;
             English.Text = Sample?.En ?? string.Empty;
 
-            // The player's face, outline, spacing and panel at the default size, which the pane's scale is set for.
             Card.ApplyStyle((Look ?? OverlayStyle.Default) with { Size = SubtitleOverlayDefaults.FontSize, Mark = false });
             Card.HeaderText.Text = Sample?.Speaker ?? string.Empty;
             Card.HeaderText.Visibility = string.IsNullOrEmpty(Sample?.Speaker) ? Visibility.Collapsed : Visibility.Visible;
@@ -136,7 +123,6 @@ namespace GI_Subtitles.Views.Shell
             InvalidateMeasure();
         }
 
-        /// <summary>The game's scene: its accent sinking into ink towards the dialogue band.</summary>
         private static Brush Scene(Color accent)
         {
             var ink = OverlayTokens.Get("Ink950", Color.FromRgb(0x0B, 0x0D, 0x17));
@@ -151,7 +137,7 @@ namespace GI_Subtitles.Views.Shell
         private static Color Mix(Color a, Color b, double t) => Color.FromRgb(
             (byte)Math.Round(a.R + (b.R - a.R) * t), (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
 
-        /// <summary>One picture for UI Automation, named by the chip, the speaker and both lines (set in Apply).</summary>
+        // Expose the example, speaker and both lines as a single accessible image.
         protected override AutomationPeer OnCreateAutomationPeer() => new SamplePeer(this);
 
         private sealed class SamplePeer : FrameworkElementAutomationPeer
@@ -173,10 +159,7 @@ namespace GI_Subtitles.Views.Shell
             return base.MeasureOverride(constraint);
         }
 
-        /// <summary>
-        /// The band first, at its fixed size (the English line never shrinks); then the largest panel scale at which the
-        /// Polish line, wrapped to the pane, sits between the chip and the band (the band always names the speaker).
-        /// </summary>
+        // Keep English at a fixed size and fit the Polish panel into the remaining space.
         private void Fit(Size pane)
         {
             double width = Math.Max(0, pane.Width - 16);
@@ -197,7 +180,8 @@ namespace GI_Subtitles.Views.Shell
                 double s = step;
                 Card.SubtitleText.MaxTextWidth = Card.HeaderText.MaxTextWidth = Math.Max(40, width / s - pad.Left - pad.Right);
                 Card.LayoutTransform = Transform.Identity;
-                // A width of its own per scale: the same constraint twice would return the first measure.
+                // A width of its own per scale: the same constraint
+                // twice would return the first measure.
                 Card.Measure(new Size(width / s, double.PositiveInfinity));
                 if (Card.DesiredSize.Height * s <= room && Card.DesiredSize.Width * s <= width + 0.5)
                 {

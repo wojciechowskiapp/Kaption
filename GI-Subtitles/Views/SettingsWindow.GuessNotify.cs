@@ -15,14 +15,9 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The guess game in Settings: the Start page's "Nowość w Kaption" card (Wuthering Waves and Endfield in Polish, the guess game),
-    /// the strip that shows a ranking notice's text, and the Help page's row with the notice switch. Nothing here polls;
-    /// MainWindow.GuessNotify.cs owns the standing reads and hands the notice over.
-    /// </summary>
     public partial class SettingsWindow
     {
-        /// <summary>The player opened the ranking from the strip: MainWindow starts the baselines again from now.</summary>
+        // Opening the ranking resets the baseline for future drops.
         public Action GuessLobbyOpened;
 
         private SpotlightRows _spotlightRows = SpotlightRows.None;
@@ -34,23 +29,10 @@ namespace GI_Subtitles.Views
         {
             _onboardingRanThisLaunch = App.FirstRunOutcome != OnboardingWindow.Outcome.None;
             SyncGuessNotifyToggle();
-            if (GuessCommunityBody != null)
-                GuessCommunityBody.Text = GuessCommunityText(L);
             GuessNotifySettings.EnabledChanged += OnGuessNotifyEnabledChanged;
             Loaded += (_, __) => _ = ShowSpotlightAsync();
             Closed += (_, __) => GuessNotifySettings.EnabledChanged -= OnGuessNotifyEnabledChanged;
         }
-
-        /// <summary>"Gendle, Stardle, Zendle and Wuwdle: …", from the listed games' manifests.</summary>
-        internal static string GuessCommunityText(Func<string, string, string> L)
-        {
-            string names = GuessNoticeText.JoinNames(GuessNoticeText.AllGuessNames(), " " + L("shell_Guess_And", "and").Trim() + " ");
-            string format = L("shell_Guess_Body_Format", "{0}: a new puzzle every day and a ranked leaderboard each month.");
-            try { return string.Format(CultureInfo.CurrentCulture, format, names); }
-            catch (FormatException) { return names; }
-        }
-
-        // ── Help: the switch ─────────────────────────────────────────────
 
         private void OnGuessNotifyEnabledChanged()
         {
@@ -71,20 +53,17 @@ namespace GI_Subtitles.Views
             finally { _syncingGuessToggle = false; }
         }
 
-        // XAML's IsChecked="True" fires this while the window is built: only the player's own change writes.
+        // XAML's IsChecked="True" fires this while the window is
+        // built: only the player's own change writes.
         private void GuessNotifyToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (!IsInitialized || _syncingGuessToggle) return;
             bool on = GuessNotifyToggle.IsChecked == true;
             GuessNotifySettings.Enabled = on;
-            Logger.Log.Info($"Guess ranking notices turned {(on ? "on" : "off")} on Help.");
+            Logger.Log.Info($"Guess ranking notices turned {(on ? "on" : "off")} on More.");
         }
 
-        private void GuessPlay_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(GuessLinks.Play(UiLanguage.Current));
-
-        // ── Start: the ranking strip ─────────────────────────────────────
-
-        /// <summary>Shows a ranking notice's text on Start (null hides it). Safe from any thread.</summary>
+        // Notifications can arrive on any thread.
         public void ShowGuessRankNotice(GuessNotice notice)
         {
             if (!Dispatcher.CheckAccess())
@@ -95,7 +74,6 @@ namespace GI_Subtitles.Views
             ApplyGuessRankStripTo(FindName, notice);
         }
 
-        /// <summary>The strip for a notice, or hidden for none. Static so the render tests run the app's own code.</summary>
         internal static bool ApplyGuessRankStripTo(Func<string, object> find, GuessNotice notice)
         {
             if (!(find("GuessRankStrip") is UIElement strip)) return false;
@@ -114,12 +92,10 @@ namespace GI_Subtitles.Views
 
         private void GuessRankTurnOff_Click(object sender, RoutedEventArgs e)
         {
-            GuessNotifySettings.Enabled = false; // the switch on Help and the poller follow through EnabledChanged
+            GuessNotifySettings.Enabled = false; // the switch on More and the poller follow through EnabledChanged
             Logger.Log.Info("Guess ranking notices turned off from the Start strip.");
             ShowGuessRankNotice(null);
         }
-
-        // ── Start: "Nowość w Kaption" ────────────────────────────────────
 
         private async Task ShowSpotlightAsync()
         {
@@ -132,14 +108,13 @@ namespace GI_Subtitles.Views
                 string wuwaId = GameRegistry.Current.FindByWireId("wuwa")?.GameId ?? "WuWa";
                 string endfieldId = GameRegistry.Current.FindByWireId("endfield")?.GameId ?? "Endfield";
                 bool endfieldSelected = string.Equals(GameRegionProfile.Get(game).GameId, endfieldId, StringComparison.Ordinal);
-                // A player who has the game selected while its pack is public has met it: the row never comes back,
-                // not even after they switch to another game.
+                // Selecting a game with a public pack dismisses its introduction permanently,
+                // even after switching away.
                 if (endfieldListed && endfieldSelected) SpotlightRules.MarkSeen(wuwa: false, guess: false, endfield: true);
                 var rows = SpotlightRules.Rows(SpotlightRules.FromConfig(new SpotlightInputs
                 {
                     SetupCompleted = Config.Get("SetupCompleted", false),
                     OnboardingRanThisLaunch = _onboardingRanThisLaunch,
-                    // The news card leads the once-cards the same way the 2.5 card does: one at a time.
                     Intro25Visible = Intro25Card?.Visibility == Visibility.Visible || WhatsNewLeadUp,
                     WuWaPolishListed = listed,
                     WuWaComing = PackAvailability.IsComing(wuwaId, "pl"),
@@ -150,18 +125,13 @@ namespace GI_Subtitles.Views
                     EndfieldGameVersion = endfieldVersion,
                     EndfieldSelected = endfieldSelected,
                 }));
-                ImageSource wuwaArt = rows.WuWa ? await AmbienceArt.LoadAsync(AmbienceArt.ForGame(wuwaId)).ConfigureAwait(true) : null;
-                ImageSource endfieldArt = rows.Endfield ? await AmbienceArt.LoadAsync(AmbienceArt.ForGame(endfieldId)).ConfigureAwait(true) : null;
-                ImageSource guessArt = rows.Guess ? await AmbienceArt.LoadAsync(AmbienceArt.ForGame(game)).ConfigureAwait(true) : null;
+                ImageSource wuwaArt = rows.WuWa ? await AmbienceArt.LoadSmallAsync(AmbienceArt.Scene(wuwaId, "game")).ConfigureAwait(true) : null;
+                ImageSource endfieldArt = rows.Endfield ? await AmbienceArt.LoadSmallAsync(AmbienceArt.Scene(endfieldId, "game")).ConfigureAwait(true) : null;
+                ImageSource guessArt = rows.Guess ? await AmbienceArt.LoadSmallAsync(AmbienceArt.Scene(game, "game")).ConfigureAwait(true) : null;
                 string guessName = GuessNoticeText.GuessNameOf(GameRegistry.Current.Find(game)?.Id) ?? "Gendle";
                 ApplySpotlightTo(FindName, rows, guessName, wuwaArt, guessArt, L, AccentOf(wuwaId), AccentOf(game), endfieldArt, AccentOf(endfieldId));
                 _spotlightRows = rows;
-                if (rows.Any && !_spotlightCounted)
-                {
-                    _spotlightCounted = true; // once per launch, whatever reruns this
-                    SpotlightRules.CountShown(rows);
-                    Logger.Log.Info($"Start spotlight shown (WuWa {rows.WuWa}, Endfield {rows.Endfield}, guess {rows.Guess}).");
-                }
+                CountSpotlight();
             }
             catch (Exception ex)
             {
@@ -169,13 +139,20 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // Only count a showing when Start is visible
+        // and no higher priority card occupies the slot.
+        private void CountSpotlight()
+        {
+            if (_spotlightCounted || _spotlightRows is not { Any: true } rows
+                || !StartPageInView() || !StartOnceCards.Shows(SpotlightCard)) return;
+            _spotlightCounted = true; // once per launch, whatever reruns this
+            SpotlightRules.CountShown(rows);
+            Logger.Log.Info($"Start spotlight shown (WuWa {rows.WuWa}, Endfield {rows.Endfield}, guess {rows.Guess}).");
+        }
+
         private Brush AccentOf(string game) =>
             TryFindResource(AccentKeyFor(game)) as Brush ?? new SolidColorBrush(GameLook.AccentOf(game));
 
-        /// <summary>
-        /// Fills the spotlight card for <paramref name="rows"/>; hidden when no row is left. Static so the render tests
-        /// run the app's own code (the art comes in decoded: the window loads it from the app's resources).
-        /// </summary>
         internal static bool ApplySpotlightTo(Func<string, object> find, SpotlightRows rows, string guessName, ImageSource wuwaArt,
                                               ImageSource guessArt, Func<string, string, string> L, Brush wuwaAccent, Brush guessAccent,
                                               ImageSource endfieldArt = null, Brush endfieldAccent = null)
@@ -192,7 +169,7 @@ namespace GI_Subtitles.Views
                             "Version {0} is ready. Pick the game and the subtitles download on their own.", rows.WuWaVersion);
                 if (find("SpotlightWuWaActionButton") is Button action)
                     action.Content = rows.WuWaAction == SpotlightWuWaAction.OpenGamePage
-                        ? L("shell_Spotlight_WuWa_Open", "Open Game and subtitles")
+                        ? L("shell_Spotlight_WuWa_Open", "Open Subtitles")
                         : L("shell_Spotlight_WuWa_Switch", "Switch to Wuthering Waves");
                 Thumb(find("SpotlightWuWaThumb") as Border, wuwaArt, wuwaAccent);
             }
@@ -250,7 +227,6 @@ namespace GI_Subtitles.Views
             if (SpotlightWuWaRow != null && wuwa) SpotlightWuWaRow.Visibility = Visibility.Collapsed;
             if (SpotlightEndfieldRow != null && endfield) SpotlightEndfieldRow.Visibility = Visibility.Collapsed;
             if (SpotlightGuessRow != null && guess) SpotlightGuessRow.Visibility = Visibility.Collapsed;
-            // The rows that stay close up: the first one visible has no gap above it.
             var gaps = SpotlightRules.RowGaps(_spotlightRows.WuWa, _spotlightRows.Endfield, _spotlightRows.Guess);
             if (SpotlightEndfieldRow != null) SpotlightEndfieldRow.Margin = new Thickness(0, gaps.Endfield, 0, 0);
             if (SpotlightGuessRow != null) SpotlightGuessRow.Margin = new Thickness(0, gaps.Guess, 0, 0);

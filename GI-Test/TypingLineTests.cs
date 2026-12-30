@@ -8,10 +8,8 @@ using OpenCvSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// While Genshin still types a line, the letters so far are often a whole short line of the pack, and its
-    /// translation flashed for 0.4 s before the right one. Texts from a replayed scene of Act V, 23 December 2026.
-    /// </summary>
+    // Replayed Genshin Act V dialogue from 23 December 2026. A partial line matched a complete short line
+    // and flashed the wrong translation for 0.4 seconds.
     [TestClass]
     public class TypingLineTests
     {
@@ -35,7 +33,7 @@ namespace GI_Test
         [DataRow("Another reader jo", "Another reader joins", "Another reader joins th", "Kolejny czytelnik dołącza do walki...", DisplayName = "the right line still shows while it is typed")]
         public void ReadOfAMovingPicture_ShowsOnlyALineItCanVouchFor(string read, string nextLook, string lookAfter, string shown)
         {
-            using var matcher = new OptimizedMatcher(Pack, "EN");
+            var matcher = new OptimizedMatcher(Pack, "EN");
             using Mat atRead = Frame(read, snowAt: 60);
             var rows = new List<TextBlockInfo> { new() { Text = read, BoundingRect = TextBox(read) } };
             var watch = new TypingWatch();
@@ -53,10 +51,7 @@ namespace GI_Test
             Assert.AreEqual(shown, resolver.Resolve(read, "", null, matcher, Pack, watch.HeldRead).Content ?? "");
         }
 
-        /// <summary>
-        /// A finished line that stands on the screen, where the hold would never end by itself: its subtitle left after
-        /// the panel's second without text, in the middle of the line.
-        /// </summary>
+        // A stationary final frame can hold indefinitely, letting the panel's one-second timeout erase a valid line.
         [TestMethod]
         [DataRow(true, true, DisplayName = "a line already on the screen stays, with sparkles beside it and reads that differ by a dash")]
         [DataRow(false, true, DisplayName = "one not shown yet shows at the second read that says the same")]
@@ -64,7 +59,7 @@ namespace GI_Test
         public void FinishedLine_IsNotKeptOffTheScreen(bool shownWhileTyped, bool sparkles)
         {
             const string Whole = "How can this be... But our souls are";
-            using var matcher = new OptimizedMatcher(Pack, "EN");
+            var matcher = new OptimizedMatcher(Pack, "EN");
             var watch = new TypingWatch();
             var resolver = new SubtitleResolver();
             string Shown(string read) => resolver.Resolve(read, "", null, matcher, Pack, watch.HeldRead).Content ?? "";

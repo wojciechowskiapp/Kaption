@@ -6,10 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Which GPU DirectML runs OCR on. Field report KAP-EF8C-C5CF: a hybrid laptop ran OCR on its Intel UHD
-    /// (adapter 0, it drives the panel), which read nothing, while its RTX 3050 Ti sat idle.
-    /// </summary>
+    // On a hybrid laptop the Intel UHD driving the panel read nothing while the RTX 3050 Ti was idle.
     [TestClass]
     public class OcrAdapterSelectorTests
     {
@@ -144,14 +141,12 @@ namespace GI_Test
             Assert.IsFalse(GpuAdapterInfo.LooksSoftware(flags: 0, vendorId: 0x1414, deviceId: 0x1));
         }
 
-        // ── Contracts against this machine's DXGI and ONNX Runtime ──────────────
-
         [TestMethod]
         public void Dxgi_RankingListsTheSameAdaptersAsEnumAdapters1()
         {
             var adapters = DxgiScreenCapture.EnumerateAdapters();
             if (adapters.Count == 0) Assert.Inconclusive("DXGI listed no adapters on this machine.");
-            // EnumAdapters1 order; an adapter whose description fails is skipped, so only "increasing" is guaranteed.
+            // EnumAdapters1 indices can have gaps when an adapter description fails.
             for (int i = 1; i < adapters.Count; i++)
                 Assert.IsTrue(adapters[i].Index > adapters[i - 1].Index, string.Join(" · ", adapters));
 
@@ -159,7 +154,7 @@ namespace GI_Test
             {
                 var ranking = DxgiScreenCapture.EnumerateAdapterLuidsByPreference(preference);
                 if (ranking == null) Assert.Inconclusive("IDXGIFactory6 is not available on this machine.");
-                // A wrong vtable slot would crash or return garbage; the same adapter set proves the call.
+                // A wrong vtable slot can return garbage. Compare against the known adapter set.
                 CollectionAssert.AreEquivalent(adapters.Select(a => a.Luid).ToList(), ranking.ToList(), preference.ToString());
             }
         }
@@ -180,8 +175,8 @@ namespace GI_Test
         [TestCategory("DirectML")]
         public void Ort_DirectMLDeviceId_IsAnEnumAdapters1Index()
         {
-            // dml_provider_factory.cc (v1.24.4) turns device_id into EnumAdapters1(device_id) and refuses
-            // the software adapter. If that ever changes, OcrAdapterSelector's index means something else.
+            // ONNX Runtime 1.24.4 maps device_id to EnumAdapters1(device_id) and rejects software adapters
+            // in dml_provider_factory.cc. The selector must return that same index.
             if (!DirectMLTestSupport.TryEnable(out string why)) Assert.Inconclusive(why);
             var adapters = DxgiScreenCapture.EnumerateAdapters();
             GpuAdapterInfo software = adapters.FirstOrDefault(a => a.IsSoftware);

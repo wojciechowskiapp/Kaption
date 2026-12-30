@@ -14,14 +14,10 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>One period of the site's week file: what it is, when it runs, and its article's path on the site.</summary>
     public sealed record WeekPeriod(string Game, string Kind, string Title, string Label, DateTimeOffset? StartsAt, DateTimeOffset EndsAt, string Path);
 
-    /// <summary>
-    /// kaption.one/data/today/week.json: the periods official posts state,
-    /// the same rows the site's today page lists, per language. Parsing is tolerant: a bad row is skipped, a bad file
-    /// is null.
-    /// </summary>
+    // data/today/week.json lists periods from official posts per language.
+    // Skip malformed rows independently.
     public sealed class TodayWeek
     {
         public const int Schema = 1;
@@ -72,8 +68,8 @@ namespace GI_Subtitles.Services.Today
                 if (string.IsNullOrWhiteSpace(game) || string.IsNullOrWhiteSpace(title) || path == null
                     || !path.StartsWith("/", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)) continue;
                 if (!Time(e, "endsAt", out var ends)) continue;
-                // No start (absent or null) means it runs already. A start that is there and cannot be read is a bad
-                // row: read as "no start" it would list something upcoming as running.
+                // Missing start means already running. Reject invalid dates
+                // to avoid showing future events early.
                 DateTimeOffset? starts = null;
                 if (e.TryGetProperty("startsAt", out var rawStart) && rawStart.ValueKind != JsonValueKind.Null)
                 {
@@ -93,15 +89,10 @@ namespace GI_Subtitles.Services.Today
             DateTimeOffset.TryParse(Str(e, name), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out at);
     }
 
-    /// <summary>
-    /// The week file, read at most once in <see cref="FreshFor"/> and kept on disk (%APPDATA%\Kaption\today-week.json).
-    /// Never throws: a failed read falls back to the last good copy, and without one the card has no "ending soon".
-    /// </summary>
+    // Keep the last good today-week.json on disk and omit the section if no usable copy exists.
     public static class TodayWeekData
     {
-        /// <summary>The site is rebuilt when news lands; a copy this old is read again.</summary>
         public static readonly TimeSpan FreshFor = TimeSpan.FromHours(6);
-        /// <summary>After a read that failed or gave an unreadable file, the next try waits this long (the copy on disk serves meanwhile).</summary>
         public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
         private static readonly SemaphoreSlim Gate = new(1, 1);
         private static DateTime _noTryBeforeUtc;
@@ -120,7 +111,7 @@ namespace GI_Subtitles.Services.Today
                 TodayWeek cached = TodayWeek.Parse(FarmTodayData.ReadText(File));
                 if (cached != null && IsFresh(WrittenUtc(), nowUtc)) return cached;
                 if (_lastRead is { } kept && IsFresh(kept.AtUtc, nowUtc)) return kept.Week;
-                // A failed read is not repeated by every caller that follows: they get the copy on disk for a while.
+                // Share the retry delay across callers so a failed read cannot cause repeated fetches.
                 if (!MayTry(nowUtc, _noTryBeforeUtc)) return cached ?? _lastRead?.Week;
                 try
                 {
@@ -157,10 +148,7 @@ namespace GI_Subtitles.Services.Today
         public static bool MayTry(DateTime nowUtc, DateTime noTryBeforeUtc) =>
             nowUtc >= noTryBeforeUtc || noTryBeforeUtc - nowUtc > RetryAfter;
 
-        /// <summary>
-        /// The stream as text, or null once it runs past <paramref name="maxBytes"/>: the decoded body is counted as
-        /// it arrives, so a response that unpacks to something huge is dropped before it is held in memory.
-        /// </summary>
+        // Bound decoded bytes as they arrive to prevent a compressed response from exhausting memory.
         public static async Task<string> ReadBoundedAsync(Stream body, int maxBytes, CancellationToken ct)
         {
             using var kept = new MemoryStream();
@@ -174,7 +162,6 @@ namespace GI_Subtitles.Services.Today
             return System.Text.Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length);
         }
 
-        /// <summary>A copy written within <see cref="FreshFor"/>, and not after the clock (a clock set back reads again).</summary>
         public static bool IsFresh(DateTime? writtenUtc, DateTime nowUtc) =>
             writtenUtc is DateTime w && w <= nowUtc.AddMinutes(5) && nowUtc - w < FreshFor;
 

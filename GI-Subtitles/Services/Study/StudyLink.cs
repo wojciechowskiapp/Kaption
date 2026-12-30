@@ -11,20 +11,16 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Services.Study;
 
-/// <summary>
-/// A lesson as a link to Kaption Learn. The lines sit after the '#', which a browser never sends to a server. The page
-/// refuses a link that breaks any limit below, so the oldest lines are left out until the rest fits.
-/// </summary>
+// Keep lesson lines in the URL fragment so the browser omits them from the request.
+// Drop the oldest lines until the link fits Kaption Learn's limits.
 internal static class StudyLink
 {
     private const int DataLimit = 40_000, LineLimit = 500, TextLimit = 600, NameLimit = 100, UnpackedLimit = 256 * 1024;
-    /// <summary>What Windows opens for certain as a whole address.</summary>
     private const int BriefLimit = 2_000;
 
     // Plain Polish letters instead of \u escapes; the result is never put into a page as text.
     private static readonly JsonWriterOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <param name="brief">Only the end of the talk, in an address Windows can open directly.</param>
     internal static string Url(StudyLesson lesson, string language, bool brief = false)
     {
         string page = UiLanguage.Normalize(language) == UiLanguage.Polish ? "pl/" : "";

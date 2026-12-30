@@ -4,10 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The CPU check behind the start-up line in app.log, and the one an older build would run before taking an update
-    /// that needs a newer CPU. The CPUID bits are Intel's (SDM vol. 2A, CPUID) and the levels Microsoft's .NET 11 list.
-    /// </summary>
+    // CPUID flags come from Intel SDM vol. 2A and CPU levels from Microsoft's .NET 11 list.
     [TestClass]
     public class CpuBaselineTests
     {

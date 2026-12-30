@@ -5,10 +5,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The one gate every come-back notice passes (Services/Notices/NoticeGate): what holds a notice back, the day's
-    /// cap for the whole app, the order when two wait, and a waiting notice that stops asking.
-    /// </summary>
     [TestClass]
     public class NoticeGateTests
     {
@@ -55,7 +51,6 @@ namespace GI_Test
             var ledger = new Ledger();
             var gate = new NoticeGate(ledger);
 
-            // Both fall due while the game is in front: both wait, and keep their place.
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.StaminaNearlyFull, true, false, Noon, () => GameInFront));
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.StoryReady, true, false, Noon.AddSeconds(5), () => GameInFront));
             Assert.IsTrue(gate.IsWaiting(NoticeKind.StoryReady, Noon.AddSeconds(6)));
@@ -67,7 +62,6 @@ namespace GI_Test
             gate.Shown(NoticeKind.StoryReady, t);
             Assert.AreEqual(1, gate.ShownToday(t));
 
-            // One at a time: the second waits out the gap, then shows.
             Assert.AreEqual(NoticeGateResult.TooSoon, gate.Ask(NoticeKind.StaminaNearlyFull, true, false, t.AddSeconds(10), () => Clear));
             var later = t + ledger.Gap;
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.StaminaNearlyFull, true, false, later, () => Clear));
@@ -91,11 +85,10 @@ namespace GI_Test
             Assert.IsFalse(gate.IsWaiting(NoticeKind.GuessRank, Noon.AddHours(1)), "a capped notice stays on Start; it holds nobody back");
             Assert.AreEqual(NoticeGateResult.CapReached, gate.Ask(NoticeKind.StoryReady, true, false, Noon.AddHours(2), Never), "the first in line is capped too");
 
-            // The kind's own answers come before the cap, and need no screen either.
             Assert.AreEqual(NoticeGateResult.Disabled, gate.Ask(NoticeKind.GuessRank, false, false, Noon.AddHours(1), Never));
             Assert.AreEqual(NoticeGateResult.KindShownToday, gate.Ask(NoticeKind.GuessRank, true, true, Noon.AddHours(1), Never));
 
-            // Subtitles that stopped need the player: that notice is not dropped, goes before the others, and counts.
+            // Stopped subtitles need attention. This notice takes priority and still counts toward the daily limit.
             var signedOut = Noon.AddHours(1);
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.SignedOut, true, false, signedOut, () => GameInFront));
             ledger.MaxPerDay = 9;
@@ -105,12 +98,10 @@ namespace GI_Test
             gate.Shown(NoticeKind.SignedOut, signedOut);
             Assert.AreEqual(3, gate.ShownToday(signedOut));
 
-            // A new local day starts from nothing.
             var tomorrow = Noon.AddDays(1);
             Assert.AreEqual(0, gate.ShownToday(tomorrow));
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.GuessRank, true, false, tomorrow, () => Clear));
 
-            // The setting is the cap: four a day lets a fourth through, zero lets none.
             ledger.MaxPerDay = 4;
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.GuessRank, true, false, Noon.AddHours(3), () => Clear));
             ledger.MaxPerDay = 0;
@@ -124,7 +115,6 @@ namespace GI_Test
             var gate = new NoticeGate(new Ledger());
             Assert.AreEqual(NoticeGateResult.GameInFront, gate.Ask(NoticeKind.StoryReady, true, false, Noon, () => GameInFront));
 
-            // While it keeps its place, a lower kind waits behind it.
             Assert.AreEqual(NoticeGateResult.Outranked, gate.Ask(NoticeKind.GuessRank, true, false, Noon.AddMinutes(1), () => Clear));
 
             // Its owner never asks again (the line was closed, the notice expired): the place lapses.
@@ -132,13 +122,11 @@ namespace GI_Test
             Assert.IsFalse(gate.IsWaiting(NoticeKind.StoryReady, lapsed));
             Assert.AreEqual(NoticeGateResult.Show, gate.Ask(NoticeKind.GuessRank, true, false, lapsed, () => Clear));
 
-            // An owner that says so frees the place at once.
             var other = new NoticeGate(new Ledger());
             Assert.AreEqual(NoticeGateResult.GameInFront, other.Ask(NoticeKind.StoryReady, true, false, Noon, () => GameInFront));
             other.Withdraw(NoticeKind.StoryReady);
             Assert.AreEqual(NoticeGateResult.Show, other.Ask(NoticeKind.StaminaNearlyFull, true, false, Noon.AddSeconds(1), () => Clear));
 
-            // A higher kind is never held back by a lower one that waits.
             var third = new NoticeGate(new Ledger());
             Assert.AreEqual(NoticeGateResult.GameInFront, third.Ask(NoticeKind.StaminaNearlyFull, true, false, Noon, () => GameInFront));
             Assert.AreEqual(NoticeGateResult.Show, third.Ask(NoticeKind.StoryReady, true, false, Noon.AddSeconds(1), () => Clear));

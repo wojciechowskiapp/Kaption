@@ -4,6 +4,21 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.3](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.3)
+
+- **The translation now lies on the dialogue.** It takes the place of the English lines, keeps still from one line to the next and takes its background from the scene. Want it the old way? Drag it off the dialogue, or choose In your own place under Subtitles › Look. If this can't work on your PC, the subtitles stay where you had them.
+- **Two new games: NTE and Silver Palace.** Kaption now shows Polish subtitles in Neverness to Everness and Silver Palace. Both are in beta: the story is translated, the answers you choose from are not yet, and 16:9 screens work best. Something looks wrong? Click Report a problem and tell us what you see.
+- **Your play statistics, on your account.** From this version on, Kaption adds up your time with subtitles, the lines they showed, quick translations, the hours you play and which characters spoke, and sends the numbers for each day and game to your account. Nothing you read is sent. It's on by default. To switch it off, go to More › Help › Privacy. You can delete the numbers on your account page.
+- **Codes and guides on Home, a shorter menu.** Home now shows the newest characters of your game, codes that work, endgame teams and other pages. Click a character to open the guide with builds and teams. Shortcuts, Tavern and Help are under More. Your settings stay as they were.
+- **Open another game, get its subtitles.** When you open another supported game, Kaption restarts in the tray and loads its subtitles by itself. You can turn this off under Subtitles › Game.
+- **Subtitles are ready sooner.** Kaption now loads the subtitles already on your PC first and checks for newer ones in the background. When a demanding game takes the whole processor, it also reads the dialogue faster than before.
+- **Easier on your PC.** When you aren't playing, Kaption waits next to the clock with about 120 MB of memory instead of over 1 GB. In Genshin Impact it needs about 340 MB less while you play, and a subtitle that stays on the screen no longer keeps your processor busy.
+- **Your game, right on Home.** Home and More now show the characters and places of the game you picked. Each tile has a sign that says where it leads.
+- **Marking the frame works on two screens.** With two screens of different scale, the picture for marking the dialogue frame no longer moves, and the frame stays where you put it. A character's page also stays where you are reading while it loads new data.
+- **Show us what went wrong.** In Send feedback you can now add a screenshot or another file. Kaption also adds its settings, your PC's details and how reading went, so we can find the cause sooner. The window lists what goes with your note.
+- **Path of Exile 2: far more item texts.** Ctrl+Q now explains most modifiers on weapons, armour, flasks and jewels in Path of Exile 2.
+- **Why this weapon, and what to use instead.** A character's guide now says why we put a set and a weapon first and what works instead. You also get a budget build, the upgrades worth having and tips for each team.
+
 ## [2.9.2](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.2)
 
 - **Subtitles recover after a reader error.** If the graphics card can’t run the text reader, Kaption tries the processor. When memory runs short, it frees what it no longer needs and tries again. If a file is blocked, the warning opens the right help page.
@@ -27,10 +42,10 @@ versions before 2.6.1.
 
 ## [2.7.0](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.7.0)
 
-- **Read dialogue in a second language.** For Genshin Impact or Honkai: Star Rail, open Game and subtitles → Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version.
+- **Read dialogue in a second language.** For Genshin Impact or Honkai: Star Rail, open Subtitles › Game › Subtitle packs › Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version.
 - **Spot the words you want to learn.** With English dialogue and Polish subtitles, open Learn and select “Subtitles and a word” or “Words only”. You see one pair at a time, like clues → wskazówki. Words you tick go first.
 - **Check who signed Kaption.** The installer, app and updater are digitally signed. To check the publisher in Windows, open the file’s Properties and select Digital Signatures.
-- **New messages in the Tavern.** In Chat settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.
+- **New messages in the Tavern.** In Tavern settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.
 - **Plan a lesson after playing.** In Learn, pick a course and set aside 20, 30 or 40 minutes. Select “Start lesson” to open it in your browser. The automatic option uses recent subtitles to suggest a topic on your device.
 - **Item modifiers in Path of Exile and Path of Exile 2.** Hover over an item, press the quick translation shortcut (Ctrl+Q by default) and select the English modifiers. Kaption shows common ones in Polish.
 - **Keep your latest game and language selection.** If you change your game or language while a subtitle pack is downloading, Kaption keeps your choice when the download finishes.
@@ -38,26 +53,26 @@ versions before 2.6.1.
 
 ## [2.6.8](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.8)
 
-- **Practise English in the Night Archive.** On Home, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish.
+- **Practise English in the Night Archive.** In the menu, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish.
 - **Keep the Tavern in Kaption.** Chat in the main window or pop the Tavern out without losing your draft. Use the plus button beside your message to open games and guides in your browser.
 
 ## [2.6.7](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.7)
 
-- **The Tavern, one click away.** Tavern now sits in the menu on the left, under Help, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Switch chat off in Chat settings: that also frees its shortcut.
+- **The Tavern, one click away.** Tavern now sits under More, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Turn chat off in Tavern settings to free up the shortcut.
 - **The chat shows in your screenshots.** Lightshot, Print Screen and recordings now catch the chat window and its tooltips like any other window. Kaption still never takes chat for game dialogue.
 - **Arena and the site, from the chat.** Arena by the message field opens kaption.one with a puzzle room ready to set up, and the button at the top of the chat opens the Tavern on the site. A room invitation in the chat shows its game and seats, with Join on the site.
 
 ## [2.6.6](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.6)
 
-- **The Tavern, right over your game.** Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.
-- **Your subtitle time, counted on this PC.** Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. The totals stay on this PC, nothing is sent, and only you see them, in your Tavern profile. Rather not? Switch off “Track subtitle time on this PC” under Help › Privacy.
+- **The Tavern, right over your game.** Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Turn chat off under More › Tavern › Tavern settings.
+- **Your subtitle time, counted on this PC.** Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. You see the totals in your Tavern profile. Since 2.9.3 Kaption also sends play statistics to your account. Rather not? Switch off “Play statistics on my account” under More › Help › Privacy: Kaption then stops counting and sending.
 - **All of your game's tools from Start.** The Game tools row on Start now ends with “All tools”: one click opens your game's page on kaption.one, with its guides and the rest of the tools. Codes come first in the row, so they stay in view when the window is narrow.
 
 ## [2.6.5](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.5)
 
-- **Start with Windows.** From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under Game and subtitles › Advanced › Startup.
-- **Read game screen, in Experiments.** Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in Help › Experiments and its button shows up on Characters.
-- **Quick translate opens the character's guide.** Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitle style.
+- **Start with Windows.** From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under More › App.
+- **Read game screen, in Experiments.** Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in More › Help › Experiments and its button shows up on Characters.
+- **Quick translate opens the character's guide.** Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitles › Look › Quick translate popup.
 - **Fix a line that already went by.** The window for fixing a subtitle now keeps the last 20 lines. When the conversation moves on before you can fix one, step back with “← Previous” or Alt+←, and your version goes to the line you picked.
 - **Library, quests and codes from Home.** A new row on Home, “Game tools”, opens the Library and the active codes for your game, and in Genshin Impact the list of quests that give Primogems, each with its guide. Pages on kaption.one now open in the language Kaption is set to.
 - **Teams from the characters you have.** In a character's guide, open Teams and pick “Match my roster”. Tick who you have and the teams you can build come first, each with who is still missing. Your picks stay on this PC.
@@ -74,8 +89,8 @@ versions before 2.6.1.
 
 ## [2.6.3](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.6.3)
 
-- **The dialogue frame sets itself.** Kaption places it on the game's window and moves it along with the window. A frame you drew stays yours. If it cuts long lines Kaption widens it, and you choose: “Keep it” or “Keep exactly my frame”. “Set automatically” on Game and subtitles hands the frame back to Kaption.
-- **Shortcuts at hand, in the game.** A small card over the game lists the four shortcuts you need most. Press one by accident and it says in a sentence what just happened; when no subtitle shows, it says why, right in the game. It never takes a click from the game. Ctrl+Shift+D (the default shortcut) brings it back, and the “In-game hints” switch on the Shortcuts tab turns it off.
+- **The dialogue frame sets itself.** Kaption places it on the game's window and moves it along with the window. A frame you drew stays yours. If it cuts long lines Kaption widens it, and you choose: “Keep it” or “Keep exactly my frame”. “Set automatically” under Subtitles › Game hands the frame back to Kaption.
+- **Shortcuts at hand, in the game.** A small card over the game lists the four shortcuts you need most. Press one by accident and it says in a sentence what just happened; when no subtitle shows, it says why, right in the game. It never takes a click from the game. Ctrl+Shift+D (the default shortcut) brings it back, and the “In-game hints” switch under More › Shortcuts turns it off.
 - **Star Rail: long lines read whole.** The frame in Honkai: Star Rail is wider and taller now, so long lines are read whole, the speaker's name included. Kaption also skips buttons on the map, like “Teleport”, so they don't show up as subtitles.
 - **Two small fixes.** After you change the dialogue frame, reading on the graphics card is back to full speed within a second, no restart needed. And the translation pack now saves on PCs where Windows reported an encryption error.
 

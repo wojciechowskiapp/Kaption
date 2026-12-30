@@ -22,17 +22,13 @@ using Size = System.Drawing.Size;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// SYNTHETIC pull history pages, drawn here. The layout, colours and font are made up for the fixture manifest
-    /// (GI-Test/Fixtures/games/table-reader.json); only the item names are a real game's (Fixtures/assist-table/
-    /// synthetic-names.json). A reader that passes on these has working plumbing. It says nothing about how well any
-    /// game's real screen is read: real captures replace these before phase 2.
-    /// </summary>
+    // Layout, colors and font are synthetic (Fixtures/games/table-reader.json). Only item names come from a game
+    // (Fixtures/assist-table/synthetic-names.json). These pages cannot establish accuracy on gameplay.
     internal sealed class SyntheticHistory
     {
         public sealed record Row(string Name, string Rank, DateTime Time)
         {
-            /// <summary>Another ink than the rank's own (a colour no rank has, a top row painted as a lower one).</summary>
+            // Simulate an unknown color or a top row painted in a lower rank's color.
             public Color? Ink { get; init; }
             /// <summary>Drawn on two lines, as a long name is in some languages.</summary>
             public bool Wrap { get; init; }
@@ -46,7 +42,7 @@ namespace GI_Test
             public int FadeWith;
             public string Filter = "Character Event";
             public bool NoPageNumber;
-            /// <summary>From 1: this row's name is drawn half in its own ink and half in the top rank's.</summary>
+            // One-based row with mixed normal and top-rank ink.
             public int TwoInks;
         }
 
@@ -77,10 +73,8 @@ namespace GI_Test
 
         public AssistTemplate Template() => AssistTemplate.FromBgr("history-mark", AnchorBlocks, AnchorSide, AnchorSide);
 
-        /// <summary>
-        /// A history, newest first: T a top-rank row, N a second-rank one, o any other. Single pulls 97 seconds apart
-        /// unless <paramref name="pullOf"/> puts rows into one pull (rows of one pull share its time).
-        /// </summary>
+        // Newest first, T is top rank, N second and o other. Single pulls are 97 seconds apart.
+        // Rows in a multi-pull share a timestamp.
         public List<Row> History(string pattern, Func<int, int> pullOf = null)
         {
             var rows = new List<Row>();
@@ -104,7 +98,6 @@ namespace GI_Test
             return box;
         }
 
-        /// <summary>Paints the history screen with one page of <paramref name="history"/> on it as the frame the capture holds.</summary>
         public void Draw(MemoryCapture frame, Rectangle client, IReadOnlyList<Row> history, int page, Shot shot = null)
         {
             shot ??= new Shot();
@@ -169,10 +162,6 @@ namespace GI_Test
         }
     }
 
-    /// <summary>
-    /// The pull history reader on synthetic pages, through the real watch with the real recognizer on the processor.
-    /// Plumbing, not accuracy: see <see cref="SyntheticHistory"/>.
-    /// </summary>
     [TestClass]
     public class PullHistoryReaderTests
     {
@@ -204,7 +193,6 @@ namespace GI_Test
             return free;
         }
 
-        /// <summary>The watch as the app runs it, on a memory frame of exactly the game's client size.</summary>
         private sealed class Rig
         {
             public long Now = 100_000;
@@ -264,8 +252,7 @@ namespace GI_Test
             Assert.AreEqual(400, reader.PeriodMs);
             Assert.IsTrue(_syn.Reader.Experimental);
 
-            // Phase 2 changes this, with a measured block and real captures in the corpus. Until then no player can
-            // meet the reader, whatever is in their Config.
+            // No shipped game enables this reader without measured geometry and real captures.
             foreach (GameManifest game in GameRegistry.Current.Listed)
             {
                 foreach (var entry in game.Desktop?.Assist?.Readers ?? new Dictionary<string, GameAssistReader>())
@@ -295,12 +282,10 @@ namespace GI_Test
                 Assert.AreEqual(PullVerdictKind.Complete, rig.Last.Kind, $"{size}: {rig.Last}");
                 Assert.AreEqual(12, rig.Last.Count);
                 Assert.AreEqual(3, rig.Last.PagesRead);
-                // A verdict is said once, not once a look.
                 Assert.AreEqual(3, rig.Read.Count, $"{size}");
                 Assert.AreEqual("Complete", rig.Read[^1].Text);
                 Assert.AreEqual(12, rig.Read[^1].Value);
 
-                // Flipping back changes nothing that is said.
                 rig.Show(history, 2);
                 rig.Show(history, 1);
                 Assert.AreEqual(3, rig.Read.Count, $"{size}");
@@ -330,7 +315,7 @@ namespace GI_Test
             var rig = new Rig(Sizes[0]);
             rig.Show(history, 1, holdMs: 3500);
             int said = rig.Read.Count;
-            // Page 2 is on screen for 300 ms: one look at most, and a page is read on the second look that matches.
+            // At most one look fits into 300 ms. A page needs two matching looks.
             rig.Show(history, 2, holdMs: 300);
             rig.Show(history, 3);
             Assert.AreEqual(PullGap.PageMissing, rig.Last.Why, "a page seen in passing must count as not read");
@@ -357,7 +342,6 @@ namespace GI_Test
                 Assert.IsNotNull(rig.Last, $"{c.Name}: the reader said nothing at all; a refusal is a verdict the player is told");
                 Assert.AreEqual(PullVerdictKind.Nothing, rig.Last.Kind, $"{c.Name}: {rig.Last}");
                 Assert.AreEqual(0, rig.Last.Count, c.Name);
-                // And nothing with a number was said on the way there.
                 Assert.IsTrue(rig.Read.All(r => ((PullVerdict)r.Detail).Kind == PullVerdictKind.Nothing), c.Name);
             }
         }
@@ -372,8 +356,7 @@ namespace GI_Test
         [TestMethod]
         public void ATopRowPaintedAsALowerOne_IsCaughtByTheRunCap()
         {
-            // The dangerous misread: the only top row among 95 looks like a second-rank row. The reader cannot see
-            // that; the count would run to 95, and no real history holds 90 rows without a top row.
+            // Mistaking the only top row for second rank would yield 95 misses. A real history cannot reach 90.
             string pattern = string.Concat(Enumerable.Repeat("ooooooooN", 7)) + "T" + string.Concat(Enumerable.Repeat("ooooooooN", 4));
             List<SyntheticHistory.Row> history = _syn.History(pattern);
             int top = pattern.IndexOf('T');
@@ -400,7 +383,7 @@ namespace GI_Test
             Assert.AreEqual(PullVerdictKind.Nothing, rig.Last.Kind);
             Assert.AreEqual(PullGap.FirstPageNotSeen, rig.Last.Why);
 
-            // The reader itself, look by look: the watch's clock is the test's, the reader's gap is the picture's own time.
+            // The watch uses the test clock but read gaps use frame timestamps.
             using IAssistReader reader = AssistReaders.Create(_syn.Game, "pulls", _syn.Reader);
             Rectangle box = _syn.BoxIn(rig.Client);
             DateTimeOffset at = DateTimeOffset.UtcNow;
@@ -420,15 +403,14 @@ namespace GI_Test
             Assert.AreEqual(5, first.Value, $"{first.Outcome} {first.Detail}");
             Assert.AreEqual(10, Look(2, rig.Client.Size, ref at).Value);
 
-            // Closed for five seconds and opened again on page 3: the earlier pages are gone.
+            // Reopening on page 3 invalidates pages from the earlier visit.
             at += TimeSpan.FromSeconds(5);
             var after = (PullVerdict)Look(3, rig.Client.Size, ref at).Detail;
             Assert.AreEqual(PullGap.FirstPageNotSeen, after.Why);
 
-            // Flipping back fills the chain again, from this opening's own pages only.
             Assert.AreEqual(PullGap.PageMissing, ((PullVerdict)Look(1, rig.Client.Size, ref at).Detail).Why);
             Assert.AreEqual(14, Look(2, rig.Client.Size, ref at).Value);
-            // The window changed size between two looks: places moved, the pages read before are not trusted.
+            // Resizing moves the rows, so discard pages captured at the old size.
             var resized = (PullVerdict)Look(3, new Size(1921, 1080), ref at).Detail;
             Assert.AreEqual(PullGap.FirstPageNotSeen, resized.Why);
         }
@@ -468,8 +450,7 @@ namespace GI_Test
         [TestMethod]
         public void TwoSureReadsThatDisagree_AreNotARead()
         {
-            // Every second recognition comes back with another last digit, as sure as the first: one of the two is
-            // wrong and nothing says which, so the page is not read.
+            // Equally confident results with different last digits cannot establish the count.
             List<SyntheticHistory.Row> history = _syn.History("ooNoT");
             int calls = 0;
             var rig = new Rig(Sizes[0], (Mat line, out string text, out float score) =>
@@ -517,13 +498,12 @@ namespace GI_Test
             Assert.AreEqual(0, wide.Host.Frame.Copies);
             Assert.AreEqual(0, wide.Read.Count);
 
-            // The right shape, another menu: the anchor is probed once a second and the table is never copied.
             var rig = new Rig(Sizes[0]);
             rig.Run(10_000);
             Assert.AreEqual(0, rig.Read.Count);
             Assert.IsTrue(rig.Host.Frame.Rectangles <= 11, $"{rig.Host.Frame.Rectangles} rectangles in ten seconds");
 
-            // One of Kaption's own windows over the list: the look is skipped, not read around.
+            // Skip an obscured list instead of reading around Kaption's windows.
             rig.Host.Own.Add(new Rectangle(600, 500, 400, 80));
             rig.Show(history, 1, holdMs: 5000);
             Assert.AreEqual(0, rig.Read.Count);
@@ -536,7 +516,6 @@ namespace GI_Test
             var rig = new Rig(Sizes[0]) { On = false };
             rig.Watch.SettingsChanged();
             Assert.IsFalse(rig.Watch.IsOn);
-            // The history is on screen the whole time: with the switch off that changes nothing.
             _syn.Draw(rig.Host.Frame, rig.Client, history, 1);
             rig.Run(1000);
             long before = GC.GetAllocatedBytesForCurrentThread();
@@ -616,12 +595,8 @@ namespace GI_Test
                 Assert.IsFalse(TableText.TryPageNumber(text, shape, out _, out _), text);
         }
 
-        /// <summary>
-        /// The bench: every row of a 60-row synthetic history against what was drawn, at three window sizes, and what
-        /// the reader costs. The numbers go to the test output and to %TEMP%\kaption-tests\pull-history-bench.txt.
-        /// Limits of the measurement: the frame is memory, not a DXGI texture; recognition runs on the processor;
-        /// the pages are synthetic.
-        /// </summary>
+        // Measure 60 synthetic rows at three sizes with CPU recognition and in-memory frames.
+        // These timings exclude DXGI texture access.
         [TestMethod]
         public void Bench_SyntheticPages_ZeroWrongRows_AndWhatTheReaderCosts()
         {
@@ -683,7 +658,6 @@ namespace GI_Test
                     + $"fingerprint {printTicks * ms / pageCount:0.00} ms; page read {readTicks * ms / pageCount:0} ms of which {lineReads / pageCount} recognitions at {(_lineTicks - line0) * ms / Math.Max(1, lineReads):0.0} ms"));
             }
 
-            // The tick itself, with the look held back so only the tick is timed.
             foreach (Size size in new[] { Sizes[0], new Size(3840, 2160) })
             {
                 var off = new Rig(size) { On = false };
@@ -711,7 +685,7 @@ namespace GI_Test
             Assert.AreEqual(history.Count * (Sizes.Length + 1), rowsRead);
         }
 
-        /// <summary>Ten simulated seconds; the time the capture ticks themselves took, per second, with each look run after its tick.</summary>
+        // Run each look after its tick to isolate capture cost per simulated second.
         private static (double MsPerSecond, int Copies) TickCost(Rig rig, List<SyntheticHistory.Row> history, double ms)
         {
             // Every tick holds a new frame, as over a moving game picture: the worst case for copies.

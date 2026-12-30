@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
-    <!-- CharacterOverviewView layout in the Ctrl+Q popup: narrow, and it never takes focus from the game. -->
+    <!-- Opening the popup must leave focus with the game. -->
     <sys:Double x:Key="Char_HeroHeight">156</sys:Double>
     <Thickness x:Key="Char_Gutter">16,0,16,0</Thickness>
     <Thickness x:Key="Char_ContentPadding">16,0,16,20</Thickness>

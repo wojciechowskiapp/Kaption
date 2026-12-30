@@ -9,6 +9,32 @@ namespace GI_Test;
 public sealed class SubtitleUsageTests
 {
     [TestMethod]
+    public void SwitchingAndExitingDrainTheNewestSnapshotForEachAccount()
+    {
+        var path = Directory.CreateTempSubdirectory("kaption-usage-");
+        try
+        {
+            var time = new DateTime(2026, 12, 16, 10, 0, 0);
+            var usage = new SubtitleUsage(path.FullName);
+            usage.Tick("first", null, time, 0);
+            for (int i = 0; i < 10; i++)
+            {
+                usage.Line("first", "game", time);
+                usage.Tick("first", null, time, i);
+            }
+            usage.Tick("second", null, time, 10);
+            usage.Line("second", "game", time);
+            usage.Flush();
+            var reopened = new SubtitleUsage(path.FullName);
+            reopened.Tick("first", null, time, 0);
+            Assert.AreEqual(10L, reopened.Year("first", 2026).Lines);
+            reopened.Tick("second", null, time, 0);
+            Assert.AreEqual(1L, reopened.Year("second", 2026).Lines);
+        }
+        finally { path.Delete(true); }
+    }
+
+    [TestMethod]
     public void BrokenHistoryIsPreservedAndOnlyNewActiveTimeIsRecorded()
     {
         var path = Directory.CreateTempSubdirectory("kaption-usage-");
@@ -45,17 +71,33 @@ public sealed class SubtitleUsageTests
             var time = new DateTime(2026, 12, 16, 10, 0, 0);
             string folder = Path.Combine(path.FullName, "usage");
             var usage = new SubtitleUsage(folder);
-            usage.Tick("account", "game", time, 0);
+            long clock = Environment.TickCount64; // the clock a failed save sets its next try by
+            usage.Tick("account", "game", time, clock);
             // Block directory creation just for the first periodic save.
             File.WriteAllText(folder, "busy");
-            for (int seconds = 10; seconds <= 120; seconds += 10)
+            for (int seconds = 10; seconds <= 150; seconds += 10)
             {
-                usage.Tick("account", "game", time.AddSeconds(seconds), seconds * 1000);
-                if (seconds == 60) File.Delete(folder);
+                usage.Tick("account", "game", time.AddSeconds(seconds), clock + seconds * 1000);
+                if (seconds == 60)
+                {
+                    Assert.Throws<IOException>(usage.Flush);
+                    File.Delete(folder);
+                }
             }
-            var reopened = new SubtitleUsage(folder);
-            reopened.Tick("account", null, time, 0);
-            Assert.AreEqual(120L, reopened.Year("account", 2026).Seconds);
+            long Saved()
+            {
+                var reopened = new SubtitleUsage(folder);
+                reopened.Tick("account", null, time, 0);
+                return reopened.Year("account", 2026).Seconds;
+            }
+            bool SavedByItself()
+            {
+                try { return Saved() >= 120; }
+                catch (IOException) { return false; } // read in the moment of the save
+            }
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(SavedByItself, TimeSpan.FromSeconds(10)), "the app has to try again by itself");
+            usage.Flush();
+            Assert.AreEqual(150, Saved(), "the failed minute counts once");
         }
         finally { path.Delete(true); }
     }
@@ -105,6 +147,7 @@ public sealed class SubtitleUsageTests
             usage.Tick("first", null, time.AddHours(3), 10800000);
             Assert.AreEqual(3L, usage.Year("first", 2026).Seconds);
             Assert.AreEqual(0L, usage.Year("second", 2027).Seconds);
+            usage.Tick("second", null, time, 0);
             var reopened = new SubtitleUsage(path.FullName);
             reopened.Tick("first", null, time, 0);
             var year = reopened.Year("first", 2027);

@@ -5,28 +5,19 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// The subtitle panel: a dark rounded panel with the speaker as a small tinted tag, the line under it (at most two
-    /// balanced lines) and, when answer translation is on, the answers. The overlay window and the Settings preview both
-    /// use this control, styled by <see cref="ApplyStyle"/>, so the preview shows exactly what the game will.
-    /// <para>The panel is drawn by this control rather than by Border: when a new line changes its size it follows in
-    /// <see cref="SubtitleOverlayDefaults.ResizeMs"/> from the edge nearest the game's dialogue instead of jumping, and its
-    /// tint darkens over bright scenes (<see cref="BackdropLuminance"/>). Part names are kept (SubtitleText, HeaderText,
-    /// AnswerText, AnswerSeparator) so code that looks them up by name, like the promo renderer, still finds them.</para>
-    /// </summary>
+    // The overlay and preview share this panel. Keep SubtitleText and HeaderText names for the renderer.
+    // Draw the panel directly so it can resize from the dialogue edge and darken over bright scenes.
     public class SubtitleCard : Border
     {
         public OutlinedTextBlock HeaderText { get; }
         public Border HeaderPill { get; }
-        /// <summary>One word pair to learn, right of the name (<see cref="ShowPair"/>).</summary>
         public OutlinedTextBlock WordText { get; }
         public Border WordPill { get; }
         public OutlinedTextBlock SubtitleText { get; }
-        public Border AnswerSeparator { get; }
-        public OutlinedTextBlock AnswerText { get; }
 
         /// <summary>The panel's drawn size while it follows a size change (NaN = the control's own size).</summary>
         public static readonly DependencyProperty PanelWidthProperty = DependencyProperty.Register(
@@ -40,6 +31,12 @@ namespace GI_Subtitles.Services.Rendering
         public static readonly DependencyProperty BackdropLuminanceProperty = DependencyProperty.Register(
             nameof(BackdropLuminance), typeof(double), typeof(SubtitleCard),
             new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        /// <summary>The panel lies on the game's own text: instead of the player's background it wears the colours of the scene behind it.</summary>
+        public static readonly DependencyProperty CoversGameTextProperty = DependencyProperty.Register(
+            nameof(CoversGameText), typeof(bool), typeof(SubtitleCard),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+        public bool CoversGameText { get => (bool)GetValue(CoversGameTextProperty); set => SetValue(CoversGameTextProperty, value); }
 
         public double PanelWidth { get => (double)GetValue(PanelWidthProperty); set => SetValue(PanelWidthProperty, value); }
         public double PanelHeight { get => (double)GetValue(PanelHeightProperty); set => SetValue(PanelHeightProperty, value); }
@@ -58,7 +55,6 @@ namespace GI_Subtitles.Services.Rendering
         private readonly NameRow _nameRow;
         private bool _tagOnly;
 
-        /// <summary>The panel holds a tag and no line.</summary>
         public bool ShowsOnlyTheTag => _tagOnly;
 
         public SubtitleCard()
@@ -96,32 +92,12 @@ namespace GI_Subtitles.Services.Rendering
                 VerticalAlignment = VerticalAlignment.Center,
                 BalanceLines = true,
             };
-            AnswerSeparator = new Border
-            {
-                Name = "AnswerSeparator",
-                Height = 1,
-                Visibility = Visibility.Collapsed,
-                Background = OverlayTokens.Brush(OverlayTokens.Separator),
-            };
-            AnswerText = new OutlinedTextBlock
-            {
-                Name = "AnswerText",
-                TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Left,
-                FontWeight = FontWeights.Normal,
-                Visibility = Visibility.Collapsed,
-                Foreground = OverlayTokens.Brush(OverlayTokens.Answer),
-                StrokeBrush = OverlayTokens.Brush(Color.FromArgb(0x50, 0, 0, 0)),
-            };
 
-            var stack = new StackPanel();
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             stack.Children.Add(_nameRow);
             stack.Children.Add(SubtitleText);
-            stack.Children.Add(AnswerSeparator);
-            stack.Children.Add(AnswerText);
             Child = stack;
 
-            // The tag shows only while the name is shown and has text (callers toggle HeaderText, as before).
             var visibility = DependencyPropertyDescriptor.FromProperty(VisibilityProperty, typeof(OutlinedTextBlock));
             var text = DependencyPropertyDescriptor.FromProperty(OutlinedTextBlock.TextProperty, typeof(OutlinedTextBlock));
             visibility.AddValueChanged(HeaderText, (_, __) => SyncHeaderPill());
@@ -133,7 +109,7 @@ namespace GI_Subtitles.Services.Rendering
 
         private void SyncHeaderPill()
         {
-            HeaderPill.Visibility = HeaderText.Visibility == Visibility.Visible && !string.IsNullOrEmpty(HeaderText.Text)
+            HeaderPill.Visibility = HeaderText.Visibility == Visibility.Visible && !string.IsNullOrEmpty(HeaderText.Text) && !_inTheGamesLine
                 ? Visibility.Visible : Visibility.Collapsed;
             SyncTagOnly();
         }
@@ -150,17 +126,68 @@ namespace GI_Subtitles.Services.Rendering
         private void ApplyTagOnly()
         {
             SubtitleText.Height = _tagOnly ? 0 : double.NaN;
-            // The name tag's own margin is the space under it.
             Padding = _tagOnly ? new Thickness(9 * Look.Scale, 6 * Look.Scale, 9 * Look.Scale, 0) : Look.Padding;
         }
 
+        /// <summary>The height of a text of one row at the size set now.</summary>
+        public double LineHeight(double pixelsPerDip) => OutlinedTextBlock.MeasureText("Ag", SubtitleText.FontSize, SubtitleText.FontFamily,
+            SubtitleText.FontWeight, FontStyles.Normal, double.PositiveInfinity, SubtitleText.StrokeThickness, pixelsPerDip).Height;
+
+        private bool _inTheGamesLine;
+        private double _shadeAbove = ShadeY, _shadeLeft = ShadeX;
+
         /// <summary>
-        /// Puts the pair right of the name, which never moves for it, or on a row of its own when nobody is named: over
-        /// the line, or under it when the panel's top is the fixed edge, so the text stays where it is being read. With
-        /// the line already up a pair wider than the panel is left out.
+        /// The text starts in the game's first row, whatever else changes. The speaker's name is not repeated: the game's own one stands
+        /// right above. <paramref name="above"/> is how far the background may fade out upwards without touching it. With
+        /// <paramref name="nameBeside"/> the name stands before the line: the text starts at the left edge, and nothing fades out over the name.
         /// </summary>
-        /// <param name="room">The widest the row may be when the line is painted together with its pair.</param>
-        /// <returns>True when the pair is on the panel.</returns>
+        public void StandInTheGamesLine(double paddingTop, double above, bool nameBeside = false)
+        {
+            _inTheGamesLine = true;
+            _shadeAbove = Math.Clamp(above, 1, ShadeY);
+            _shadeLeft = nameBeside ? 1 : ShadeX;
+            SetTextToTheLeft(nameBeside);
+            SyncHeaderPill();
+            if (WordPill.Visibility == Visibility.Visible) PlaceNameRow(under: true);
+            ((StackPanel)Child).VerticalAlignment = VerticalAlignment.Top;
+            Padding = new Thickness(Look.Padding.Left, paddingTop, Look.Padding.Right, 4);
+        }
+
+        // The panel can grow while the game types. Words set to the left stay where they are.
+        private void SetTextToTheLeft(bool left)
+        {
+            SubtitleText.TextAlignment = left ? TextAlignment.Left : TextAlignment.Center;
+            SubtitleText.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        }
+
+        public void LeaveTheGamesLine()
+        {
+            if (!_inTheGamesLine) return;
+            _inTheGamesLine = false;
+            (_shadeAbove, _shadeLeft) = (ShadeY, ShadeX);
+            SetTextToTheLeft(false);
+            ((StackPanel)Child).VerticalAlignment = VerticalAlignment.Center;
+            SyncHeaderPill();
+            if (WordPill.Visibility == Visibility.Visible) PlaceNameRow(under: HeaderPill.Visibility != Visibility.Visible && !GrowsUpward);
+            ApplyTagOnly();
+        }
+
+        private byte[] _scene;
+        private ImageSource _scenePicture; // drawn for _pictureOf, null after a change of the colours
+        private (double, double, double, double) _pictureOf;
+
+        /// <summary>Shows the colours of the scene behind the panel (<see cref="SceneBackdrop"/>). Repaints, and returns true, only when the change can be seen.</summary>
+        internal bool ShowScene(byte[] cells)
+        {
+            if (_scene == null) _scene = (byte[])cells.Clone();
+            else if (!SceneBackdrop.Follow(_scene, cells)) return false;
+            _scenePicture = null;
+            if (CoversGameText) InvalidateVisual();
+            return true;
+        }
+
+        // Add the word pair beside the name or on the free edge so the current subtitle stays put.
+        // Skip a pair that would widen an already visible panel.
         public bool ShowPair(string pair, bool lineIsUp, double room)
         {
             HidePair();
@@ -182,6 +209,17 @@ namespace GI_Subtitles.Services.Rendering
             PlaceNameRow(under: false);
         }
 
+        /// <summary>
+        /// The size of what the panel shows now. A new text marks only itself for measuring, so a plain Measure of the panel
+        /// would answer with the size of the line before.
+        /// </summary>
+        public Size MeasureNow(double width)
+        {
+            foreach (UIElement part in new UIElement[] { HeaderPill, WordPill, _nameRow, Child, this }) part.InvalidateMeasure();
+            Measure(new Size(width, double.PositiveInfinity));
+            return DesiredSize;
+        }
+
         private bool NameRowIsUnder => ((StackPanel)Child).Children.IndexOf(_nameRow) != 0;
 
         private void PlaceNameRow(bool under)
@@ -193,7 +231,6 @@ namespace GI_Subtitles.Services.Rendering
             parts.Insert(under ? parts.IndexOf(SubtitleText) + 1 : 0, _nameRow);
         }
 
-        /// <summary>The name in the middle and the pair on its right, never lower than the name alone.</summary>
         private sealed class NameRow : Panel
         {
             private const double Gap = 8;
@@ -236,7 +273,6 @@ namespace GI_Subtitles.Services.Rendering
             }
         }
 
-        /// <summary>Face, sizes, outline, shadow, spacing, panel tint and padding from a style.</summary>
         public void ApplyStyle(OverlayStyle style)
         {
             style ??= OverlayStyle.Default;
@@ -269,41 +305,29 @@ namespace GI_Subtitles.Services.Rendering
             WordText.StrokeThickness = HeaderText.StrokeThickness;
             WordText.Foreground = OverlayTokens.Brush(OverlayTokens.WordText);
 
-            AnswerText.FontFamily = family;
-            AnswerText.StrokeThickness = Math.Max(0.6, style.StrokeThickness * 1.2);
-
             CornerRadius = new CornerRadius(style.CornerRadius);
             HeaderPill.Padding = new Thickness(8 * style.Scale, 1 * style.Scale, 8 * style.Scale, 2 * style.Scale);
             HeaderPill.Margin = new Thickness(0, 0, 0, 6 * style.Scale);
-            // The edge is drawn inside the name tag's own height.
             WordPill.Padding = new Thickness(7 * style.Scale, Math.Max(0, HeaderPill.Padding.Top - 1), 7 * style.Scale, Math.Max(0, HeaderPill.Padding.Bottom - 1));
             PlaceNameRow(NameRowIsUnder);
             WordPill.BorderThickness = new Thickness(1);
             WordPill.Background = OverlayTokens.Brush(OverlayTokens.WordFill);
             WordPill.BorderBrush = OverlayTokens.Brush(OverlayTokens.WordEdge);
             ApplyTagOnly();
-            AnswerSeparator.Margin = new Thickness(0, 8 * style.Scale, 0, 6 * style.Scale);
             Background = OverlayTokens.Brush(OverlayTokens.Panel, (byte)Math.Clamp(style.BackgroundOpacity, 0, 255));
             ApplySpeakerTint();
             SetTextSize(style.Size);
         }
 
-        /// <summary>
-        /// The size the text is drawn at (the saved size, or what auto-shrink chose); the face scale and the tag's size
-        /// follow from it.
-        /// </summary>
+        // Scale both the face and speaker tag with the effective font size after shrinking.
         public void SetTextSize(double size)
         {
             double face = OverlayFonts.FaceScale(Look.FontFamily);
             SubtitleText.FontSize = Math.Max(1, size * face);
             HeaderText.FontSize = Math.Max(11, Math.Round(size * 0.68)) * face;
             WordText.FontSize = HeaderText.FontSize;
-            AnswerText.FontSize = Math.Max(12, size - 3) * face;
         }
 
-        /// <summary>
-        /// The speaker's tag colour: the element's hue when the app knows the speaker, else the neutral tag (null).
-        /// </summary>
         public void SetSpeakerHue(Color? hue)
         {
             _hasSpeakerHue = hue.HasValue;
@@ -319,7 +343,6 @@ namespace GI_Subtitles.Services.Rendering
                 HeaderPill.Background = OverlayTokens.Brush(h, 0x3D);
                 HeaderPill.BorderBrush = OverlayTokens.Brush(h, 0x66);
                 HeaderPill.BorderThickness = new Thickness(1);
-                // The hue lifted towards white, for text on the dark panel.
                 HeaderText.Foreground = OverlayTokens.Brush(Color.FromRgb(
                     (byte)(h.R + (255 - h.R) * 0.45), (byte)(h.G + (255 - h.G) * 0.45), (byte)(h.B + (255 - h.B) * 0.45)));
             }
@@ -335,19 +358,32 @@ namespace GI_Subtitles.Services.Rendering
             WordPill.CornerRadius = HeaderPill.CornerRadius;
         }
 
-        /// <summary>The panel colour actually drawn: the saved tint, darkened over bright scenes when allowed.</summary>
         public Brush EffectivePanelBrush()
         {
             if (Background is not SolidColorBrush solid) return Background;
-            if (!AutoDarken) return solid;
-            byte a = DarkenedAlpha(solid.Color.A, BackdropLuminance);
+            byte a = PanelAlpha(solid.Color.A, BackdropLuminance);
             return a == solid.Color.A ? solid : OverlayTokens.Brush(Color.FromArgb(a, solid.Color.R, solid.Color.G, solid.Color.B));
         }
 
+        private byte PanelAlpha(byte saved, double luminance) => AutoDarken ? DarkenedAlpha(saved, luminance) : saved;
+
+        private const int VisibleAlphaStep = 6;
+        private double _settledOn;
+
         /// <summary>
-        /// The panel's alpha over a scene of <paramref name="luminance"/> (0-1): unchanged on dark scenes, rising smoothly
-        /// to 232 (91 %) over bright ones, never lighter than the saved tint.
+        /// Follows the scene's brightness. A change nobody could see repaints nothing:
+        /// the animation draws the whole transparent window at the screen's refresh rate.
         /// </summary>
+        internal void SettleOnBackdrop(double luminance)
+        {
+            byte saved = Background is SolidColorBrush solid ? solid.Color.A : byte.MaxValue;
+            if (Math.Abs(PanelAlpha(saved, luminance) - PanelAlpha(saved, _settledOn)) < VisibleAlphaStep) return;
+            _settledOn = luminance;
+            BeginAnimation(BackdropLuminanceProperty, new DoubleAnimation(luminance, Fade(300)));
+        }
+
+        // Luminance ranges from 0 to 1. Increase alpha smoothly
+        // to 232 (91%) without lightening the saved tint.
         public static byte DarkenedAlpha(byte saved, double luminance)
         {
             const double from = 0.55, to = 0.85, max = 232;
@@ -365,6 +401,11 @@ namespace GI_Subtitles.Services.Rendering
             double ph = double.IsNaN(PanelHeight) ? h : PanelHeight;
             var rect = new Rect((w - pw) / 2, GrowsUpward ? h - ph : 0, Math.Max(0, pw), Math.Max(0, ph));
             var drawn = rect;
+            if (CoversGameText && _scene != null)
+            {
+                DrawSceneBehind(dc, drawn);
+                return;
+            }
             double r = Math.Min(CornerRadius.TopLeft, Math.Min(rect.Width, rect.Height) / 2);
             Pen pen = null;
             if (BorderBrush != null && BorderThickness.Left > 0)
@@ -377,11 +418,32 @@ namespace GI_Subtitles.Services.Rendering
             if (Look.Mark && !_tagOnly) DrawMark(dc, drawn);
         }
 
-        /// <summary>
-        /// The Kaption mark at the end of the band: part of the panel, so it moves, fades and is masked with it. Its
-        /// place comes from the layout the text already has; while the panel is still growing towards that layout
-        /// (<see cref="PanelWidth"/>) and does not reach the mark's place yet, the mark waits, so it is never over text.
-        /// </summary>
+        /// <summary>How far the background reaches past the panel on the game's text, in DIPs.</summary>
+        public const double ShadeX = 90, ShadeY = 10;
+
+        /// <summary>The part of the screen that the background covers for a panel in <paramref name="panel"/>, in pixels.</summary>
+        internal System.Drawing.Rectangle SceneArea(System.Drawing.Rectangle panel, double scale) => System.Drawing.Rectangle.FromLTRB(
+            (int)(panel.Left - _shadeLeft * scale), (int)(panel.Top - _shadeAbove * scale), (int)(panel.Right + ShadeX * scale), (int)(panel.Bottom + ShadeY * scale));
+
+        /// <summary>White letters keep a contrast of 7 to 1 on a scene this bright, and with an outline they need less.</summary>
+        internal double BrightestScene => Look.StrokeThickness > 0 ? 0.18 : 0.1;
+
+        // The game's letters are gone under it. Around it the background fades out, so it has no edge and looks like the game's own.
+        private void DrawSceneBehind(DrawingContext dc, Rect panel)
+        {
+            var area = new Rect(panel.X - _shadeLeft, panel.Y - _shadeAbove, panel.Width + _shadeLeft + ShadeX, panel.Height + _shadeAbove + ShadeY);
+            if (_scenePicture == null || _pictureOf != (area.Width, area.Height, _shadeAbove, _shadeLeft))
+            {
+                _pictureOf = (area.Width, area.Height, _shadeAbove, _shadeLeft);
+                var (columns, rows, pixels) = SceneBackdrop.Paint(_scene, area.Width, area.Height, _shadeLeft, ShadeX, _shadeAbove, ShadeY);
+                _scenePicture = BitmapSource.Create(columns, rows, 96, 96, PixelFormats.Pbgra32, null, pixels, columns * 4);
+                _scenePicture.Freeze();
+            }
+            dc.DrawImage(_scenePicture, area);
+        }
+
+        // Draw the mark with the panel so both fade and mask together.
+        // Wait for enough width to avoid covering text.
         private void DrawMark(DrawingContext dc, Rect drawn)
         {
             var mark = OverlayTokens.Mark;
@@ -401,7 +463,7 @@ namespace GI_Subtitles.Services.Rendering
             var now = info.NewSize;
             var was = _lastSize;
             _lastSize = now;
-            if (!SmoothResize || !MotionAllowed || was.Width <= 0 || was.Height <= 0 || !IsVisible || Opacity < 0.05)
+            if (!SmoothResize || CoversGameText || !MotionAllowed || was.Width <= 0 || was.Height <= 0 || !IsVisible || Opacity < 0.05)
             {
                 BeginAnimation(PanelWidthProperty, null);
                 BeginAnimation(PanelHeightProperty, null);
@@ -433,13 +495,9 @@ namespace GI_Subtitles.Services.Rendering
         /// <summary>Windows' "show animations" setting; off means every change lands at once.</summary>
         public static bool MotionAllowed => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
-        /// <summary>A fade length, or 0 when Windows animations are off.</summary>
         public static TimeSpan Fade(int ms) => MotionAllowed ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero;
 
-        /// <summary>
-        /// The panel's height for a one-line subtitle with a speaker at <paramref name="style"/>: where a typical line
-        /// sits, so a saved position keeps meaning the same place (see MainWindow's anchoring).
-        /// </summary>
+        // Anchor saved positions to a one-line subtitle with a speaker.
         public static double ReferenceHeight(OverlayStyle style, double pixelsPerDip = 1.0)
         {
             style ??= OverlayStyle.Default;

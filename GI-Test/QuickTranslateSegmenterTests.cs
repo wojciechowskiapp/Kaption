@@ -41,7 +41,7 @@ namespace GI_Test
         [ClassInitialize]
         public static void Init(TestContext _) => _matcher = new OptimizedMatcher(Dict, "EN");
 
-        private static MatchProbe Match(string text) => QuickTranslateSegmenter.ProbeWith(_matcher)(text);
+        private static MatchProbe Match(string text) => QuickTranslateSegmenter.ProbeWith(_matcher).Match(text);
 
         private static IReadOnlyList<QuickTranslateSegment> Run(params string[] lines) =>
             QuickTranslateSegmenter.Segment(lines, Match);
@@ -74,6 +74,10 @@ namespace GI_Test
                 "-", "12% increased Attack Speed",
                 "—", "18% increased Attack Speed",
                 "15% increased Energy Shield", "Recharge Rate",
+                "30% increased Armour", "Break Duration",
+                "9% increased Critical Hit Chance", "for Spells",
+                "12% increased Armour", "gained from Shields",
+                "10% increased Spirit", "Reservation Efficiency of Skills",
                 "24% increased Armour and Energy Shield", "Recovery Rate",
                 "20% increased Movement Speed", "per Frenzy Charge",
                 "-18% to Fire Resistance",
@@ -82,19 +86,23 @@ namespace GI_Test
                 "+73 to maximum Life",
             ]);
             var matches = segments.Where(s => s.IsMatched).Select(s => s.Translation).ToArray();
-            Assert.AreEqual(4, matches.Length, Dump(segments));
+            Assert.AreEqual(7, matches.Length, Dump(segments));
             StringAssert.Contains(matches[0], "+24%");
             CollectionAssert.AreEqual(new[] { "2", "19" },
                 System.Text.RegularExpressions.Regex.Matches(matches[1], "[0-9]+").Select(n => n.Value).ToArray());
             StringAssert.Contains(matches[1], "atak");
             StringAssert.Contains(matches[2], "atak");
-            StringAssert.Contains(matches[3], "+73");
+            StringAssert.Contains(matches[3], "ładowania");
+            StringAssert.Contains(matches[4], "rozbicia");
+            StringAssert.Contains(matches[5], "zaklęciem");
+            StringAssert.Contains(matches[6], "+73");
             string unknown = string.Join(" ", segments.Where(s => !s.IsMatched).Select(s => s.Source)).Replace('\n', ' ');
             StringAssert.Contains(unknown, "per Frenzy Charge");
             StringAssert.Contains(unknown, "40% increased Physical Damage taken");
             StringAssert.Contains(unknown, "- 12% increased Attack Speed");
             StringAssert.Contains(unknown, "— 18% increased Attack Speed");
-            StringAssert.Contains(unknown, "15% increased Energy Shield Recharge Rate");
+            StringAssert.Contains(unknown, "12% increased Armour gained from Shields");
+            StringAssert.Contains(unknown, "10% increased Spirit Reservation Efficiency of Skills");
             StringAssert.Contains(unknown, "24% increased Armour and Energy Shield Recovery Rate");
             StringAssert.Contains(unknown, "-18% to Fire Resistance");
         }
@@ -153,8 +161,7 @@ namespace GI_Test
             Assert.AreEqual("OPIS-ATAK", segs[0].Translation);
         }
 
-        // Genshin Normal Attack panels: every description starts with the bare header
-        // (itself a key) and many share the first sentence, so the key is only unique later.
+        // Genshin Normal Attack is itself a key. Many skills also share the first sentence.
         private const string NaA = "Normal Attack\nPerforms up to 5 rapid strikes.\nCharged Attack\nConsumes Stamina to fire a piercing arrow.\nPlunging Attack\nPlunges from mid-air to strike the ground.";
         private const string NaB = "Normal Attack\nPerforms up to 5 rapid strikes.\nCharged Attack\nConsumes Stamina to unleash a flurry of icy slashes.\nPlunging Attack\nPlunges from mid-air to strike the ground.";
         private const string NaC = "Normal Attack\nPerforms up to 5 rapid strikes.\nCharged Attack\nConsumes Stamina to dash forward and cut through enemies.\nPlunging Attack\nPlunges from mid-air to strike the ground.";
@@ -180,8 +187,7 @@ namespace GI_Test
         [TestMethod]
         public void AmbiguousFuzzyPrefix_IsNotGuessed()
         {
-            // Two keys share a long opening; OCR misread one letter and the selection stops
-            // inside the shared part, so either key could be meant. Showing one would be a guess.
+            // A single OCR error within the shared prefix gives no evidence for choosing either skill.
             var dict = new Dictionary<string, string>
             {
                 ["Increases the DMG dealt by allies by a large amount for several turns. Afterwards, heals all allies."] = "LECZY",

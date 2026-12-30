@@ -5,11 +5,7 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Every shipped OCR profile must resolve to files that exist both in the
-    /// repo and in the build output, or the release ships a fallback that
-    /// cannot load.
-    /// </summary>
+    // Check both source and output so a release cannot ship an unusable fallback.
     [TestClass]
     public class OcrModelAssetTests
     {
@@ -72,7 +68,7 @@ namespace GI_Test
         {
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             string screenshotPath = Path.Combine(
-                Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", "..")), "docs", "screenshots", "hero-dialog.jpg");
+                Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", "..")), "GI-Test", "Fixtures", "scenes", "linlang-shop.jpg");
             OcrModelProfile profile = OcrModelProfiles.Resolve(OcrModelProfiles.CompatibilityId, "EN");
             var parameters = new OCRParameter
             {

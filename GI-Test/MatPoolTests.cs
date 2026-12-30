@@ -6,10 +6,6 @@ using OpenCvSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Unit tests for <see cref="MatPool"/>. Covers the shape-keyed rent/return contract and
-    /// native-resource cleanup used by the OCR diff and preprocessing pipeline.
-    /// </summary>
     [TestClass]
     public class MatPoolTests
     {
@@ -86,8 +82,7 @@ namespace GI_Test
         {
             using (var pool = new MatPool())
             {
-                // Simulate the production pattern: rent blank, Cv2 op allocates inside,
-                // then return — subsequent RentBlank shouldn't keep reusing a shaped Mat.
+                // OpenCV can allocate inside a blank Mat. Return it under its new shape.
                 var blank = pool.RentBlank();
                 using (var a = new Mat(10, 10, MatType.CV_8UC1, Scalar.All(255)))
                 using (var b = new Mat(10, 10, MatType.CV_8UC1, Scalar.All(0)))
@@ -97,7 +92,6 @@ namespace GI_Test
                 Assert.AreEqual(10, blank.Rows);
                 pool.Return(blank);
 
-                // Next RentBlank should NOT give us the shaped Mat — keyed by shape now.
                 var blank2 = pool.RentBlank();
                 try
                 {
@@ -130,7 +124,6 @@ namespace GI_Test
                 Assert.IsTrue(pool.Count <= MatPool.MaxPerKey,
                     $"Pool exceeded MaxPerKey={MatPool.MaxPerKey}: actual={pool.Count}");
 
-                // Surplus Mats should be disposed — verify the 3 non-cached ones.
                 int disposedCount = 0;
                 for (int i = 0; i < overflow; i++)
                 {
@@ -159,7 +152,7 @@ namespace GI_Test
                 var mat = pool.Rent(8, 8, MatType.CV_8UC1);
                 mat.Dispose();
 
-                pool.Return(mat); // must not throw, must not re-cache
+                pool.Return(mat);
 
                 Assert.AreEqual(0, pool.Count);
             }
@@ -221,7 +214,7 @@ namespace GI_Test
                     }
                 });
 
-                // Bag.Count race permits brief overshoot; cap at 2x for test stability.
+                // Concurrent counts can race, so allow a temporary overshoot up to twice the cap.
                 Assert.IsTrue(pool.Count <= MatPool.MaxPerKey * 2,
                     $"Pool overfilled under contention: {pool.Count}");
             }

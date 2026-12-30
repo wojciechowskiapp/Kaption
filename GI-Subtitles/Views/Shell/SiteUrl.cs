@@ -30,13 +30,13 @@ namespace GI_Subtitles.Views.Shell
                 !uri.IsDefaultPort || uri.UserInfo.Length != 0) return url;
             string route = Uri.UnescapeDataString(uri.AbsolutePath).ToLowerInvariant();
             if (route.StartsWith("/pl/", StringComparison.Ordinal)) route = route[3..];
-            // Static pages end in a slash, with a few older links still using the short form.
             if (!route.EndsWith('/') && route is not ("/how-to/region" or "/referrals" or "/legal/eula" or "/legal/privacy"))
                 return url;
             if (route.Split('/')[1] is "api" or "data" or "auth" or "login" or "download" or "download-return"
                 or "pobierz" or "releases" or "discord") return url;
 
-            // Keep the original query encoding, order and fragment. Remove stale hints before adding ours.
+            // Keep the original query encoding, order and fragment.
+            // Remove stale hints before adding ours.
             int hash = url.IndexOf('#');
             string fragment = hash < 0 ? "" : url[hash..];
             string page = hash < 0 ? url : url[..hash];

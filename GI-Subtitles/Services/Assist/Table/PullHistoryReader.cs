@@ -5,23 +5,15 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Assist.Table
 {
-    /// <summary>
-    /// The pull count as a reader of the screen watch: while the player has the game's pull history open, each page
-    /// they flip to is read once it stands still, and the pages read so far say how many pulls lie between the
-    /// newest row and the last top-rarity one, or what is still missing. Nothing is kept: the pages are forgotten when the screen
-    /// closes, when the window changes size and when the list's filter changes, and nothing is written or sent.
-    /// Which game it is, where its rows are and what its ranks look like is the manifest's; this class knows no game.
-    /// </summary>
+    // Keep pages only in memory while this history stays open. Discard them on resize or filter change.
+    // Never save or send page contents or pull counts.
     public sealed class PullHistoryReader : IAssistReader
     {
-        /// <summary>
-        /// Looks further apart than this are two openings of the screen: the pages of the first are dropped. A screen
-        /// that closed is not looked at for at least two probes, so the least is above that; a reader with a long
-        /// period waits two of its own periods (<see cref="Gap"/>).
-        /// </summary>
+        // Allow at least two screen probes or two reader periods
+        // before treating a gap as a new session.
         public static readonly TimeSpan LeastGap = TimeSpan.FromSeconds(3);
         public const int MinPeriodMs = 200, MaxPeriodMs = 5000, DefaultPeriodMs = 500;
-        /// <summary>How far two ink grids may be apart (<see cref="PullChain.SignatureDistance"/>) and still be the same name or the same filter: a tenth of the ink.</summary>
+        // Allow a tenth of the ink to differ when comparing names or filters.
         public const int SignatureTolerance = 25;
 
         private readonly GameManifest _game;
@@ -53,7 +45,6 @@ namespace GI_Subtitles.Services.Assist.Table
             Gap = TimeSpan.FromMilliseconds(Math.Max(LeastGap.TotalMilliseconds, PeriodMs * 2 + 1000));
         }
 
-        /// <summary>The reader for a manifest entry, or null when the entry lacks something it needs (it then stays off).</summary>
         public static PullHistoryReader ForGame(GameManifest game, string id, GameAssistReader spec)
         {
             GameAssistCanvas canvas = game?.Desktop?.Assist?.Canvas;
@@ -68,7 +59,6 @@ namespace GI_Subtitles.Services.Assist.Table
         public string Screen => _spec.Screen;
         public int PeriodSeconds => (PeriodMs + 999) / 1000;
         public int PeriodMs { get; }
-        /// <summary>How far apart two looks may be and still belong to one opening of the screen.</summary>
         public TimeSpan Gap { get; }
         // A subtitle or a card over the list: the look is skipped, never read around.
         public bool BlacksOutOwnWindows => false;
@@ -100,7 +90,6 @@ namespace GI_Subtitles.Services.Assist.Table
 
             if (page.Filter != null)
             {
-                // Another list than the one the pages so far belong to: they prove nothing about this one.
                 if (_filter != null && PullChain.SignatureDistance(_filter, page.Filter) > SignatureTolerance) _chain.Reset();
                 _filter = page.Filter;
             }

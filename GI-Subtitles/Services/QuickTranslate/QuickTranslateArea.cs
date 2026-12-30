@@ -5,16 +5,14 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Media.Imaging;
 using GI_Subtitles.Core.Config;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Core.Pooling;
 using GI_Subtitles.Services.Detection;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.QuickTranslate
 {
-    /// <summary>
-    /// The last area picked with Ctrl+Q, in physical pixels, so "translate the last area again"
-    /// survives restarts. An area no longer fully on screen is treated as missing.
-    /// </summary>
+    // Remember the selection in physical pixels across restarts. Discard it if any part is off screen.
     public static class QuickTranslateArea
     {
         public const string ConfigKey = "QuickTranslateLastArea";
@@ -48,10 +46,7 @@ namespace GI_Subtitles.Services.QuickTranslate
             return true;
         }
 
-        /// <summary>
-        /// The picker's physical-pixel rect, rounded. False for a cancel (<see cref="System.Windows.Rect.Empty"/>),
-        /// a non-finite value, or a side under <see cref="MinSide"/> once rounded.
-        /// </summary>
+        // Treat nonfinite values or a side below MinSide after rounding as cancellation.
         public static bool TryFromPicker(System.Windows.Rect picked, out Rectangle selection)
         {
             selection = Rectangle.Empty;
@@ -68,11 +63,8 @@ namespace GI_Subtitles.Services.QuickTranslate
             return true;
         }
 
-        /// <summary>
-        /// Take the selected physical pixels from the frame shown while dragging, never from a later screen.
-        /// A pick outside that frame (including a drag across its edge) is a cancel. The caller returns the
-        /// bitmap to the same pool as a normal quick-translate capture.
-        /// </summary>
+        // Crop the frame the player saw during the drag. Cancel if the selection extends beyond it.
+        // Return the bitmap to the quick translation pool.
         internal static Bitmap Crop(BitmapSource pixels, Point origin, Rectangle area)
         {
             if (pixels == null || area.Width < MinSide || area.Height < MinSide ||
@@ -120,7 +112,7 @@ namespace GI_Subtitles.Services.QuickTranslate
                 string key = Key(itemGame);
                 // Older installs had one area for dialogue. Never lend it to a new item reader.
                 if (itemGame == null && !Config.Has(key)) key = ConfigKey;
-                return TryParse(Config.Get(key, ""), System.Windows.Forms.SystemInformation.VirtualScreen, out area);
+                return TryParse(Config.Get(key, ""), DesktopState.VirtualScreen, out area);
             }
             catch (Exception ex)
             {

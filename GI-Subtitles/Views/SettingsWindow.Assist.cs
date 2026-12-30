@@ -11,16 +11,12 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Settings, "In-game helper": what Kaption may read off the game screen besides the dialogue. Every reader of the
-    /// selected game with one sentence and its own switch (off until switched on), what has been read, and one button
-    /// that forgets it. The Diagnostics switch for sample pictures lives on the Help page. The words and the rows are
-    /// Services/Assist/AssistCardModel.cs; the reading itself is the screen watch's (MainWindow.Assist.cs).
-    /// </summary>
+    // Each screen reader requires separate opt-in.
+    // Sample images have their own diagnostic switch.
     public partial class SettingsWindow
     {
         private bool _syncingAssist;
-        /// <summary>The game whose last "delete what was read" left a file behind; the card says so until it works.</summary>
+        // Keep the deletion warning for this game until the remaining file is removed.
         private string _assistDeleteFailedFor;
 
         private void InitializeAssistCard()
@@ -43,18 +39,18 @@ namespace GI_Subtitles.Views
 
         private void OnAssistLanguageChanged(object sender, EventArgs e) => RefreshAssistCard();
 
-        /// <summary>Draws the card again: after a switch, a new reading, a game or a language change. Safe from any thread.</summary>
         public void RefreshAssistCard()
         {
             if (Dispatcher.HasShutdownStarted) return;
-            // BeginInvoke, not Invoke: it never throws once the dispatcher has shut down.
+            // Use BeginInvoke for worker notifications
+            // because Invoke can throw during dispatcher shutdown.
             if (!Dispatcher.CheckAccess()) Dispatcher.BeginInvoke(new Action(ApplyAssistCard));
             else ApplyAssistCard();
         }
 
         private void ApplyAssistCard()
         {
-            if (AssistCard == null || !IsVisible) return; // nobody sees it; showing the window draws it again
+            if (AssistCard == null || !IsVisible) return;
             GameManifest game = GameRegistry.Current.Find(Config.Get("Game", "Genshin"));
             AssistCardModel model = AssistCardModel.Build(game, AssistSettings.IsOn,
                 game == null ? null : AssistStore.Default.Readings(game.GameId), L, CultureInfo.CurrentUICulture);
@@ -68,7 +64,7 @@ namespace GI_Subtitles.Views
                 {
                     bool failed = game != null && game.Id == _assistDeleteFailedFor;
                     AssistDeleteNote.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
-                    if (failed && AssistDeleteButton != null) AssistDeleteButton.IsEnabled = true; // another try
+                    if (failed && AssistDeleteButton != null) AssistDeleteButton.IsEnabled = true;
                 }
             }
             finally
@@ -77,13 +73,11 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Fills the card from a model (the render tests call this on the page without its code-behind).</summary>
         internal static void ApplyAssistCardTo(Func<string, object> find, AssistCardModel model, Func<string, string, string> l,
             RoutedEventHandler onToggle)
         {
             if (!(find("AssistReaderList") is Panel readers) || !(find("AssistReadLines") is Panel lines)) return;
-            // The same readers with the same words (a new reading arrived, a switch moved): the switches stay the
-            // controls they are, so the one the keyboard is on keeps the focus. Anything else builds them again.
+            // Reuse unchanged switches so new readings cannot steal keyboard focus.
             bool same = readers.Children.Count == model.Readers.Count;
             for (int i = 0; same && i < model.Readers.Count; i++)
             {
@@ -121,14 +115,12 @@ namespace GI_Subtitles.Views
             if (find("AssistDeleteButton") is Button delete) delete.IsEnabled = model.HasReadings;
         }
 
-        /// <summary>The style by its key, found where the element ends up in the page (the window's or the app's dictionaries).</summary>
         private static T Styled<T>(T element, string styleKey) where T : FrameworkElement
         {
             element.SetResourceReference(FrameworkElement.StyleProperty, styleKey);
             return element;
         }
 
-        /// <summary>One reader: the same switch-with-two-lines the page's other cards use.</summary>
         private static CheckBox BuildAssistReaderRow(AssistReaderRow row, RoutedEventHandler onToggle)
         {
             var title = new TextBlock { Text = row.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };

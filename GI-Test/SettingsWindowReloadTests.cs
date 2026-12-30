@@ -19,7 +19,6 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>The Settings window's own reload, as the app runs it: the real window, a real pack on disk, the real swap.</summary>
     [TestClass]
     public class SettingsWindowReloadTests
     {
@@ -59,11 +58,8 @@ namespace GI_Test
             task.GetAwaiter().GetResult();
         }
 
-        /// <summary>
-        /// A player with nothing to translate with (a damaged file, or a start without internet) gets subtitles from the
-        /// Start card or the returning connection, in the same run, and never loses a file to a download that brought
-        /// nothing. Star Rail: its missing dialogue graph is not downloaded.
-        /// </summary>
+        // An empty download must leave existing files intact.
+        // Recovery must work without restarting or fetching Star Rail's graph.
         [TestMethod, DoNotParallelize]
         public void NoUsableSubtitles_AreRepairedWithoutARestart_AndOnlyTheDamagedFileIsReplaced()
         {
@@ -84,7 +80,7 @@ namespace GI_Test
                 int fetches = 0;
                 bool serverAnswers = true;
                 Task waitForInstall = Task.CompletedTask;
-                async Task Fetch()   // the app's own skips a file that is there
+                async Task Fetch() // The app's downloader skips existing files.
                 {
                     fetches++;
                     there = (File.Exists(source), helper.FileExists(pack));
@@ -94,7 +90,8 @@ namespace GI_Test
                 }
                 void Run(Action<SettingsWindow> steps)
                 {
-                    var w = new SettingsWindow("2.5.0", null, 1.0) { FetchGameData = Fetch, NetworkSettle = TimeSpan.Zero, AvailableMemory = () => 32L << 30 };
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { FetchGameData = Fetch, NetworkSettle = TimeSpan.Zero, CountsAsShown = () => true, AvailableMemory = () => 32L << 30 };
+                    w.NavTabs.SelectedIndex = 0; // a window that never opened has no page yet
                     try { steps(w); } finally { w.RealClose(); }
                 }
                 void PumpToSubtitles(SettingsWindow w, Func<Task> retry)
@@ -106,7 +103,7 @@ namespace GI_Test
                     try
                     {
                         Task work = retry();
-                        shown.Insert(0, w.CardKind);   // a card that does not change raises nothing
+                        shown.Insert(0, w.CardKind);
                         Pump(work);
                     }
                     finally { title.RemoveValueChanged(w.StateCardTitle, note); }
@@ -227,7 +224,7 @@ namespace GI_Test
                         Pump(w.RetryPackWhenBackOnlineAsync());
                         Assert.AreEqual(2, fetches, "a connection that comes back while subtitles are loaded downloads nothing");
                     });
-                    AppRestartPrompt.Router.Settle(null); // the remaining cases open a fresh session
+                    AppRestartPrompt.Router.Settle(null);
 
                     foreach (string damage in new[] { zeroed, "{\"1\":\"The wi" })
                     {
@@ -263,16 +260,13 @@ namespace GI_Test
                 finally
                 {
                     AppRestartPrompt.Router = router;
-                    try { Clear(); } catch { /* best-effort */ }
+                    try { Clear(); } catch { }
                 }
             });
         }
 
-        /// <summary>
-        /// A pack broken by a power cut comes back by itself at the start, once: a published file that is broken again costs
-        /// no third 100 MB. A pack this PC cannot open stays on the disk until its replacement is there, so a start
-        /// without internet loses nothing. The real sync against a loopback server.
-        /// </summary>
+        // Retry a damaged pack once to avoid another 100 MB download loop.
+        // Keep the old file until its replacement arrives so an offline start loses nothing.
         [TestMethod]
         public void AnUnreadablePack_IsReplacedByItself_Once_AndStaysWhenNothingComes()
         {
@@ -311,7 +305,7 @@ namespace GI_Test
                 }
                 void Start(Action<SettingsWindow> check)
                 {
-                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { CountsAsShown = () => true, AvailableMemory = () => 32L << 30 };
                     try { Pump(w.CheckDataAsync()); check(w); } finally { w.RealClose(); }
                 }
                 void Subtitles(SettingsWindow w)
@@ -343,9 +337,9 @@ namespace GI_Test
                     Start(Subtitles);
                     Assert.AreEqual(3, downloads);
 
-                    // A live reload reads the old file while its replacement downloads, and fails: the repair still ends with subtitles.
+                    // Repair must restore subtitles even if reloading the old file fails during the download.
                     TestProtection.Create(seed: 7).EncryptBytes(published, pack);
-                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { CountsAsShown = () => true, AvailableMemory = () => 32L << 30 };
                     using var reloaded = new ManualResetEventSlim();
                     var started = new TaskCompletionSource();
                     onDownload = () => { started.TrySetResult(); reloaded.Wait(TimeSpan.FromSeconds(20)); };
@@ -363,10 +357,84 @@ namespace GI_Test
                 }
                 finally
                 {
-                    AppConfig.Remove("ApiUrl");
+                    TestEnvironment.NoServer();
                     AppConfig.Set("Game", "Genshin");
                     PackAvailability.Reset();
-                    try { Clear(); } catch { /* best-effort */ }
+                    try { Clear(); } catch { }
+                }
+            });
+        }
+
+        [TestMethod, DoNotParallelize]
+        [DataRow(false, DisplayName = "a newer pack takes their place")]
+        [DataRow(true, DisplayName = "a folder Windows will not list")]
+        public void InstalledSubtitles_AreReadyBeforeTheServerAnswers(bool unlistable)
+        {
+            RunSta(() =>
+            {
+                using var license = TestProtection.UseFakeLicense();
+                using var selection = new SubtitleSelection("Genshin");
+                string dir = Directory.CreateDirectory(GameDataPaths.GameDir("Genshin")).FullName;
+                string[] before = Directory.GetFiles(dir);
+                var protection = FileProtectionFactory.Create();
+                var helper = new FileProtectionHelper(protection);
+                void Install(string text) => helper.SaveDictionary(new Dictionary<string, string> { [Line] = text }, GameDataPaths.TextMapJson("Genshin", "PL"), "PL");
+                foreach (string file in new[] { "DialogGraph", "NpcNames", "QuestInfo", "HashToDialogs", "TalkIndex" })
+                    protection.EncryptBytes("{}"u8.ToArray(), Path.Combine(dir, file + ".gisub"));
+                File.WriteAllText(GameDataPaths.TextMapJson("Genshin", "EN"), $$"""{"1":"{{Line}}"}""");
+                Install("zainstalowane");
+                var server = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                SettingsWindow w = null;
+                async Task Check()
+                {
+                    await server.Task;
+                    if (unlistable) return;
+                    Install("nowsza paczka");
+                }
+                w = new SettingsWindow("2.9.3", null, 1.0) { FetchGameData = Check, CountsAsShown = () => true, AvailableMemory = () => 32L << 30 };
+                var folder = new DirectoryInfo(dir);
+                var noListing = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                    System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+                void Listing(bool allowed)
+                {
+                    var access = folder.GetAccessControl();
+                    if (allowed) access.RemoveAccessRule(noListing); else access.AddAccessRule(noListing);
+                    folder.SetAccessControl(access);
+                }
+                try
+                {
+                    if (unlistable)
+                    {
+                        Listing(false);
+                        Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(dir));
+                        server.SetResult();
+                        using (File.Open(Path.Combine(dir, "TextMapPL.gisub"), FileMode.Open, FileAccess.Read, FileShare.None))
+                            Pump(w.Load());
+                        Assert.IsFalse(w.IsMatcherReady, "another program holds the pack");
+                        Pump(w.RetryPackAsync());
+                        Assert.IsTrue(w.IsMatcherReady, "the first load never ended, or the clean-up stopped the retry");
+                        return;
+                    }
+                    Task load = w.Load();
+                    var until = DateTime.UtcNow.AddSeconds(30);
+                    while (!w.IsMatcherReady && DateTime.UtcNow < until) { DoEvents(); Thread.Sleep(5); }
+                    Assert.IsTrue(w.IsMatcherReady, "Start stayed blocked while the server was silent");
+                    Assert.AreEqual("zainstalowane", w.Matcher.FindClosestMatch(Line, out _));
+                    Assert.IsFalse(load.IsCompleted);
+
+                    while (w.ContextEngine == null && DateTime.UtcNow < until) { DoEvents(); Thread.Sleep(5); }
+                    var graph = w.ContextEngine;
+                    Assert.IsNotNull(graph);
+                    server.SetResult();
+                    Pump(load);
+                    Assert.AreEqual("nowsza paczka", w.Matcher.FindClosestMatch(Line, out _));
+                    Assert.AreSame(graph, w.ContextEngine, "a new translation alone does not build the dialogue graph again");
+                }
+                finally
+                {
+                    Listing(true);
+                    w.RealClose();
+                    foreach (string file in Directory.GetFiles(dir).Except(before)) File.Delete(file);
                 }
             });
         }
@@ -385,19 +453,19 @@ namespace GI_Test
                 void Install(string translation)
                 {
                     helper.SaveDictionary(new Dictionary<string, string> { [Line] = translation }, GameDataPaths.TextMapJson("Genshin", "PL"), "PL");
-                    // What the sync does with the caches of the pack it replaced.
                     GameDataUpdateService.InvalidateDownstreamCaches(dir, "PL", preserveTargetGisub: true);
                 }
                 File.WriteAllText(en, $$"""{"1":"{{Line}}"}""");
                 string local = Directory.CreateDirectory(Path.Combine(dir, "PlayerMaps")).FullName;
-                // Whatever is in front of the test run must not get a dialog: a router that always finds the game in front.
+                // Simulate a foreground game to keep restart dialogs off the user's desktop.
                 var realRouter = AppRestartPrompt.Router;
                 AppRestartPrompt.Router = new GI_Subtitles.Views.Shell.RestartRouter(() => false, _ => false, () => { });
                 try
                 {
                     Install("stary");
                     // Its own figure: a PC short of memory refuses the reload, and the test then fails on a null matcher.
-                    var w = new SettingsWindow("2.5.0", null, 1.0) { AvailableMemory = () => 32L << 30 };
+                    long memory = 32L << 30;
+                    var w = new SettingsWindow("2.5.0", null, 1.0) { CountsAsShown = () => true, AvailableMemory = () => memory };
                     try
                     {
                         // A context that is already there keeps the reload to the pack (no graph to fetch in a test).
@@ -426,7 +494,7 @@ namespace GI_Test
                         Assert.AreEqual("Genshin", AppConfig.Get("Game", ""));
                         Assert.AreEqual("PL", AppConfig.Get("Output", ""));
 
-                        // A restart was asked for while the game was in front: the card has it, and the reload settles it.
+                        // A successful reload resolves a restart prompt deferred during play.
                         AppRestartPrompt.Router.Request(new GI_Subtitles.Views.Shell.RestartRequest { Title = "t", Body = "b", Tag = SettingsWindow.TranslationRestartTag });
 
                         Install("nowy");
@@ -440,6 +508,16 @@ namespace GI_Test
                         Assert.AreEqual("nowy", new SubtitleResolver().Resolve(Line, "", w.ContextEngine, w.Matcher, w.contentDict).Content);
                         Assert.AreEqual("stary", runningDictionary[Line], "the dictionary that was in use is not rewritten");
                         Assert.IsNull(AppRestartPrompt.Router.Pending, "the change is applied: nothing is left to restart for");
+
+                        // Too little memory for a second one: a restart is offered, and "Later" must not switch the running subtitles off.
+                        memory = 0;
+                        Pump(w.ReloadTranslationAsync(TranslationReloadScope.Pack, "a newer pack"));
+                        Assert.AreEqual("nowy", w.contentDict[Line]);
+                        Assert.IsNotNull(AppRestartPrompt.Router.Pending);
+                        Assert.IsNull(AppRestartPrompt.Router.Pending.OnDeferred);
+                        AppRestartPrompt.Router.Settle(SettingsWindow.TranslationRestartTag);
+                        memory = 32L << 30;
+                        w.UpdateDashboardStatus();
 
                         // Local subtitles must reach the running window without changing the configured pack.
                         string ready = w.DashDictStatus.Text;
@@ -518,8 +596,7 @@ namespace GI_Test
                         Assert.IsNull(w.ActiveLocalPair);
                         Assert.AreEqual("nowy", w.contentDict[Line]);
 
-                        // A selected exact pair is not active yet. A name edit behind the
-                        // first request capture must queue the replacement before that swap.
+                        // A name edit after request capture must queue a replacement before the first swap.
                         File.WriteAllText(spanishFile, """{"1":"¿Cuándo salen los barcos, {NICKNAME}?"}""");
                         AppConfig.Set("PlayerName", "Mira");
                         LocalSubtitlePair.Import("Genshin", "ES", "EN", local).Select("EN");
@@ -547,8 +624,7 @@ namespace GI_Test
                         Assert.AreEqual(Line, new SubtitleResolver().Resolve("Los barcos salen pronto.", "", w.ContextEngine, w.Matcher, w.contentDict).Content);
                         Assert.IsTrue(string.IsNullOrEmpty(w.Matcher.FindClosestMatch("Los barcos no salen pronto.", out _)));
 
-                        // An index containing only a name template cannot be applied without a name.
-                        // Both switch paths must leave the working matcher and saved revision intact.
+                        // A name-only template cannot load without a name. Preserve the active matcher and saved revision.
                         AppConfig.Set("PlayerName", "");
                         File.WriteAllText(Path.Combine(local, "TextMapFR.json"), """{"1":"Voici les bateaux."}""");
                         var earlier = LocalSubtitlePair.Import("Genshin", "FR", "EN", local);
@@ -577,9 +653,8 @@ namespace GI_Test
                             Assert.AreEqual(earlier, LocalSubtitlePair.Registered("Genshin", "FR", "EN"));
                             earlier.Verify();
                         }
-                        // With a saved template the first await is verification. Gate its
-                        // worker at context entry so the empty name has been captured but
-                        // NoMatches cannot return before the edit. No delay or app hook.
+                        // Pause verification after the empty name is captured but before NoMatches returns.
+                        // This lets the edit win without relying on timing.
                         LocalSubtitlePair.Import("Genshin", "FR", "EN", local).Select("EN", retainPrevious: true);
                         w.ActiveLocalPair.Select("EN");
                         var edited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -634,16 +709,14 @@ namespace GI_Test
                             Assert.IsFalse(runningOcr);
                             Assert.IsFalse(w.IsMatcherReady);
 
-                            // Supersede the incompatible request between dispatcher capture
-                            // and its restart decision. The old request must not prompt.
+                            // Superseding a request after dispatcher capture must cancel its pending restart prompt.
                             Task obsolete = w.ReloadTranslationAsync(TranslationReloadScope.Pack, "reader fallback");
                             var newer = w.Dispatcher.InvokeAsync(() => AppConfig.Set("PlayerName", "Rina"));
                             Pump(Task.WhenAll(obsolete, newer.Task));
                             Assert.IsNull(AppRestartPrompt.Router.Pending);
                             AppConfig.Set("PlayerName", "Mira");
 
-                            // A valid but incompatible reader asks for a restart while the game
-                            // is in front. Losing the file must retire just that queued reason.
+                            // Losing an incompatible file must retire only that file's restart reason.
                             var other = new GI_Subtitles.Views.Shell.RestartRequest { Title = "Other", Body = "Other", Tag = "other" };
                             AppRestartPrompt.Router.Request(other);
                             Pump(w.ReloadTranslationAsync(TranslationReloadScope.Pack, "reader needs restart"));
@@ -701,7 +774,7 @@ namespace GI_Test
                     french?.DiscardIfUnused();
                     File.Delete(Path.Combine(local, "TextMapFR.json"));
                     File.Delete(Path.Combine(local, "TextMapES.json"));
-                    foreach (string f in Directory.GetFiles(dir, "TextMap*")) { try { File.Delete(f); } catch { /* best-effort */ } }
+                    foreach (string f in Directory.GetFiles(dir, "TextMap*")) { try { File.Delete(f); } catch { } }
                 }
             });
         }

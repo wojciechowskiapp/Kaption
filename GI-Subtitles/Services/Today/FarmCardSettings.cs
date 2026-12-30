@@ -5,11 +5,7 @@ using GI_Subtitles.Services.Detection;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>
-    /// The farm card's Config keys (docs/CONFIG.md, "Farm today"). The UID is game-scoped: ShowcaseUid_&lt;GameId&gt;,
-    /// the profile id as the Settings pill writes it. Only a UID's shape is ever kept or sent. It is the build card's UID
-    /// too (<see cref="BuildCardMemory.Recall"/>): one is kept, the typed one or the one read off the screen.
-    /// </summary>
+    // Farm and build cards share one UID per profile ID. Store or send only valid UID values.
     public static class FarmCardSettings
     {
         public const string EnabledKey = "FarmCardEnabled";
@@ -20,7 +16,6 @@ namespace GI_Subtitles.Services.Today
         /// <summary>Only Genshin rotates its domains by weekday.</summary>
         public static string GameId => GameRegionProfile.Get("Genshin").GameId;
 
-        /// <summary>The selected game is Genshin (aliases folded): the tray item and the Characters block show only then.</summary>
         public static bool IsActiveGame() => IsGame(Config.Get<string>("Game", "Genshin"));
 
         public static bool IsGame(string game) =>
@@ -47,7 +42,6 @@ namespace GI_Subtitles.Services.Today
 
         public static string UidKey(string gameId) => UidKeyPrefix + GameRegionProfile.Get(gameId).GameId;
 
-        /// <summary>The saved UID, or null (none, or not a UID's shape: an edited file is never sent).</summary>
         public static string Uid
         {
             get
@@ -57,7 +51,6 @@ namespace GI_Subtitles.Services.Today
             }
         }
 
-        /// <summary>Saves a UID; false and nothing written when it is not one.</summary>
         public static bool SaveUid(string uid)
         {
             uid = uid?.Trim();
@@ -70,7 +63,7 @@ namespace GI_Subtitles.Services.Today
         /// <summary>Forgets the typed UID and the one read off the screen; false when one is still on the disk.</summary>
         public static bool ForgetUid() => Config.Erase(UidKey(GameId), BuildCardMemory.KeyFor(GameId));
 
-        /// <summary>A UID the build card already read from the game screen: offered in the field, saved only on the player's click.</summary>
+        // Suggest a scanned UID but save it here only on the player's click.
         public static string SuggestedUid => Uid == null ? BuildCardMemory.Recall(GameId) : null;
     }
 }

@@ -7,23 +7,17 @@ using System.Xml.Linq;
 using GI_Subtitles.Services.Hints;
 using GI_Subtitles.Services.QuickTranslate;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-// GI_Test has a Config of its own; the app's is the one the settings live in.
+// Use the app's Config in the isolated test profile.
 using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the hint card keeps in Config.json and what it says: a memory that survives a hand-edited file, the
-    /// switch that is on until the player chooses, the one moment that tells a new install from an old one, and a
-    /// catalog whose every line exists in both languages.
-    /// </summary>
     [TestClass]
     public class HintStateTests
     {
         private static readonly DateTimeOffset Noon = new(new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Local));
         private static readonly string[] Keys = { HintSettings.EnabledKey, HintSettings.StateKey, QuickTranslateArea.ConfigKey };
 
-        /// <summary>Runs <paramref name="test"/> with the keys cleared, then puts back what was saved.</summary>
         private static void WithKeysCleared(Action test)
         {
             var saved = Keys.Where(AppConfig.Has).ToDictionary(k => k, k => AppConfig.Get<JsonNode>(k, null)?.ToJsonString());
@@ -46,7 +40,6 @@ namespace GI_Test
                 .WithKeyUsed(HintCatalog.KeyQuickTranslate)
                 .WithTipShown(HintCatalog.TipFixLine.Id, at).WithTipShown(HintCatalog.TipFixLine.Id, at.AddDays(1));
 
-            // Through text, as Config.json holds it.
             HintState back = HintState.FromJson(JsonNode.Parse(state.ToJson().ToJsonString()));
             Assert.AreEqual("2026-11-18", back.Since);
             Assert.AreEqual(HintState.NewInstallWelcomeDays, back.WelcomeLimit);
@@ -71,7 +64,6 @@ namespace GI_Test
             })
                 Assert.IsNull(HintState.FromJson(JsonNode.Parse(broken)), broken);
 
-            // Every field but the birth day is of the wrong kind: the memory is kept, those fields start empty.
             HintState state = HintState.FromJson(JsonNode.Parse(
                 "{\"since\":\"2026-11-18\",\"welcomeLimit\":\"three\",\"welcomeDays\":{\"a\":1},\"keysUsed\":\"9005\",\"tips\":[1,2],\"later\":{\"x\":1}}"));
             Assert.IsNotNull(state);
@@ -99,7 +91,7 @@ namespace GI_Test
                 HintSettings.Enabled = true;
                 Assert.IsFalse(AppConfig.Has(HintSettings.EnabledKey), "on is the absent key: nothing to write");
 
-                HintSettings.Enabled = false; // "Don't show again"
+                HintSettings.Enabled = false;
                 Assert.IsFalse(HintSettings.Enabled);
                 HintSettings.Enabled = true;
                 Assert.IsTrue(HintSettings.Enabled);
@@ -111,11 +103,10 @@ namespace GI_Test
         {
             WithKeysCleared(() =>
             {
-                // A new install: three welcome days, decided now and written down.
                 HintState first = HintSettings.LoadState(newInstall: true, Noon);
                 Assert.AreEqual(HintState.NewInstallWelcomeDays, first.WelcomeLimit);
                 Assert.IsTrue(AppConfig.Has(HintSettings.StateKey));
-                // Its first line has shown since ("not a new install" by the same test): the decision stands.
+                // Determine the welcome period once. Showing a first subtitle must not shorten it.
                 HintState second = HintSettings.LoadState(newInstall: false, Noon.AddDays(1));
                 Assert.AreEqual(HintState.NewInstallWelcomeDays, second.WelcomeLimit);
                 Assert.AreEqual(first.Since, second.Since);
@@ -135,7 +126,6 @@ namespace GI_Test
 
             WithKeysCleared(() =>
             {
-                // A value someone broke by hand is replaced by a fresh memory, without a failed read.
                 AppConfig.Set(HintSettings.StateKey, "oops");
                 Assert.AreEqual(Noon.ToLocalTime().ToString("yyyy-MM-dd"), HintSettings.LoadState(newInstall: false, Noon).Since);
                 Assert.IsNotNull(HintState.FromJson(AppConfig.Get<JsonNode>(HintSettings.StateKey, null)));
@@ -145,8 +135,7 @@ namespace GI_Test
         [TestMethod]
         public void EveryLineOfTheCard_ExistsInEnglishAndPolish_WithItsShortcutWhereOneIsNamed()
         {
-            // ResourceParityTests sees a key only once a dictionary holds it, so a mistyped key here would show
-            // English in a Polish app, and a line without its {0} would show the braces to the player.
+            // Dictionary parity misses keys absent from both languages and missing shortcut placeholders.
             XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
             Dictionary<string, string> Load(string file) =>
                 XDocument.Load(Path.Combine(RenderTestKit.RepoRoot(), "GI-Subtitles", "Resources", file)).Root.Elements()

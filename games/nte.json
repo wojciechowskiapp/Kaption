@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "nte",
+  "gameId": "NTE",
+  "name": "Neverness to Everness",
+  "shortName": "NTE",
+  "publisher": "Perfect World Games",
+  "status": "beta",
+  "order": 7,
+  "aliases": ["Neverness to Everness", "异环", "異環", "이환"],
+  "steamAppId": 4508340,
+  "pitch": {"pl": "Miejskie RPG z otwartym światem, nowe rozdziały fabuły co sześć tygodni. Polskiego brak.", "en": "Urban open-world RPG that gets new story chapters every six weeks. No Polish."},
+  "detect": { "processNames": ["HTGame"], "windowTitles": ["Neverness to Everness", "异环"] },
+  "desktop": {
+    "dialogue": { "x": 0.10, "y": 0.70, "w": 0.80, "h": 0.235, "text": { "x": 0.10, "y": 0.72, "w": 0.79, "h": 0.21 } },
+    "vision": { "classifier": "centred-row", "ocrJunkFilter": true },
+    "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
+    "sample": { "speaker": "Nanally", "en": "Whoo, calling for backup?", "pl": "Oho, wzywasz posiłki?", "source": "NTE game data at the commit pinned in tools/nte/source.json, text key 6676307862198208 (speaker from its dialogue node); the Polish is the first pack's text for that key" },
+    "dialogueContext": "passthrough",
+    "upstreamTextMap": "none",
+    "displayModeTip": false,
+    "answers": {
+      "canvas": { "width": 1920, "height": 1080, "scale": "min" },
+      "box": { "edge": "bottomRight", "x": -573, "y": -670, "w": 553, "h": 460 },
+      "ink": { "level": 200, "lineHeight": 24 },
+      "pillPad": 16,
+      "checked": { "version": "1.6", "aspects": ["16:9"], "source": "8 menus with 28 choices on public frames, two to five choices; .plan/in-progress/NEW-GAMES-DESKTOP.md" }
+    },
+    "notes": [
+      "Measured 2026-12-29 on 97 public frames, 54 of them 16:9. The name starts at y 0.722, a cinematic line ends at 0.925, rows span x 0.10 to 0.89. The pacing is WuWa's until recordings of this game are measured (both type their lines letter by letter). Nobody has tried it in the running game.",
+      "answers holds the menu on the right only. Speech bubbles during deductions stand in two columns, x near 0.17 and 0.83, and are not in the box: joined by height they would become one choice.",
+      "The process name comes from SteamDB and a public plugin. The English window title is unconfirmed, so the game is found by its process alone."
+    ]
+  },
+  "look": { "accent": "#F8C7A4", "accentDark": "#864326", "ambience": "nte" },
+  "source": { "kind": "datamine", "host": "github", "repo": "Waifus-Grace/NTE_Assets", "branch": "main", "keySpace": "minted" },
+  "translation": { "targets": ["pl"], "sources": ["community"] },
+  "news": { "hoyolabGid": null, "officialFeeds": [], "codes": null }
+}

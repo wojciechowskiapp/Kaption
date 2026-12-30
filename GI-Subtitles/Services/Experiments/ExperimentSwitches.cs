@@ -7,22 +7,17 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Experiments
 {
-    /// <summary>One row of Help › Experiments: its name, one sentence on what it reads, and what a first switch-on asks.</summary>
     public sealed record ExperimentRow(string Id, string Title, string Sentence, string Ask, string Icon);
 
-    /// <summary>
-    /// Help › Experiments (docs/CONFIG.md, "Experiments"): things still being tried. Each has its own switch, off until
-    /// the player turns it on, and while it is off nothing of it shows or runs anywhere. The first switch-on asks once.
-    /// </summary>
+    // Each experiment requires its own opt-in. Ask once and keep disabled features hidden and inactive.
     public static class ExperimentSwitches
     {
         /// <summary>Read game screen on Characters: names for the roster, the quest log for its guide (GuideScanView).</summary>
         public const string ScreenScan = "screen-scan";
-        /// <summary>A reader of the in-game helper that its manifest marks experimental: "reader.&lt;id&gt;", on Assist.Reader.&lt;id&gt;.</summary>
+        // Experimental reader.<id> uses Assist.Reader.<id>.
         public const string ReaderPrefix = "reader.";
 
         public const string ScreenScanKey = "Experiments.ScreenScan";
-        /// <summary>The experiments whose first switch-on the player confirmed: they are not asked about again.</summary>
         public const string AgreedKey = "Experiments.Agreed";
 
         /// <summary>Raised after a switch changes, with the experiment's id, from the thread that changed it.</summary>
@@ -54,14 +49,10 @@ namespace GI_Subtitles.Services.Experiments
             Config.Set(AgreedKey, (Config.Get<string[]>(AgreedKey, null) ?? []).Append(id).ToArray());
         }
 
-        /// <summary>The in-game helper's reader id behind "reader.&lt;id&gt;", else null.</summary>
         public static string ReaderOf(string id) =>
             id != null && id.Length > ReaderPrefix.Length && id.StartsWith(ReaderPrefix, StringComparison.Ordinal) ? id[ReaderPrefix.Length..] : null;
 
-        /// <summary>
-        /// The section's rows for the selected game: the screen scan, then every reader its manifest marks experimental
-        /// (the in-game helper's card leaves those out). Pure: the words come through <paramref name="l"/>.
-        /// </summary>
+        // List experimental readers here only, outside the regular helper card.
         public static IReadOnlyList<ExperimentRow> Rows(GameManifest game, Func<string, string, string> l)
         {
             var rows = new List<ExperimentRow>

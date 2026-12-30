@@ -1,0 +1,110 @@
+<UserControl x:Class="GI_Subtitles.Views.StartCharacters"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
+             xmlns:local="clr-namespace:GI_Subtitles.Views"
+             Focusable="False">
+    <UserControl.Resources>
+        <local:IconImageConverter x:Key="FaceImage"/>
+        <local:MissingIconConverter x:Key="FaceMissing"/>
+        <BooleanToVisibilityConverter x:Key="FaceVisible"/>
+        <Style x:Key="FaceTile" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+            <Setter Property="ToolTip" Value="{DynamicResource start_Characters_Open}"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+            <Setter Property="AutomationProperties.HelpText" Value="{DynamicResource start_Characters_Open}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Height="112" SnapsToDevicePixels="True">
+                            <Border CornerRadius="{DynamicResource RadiusCard}" Background="{DynamicResource SurfaceBrush}"/>
+                            <Border x:Name="wash" CornerRadius="{DynamicResource RadiusCard}" Background="{Binding ElementFill}" Opacity="0.75">
+                                <Border.OpacityMask>
+                                    <RadialGradientBrush Center="0.5,0.3" GradientOrigin="0.5,0.3" RadiusX="0.85" RadiusY="0.75">
+                                        <GradientStop Offset="0" Color="#8C000000"/>
+                                        <GradientStop Offset="0.55" Color="#4D000000"/>
+                                        <GradientStop Offset="1" Color="#1F000000"/>
+                                    </RadialGradientBrush>
+                                </Border.OpacityMask>
+                            </Border>
+                            <Image x:Name="face" Width="92" Height="92" Margin="0,2,0,0" VerticalAlignment="Top" Stretch="Uniform"
+                                   Source="{Binding IconPath, Converter={StaticResource FaceImage}, ConverterParameter=92}"
+                                   RenderOptions.BitmapScalingMode="HighQuality">
+                                <Image.OpacityMask>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Offset="0.68" Color="#FF000000"/>
+                                        <GradientStop Offset="0.96" Color="#00000000"/>
+                                    </LinearGradientBrush>
+                                </Image.OpacityMask>
+                            </Image>
+                            <Grid Width="52" Height="52" VerticalAlignment="Top" Margin="0,20,0,0"
+                                  Visibility="{Binding IconPath, Converter={StaticResource FaceMissing}, ConverterParameter=92}">
+                                <Ellipse Fill="{Binding ElementFill}"/>
+                                <TextBlock Text="{Binding Initial}" FontFamily="{DynamicResource FontDisplay}" FontSize="22"
+                                           Foreground="{Binding ElementInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding Name}" Margin="6,0,6,9" VerticalAlignment="Bottom" TextAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0" Padding="6,1,6,2" CornerRadius="8"
+                                    Background="{DynamicResource AccentFillBrush}" Visibility="{Binding IsNew, Converter={StaticResource FaceVisible}}">
+                                <TextBlock Text="{DynamicResource start_Characters_New}" FontSize="10" Foreground="{DynamicResource TextOnAccentBrush}"/>
+                            </Border>
+                            <Border CornerRadius="{DynamicResource RadiusCard}" BorderThickness="1" BorderBrush="{DynamicResource HairlineBrush}"/>
+                            <Border x:Name="edge" CornerRadius="{DynamicResource RadiusCard}" BorderThickness="1" BorderBrush="{Binding ElementFill}" Opacity="0.35"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="wash" Property="Opacity" Value="1"/>
+                                <Setter TargetName="edge" Property="Opacity" Value="1"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsNew}" Value="True">
+                    <Setter Property="AutomationProperties.ItemStatus" Value="{DynamicResource start_Characters_New}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <Grid Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Style="{DynamicResource CardTitle}" Text="{DynamicResource shell_Page_Characters_Title}" Margin="0" VerticalAlignment="Center"/>
+            <Button x:Name="All" Grid.Column="1" Visibility="Collapsed" Style="{DynamicResource LinkButton}" VerticalAlignment="Center" Click="All_Click"
+                    Content="{DynamicResource start_Characters_All}"/>
+        </Grid>
+        <!-- Keep the guide reachable even without local character data. -->
+        <Button x:Name="Cover" Style="{DynamicResource PictureTile}" MinHeight="112" Click="All_Click"
+                Content="{DynamicResource start_Characters_All}" shell:Tile.Hint="{DynamicResource start_Characters_Hint}"
+                shell:Tile.Scene="cast" shell:NavRail.Icon="{DynamicResource NavIconPerson}">
+            <Button.Resources>
+                <!-- The roster leaves its left end free for the words. -->
+                <SolidColorBrush x:Key="TileScrimBrush" Color="Transparent"/>
+            </Button.Resources>
+        </Button>
+        <ItemsControl x:Name="Faces" Visibility="Collapsed" Focusable="False" Margin="-5,0">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Rows="1"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Style="{StaticResource FaceTile}" Tag="{Binding Id}" Margin="5,0" Click="Face_Click"/>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

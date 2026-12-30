@@ -10,20 +10,18 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="../Resources/CharacterPaletteDark.xaml"/>
-                <!-- The Ctrl+Q popup's tooltip and buttons. -->
                 <ResourceDictionary Source="../Themes/OverlayChrome.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
 
-    <!-- The card's buttons: the only part of the hint card that takes a click, so it is up only on purpose. -->
     <Border x:Name="RootBorder" Background="{DynamicResource Char_Overlay}" CornerRadius="9" Padding="3,2"
             BorderBrush="{DynamicResource Char_OverlayRing}" BorderThickness="1">
         <StackPanel Orientation="Horizontal">
             <Button x:Name="NeverButton" Style="{StaticResource QtTextButton}" Padding="8,0" Focusable="False" Visibility="Collapsed"
                     Content="{DynamicResource Hint_Strip_Never}" Click="NeverButton_Click"/>
             <ToggleButton x:Name="PinButton" Style="{StaticResource QtIconToggle}" Content="&#xE718;" Click="PinButton_Click"/>
-            <!-- Drawn, not a font glyph: the icon font on Windows 10 has no "move" arrows. -->
+            <!-- Windows 10 lacks move arrows in the icon font. -->
             <Button x:Name="MoveButton" Style="{StaticResource QtIconButton}"
                     ToolTip="{DynamicResource Hint_Strip_Move}" Click="MoveButton_Click">
                 <Path Data="M8,2 V14 M2,8 H14 M8,2 L6,4 M8,2 L10,4 M8,14 L6,12 M8,14 L10,12 M2,8 L4,6 M2,8 L4,10 M14,8 L12,6 M14,8 L12,10"

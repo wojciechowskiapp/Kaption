@@ -40,12 +40,10 @@ namespace GI_Subtitles.Services.QuickTranslate
         }
     }
 
-    /// <summary>
-    /// Splits a quick-translate selection into dictionary entries. A skill panel is a title,
-    /// labels and a long description; matching it as one string returned only the title
-    /// (a shorter key that prefixes the input scores distance 0). Each line is anchored to the
-    /// start of a key instead, and a partially matched key is extended line by line.
-    /// </summary>
+    public sealed record TranslationProbe(Func<string, MatchProbe> Match, Func<string, string> Normalize);
+
+    // A prefix key scores zero distance, so matching a panel as one string can return only its title.
+    // Anchor each entry at the start of a key and extend it line by line.
     public static class QuickTranslateSegmenter
     {
         public const int MaxLines = 200;
@@ -83,19 +81,25 @@ namespace GI_Subtitles.Services.QuickTranslate
             return rows.Select(r => string.Join(" ", r.OrderBy(b => b.left).Select(b => b.text.Trim()))).ToList();
         }
 
-        /// <summary>The probe production and tests share: the live matcher, null-safe.</summary>
-        public static Func<string, MatchProbe> ProbeWith(OptimizedMatcher matcher) => text =>
+        public static TranslationProbe ProbeWith(OptimizedMatcher matcher) => new(text =>
         {
             if (matcher == null) return default;
             string value = matcher.FindClosestMatch(text, out string key, out _, out bool ambiguous);
-            return new MatchProbe(value, key, ambiguous);
-        };
+            // A short first row, such as a negation, belongs to the row under it.
+            return new MatchProbe(value, key, ambiguous || matcher.TooShortAlone(text));
+        }, matcher == null ? English : matcher.NormalizeSelection);
+
+        private static string English(string text) => OptimizedMatcher.NormalizeInput(text, true);
 
         public static IReadOnlyList<QuickTranslateSegment> Segment(
-            IReadOnlyList<string> lines, Func<string, MatchProbe> match)
+            IReadOnlyList<string> lines, Func<string, MatchProbe> match) =>
+            Segment(lines, new TranslationProbe(match, English));
+
+        public static IReadOnlyList<QuickTranslateSegment> Segment(
+            IReadOnlyList<string> lines, TranslationProbe match)
         {
             var result = new List<QuickTranslateSegment>();
-            if (lines == null || lines.Count == 0 || match == null) return result;
+            if (lines == null || lines.Count == 0 || match?.Match == null) return result;
 
             var raw = new List<string>();
             var norm = new List<string>();
@@ -104,7 +108,7 @@ namespace GI_Subtitles.Services.QuickTranslate
             {
                 if (raw.Count >= MaxLines || chars >= MaxChars) break;
                 if (string.IsNullOrWhiteSpace(line)) continue;
-                string n = OptimizedMatcher.NormalizeInput(line, true);
+                string n = match.Normalize(line);
                 if (n.Length == 0) continue; // bullets, dashes and other symbol-only noise
                 raw.Add(line.Trim());
                 norm.Add(n);
@@ -144,13 +148,12 @@ namespace GI_Subtitles.Services.QuickTranslate
             public string NormKey;
             public int Covered;
             public int End;
-            /// <summary>The key literally continues the selection, so the matcher proved it unique.</summary>
             public bool ExactPrefix;
             public bool NeedsMore => Covered < CompleteCoverage * NormKey.Length;
         }
 
         private static QuickTranslateSegment TryMatchAt(
-            List<string> raw, List<string> norm, int start, Func<string, MatchProbe> match, out int end)
+            List<string> raw, List<string> norm, int start, TranslationProbe match, out int end)
         {
             end = start;
             Candidate best = null;
@@ -163,8 +166,7 @@ namespace GI_Subtitles.Services.QuickTranslate
             }
             if (best == null) return null;
 
-            // A complete short key ("Normal Attack") can be the head of longer keys that only
-            // become unique several lines later (Genshin Normal Attack panels).
+            // A complete title like Genshin's “Normal Attack” can start several longer keys.
             if (!best.NeedsMore)
             {
                 for (int e = best.End + 1; e <= raw.Count && e - start <= MaxLeadLines; e++)
@@ -196,7 +198,7 @@ namespace GI_Subtitles.Services.QuickTranslate
         }
 
         private static Candidate Evaluate(
-            List<string> raw, List<string> norm, int start, int end, Func<string, MatchProbe> match, out bool ambiguous)
+            List<string> raw, List<string> norm, int start, int end, TranslationProbe match, out bool ambiguous)
         {
             ambiguous = false;
             if (end - start > 1 && SpanLength(norm, start, end) > MaxSpanChars) return null;
@@ -204,12 +206,12 @@ namespace GI_Subtitles.Services.QuickTranslate
             string normSpan = string.Concat(norm.GetRange(start, end - start));
 
             MatchProbe r;
-            try { r = match(span); }
+            try { r = match.Match(span); }
             catch { return null; }
             ambiguous = r.Ambiguous;
             if (string.IsNullOrEmpty(r.Value) || string.IsNullOrEmpty(r.Key)) return null;
 
-            string normKey = OptimizedMatcher.NormalizeInput(r.Key, true);
+            string normKey = match.Normalize(r.Key);
             if (normKey.Length == 0) return null;
 
             // The selection must start where the key starts; junk before a key is not part of it.
@@ -231,7 +233,6 @@ namespace GI_Subtitles.Services.QuickTranslate
             };
         }
 
-        /// <summary>Finds the next line inside the key near the expected offset; advances the offset.</summary>
         private static bool TryAlign(string normLine, string normKey, ref int offset)
         {
             int len = normLine.Length;

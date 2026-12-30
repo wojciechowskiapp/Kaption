@@ -32,16 +32,13 @@
 
         <shell:TitleBar Title="{DynamicResource Login_WindowTitle}" CanMaximize="False"/>
 
-        <!-- One soft ambience image under an ink scrim; the card carries all the text. -->
         <Grid Grid.Row="1" ClipToBounds="True">
             <Border Background="{StaticResource BandBgBrush}"/>
-            <Image x:Name="Backdrop" Stretch="UniformToFill" Opacity="0.6" RenderOptions.BitmapScalingMode="HighQuality"
+            <Image x:Name="Backdrop" Stretch="UniformToFill" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"
                    AutomationProperties.Name=""/>
-            <Border Background="{StaticResource BackdropScrimBrush}"/>
 
             <Border Style="{StaticResource DialogCard}" VerticalAlignment="Center" Margin="28,0">
                 <Grid>
-                    <!-- Ready to sign in -->
                     <StackPanel x:Name="InitialPanel">
                         <Image Source="{StaticResource KaptionMark}" Width="44" Height="44" HorizontalAlignment="Center" Margin="0,0,0,16"/>
                         <TextBlock Text="{DynamicResource Login_Heading}" Style="{StaticResource PageHeading}"
@@ -56,7 +53,6 @@
                                 HorizontalAlignment="Center" Margin="0,14,0,0" Click="Quit_Click"/>
                     </StackPanel>
 
-                    <!-- Waiting for the browser -->
                     <StackPanel x:Name="LoadingPanel" Visibility="Collapsed">
                         <Grid Width="52" Height="52" HorizontalAlignment="Center" Margin="0,4,0,18">
                             <Ellipse Stroke="{DynamicResource SkeletonBrush}" StrokeThickness="5"/>
@@ -71,7 +67,7 @@
                                    HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                         <TextBlock Text="{DynamicResource Login_WaitingHint}" Style="{StaticResource BodyText}"
                                    HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,22"/>
-                        <!-- Windows would not open a browser: the link to paste by hand, while the sign-in keeps waiting. -->
+                        <!-- Keep sign-in pending if Windows cannot open the browser so players can paste the link. -->
                         <StackPanel x:Name="ManualLinkPanel" Visibility="Collapsed" Margin="0,0,0,22">
                             <TextBlock Text="{DynamicResource Login_ManualLink}" Style="{StaticResource BodyText}" TextAlignment="Center"
                                        HorizontalAlignment="Center" Margin="0,0,0,8"/>
@@ -90,7 +86,6 @@
                                 HorizontalAlignment="Center" Click="Cancel_Click"/>
                     </StackPanel>
 
-                    <!-- Error, with retry -->
                     <StackPanel x:Name="ErrorPanel" Visibility="Collapsed">
                         <Border Background="{DynamicResource ErrorLightBrush}" CornerRadius="26" Width="52" Height="52"
                                 HorizontalAlignment="Center" Margin="0,4,0,16">

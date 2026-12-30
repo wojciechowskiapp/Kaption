@@ -10,16 +10,12 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Services.Study;
 
-/// <summary>
-/// Hands a long link to the browser. Windows may cut an address after about 2,000 characters, so the browser gets a
-/// short one on 127.0.0.1, and the page there moves on to the real one. This PC only, a 256-bit code, one visit, a
-/// minute at most, nothing on disk.
-/// </summary>
+// Windows may truncate URLs beyond about 2,000 characters. Redirect through a loopback URL with a 256-bit code.
+// Allow one visit within a minute and write nothing to disk.
 internal static class StudyHandoff
 {
     private static readonly TimeSpan Life = TimeSpan.FromSeconds(60);
 
-    /// <summary>The short address to open, or null when no local port could be opened.</summary>
     internal static string Serve(string link, TimeSpan? life = null)
     {
         var listener = new HttpListener();

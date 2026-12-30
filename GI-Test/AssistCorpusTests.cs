@@ -14,13 +14,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The in-game helper's readers over real frames. The samples are committed (Fixtures/assist-corpus/&lt;game&gt;/*.json:
-    /// where a frame comes from and what must be read on it); the frames are footage and stay on the PC, fetched by
-    /// a private script into the folder KAPTION_ASSIST_FRAMES names. Every reader of the sample's
-    /// game looks at the frame through the watch itself, with the real recognizer on the processor. Without samples
-    /// or without the folder the test is inconclusive.
-    /// </summary>
+    // Fixtures/assist-corpus lists source frames and expected readings.
+    // Gameplay stays local in KAPTION_ASSIST_FRAMES.
     [TestClass]
     public class AssistCorpusTests
     {
@@ -72,8 +67,7 @@ namespace GI_Test
                 {
                     bool asText = expect.TryGetValue(reader, out JsonElement e) && e.ValueKind != JsonValueKind.Number;
                     string want = !expect.ContainsKey(reader) ? null : asText ? e.GetString() : e.GetInt32().ToString();
-                    // Every reading of the run counts, not the last one: a wrong value that a later look corrected
-                    // would still have reached the player.
+                    // A later correction cannot undo a wrong value already shown to the player.
                     string[] got = read.TryGetValue(reader, out List<AssistReading> all)
                         ? all.Select(r => asText ? r.Text : r.Value.ToString()).Distinct().ToArray()
                         : Array.Empty<string>();
@@ -90,7 +84,6 @@ namespace GI_Test
             Assert.AreEqual(0, wrong.Count, string.Join("; ", wrong));
         }
 
-        /// <summary>The frame as the capture's held frame, every reader of the game switched on, the watch run for a few looks.</summary>
         private static Dictionary<string, List<AssistReading>> Look(GameManifest game, Mat picture, int[] client, PaddleOCREngine engine)
         {
             var held = new MemoryCapture(picture.Width, picture.Height);
@@ -116,7 +109,7 @@ namespace GI_Test
                 if (!read.TryGetValue(reading.ReaderId, out List<AssistReading> all)) read[reading.ReaderId] = all = new List<AssistReading>();
                 all.Add(reading);
             };
-            // Long enough for a screen to count (two probes) and for the slowest reader to look twice.
+            // Allow two probes to confirm the screen and two reads at the slowest interval.
             for (int t = 0; t < 12_000; t += 100)
             {
                 now += 100;

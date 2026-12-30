@@ -10,10 +10,7 @@ namespace GI_Subtitles.Services.QuickTranslate
         Manual
     }
 
-    /// <summary>
-    /// User options for the Ctrl+Q popup. Read fresh for every popup, so Settings changes
-    /// apply without a restart. Defaults live here, never in Config.json.
-    /// </summary>
+    // Read settings for each popup. Keep defaults out of Config.json.
     public sealed class QuickTranslateSettings
     {
         public const string CloseModeKey = "QuickTranslateCloseMode";

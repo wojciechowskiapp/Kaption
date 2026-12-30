@@ -7,15 +7,13 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GI_Subtitles.Services.Detection;
+using GI_Subtitles.Core.Monitors;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// A thumbnail of the dialogue area with some screen around it, the area outlined in the game's accent, and the
-    /// monitor it sits on ("Monitor 2 · 2560×1440"). The calling window is excluded from the capture while it is
-    /// taken, so it never photographs itself. For page shows and region changes only, never a timer.
-    /// </summary>
+    // Exclude the caller to avoid capturing the window itself.
+    // Capture only on page entry or area changes.
     public static class RegionPreview
     {
         public sealed class Shot
@@ -30,11 +28,10 @@ namespace GI_Subtitles.Views.Shell
         private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
         private const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
 
-        /// <summary>Null when the region string is not a valid rectangle.</summary>
         public static Shot Monitor(string region)
         {
             if (!CaptureRegionValidator.TryParse(region, out int x, out int y, out int w, out int h) || w <= 0 || h <= 0) return null;
-            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(x + w / 2, y + h / 2));
+            var screen = Screen.FromPoint(new System.Drawing.Point(x + w / 2, y + h / 2));
             string digits = new string((screen.DeviceName ?? "").Where(char.IsDigit).ToArray());
             return new Shot
             {
@@ -49,7 +46,7 @@ namespace GI_Subtitles.Views.Shell
             var info = Monitor(region);
             if (info == null) return null;
             CaptureRegionValidator.TryParse(region, out int x, out int y, out int w, out int h);
-            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(x + w / 2, y + h / 2));
+            var screen = Screen.FromPoint(new System.Drawing.Point(x + w / 2, y + h / 2));
             var area = SettingsWindow.PreviewArea(new System.Drawing.Rectangle(x, y, w, h), screen.Bounds);
             if (area.Width <= 0 || area.Height <= 0) return info;
 

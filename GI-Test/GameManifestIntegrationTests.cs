@@ -11,11 +11,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Where the streams meet the manifests: which games take community fixes (the backend's COMMUNITY_TARGETS and the
-    /// desktop must agree, both from games/*.json), the commit feed of a minted-key game, and Wuthering Waves reaching
-    /// the registry as a listed beta game.
-    /// </summary>
+    // Desktop and Worker must derive community fix eligibility from the same game manifests.
     [TestClass]
     [DoNotParallelize]
     public class GameManifestIntegrationTests
@@ -31,7 +27,6 @@ namespace GI_Test
             Assert.IsTrue(m.Success, "COMMUNITY_TARGETS is in the generated catalog");
             var backend = JsonSerializer.Deserialize<Dictionary<string, string[]>>(m.Groups[1].Value);
 
-            // What the app itself takes: its own registry (the run lists every shipped game, see ShippedGames).
             var registry = ShippedGames.Embedded();
             var desktop = registry.Listed
                 .Select(g => (g.Id, Langs: (g.Translation?.Targets ?? Array.Empty<string>()).Where(l => registry.TakesCommunityFixes(g.Id, l)).ToArray()))
@@ -78,7 +73,6 @@ namespace GI_Test
         [TestMethod]
         public void WuWa_IsAListedLiveGame_AfterTheThreeShippedOnes()
         {
-            // The app's own registry: the shipped games it still lists, WuWa last; WuWa's profile whatever its status.
             GameRegistry embedded = ShippedGames.Embedded();
             CollectionAssert.AreEqual(new[] { "genshin", "starrail", "zzz", "wuwa" }.Where(id => embedded.FindByWireId(id) != null).ToArray(),
                 embedded.WireIds.Where(id => id is "genshin" or "starrail" or "zzz" or "wuwa").ToArray());

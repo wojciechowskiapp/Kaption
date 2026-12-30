@@ -1,7 +1,5 @@
-// The JSON files shipped builds wrote and players keep on disk, pinned as this build reads and writes them: Config.json
-// (from the 2.3.0 Newtonsoft writer to today's), overrides.<lang>.json, community.<lang>.json, community-queue.json,
-// assist.json and the showcase cache. A player's settings or cached data failing to load after an update is the one
-// real risk of a JSON library change. The samples are in Fixtures/player-files, written from each writer's code.
+// Fixtures/player-files reproduces the JSON written by shipped builds.
+// Updates must preserve player settings and caches.
 
 using System;
 using System.Collections.Generic;
@@ -45,7 +43,7 @@ namespace GI_Test
             return File.ReadAllText(Path.Combine(root, "GI-Test", "Fixtures", "player-files", name));
         }
 
-        /// <summary>Line endings depend on the checkout and the writer's platform; the content is what is pinned.</summary>
+        // Ignore checkout and platform differences in line endings.
         internal static string Lf(string text) => text.Replace("\r\n", "\n").TrimEnd('\n');
 
         private string Temp(string name, string text, bool bom = false)
@@ -65,9 +63,7 @@ namespace GI_Test
         private static T Value<T>(Dictionary<string, JsonNode> settings, string key, T fallback = default) =>
             settings.TryGetValue(key, out var node) ? AppConfig.ValueOf(node, key, fallback) : fallback;
 
-        // ── Config.json ──────────────────────────────────────────────────
-
-        /// <summary>A Config.json the 2.3.0 Newtonsoft writer left (no migration has run on it) reads value for value.</summary>
+        // Unmigrated Config.json from the 2.3.0 Newtonsoft writer.
         [TestMethod]
         public void Config_TheNewtonsoftEraFile_ReadsEveryValue()
         {
@@ -92,7 +88,7 @@ namespace GI_Test
             Assert.AreEqual("fallback", Value(s, "Cleared", "fallback"), "and reads as the default");
         }
 
-        /// <summary>Re-saving a file this build only read changes nothing: values it never set are written as they were read.</summary>
+        // Resaving must preserve settings this build has never written.
         [TestMethod]
         public void Config_ResavingAnOldFile_WritesItBackAsItWas()
         {
@@ -101,7 +97,8 @@ namespace GI_Test
             Assert.AreEqual(Lf(text), Lf(AppConfig.ToText(s)));
         }
 
-        /// <summary>What Set writes: two-space indents, one array item a line, Polish and &lt;&gt;&amp; unescaped, a whole double without ".0".</summary>
+        // Config uses two-space indentation and one array item per line.
+        // Leave Polish characters and <>& unescaped and omit .0 on whole doubles.
         [TestMethod]
         public void Config_TheWriter_WritesTheseExactLines()
         {
@@ -146,10 +143,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// A player who rolls back gets 2.6.2's reader on the file this build wrote. That reader is frozen below as it
-        /// shipped (Config.cs and JsonDefaults.cs at the v2.6.2 tag); every value must come back the same.
-        /// </summary>
+        // Check rollback compatibility with the reader frozen at v2.6.2.
         [TestMethod]
         public void Config_WhatThisBuildWrites_TheLastReleasesReaderReads()
         {
@@ -183,10 +177,8 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Config.json is hand-editable: comments, trailing commas and a BOM read; a quoted number reads; a quoted bool,
-        /// a fraction for a whole number and a number for text read as the default; key names are case-sensitive.
-        /// </summary>
+        // Hand-edited Config accepts a BOM, comments, trailing commas and quoted numbers. Keys are case-sensitive.
+        // Quoted booleans, fractional integers and numeric text fields fall back to their defaults.
         [TestMethod]
         public void Config_HandEditedFile_ReadsAsPinned()
         {
@@ -222,7 +214,7 @@ namespace GI_Test
             Assert.IsTrue(Value<bool>(s, "Debug"));
         }
 
-        /// <summary>Config.json as 2.6.2 shipped its reader: GI-Subtitles/Core/Config/Config.cs and Common/JsonDefaults.cs at v2.6.2.</summary>
+        // Frozen reader from GI-Subtitles/Core/Config/Config.cs and Common/JsonDefaults.cs at v2.6.2.
         internal static class Release262ConfigReader
         {
             private static readonly JsonDocumentOptions ParseOptions = new()
@@ -253,8 +245,6 @@ namespace GI_Test
             }
         }
 
-        // ── overrides.<lang>.json ────────────────────────────────────────
-
         [TestMethod]
         public void Overrides_ReadTheShapeTheAppWrites_AndWriteItBackUnchanged()
         {
@@ -275,7 +265,7 @@ namespace GI_Test
             Assert.AreEqual(Lf(text), Lf(File.ReadAllText(back)));
         }
 
-        /// <summary>A hand edit: comments, trailing commas, an offset time, unknown and wrongly cased members, a bare array.</summary>
+        // Hand edits can include comments, trailing commas, offset times and unknown or mis-cased fields.
         [TestMethod]
         public void Overrides_HandEditedFile_ReadsAsPinned()
         {
@@ -303,8 +293,6 @@ namespace GI_Test
             Assert.AreEqual("Y", bare["X"].Text, "a bare array is read too");
         }
 
-        // ── community.<lang>.json ────────────────────────────────────────
-
         [TestMethod]
         public void Community_ReadTheShapeTheAppWrites_AndWriteItBackUnchanged()
         {
@@ -320,14 +308,13 @@ namespace GI_Test
             Assert.AreEqual(Lf(text), Lf(File.ReadAllText(back)));
         }
 
-        // ── community-queue.json ─────────────────────────────────────────
-
         [TestMethod]
         public void Queue_ReadsTheShapeTheAppWrites_AndWritesItBackTheSameWay()
         {
             string text = Fixture("community-queue.json");
             string path = Temp("community-queue.json", text);
-            var queue = new SuggestionQueue(path, () => new DateTimeOffset(2026, 11, 16, 8, 0, 0, TimeSpan.Zero));
+            SuggestionQueue OpenQueue() => new(path, () => new DateTimeOffset(2026, 11, 16, 8, 0, 0, TimeSpan.Zero));
+            var queue = OpenQueue();
             var items = queue.Items;
             Assert.AreEqual(2, items.Count);
             var first = items[0];
@@ -339,13 +326,11 @@ namespace GI_Test
             Assert.AreEqual("offline", first.LastError);
             Assert.AreEqual("", items[1].Speaker);
 
-            // Moving both retries writes the file; only those two times change.
-            var later = new DateTimeOffset(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
-            queue.DeferAll(later);
-            string expected = text
-                .Replace("\"nextAttemptAt\": \"2026-11-15T19:04:00.0000000+00:00\"", "\"nextAttemptAt\": \"2026-11-16T09:00:00.0000000+00:00\"")
-                .Replace("\"nextAttemptAt\": \"2026-11-16T07:30:00.0000000+00:00\"", "\"nextAttemptAt\": \"2026-11-16T09:00:00.0000000+00:00\"");
-            Assert.AreEqual(Lf(expected), Lf(File.ReadAllText(path)));
+            queue.Enqueue(first with { Id = "new", AccountId = "player" });
+            queue = OpenQueue();
+            Assert.AreEqual("player", queue.Items.Single(i => i.Id == "new").AccountId);
+            queue.Complete("new");
+            Assert.AreEqual(Lf(text), Lf(File.ReadAllText(path)));
         }
 
         [TestMethod]
@@ -367,8 +352,6 @@ namespace GI_Test
             Assert.AreEqual(32, items[0].Id.Length, "a missing id gets a new one");
         }
 
-        // ── assist.json ──────────────────────────────────────────────────
-
         [TestMethod]
         public void Assist_ReadsTheShapeTheAppWrites_AndWritesItTheSameWay()
         {
@@ -382,8 +365,7 @@ namespace GI_Test
             Assert.AreEqual(new AssistReaderHealth("genshin.resin", new DateTimeOffset(2026, 11, 16, 8, 0, 0, TimeSpan.Zero), 0), health[0]);
             Assert.AreEqual(new AssistReaderHealth("genshin.stamina", null, 3), health[1]);
 
-            // A write keeps the file's own style: camelCase, two-space indents, non-ASCII escaped (its options differ from
-            // the other files'), every time in UTC with its offset.
+            // assist.json uses camelCase, two spaces, escaped non-ASCII and UTC timestamps with offsets.
             store.Record("Genshin", "local", "genshin.stamina", "120/240", "Paliwo „x”", new DateTimeOffset(2026, 11, 16, 9, 30, 0, TimeSpan.FromHours(1)));
             string written = Lf(File.ReadAllText(path));
             StringAssert.Contains(written, "{\n  \"version\": 1,\n  \"salt\": \"c2FsdC1mb3ItdGVzdHM=\",\n  \"accounts\": {\n    \"local\": {\n");
@@ -397,7 +379,7 @@ namespace GI_Test
             Assert.AreEqual("Paliwo „x”", again.Single(r => r.ReaderId == "genshin.stamina").Screen);
         }
 
-        /// <summary>assist.json's reader is strict: wrongly cased names read as nothing, and a comment makes the file read as empty.</summary>
+        // Unlike Config, assist.json ignores mis-cased fields and treats a commented file as empty.
         [TestMethod]
         public void Assist_HandEditedFile_ReadsAsPinned()
         {
@@ -410,8 +392,6 @@ namespace GI_Test
             string later = Temp("later.json", Fixture("assist.json").Replace("\"version\": 1", "\"version\": 2"));
             Assert.AreEqual(0, new AssistStore(_ => later, TimeSpan.Zero).Readings("Genshin").Count, "a later version reads as empty");
         }
-
-        // ── the showcase cache (a cached API answer) ─────────────────────
 
         [TestMethod]
         public void Showcase_ReadsTheCacheTheAppWrites_AndWritesItTheSameWay()

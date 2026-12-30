@@ -7,14 +7,13 @@ using GI_Subtitles.Core.Settings;
 
 namespace GI_Subtitles.Services.Translation;
 
-/// <summary>What the panel shows while playing: the whole line, the line and one word pair, or the pair alone.</summary>
 internal enum LearnMode { Full, Both, Words }
 
-/// <summary>One EN → PL pair for a resolved subtitle. Only catalogue terms survive a lookup.</summary>
+// Only glossary terms qualify for English and Polish pairs.
 internal sealed partial class LearnWords
 {
     internal const string ModeKey = "Learn.Mode";
-    /// <summary>2.7.0's switch. Read only while <see cref="ModeKey"/> is unset.</summary>
+    // Read the older switch only when ModeKey is missing.
     internal const string OldWordsOnlyKey = "Learn.WordsOnly";
     internal const string SelectionKey = "Learn.Words";
 
@@ -31,8 +30,8 @@ internal sealed partial class LearnWords
     internal static void SaveMode(ISettingsStore settings, LearnMode mode) =>
         settings.Set(ModeKey, mode switch { LearnMode.Both => "both", LearnMode.Words => "words", _ => "full" });
 
-    // English headwords and attested Polish forms from Learn's conversation, decisions,
-    // descriptions, exploration and phrase glossaries, plus common game dialogue.
+    // English headwords and attested Polish forms come from
+    // Learn glossaries and common game dialogue.
     private static readonly Dictionary<string, string[]> Forms = Load();
     private static readonly Dictionary<string, string[]> English = Index(Forms.Keys);
     private static readonly Dictionary<string, string[]> Polish = Index(Forms.Values.SelectMany(forms => forms));
@@ -43,16 +42,16 @@ internal sealed partial class LearnWords
         Forms[term].Any(form => form.Contains(query, StringComparison.OrdinalIgnoreCase));
     internal static string Example(string term) => Pair(term, Forms[term][0]);
     internal static bool Supports(TranslationStackRequest stack) =>
-        stack.Source == "EN" && stack.Target == "PL" && string.IsNullOrEmpty(stack.OutputLanguage2);
+        stack.Source == "EN" && stack.Target == "PL";
 
     private readonly HashSet<string> _selection;
     internal IReadOnlySet<string> Selection => _selection;
 
-    // The line the pair was chosen for, as lengths and hashes: the cache must not extend the lifetime of a subtitle or
-    // a personal correction, and a weak reference would forget the line, and change its word, on a garbage collection.
+    // Lengths and hashes avoid retaining subtitles or personal corrections. A weak reference could change the chosen word
+    // when garbage collection runs.
     private (int, int, int, int) _line;
     private string _pair;
-    // How often each word was shown since Kaption started: a word met less goes first.
+    // Prefer words seen less often in this session.
     private readonly Dictionary<string, int> _shown = new(StringComparer.Ordinal);
     private string _term;
 
@@ -75,7 +74,7 @@ internal sealed partial class LearnWords
         ChooseAgain();
     }
 
-    /// <summary>The ticks changed: the line on screen is looked at afresh, and its last choice does not count as met.</summary>
+    // After a selection change, reconsider the current line without counting its prior choice.
     private void ChooseAgain()
     {
         _pair = null;
@@ -103,8 +102,7 @@ internal sealed partial class LearnWords
     [GeneratedRegex(@"\p{L}[^.!?…;:]*")]
     private static partial Regex Sentences();
 
-    // Learn's sentence guard. A unique pair is still suspect if one translation
-    // combines two sentences or if the words belong to different sentences.
+    // Reject pairs across sentence boundaries even if each term occurs only once.
     private static (int Number, int Total) SentenceAt(string line, int index)
     {
         int number = 0, total = 0;
@@ -156,8 +154,7 @@ internal sealed partial class LearnWords
         return match;
     }
 
-    /// <summary>The pair to show with this line, "" when it has none. The choice holds for as long as the line does.</summary>
-    /// <param name="partial">The line is still being typed: a prefix can yet become another sentence.</param>
+    // Hold the choice for this line. A typed prefix can still become another sentence.
     internal string Pair(in ComposedSubtitle line, bool partial)
     {
         if (!line.Records || partial || line.Key.Length > 512 || line.Layered.Length > 512) return "";
@@ -177,7 +174,8 @@ internal sealed partial class LearnWords
         var target = Find(line.Layered, Polish);
         if (target == null) return "";
 
-        // A ticked word, then a phrase, then the word shown least; the first in the line settles a tie.
+        // Prefer selected words, then phrases, then the least shown word.
+        // Break ties in reading order.
         string translation = null;
         var best = (Ticked: false, Phrase: false, Fresh: int.MinValue);
         foreach (var (term, at) in source)

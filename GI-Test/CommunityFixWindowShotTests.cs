@@ -13,13 +13,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The "Fix this line" window (Ctrl+Shift+E) as the community pages on kaption.one show it: dark palette, Polish and
-    /// English interface, the hub's example line (Paimon, "Let's head into town.", "Chodźmy do miasto." with the player's
-    /// "Chodźmy do miasta." typed in), drawn at 200 % (the 560 px window is 1120 px wide). A publishing render, not a check:
-    /// it runs only with KAPTION_RENDER_COMMUNITY=1 and writes the site's fix-window-{pl,en}.png
-    /// pictures, or KAPTION_COMMUNITY_DIR when set.
-    /// </summary>
+    // The community page supplies the example correction and uses both languages rendered at 200%.
     [TestClass]
     public class CommunityFixWindowShotTests
     {
@@ -66,7 +60,6 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The window's content in a host carrying the dark palette, as SuggestFixWindowTests renders it.</summary>
         private static Border Host(Window w, string lang)
         {
             var content = (UIElement)w.Content;

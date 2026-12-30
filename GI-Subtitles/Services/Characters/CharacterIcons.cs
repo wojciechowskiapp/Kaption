@@ -5,10 +5,7 @@ using System.Threading.Tasks;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// Fills the overview's icon paths from <see cref="CharacterImageCache"/>. Views render first with
-    /// what is on disk, then call <see cref="FetchMissingAsync"/> and re-render when it returns true.
-    /// </summary>
+    // Show cached icons first. Refresh the view only when new icons reach disk.
     public static class CharacterIcons
     {
         public static void ApplyCached(CharacterOverviewModel model, CharacterImageCache cache)
@@ -29,11 +26,11 @@ namespace GI_Subtitles.Services.Characters
                 action.IconPath = cache.CachedPathOrNull(action.IconUrl);
                 action.AltIconPath = cache.CachedPathOrNull(action.AltIconUrl);
             }
+            ApplyCachedPicks(model, cache);
             model.SplashPath = cache.CachedPathOrNull(model.SplashUrl);
             model.AmbiencePath = cache.CachedPathOrNull(model.AmbienceUrl);
         }
 
-        /// <returns>True when at least one new icon is now on disk.</returns>
         public static async Task<bool> FetchMissingAsync(CharacterOverviewModel model, CharacterImageCache cache)
         {
             if (model == null || cache == null) return false;
@@ -63,6 +60,7 @@ namespace GI_Subtitles.Services.Characters
                 jobs.Add(Fetch(cache, action.IconUrl, p => action.IconPath = p));
             foreach (var action in RotationActions(model).Where(x => x.AltIconPath == null && x.AltIconUrl != null))
                 jobs.Add(Fetch(cache, action.AltIconUrl, p => action.AltIconPath = p));
+            jobs.AddRange(MissingPicks(model, cache));
             if (model.SplashPath == null && model.SplashUrl != null)
                 jobs.Add(Fetch(cache, model.SplashUrl, p => model.SplashPath = p, CharacterImageCache.LargeMaxBytes));
             if (model.AmbiencePath == null && model.AmbienceUrl != null)
@@ -89,6 +87,22 @@ namespace GI_Subtitles.Services.Characters
 
         private static IEnumerable<OverviewTeamMember> Members(CharacterOverviewModel model) =>
             model.Teams.SelectMany(t => t.Members);
+
+        /// <summary>Only the long build guide's icons: the guide can arrive while the page's other images still download.</summary>
+        internal static void ApplyCachedPicks(CharacterOverviewModel model, CharacterImageCache cache)
+        {
+            foreach (var pick in Picks(model)) pick.IconPath = cache.CachedPathOrNull(pick.IconUrl);
+        }
+
+        /// <summary>Downloads only the guide's icons that are missing. True when one arrived.</summary>
+        internal static async Task<bool> FetchMissingPicksAsync(CharacterOverviewModel model, CharacterImageCache cache) =>
+            (await Task.WhenAll(MissingPicks(model, cache)).ConfigureAwait(false)).Any(got => got);
+
+        private static IEnumerable<Task<bool>> MissingPicks(CharacterOverviewModel model, CharacterImageCache cache) =>
+            Picks(model).Where(x => x.IconPath == null && x.IconUrl != null).Select(pick => Fetch(cache, pick.IconUrl, p => pick.IconPath = p));
+
+        private static IEnumerable<OverviewGuidePick> Picks(CharacterOverviewModel model) =>
+            model.BuildGuide?.Picks ?? Enumerable.Empty<OverviewGuidePick>();
 
         private static IEnumerable<OverviewRotationStep> RotationSteps(CharacterOverviewModel model) =>
             model.Teams.SelectMany(t => t.Rotations).SelectMany(r => r.Steps);

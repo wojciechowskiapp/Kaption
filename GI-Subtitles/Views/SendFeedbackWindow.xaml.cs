@@ -1,58 +1,80 @@
 using System;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using GI_Subtitles.Common;
+using GI_Subtitles.Core.Config;
+using GI_Subtitles.Services.Diagnostics;
 using GI_Subtitles.Services.Network;
 
 namespace GI_Subtitles.Views
 {
     /// <summary>
     /// Small modal that ships a single "drop the developer a note" message to
-    /// <c>POST /api/feedback</c>. Non-spammy by design — there is no survey,
-    /// no rating prompt, no follow-up nagging. The user types a line, clicks
-    /// Send, sees a checkmark, closes.
+    /// <c>POST /api/feedback</c>. There is no survey and no rating. The user
+    /// types a line, clicks Send, sees a checkmark, closes. Start asks for a
+    /// note now and then (Services/Notices/AfterPlay.cs), until told not to.
     ///
     /// Auth: uses the current activation's device session JWT from
     /// <see cref="App.LicenseService"/>. The dialog refuses to open (and the
     /// entry point that launched it is hidden) when the user is not signed
     /// in — that's a consequence of the whole app gating on activation.
+    ///
+    /// With the note goes the player's report (<see cref="PlayerReport"/>), then, one by one, the diagnostic file (ticked
+    /// by default) and up to four files of the player's own. The note is sent first and counts as sent whatever happens to
+    /// the files; the thanks panel says when some did not go.
     /// </summary>
     public partial class SendFeedbackWindow : Window
     {
         private const int MaxChars = 2000;
 
-        // Counter turns amber at this ratio of MaxChars and red at 100%.
-        // Cheap, readable signal that you're near the limit without punishing
-        // short messages with a progress bar.
         private const double CounterAmberRatio = 0.80;
 
+        // The server allows five attachments. Reserve one slot for diagnostics.
+        private const int MaxOwnFiles = 4;
+        private const long MaxFileBytes = 10L * 1024 * 1024;
+        // Match the server's allowed attachment formats.
+        internal const string FileFilter = "*.png;*.jpg;*.jpeg;*.webp;*.txt;*.log;*.json;*.zip";
 
+        /// <summary>A file on a network drive that is gone can keep Windows waiting for a minute.</summary>
+        private static readonly TimeSpan ReadFileWait = TimeSpan.FromSeconds(15);
+
+        // Upload the file as selected, even if its contents change on disk later.
+        public sealed record AddedFile(string Path, byte[] Content)
+        {
+            public string Name => System.IO.Path.GetFileName(Path);
+            public string Label => $"{Name} ({Math.Max(1, Content.Length / 1024):N0} KB)";
+        }
+
+        private readonly ObservableCollection<AddedFile> _files = new();
         private readonly KaptionApiClient _api;
-        private bool _sending;
+        // Closing cancels pending uploads after the note has been sent.
+        private readonly CancellationTokenSource _closed = new();
+        private bool _sending, _addingFiles;
 
-        /// <summary>Currently-selected category chip tag (Bug/Idea/Love/Other), or null.</summary>
         private string _category;
 
         public SendFeedbackWindow()
         {
             InitializeComponent();
             _api = new KaptionApiClient();
-
+            FileList.ItemsSource = _files;
+            // Shrink the text area on small screens so the buttons stay reachable.
+            MaxHeight = SystemParameters.WorkArea.Height;
 
             Loaded += (_, __) =>
             {
-                // Pull focus to the textbox so the user can just start typing.
                 Keyboard.Focus(MessageBox);
             };
         }
 
-        /// <summary>Click handler shared by all four category chips. Toggles
-        /// the visual selection and stores the Tag — the tag is later
-        /// prepended to the message body as "[Bug] ...".</summary>
         private void CategoryChip_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is Button clicked)) return;
@@ -60,7 +82,6 @@ namespace GI_Subtitles.Views
 
             if (_category == tag)
             {
-                // Click again on the selected chip to deselect.
                 _category = null;
             }
             else
@@ -76,7 +97,6 @@ namespace GI_Subtitles.Views
             foreach (var chip in new[] { CatBug, CatIdea, CatLove, CatOther })
             {
                 bool selected = _category != null && (chip.Tag as string) == _category;
-                // Selected chip: the accent fill; resource references so a theme switch carries through.
                 if (selected)
                 {
                     chip.SetResourceReference(BackgroundProperty, "AccentFillBrush");
@@ -93,16 +113,10 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Resource-lookup helper with a guaranteed English fallback so a
-        /// missing key never surfaces as a WPF error glyph in the UI.
-        /// </summary>
         private static string L(string key, string fallback)
             => Application.Current?.TryFindResource(key) as string ?? fallback;
 
-        // ══════════════════════════════════════════════════════════════════
-        //  TEXT INPUT
-        // ══════════════════════════════════════════════════════════════════
+        private bool CanSend => !_sending && !_addingFiles && (MessageBox.Text ?? string.Empty).Trim().Length > 0;
 
         private void MessageBox_TextChanged(object sender, TextChangedEventArgs e)
         {
@@ -110,8 +124,6 @@ namespace GI_Subtitles.Views
             int length = raw.Length;
             CharCount.Text = $"{length} / {MaxChars}";
 
-            // Counter turns amber near the limit and red when full — soft
-            // signal so users don't hit the hard MaxLength ceiling confused.
             if (length >= MaxChars)
                 CharCount.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "ErrorBrush");
             else if (length >= MaxChars * CounterAmberRatio)
@@ -119,22 +131,15 @@ namespace GI_Subtitles.Views
             else
                 CharCount.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextTertiaryBrush");
 
-            // Trimmed length is the real gate — a textarea full of whitespace
-            // should not enable Send.
-            bool canSend = !_sending && raw.Trim().Length > 0;
-            BtnSend.IsEnabled = canSend;
+            // Whitespace alone must not enable Send.
+            BtnSend.IsEnabled = CanSend;
 
-            // Clear any previous error as soon as the user starts typing again.
             if (ErrorText.Visibility == Visibility.Visible)
             {
                 ErrorText.Visibility = Visibility.Collapsed;
                 ErrorText.Text = string.Empty;
             }
         }
-
-        // ══════════════════════════════════════════════════════════════════
-        //  ACTIONS
-        // ══════════════════════════════════════════════════════════════════
 
         private async void Send_Click(object sender, RoutedEventArgs e)
         {
@@ -150,20 +155,11 @@ namespace GI_Subtitles.Views
                 return;
             }
 
-            // Prepend the selected category tag so triage on the backend can
-            // sort without a schema change. If the user picked nothing, send
-            // the message as-is.
-            if (!string.IsNullOrEmpty(_category))
-            {
-                message = $"[{_category}] {message}";
-            }
+            message = WithCategory(_category, message);
 
             string sessionJwt = App.LicenseService?.CurrentActivation?.DeviceSessionJwt;
             if (string.IsNullOrEmpty(sessionJwt))
             {
-                // Shouldn't happen — the entry point is gated behind sign-in —
-                // but if it does we surface a clear message instead of a
-                // spinner that never resolves.
                 ShowError(L("Feedback_Error_NotSignedIn",
                     "You need to be signed in to send feedback. Open Kaption and sign in, then try again."));
                 return;
@@ -184,9 +180,12 @@ namespace GI_Subtitles.Views
 
             try
             {
+                string game = PlayerReport.LoadedGame ?? Config.Get<string>("Game", null);
+                string report = await Task.Run(BuildReport).ConfigureAwait(true);
+                FeedbackResponse resp;
                 using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
                 {
-                    var resp = await _api.SendFeedbackAsync(sessionJwt, message, clientVersion, cts.Token)
+                    resp = await _api.SendFeedbackAsync(sessionJwt, message, clientVersion, cts.Token, game, report)
                         .ConfigureAwait(true);
 
                     if (resp == null || !resp.Ok)
@@ -198,7 +197,7 @@ namespace GI_Subtitles.Views
                     }
                 }
 
-                ShowThanks();
+                ShowThanks(await SendFilesAsync(sessionJwt, resp, message).ConfigureAwait(true));
             }
             catch (ApiValidationException ex)
             {
@@ -217,7 +216,7 @@ namespace GI_Subtitles.Views
                 else if (code >= 400 && code < 500)
                 {
                     msg = L("Feedback_Error_Rejected", "The server rejected the request.");
-                    Logger.Log.Info($"SendFeedback: refused with {code}: {ex.Error?.Describe()}"); // in English, for us
+                    Logger.Log.Info($"SendFeedback: refused with {code}: {ex.Error?.Describe()}");
                 }
                 else
                 {
@@ -259,23 +258,172 @@ namespace GI_Subtitles.Views
             }
         }
 
+        // The server counts the category prefix toward the limit.
+        // Drop the prefix before cutting the player's words.
+        internal static string WithCategory(string category, string message)
+        {
+            if (string.IsNullOrEmpty(category)) return message;
+            string tagged = $"[{category}] {message}";
+            return tagged.Length <= MaxChars ? tagged : message;
+        }
+
+        /// <summary>The report must never keep a note from being sent.</summary>
+        private static string BuildReport()
+        {
+            try { return PlayerReport.Build(ReportFor.Note); }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"SendFeedback: the note goes without the report ({ex.GetType().Name}: {ex.Message}).");
+                return null;
+            }
+        }
+
+        private async Task<string[]> SendFilesAsync(string sessionJwt, FeedbackResponse note, string message)
+        {
+            // The note has gone: the player may close the window now,
+            // and the files stop with it.
+            BtnCancel.IsEnabled = true;
+            Mouse.OverrideCursor = null;
+            // Report missing attachments even when the server accepted the report.
+            var missed = new System.Collections.Generic.List<string>();
+            AddedFile diagnosticFile = null;
+            if (AddDiagnostics.IsChecked == true)
+            {
+                if (note.Files != null)
+                {
+                    try { diagnosticFile = await Task.Run(() => TakeDiagnosticsAsync(message, _closed.Token)).ConfigureAwait(true); }
+                    catch (OperationCanceledException) { return Array.Empty<string>(); }
+                    catch (Exception ex)
+                    {
+                        Logger.Log.Warn($"SendFeedback: no diagnostic file ({ex.GetType().Name}: {ex.Message}).");
+                    }
+                }
+                if (diagnosticFile == null) missed.Add(L("Feedback_DiagnosticFile", "Kaption's log"));
+            }
+
+            foreach (AddedFile file in new[] { diagnosticFile }.Concat(_files).Where(f => f != null))
+            {
+                try
+                {
+                    if (note.Files == null) throw new InvalidOperationException("this server takes no files");
+                    if (file.Content.Length > note.Files.MaxBytes) throw new InvalidOperationException("over the server's limit");
+                    BtnSend.Content = L("Feedback_SendingFiles", "Sending files…");
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+                    limit.CancelAfter(TimeSpan.FromMinutes(3));
+                    await _api.AddFeedbackFileAsync(sessionJwt, note.Id, file.Name, file.Content, limit.Token).ConfigureAwait(true);
+                }
+                catch (Exception ex)
+                {
+                    if (_closed.IsCancellationRequested) break;
+                    Logger.Log.Info($"SendFeedback: a file was not added ({ex.GetType().Name}: {ex.Message}).");
+                    missed.Add(file == diagnosticFile ? L("Feedback_DiagnosticFile", "Kaption's log") : file.Name);
+                }
+            }
+            return missed.ToArray();
+        }
+
+        // Delete this note's temporary diagnostic file even if the upload fails.
+        private static async Task<AddedFile> TakeDiagnosticsAsync(string message, CancellationToken ct)
+        {
+            string path = (await DiagnosticBundle.CreateAsync(message, ct: ct).ConfigureAwait(false)).FilePath;
+            try { return new AddedFile(path, await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false)); }
+            finally
+            {
+                try { File.Delete(path); }
+                catch (Exception ex) { Logger.Log.Info($"SendFeedback: the diagnostic file stays on disk: {ex.Message}"); }
+            }
+        }
+
+        private async void AddFile_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Multiselect = true,
+                Filter = $"{L("Feedback_FileKinds", "Pictures, text and zip files")}|{FileFilter}",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            ErrorText.Visibility = Visibility.Collapsed;
+            _addingFiles = true;
+            BtnSend.IsEnabled = CanSend;
+            RefreshAddFile();
+            try
+            {
+                foreach (string path in dialog.FileNames)
+                {
+                    if (_files.Any(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
+                    var (file, refusal) = await TakeFileAsync(path, _files.Count).ConfigureAwait(true);
+                    if (_closed.IsCancellationRequested) return;
+                    if (refusal != null) { ShowError(refusal); break; }
+                    _files.Add(file);
+                }
+            }
+            finally
+            {
+                _addingFiles = false;
+                BtnSend.IsEnabled = CanSend;
+                RefreshAddFile();
+            }
+        }
+
+        private void RefreshAddFile() => BtnAddFile.IsEnabled = !_sending && !_addingFiles && _files.Count < MaxOwnFiles;
+
+        // Read on a worker because a network drive can block the UI.
+        internal static async Task<(AddedFile File, string Refusal)> TakeFileAsync(string path, int added)
+        {
+            if (RefuseFile(path, added) is { } refusal) return (null, refusal);
+            long size = 0;
+            byte[] content = null;
+            try
+            {
+                (size, content) = await Task.Run(() => ReadFile(path)).WaitAsync(ReadFileWait).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException) { } // as an empty file
+            string name = Path.GetFileName(path);
+            if (size == 0) return (null, string.Format(L("Feedback_Error_FileEmpty", "{0} is empty or can't be read."), name));
+            return content == null
+                ? (null, string.Format(L("Feedback_Error_FileTooBig", "{0} is too big. A file can have up to {1} MB."), name, MaxFileBytes >> 20))
+                : (new AddedFile(path, content), null);
+        }
+
+        private static (long Size, byte[] Content) ReadFile(string path)
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length > MaxFileBytes) return (file.Length, null);
+            var content = new byte[file.Length];
+            file.ReadExactly(content);
+            return (content.Length, content);
+        }
+
+        private static string RefuseFile(string path, int added)
+        {
+            if (added >= MaxOwnFiles)
+                return string.Format(L("Feedback_Error_TooManyFiles", "You can add up to {0} files."), MaxOwnFiles);
+            return FileFilter.Split(';').Contains("*" + Path.GetExtension(path).ToLowerInvariant()) ? null
+                : string.Format(L("Feedback_Error_FileKind", "{0} can't be added. You can add pictures, text files and zip files."),
+                    Path.GetFileName(path));
+        }
+
+        private void RemoveFile_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is AddedFile file) _files.Remove(file);
+            RefreshAddFile();
+        }
+
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
             this.Close();
         }
 
-        // ══════════════════════════════════════════════════════════════════
-        //  UI STATE
-        // ══════════════════════════════════════════════════════════════════
-
         private void SetSendingState(bool sending)
         {
             _sending = sending;
-            BtnSend.IsEnabled = !sending && (MessageBox.Text ?? string.Empty).Trim().Length > 0;
+            BtnSend.IsEnabled = CanSend;
             BtnSend.Content = sending
                 ? L("Feedback_Sending", "Sending…")
                 : L("Feedback_Send", "Send");
             MessageBox.IsReadOnly = sending;
+            AttachPanel.IsEnabled = !sending;
+            RefreshAddFile();
             BtnCancel.IsEnabled = !sending;
             Mouse.OverrideCursor = sending ? Cursors.Wait : null;
         }
@@ -286,8 +434,9 @@ namespace GI_Subtitles.Views
             ErrorText.Visibility = Visibility.Visible;
         }
 
-        private void ShowThanks()
+        private void ShowThanks(string[] filesNotSent)
         {
+            if (!IsLoaded) return; // closed while the files were going
             Mouse.OverrideCursor = null;
             _sending = false;
             ComposePanel.Visibility = Visibility.Collapsed;
@@ -296,10 +445,18 @@ namespace GI_Subtitles.Views
             CharCount.Visibility = Visibility.Collapsed;
             BtnSend.Visibility = Visibility.Collapsed;
             BtnCancel.Visibility = Visibility.Collapsed;
+            AttachPanel.Visibility = BtnAddFile.Visibility = Visibility.Collapsed;
             ThanksPanel.Visibility = Visibility.Visible;
+            if (filesNotSent.Length > 0)
+            {
+                // Keep the window open so the player can read which files failed.
+                FilesNotSent.Text = string.Format(
+                    L("Feedback_FilesNotSent", "Your note was sent, but without: {0}. You can send files to contact@kaption.one."),
+                    string.Join(", ", filesNotSent));
+                FilesNotSent.Visibility = Visibility.Visible;
+                return;
+            }
 
-            // Auto-close after 4 s so the user doesn't have to click Close —
-            // they can still click it manually earlier.
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
             timer.Tick += (_, __) =>
             {
@@ -314,11 +471,11 @@ namespace GI_Subtitles.Views
         {
             if (_sending)
             {
-                // Don't let a half-sent request hang the dialog open.
-                // Cancellation is soft — the HTTP call has its own 20 s
-                // budget and will resolve shortly.
+                // Cancelling closes the dialog immediately.
+                // The HTTP request has its own 20 s limit.
                 Mouse.OverrideCursor = null;
             }
+            _closed.Cancel();
             base.OnClosing(e);
         }
     }

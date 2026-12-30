@@ -3,10 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:GI_Subtitles.Views"
              Focusable="False" UseLayoutRounding="True">
-    <!-- DataContext: CharacterOverviewViewModel. One scrolling page in the site's order (hero, section tabs,
-         at a glance, build, skills, ranks, teams, materials, guide, links) with the tabs pinned once the
-         hero scrolls away. Colours come from the host's palette (Resources/CharacterPalette*.xaml), sizes and
-         focusability from its layout (Resources/CharacterLayout*.xaml), chips from Themes/Chips.xaml. -->
+    <!-- The host supplies the palette and layout so the same view fits Settings and Ctrl+Q. -->
     <UserControl.Resources>
         <local:EmptyToCollapsedConverter x:Key="EmptyCollapsed"/>
         <local:InverseBoolToVisibilityConverter x:Key="InvBoolVis"/>
@@ -27,7 +24,6 @@
             <Setter Property="LineHeight" Value="19.5"/>
             <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
         </Style>
-        <!-- Article text: 1.5 line height, about 70 characters a line on any width. -->
         <Style x:Key="Reading" TargetType="TextBlock" BasedOn="{StaticResource Body}">
             <Setter Property="FontSize" Value="14.5"/>
             <Setter Property="LineHeight" Value="22"/>
@@ -82,7 +78,6 @@
             <Setter Property="Padding" Value="20,16"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
         </Style>
-        <!-- The description has no Polish yet. -->
         <Style x:Key="Untranslated" TargetType="TextBlock">
             <Setter Property="Text" Value="{DynamicResource Char_Untranslated}"/>
             <Setter Property="Tag" Value="{DynamicResource Char_MarkUntranslated}"/>
@@ -126,7 +121,6 @@
             </Style.Triggers>
         </Style>
 
-        <!-- A card that opens in place; the whole card is the hit target. -->
         <Style x:Key="CardToggle" TargetType="ToggleButton">
             <Setter Property="Focusable" Value="{DynamicResource Char_Focusable}"/>
             <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
@@ -151,7 +145,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- A card that opens another page ("Gra też w drużynach"); the whole card is the hit target. -->
         <Style x:Key="CardButton" TargetType="Button">
             <Setter Property="Focusable" Value="{DynamicResource Char_Focusable}"/>
             <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
@@ -177,7 +170,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- The rank a team assumes for a member ("C1", "E0", "M2"): the ladder's numeral in a ring of the element colour. -->
         <Style x:Key="RankBadge" TargetType="Border">
             <Setter Property="CornerRadius" Value="5"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -197,8 +189,6 @@
             <Setter Property="HorizontalAlignment" Value="Center"/>
         </Style>
 
-        <!-- One host in "Gra też w drużynach": portrait, name, the host's team and this character's role in it, led by the
-             rank the team assumes for this character. -->
         <DataTemplate x:Key="TeamHostContent">
             <DockPanel>
                 <Grid Width="36" Height="36" DockPanel.Dock="Left" Margin="0,0,12,0" VerticalAlignment="Top">
@@ -230,7 +220,6 @@
                 </StackPanel>
             </DockPanel>
         </DataTemplate>
-        <!-- The heading's source link ("per KQM ↗"): muted like the heading, the text colour under the pointer; underlined. -->
         <Style x:Key="RotationSourceLink" TargetType="Hyperlink">
             <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
             <Setter Property="TextDecorations" Value="Underline"/>
@@ -241,7 +230,6 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <!-- The rotation's variant tag: "z" or "ze" before the name in Polish, "with" in English. -->
         <Style x:Key="RotationWith" TargetType="Run">
             <Setter Property="Text" Value="{DynamicResource Char_Rotation_With}"/>
             <Style.Triggers>
@@ -250,8 +238,6 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <!-- A rotation chip's outline: an icon chip in the page's element colour, a text chip neutral; an optional input
-             dashed and unfilled, as on the site. -->
         <Style x:Key="RotationIconOutline" TargetType="Shape">
             <Setter Property="Fill" Value="{Binding DataContext.ElementWash, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
             <Setter Property="Stroke" Value="{Binding DataContext.ElementSoft, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
@@ -276,16 +262,80 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <!-- One input of a rotation: E, Q and N as the member's skill icon on a disc (its letter until on disk), a choice of
-             two such inputs as both icons in one pill, "×2" top-right and a held skill's "H" bottom-right; any other input a
-             text chip keeping its count, "hold" and marker ("N2", "CA ×2", "E hold", "E / Q", "Combo*"). -->
+        <DataTemplate x:Key="RotationChipDisc">
+            <Grid Width="28" Height="28">
+                <Ellipse Style="{StaticResource RotationIconOutline}"/>
+                <TextBlock Text="{Binding Label}" Style="{StaticResource Numeral}" FontSize="12.5"
+                           Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                           Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
+                <Rectangle Margin="4" Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                    <Rectangle.OpacityMask>
+                        <ImageBrush ImageSource="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
+                                    Stretch="Uniform"/>
+                    </Rectangle.OpacityMask>
+                </Rectangle>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="RotationChipPair">
+            <Grid Height="28">
+                <Rectangle RadiusX="14" RadiusY="14" Style="{StaticResource RotationIconOutline}"/>
+                <StackPanel Orientation="Horizontal" Margin="5,0">
+                    <Grid Width="20" Height="20">
+                        <TextBlock Text="{Binding Letter}" Style="{StaticResource Numeral}" FontSize="12"
+                                   Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
+                        <Rectangle Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
+                                            Stretch="Uniform"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                    </Grid>
+                    <TextBlock Text="/" FontFamily="{DynamicResource FontDisplay}" FontSize="12.5" FontWeight="Bold"
+                               Foreground="{DynamicResource Char_FgSubtle}" VerticalAlignment="Center" Margin="3,0"/>
+                    <Grid Width="20" Height="20">
+                        <TextBlock Text="{Binding AltLetter}" Style="{StaticResource Numeral}" FontSize="12"
+                                   Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   Visibility="{Binding AltIconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
+                        <Rectangle Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="{Binding AltIconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
+                                            Stretch="Uniform"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="RotationChipText">
+            <Grid Height="28" MinWidth="28">
+                <Rectangle RadiusX="14" RadiusY="14" Style="{StaticResource RotationTextOutline}"/>
+                <TextBlock Margin="9,0" FontFamily="{DynamicResource FontDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Char_Fg}"
+                           VerticalAlignment="Center" HorizontalAlignment="Center"><Run Text="{Binding Label, Mode=OneWay}"/><Run
+                           Text="{Binding InlineHold, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Char_FgMuted}"/><Run
+                           Text="{Binding InlineCount, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Char_FgMuted}"/><Run
+                           Text="{Binding Marker, Mode=OneWay}"/></TextBlock>
+            </Grid>
+        </DataTemplate>
+        <!-- A page has hundreds of chips: each builds only the one drawing it shows. -->
+        <Style x:Key="RotationChipFace" TargetType="ContentPresenter">
+            <Setter Property="ContentTemplate" Value="{StaticResource RotationChipText}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsDisc}" Value="True">
+                    <Setter Property="ContentTemplate" Value="{StaticResource RotationChipDisc}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsPair}" Value="True">
+                    <Setter Property="ContentTemplate" Value="{StaticResource RotationChipPair}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <DataTemplate x:Key="RotationChip">
             <Grid Background="Transparent" ToolTip="{Binding Description}" AutomationProperties.Name="{Binding Description}">
                 <Grid.Style>
                     <Style TargetType="Grid">
                         <Setter Property="Margin" Value="5,0,0,4"/>
                         <Style.Triggers>
-                            <!-- Room for the badge and the tag, which hang past the chip's right edge (the tag past its foot too). -->
+                            <!-- Reserve space for the badge and hold tag outside the chip. -->
                             <DataTrigger Binding="{Binding HasBadge}" Value="True">
                                 <Setter Property="Margin" Value="5,0,7,4"/>
                             </DataTrigger>
@@ -295,57 +345,7 @@
                         </Style.Triggers>
                     </Style>
                 </Grid.Style>
-                <Grid Width="28" Height="28" Visibility="{Binding IsDisc, Converter={StaticResource BoolVis}}">
-                    <Ellipse Style="{StaticResource RotationIconOutline}"/>
-                    <TextBlock Text="{Binding Label}" Style="{StaticResource Numeral}" FontSize="12.5"
-                               Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
-                    <Rectangle Margin="4" Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                        <Rectangle.OpacityMask>
-                            <ImageBrush ImageSource="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
-                                        Stretch="Uniform"/>
-                        </Rectangle.OpacityMask>
-                    </Rectangle>
-                </Grid>
-                <!-- A choice between two icon inputs: both icons in one pill, a slash between (letters until they are on disk). -->
-                <Grid Height="28" Visibility="{Binding IsPair, Converter={StaticResource BoolVis}}">
-                    <Rectangle RadiusX="14" RadiusY="14" Style="{StaticResource RotationIconOutline}"/>
-                    <StackPanel Orientation="Horizontal" Margin="5,0">
-                        <Grid Width="20" Height="20">
-                            <TextBlock Text="{Binding Letter}" Style="{StaticResource Numeral}" FontSize="12"
-                                       Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                       Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
-                            <Rectangle Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                                <Rectangle.OpacityMask>
-                                    <ImageBrush ImageSource="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
-                                                Stretch="Uniform"/>
-                                </Rectangle.OpacityMask>
-                            </Rectangle>
-                        </Grid>
-                        <TextBlock Text="/" FontFamily="{DynamicResource FontDisplay}" FontSize="12.5" FontWeight="Bold"
-                                   Foreground="{DynamicResource Char_FgSubtle}" VerticalAlignment="Center" Margin="3,0"/>
-                        <Grid Width="20" Height="20">
-                            <TextBlock Text="{Binding AltLetter}" Style="{StaticResource Numeral}" FontSize="12"
-                                       Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                       Visibility="{Binding AltIconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"/>
-                            <Rectangle Fill="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                                <Rectangle.OpacityMask>
-                                    <ImageBrush ImageSource="{Binding AltIconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Skill}}"
-                                                Stretch="Uniform"/>
-                                </Rectangle.OpacityMask>
-                            </Rectangle>
-                        </Grid>
-                    </StackPanel>
-                </Grid>
-                <Grid Height="28" MinWidth="28" Visibility="{Binding IsText, Converter={StaticResource BoolVis}}">
-                    <Rectangle RadiusX="14" RadiusY="14" Style="{StaticResource RotationTextOutline}"/>
-                    <TextBlock Margin="9,0" FontFamily="{DynamicResource FontDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Char_Fg}"
-                               VerticalAlignment="Center" HorizontalAlignment="Center"><Run Text="{Binding Label, Mode=OneWay}"/><Run
-                               Text="{Binding InlineHold, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Char_FgMuted}"/><Run
-                               Text="{Binding InlineCount, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Char_FgMuted}"/><Run
-                               Text="{Binding Marker, Mode=OneWay}"/></TextBlock>
-                </Grid>
-                <!-- "×2" on the chip's top-right corner, cut out of the card's surface. -->
+                <ContentPresenter Content="{Binding}" Style="{StaticResource RotationChipFace}"/>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-7,0" MinWidth="17" Height="14" CornerRadius="7"
                         Padding="3,0" SnapsToDevicePixels="True" Background="{DynamicResource Char_CardBg}"
                         BorderBrush="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}" BorderThickness="1"
@@ -353,7 +353,7 @@
                     <TextBlock Text="{Binding Count}" FontFamily="{DynamicResource FontDisplay}" FontSize="9.5" FontWeight="Bold"
                                Foreground="{DynamicResource Char_Fg}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <!-- "H" for a held skill on the bottom-right corner: filled, so it never reads as the count. -->
+                <!-- Fill the hold marker to distinguish it from the repeat count. -->
                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-7,-5" MinWidth="14" Height="14" CornerRadius="4"
                         Padding="3,0" SnapsToDevicePixels="True" Background="{DynamicResource Char_Fg}"
                         BorderBrush="{DynamicResource Char_CardBg}" BorderThickness="1"
@@ -363,9 +363,6 @@
                 </Border>
             </Grid>
         </DataTemplate>
-        <!-- One member's turn in a rotation: a ">" before every turn but the first, the portrait (the page's own character
-             ringed in its element colour; the name too when the bundle has no portrait), then the chips, which wrap beside
-             the portrait only when a turn is wider than the card, and the page's condition for the turn under them. -->
         <DataTemplate x:Key="RotationStep">
             <DockPanel Margin="0,0,6,4">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Top">
@@ -401,7 +398,6 @@
                 </StackPanel>
             </DockPanel>
         </DataTemplate>
-        <!-- A plain row inside a card (weapons, guide sections). -->
         <Style x:Key="Row" TargetType="ToggleButton">
             <Setter Property="Focusable" Value="{DynamicResource Char_Focusable}"/>
             <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRingInset}"/>
@@ -447,7 +443,7 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Game icons are white shapes: drawn in the element colour through their alpha, on a soft disc. -->
+        <!-- Use the white game icons as alpha masks for the element colour. -->
         <DataTemplate x:Key="SkillIcon">
             <Grid Width="40" Height="40">
                 <Ellipse Fill="{Binding DataContext.ElementWash, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
@@ -495,9 +491,133 @@
             </Grid>
         </DataTemplate>
 
-        <!-- The section tabs, used twice: under the hero and pinned on top. -->
-        <!-- Section tabs. Wider than the page, the row scrolls (wheel, drag, touch, Left/Right, the chevrons that
-             appear only then) and fades only on the sides that scroll; labels are never trimmed. -->
+        <!-- "Mocne i słabe strony ⌄": a quiet line that opens what stands under it, so the page shows the short answer first. -->
+        <Style x:Key="FoldToggle" TargetType="ToggleButton">
+            <Setter Property="Focusable" Value="{DynamicResource Char_Focusable}"/>
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="Transparent" MinHeight="28">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                                <Path Style="{StaticResource Chevron}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Char_Fg}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanExpand}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="VerdictTag" TargetType="Border">
+            <Setter Property="MinHeight" Value="22"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Char_Ring}"/>
+            <Setter Property="Padding" Value="7,0,8,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Verdict}" Value="pick">
+                    <Setter Property="Background" Value="{Binding DataContext.ElementWash, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                    <Setter Property="BorderBrush" Value="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Verdict}" Value="skip">
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="VerdictText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Verdict}" Value="pick">
+                    <Setter Property="Foreground" Value="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="SmallLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource Char_FgMuted}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <!-- A sentence of the guide's reasons: a slot's name over its advice, or the sentence alone. -->
+        <DataTemplate x:Key="GuideLine">
+            <StackPanel Margin="0,6,0,0">
+                <TextBlock Text="{Binding Label}" Style="{StaticResource SmallLabel}" Foreground="{DynamicResource Char_Fg}"
+                           Visibility="{Binding Label, Converter={StaticResource EmptyCollapsed}}"/>
+                <TextBlock local:SkillChipText.Text="{Binding Text}" Style="{StaticResource Muted}"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="PlusLine">
+            <DockPanel Margin="0,6,0,0">
+                <Path DockPanel.Dock="Left" Data="M3,8.5 L6.5,12 L13,5" Width="16" Height="16" Stretch="None" Margin="0,2,8,0" VerticalAlignment="Top"
+                      Stroke="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                <TextBlock local:SkillChipText.Text="{Binding}" Style="{StaticResource Muted}"/>
+            </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="MinusLine">
+            <DockPanel Margin="0,6,0,0">
+                <Path DockPanel.Dock="Left" Data="M4,8 L12,8" Width="16" Height="16" Stretch="None" Margin="0,2,8,0" VerticalAlignment="Top"
+                      Stroke="{DynamicResource Char_FgSubtle}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                <TextBlock local:SkillChipText.Text="{Binding}" Style="{StaticResource Muted}"/>
+            </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="PickIcon">
+            <Grid Width="40" Height="40">
+                <Border CornerRadius="8" BorderBrush="{DynamicResource Char_Ring}" BorderThickness="1"/>
+                <TextBlock Text="{Binding Initial}" Style="{StaticResource Numeral}" FontSize="15" Foreground="{DynamicResource Char_FgMuted}"
+                           Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Weapon}}"/>
+                <Image Source="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Weapon}}"
+                       Stretch="Uniform" Margin="2"/>
+            </Grid>
+        </DataTemplate>
+        <!-- An alternative set or weapon: its picture, its name, what it is good for and when to take it. -->
+        <DataTemplate x:Key="PickRow">
+            <DockPanel Margin="0,10,0,0">
+                <ContentPresenter DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource PickIcon}" Margin="0,0,14,0" VerticalAlignment="Top"/>
+                <StackPanel>
+                    <WrapPanel>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontWeight="SemiBold" Margin="0,0,8,0"/>
+                        <Border Style="{DynamicResource KTag}" Visibility="{Binding Tag, Converter={StaticResource EmptyCollapsed}}">
+                            <TextBlock Text="{Binding Tag}" Style="{DynamicResource KTagText}"/>
+                        </Border>
+                    </WrapPanel>
+                    <TextBlock local:SkillChipText.Text="{Binding When}" Style="{StaticResource Muted}" Margin="0,2,0,0"
+                               Visibility="{Binding When, Converter={StaticResource EmptyCollapsed}}"/>
+                </StackPanel>
+            </DockPanel>
+        </DataTemplate>
+        <!-- "Co zamiast": shut under the sets and under the weapons. -->
+        <DataTemplate x:Key="OthersFold">
+            <StackPanel>
+                <ToggleButton Style="{StaticResource FoldToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" Margin="0,2,0,0" Content="{DynamicResource Char_Guide_Others}"
+                              AutomationProperties.HelpText="{Binding Names}"/>
+                <Border Style="{StaticResource Card}" Padding="16,6,16,14" Margin="0,4,0,0" Visibility="{Binding IsExpanded, Converter={StaticResource BoolVis}}">
+                    <ItemsControl ItemsSource="{Binding Picks}" Focusable="False" ItemTemplate="{StaticResource PickRow}"/>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Scroll overflowing tabs to keep translated labels intact. -->
         <DataTemplate x:Key="SectionTabs">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -546,13 +666,9 @@
         <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                       Focusable="False" ScrollChanged="Scroller_ScrollChanged">
             <StackPanel>
-                <!-- ══ Hero: the character's ambience scene behind the page's own surface, a wash of the element; the art on the right ══ -->
                 <Grid x:Name="Hero" MinHeight="{DynamicResource Char_HeroHeight}" ClipToBounds="True"
                       Background="{DynamicResource Char_Surface}">
-                    <!-- The ambience image from the bundle (fetched once into the game's icon folder next to it; until then,
-                         or offline, the plain wash below): cropped on its focal point, the page's surface over it (ink on
-                         dark, paper on light), heavier on the text side, the element rising from the lower half and the
-                         bottom melting into the panels. Decorative: the text never sits on bare art. -->
+                    <!-- Keep the wash behind text even when the decorative image is offline. -->
                     <Grid Visibility="{Binding HasHeroAmbience, Converter={StaticResource BoolVis}}" IsHitTestVisible="False">
                         <Rectangle x:Name="HeroAmbienceLayer" RenderOptions.BitmapScalingMode="HighQuality">
                             <Rectangle.Fill>
@@ -573,7 +689,6 @@
                         <Rectangle Fill="{DynamicResource Char_HeroFade}"/>
                     </Grid>
                     <Rectangle Fill="{Binding HeroWash}"/>
-                    <!-- Splash: zoomed to the upper body, faded into the wash on its left edge. -->
                     <Grid Width="{DynamicResource Char_ArtWidth}" HorizontalAlignment="Right" ClipToBounds="True"
                           Visibility="{Binding HasSplash, Converter={StaticResource BoolVis}}">
                         <!-- An ImageBrush, not an Image: it fills past the band and keeps the head at the top. -->
@@ -595,8 +710,6 @@
                             </Rectangle.OpacityMask>
                         </Rectangle>
                     </Grid>
-                    <!-- No splash: the portrait itself, as tall as the band and flush with its top-right corner,
-                         so any edge of the art meets the band's edge; it fades in from the left and out at the bottom. -->
                     <Border HorizontalAlignment="Right" VerticalAlignment="Top"
                             Visibility="{Binding HasPortraitArt, Converter={StaticResource BoolVis}}">
                         <Border.OpacityMask>
@@ -615,15 +728,10 @@
                             </Image.OpacityMask>
                         </Image>
                     </Border>
-                    <!-- No art at all: the initial, quietly. -->
                     <TextBlock Text="{Binding Initial}" Style="{StaticResource Numeral}" FontSize="120" Opacity="0.18"
                                HorizontalAlignment="Right" Margin="0,0,40,0" Foreground="{Binding ElementText}"
                                Visibility="{Binding HasNoArt, Converter={StaticResource BoolVis}}"/>
 
-                    <!-- Title row: the name, rarity and element, then the actions: the character's own kaption.one page as the
-                         one filled action and, on the Characters tab only, the player's build card. On a narrow band (the
-                         Ctrl+Q popup) the actions wrap under the title; the row keeps clear of the art (MaxWidth from the
-                         code-behind). -->
                     <WrapPanel x:Name="TitleRow" Margin="{DynamicResource Char_Gutter}" VerticalAlignment="Center" HorizontalAlignment="Left">
                     <StackPanel x:Name="TitleBlock" Margin="0,0,24,0" VerticalAlignment="Center">
                         <TextBlock x:Name="HeroName" Text="{Binding Name}" FontFamily="{DynamicResource FontDisplay}" FontSize="30" FontWeight="SemiBold"
@@ -653,7 +761,7 @@
                                            VerticalAlignment="Center"/>
                             </Border>
                         </WrapPanel>
-                        <!-- Muted rather than subtle: 4.5:1 also over the ambience image (11.5 px is small text). -->
+                        <!-- Muted text keeps 4.5:1 contrast for 11.5 px labels over the image. -->
                         <TextBlock x:Name="HeroFooter" FontSize="11.5" Foreground="{DynamicResource Char_FgMuted}" Margin="0,2,0,0"
                                    Visibility="{Binding GameVersion, Converter={StaticResource EmptyCollapsed}}">
                             <Run Text="{DynamicResource Char_Footer}"/><Run Text=" "/><Run Text="{Binding GameVersion, Mode=OneWay}"/>
@@ -673,9 +781,7 @@
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
-                            <!-- Karta buildu: the host (the Characters tab) reads the player's UID and opens the card maker on
-                                 kaption.one. Hidden until the host enables it (EnableBuildCard), so never in the Ctrl+Q popup. The
-                                 icon is Tokens.xaml's IconCard, inlined: this view loads without the app's resources. -->
+                            <!-- Only the Characters tab enables UID lookup. Inline IconCard because this view can load without app resources. -->
                             <Button x:Name="BuildCardButton" Style="{DynamicResource KLinkButton}" Height="{DynamicResource ControlHeight}"
                                     Margin="0" Padding="12,0,14,0" FontSize="13.5" VerticalAlignment="Center" Visibility="Collapsed"
                                     Click="BuildCard_Click" ToolTip="{DynamicResource card_Entry_Tip}"
@@ -690,8 +796,6 @@
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
-                        <!-- The host's one quiet line: the UID is being read, or it could not be read and the page asks for it.
-                             Muted rather than subtle, like "Dane z gry": it sits over the ambience image too. -->
                         <TextBlock x:Name="BuildCardNote" FontSize="11.5" Foreground="{DynamicResource Char_FgMuted}" TextWrapping="Wrap"
                                    MaxWidth="380" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"
                                    AutomationProperties.LiveSetting="Polite"/>
@@ -699,7 +803,6 @@
                     </WrapPanel>
                 </Grid>
 
-                <!-- ══ Section tabs (pinned copy below the scroll viewer) ══ -->
                 <Border x:Name="InlineTabs" BorderBrush="{DynamicResource Char_Ring}" BorderThickness="0,1,0,1"
                         Background="{DynamicResource Char_Surface}" Padding="{DynamicResource Char_Gutter}"
                         Visibility="{Binding Sections, Converter={StaticResource EmptyCollapsed}}">
@@ -708,15 +811,42 @@
 
                 <StackPanel Margin="{DynamicResource Char_ContentPadding}" MaxWidth="{DynamicResource Char_ContentMaxWidth}"
                             HorizontalAlignment="Left">
-                    <!-- ══ At a glance ══ -->
                     <StackPanel x:Name="Section_Glance" Visibility="{Binding HasGlance, Converter={StaticResource BoolVis}}">
-                        <!-- Nothing to read (no summary, no picture): no heading, the key facts sit under the hero. -->
                         <DockPanel Style="{StaticResource SectionHead}" Margin="0,24,0,14"
                                    Visibility="{Binding ShowGlanceHeading, Converter={StaticResource BoolVis}}">
                             <TextBlock Text="{DynamicResource Char_Nav_Glance}" Style="{StaticResource SectionHeading}"/>
                         </DockPanel>
                         <Border Height="24" Visibility="{Binding ShowGlanceHeading, Converter={StaticResource InvBoolVis}}"/>
-                        <!-- The summary. The ambience picture is the header's backdrop now, not a thumbnail here. -->
+                        <!-- The site's verdict, one sentence; who it is for and the strengths and weak spots open under it. -->
+                        <Border x:Name="GuideVerdict" Style="{StaticResource Card}" Margin="0,0,0,12" DataContext="{Binding Verdict}"
+                                Visibility="{Binding Converter={StaticResource EmptyCollapsed}}">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource Char_Guide_Take}" Style="{StaticResource SmallLabel}"/>
+                                <TextBlock local:SkillChipText.Text="{Binding Lead}" Style="{StaticResource Reading}" FontSize="17" LineHeight="25"
+                                           FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                <ToggleButton Style="{StaticResource FoldToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" Margin="0,6,0,0" Content="{DynamicResource Char_Guide_Sides}"/>
+                                <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolVis}}">
+                                    <local:AdaptiveGrid MinColumnWidth="240" MaxColumns="2" ColumnGap="24" RowGap="12" Margin="0,6,0,0">
+                                        <StackPanel Visibility="{Binding Strengths, Converter={StaticResource EmptyCollapsed}}">
+                                            <TextBlock Text="{DynamicResource Char_Guide_Strengths}" Style="{StaticResource SmallLabel}"/>
+                                            <ItemsControl ItemsSource="{Binding Strengths}" Focusable="False" ItemTemplate="{StaticResource PlusLine}"/>
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding Weak, Converter={StaticResource EmptyCollapsed}}">
+                                            <TextBlock Text="{DynamicResource Char_Guide_Weak}" Style="{StaticResource SmallLabel}"/>
+                                            <ItemsControl ItemsSource="{Binding Weak}" Focusable="False" ItemTemplate="{StaticResource MinusLine}"/>
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding BuildIf, Converter={StaticResource EmptyCollapsed}}">
+                                            <TextBlock Text="{DynamicResource Char_Guide_BuildIf}" Style="{StaticResource SmallLabel}"/>
+                                            <TextBlock local:SkillChipText.Text="{Binding BuildIf}" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Visibility="{Binding SkipIf, Converter={StaticResource EmptyCollapsed}}">
+                                            <TextBlock Text="{DynamicResource Char_Guide_SkipIf}" Style="{StaticResource SmallLabel}"/>
+                                            <TextBlock local:SkillChipText.Text="{Binding SkipIf}" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </local:AdaptiveGrid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,12"
                                 Visibility="{Binding HasSummary, Converter={StaticResource BoolVis}}">
                             <ItemsControl ItemsSource="{Binding Summary}" Focusable="False" HorizontalAlignment="Left"
@@ -752,7 +882,6 @@
                         </ItemsControl>
                     </StackPanel>
 
-                    <!-- ══ Build: the checklist first, then the details ══ -->
                     <StackPanel x:Name="Section_Build" Visibility="{Binding HasBuildSection, Converter={StaticResource BoolVis}}">
                         <DockPanel Style="{StaticResource SectionHead}">
                             <TextBlock Text="{DynamicResource Char_Section_Build}" Style="{StaticResource SectionHeading}"/>
@@ -764,17 +893,19 @@
                         <TextBlock Text="{DynamicResource Char_Build_None}" Style="{StaticResource Muted}" Margin="0,0,0,12"
                                    Visibility="{Binding HasBuild, Converter={StaticResource InvBoolVis}}"/>
 
-                        <Border Style="{StaticResource Card}" Padding="20,10" Visibility="{Binding Tips, Converter={StaticResource EmptyCollapsed}}">
-                            <ItemsControl ItemsSource="{Binding Tips}" Focusable="False">
+                        <!-- A line with a reason from the guide opens in place; the set and the weapon start open. -->
+                        <Border Style="{StaticResource Card}" Padding="10,6" Visibility="{Binding Tips, Converter={StaticResource EmptyCollapsed}}">
+                            <ItemsControl x:Name="TipRows" ItemsSource="{Binding Tips}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="0,8,0,8">
+                                        <ToggleButton Style="{StaticResource Row}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" IsEnabled="{Binding CanExpand}"
+                                                      AutomationProperties.Name="{Binding Text}">
+                                        <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <!-- A checklist: a ring per item. -->
                                             <Grid Width="32" Height="32" Margin="0,0,14,0" VerticalAlignment="Top">
                                                 <Ellipse Stroke="{DynamicResource Char_RingStrong}" StrokeThickness="1.5"
                                                          Visibility="{Binding HasIconSlot, Converter={StaticResource InvBoolVis}}"/>
@@ -792,15 +923,17 @@
                                                 <TextBlock local:SkillChipText.Text="{Binding Text}" Style="{StaticResource Body}" FontWeight="SemiBold" Margin="0,2,0,0"/>
                                                 <TextBlock Text="{Binding Gloss}" Style="{StaticResource Muted}" FontSize="12.5" Margin="0,1,0,0"
                                                            Visibility="{Binding HasGloss, Converter={StaticResource BoolVis}}"/>
+                                                <ItemsControl ItemsSource="{Binding Reasons}" Focusable="False" ItemTemplate="{StaticResource GuideLine}"
+                                                              Visibility="{Binding IsExpanded, Converter={StaticResource BoolVis}}"/>
                                             </StackPanel>
+                                            <Path Grid.Column="2" Style="{StaticResource Chevron}"/>
                                         </Grid>
+                                        </ToggleButton>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </Border>
 
-                        <!-- Sets: "4 × A lub B" or "2 × A + 2 × B" on one wrapping line, the count inline (no numbered tile).
-                             A set opens its bonuses. -->
                         <TextBlock Text="{DynamicResource Char_Sets}" Style="{StaticResource Label}"
                                    Visibility="{Binding SetGroups, Converter={StaticResource EmptyCollapsed}}"/>
                         <ItemsControl ItemsSource="{Binding SetGroups}" Focusable="False">
@@ -889,6 +1022,8 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <ContentPresenter Content="{Binding OtherSets}" ContentTemplate="{StaticResource OthersFold}"/>
+
                         <TextBlock Text="{DynamicResource Char_MainStats}" Style="{StaticResource Label}"
                                    Visibility="{Binding MainStats, Converter={StaticResource EmptyCollapsed}}"/>
                         <ItemsControl ItemsSource="{Binding MainStats}" Focusable="False" Grid.IsSharedSizeScope="True">
@@ -924,8 +1059,7 @@
 
                         <TextBlock Text="{DynamicResource Char_SubStats}" Style="{StaticResource Label}"
                                    Visibility="{Binding SubStats, Converter={StaticResource EmptyCollapsed}}"/>
-                        <!-- Rank order carries the priority: compact chips on one wrapping line, a muted › between them,
-                             the first one marked in the element colour. The translation shows only when it says something. -->
+                        <!-- Order indicates priority. Show translations only when they add information. -->
                         <ItemsControl x:Name="SubStatsList" ItemsSource="{Binding SubStats}" Focusable="False"
                                       AutomationProperties.Name="{DynamicResource Char_SubStats}">
                             <ItemsControl.ItemsPanel>
@@ -957,8 +1091,6 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <!-- Goal stats: a small table, the stat as the game names it, the value to aim for and a quiet note
-                             under the value. Numbers follow the interface language. -->
                         <TextBlock Text="{DynamicResource Char_GoalStats}" Style="{StaticResource Label}"
                                    Visibility="{Binding HasStatGoals, Converter={StaticResource BoolVis}}"/>
                         <Border x:Name="StatGoalsTable" Style="{StaticResource Card}" Padding="20,4"
@@ -1045,16 +1177,78 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </Border>
+                        <ContentPresenter Content="{Binding OtherWeapons}" ContentTemplate="{StaticResource OthersFold}" Margin="0,6,0,0"/>
                     </StackPanel>
 
-                    <!-- Below the build lays out one frame later (see the code-behind). -->
+                    <!-- ══ Budget build: the weapon, the set and the team as pictures ══ -->
+                    <StackPanel x:Name="Section_Budget" DataContext="{Binding Budget}" Visibility="{Binding Converter={StaticResource EmptyCollapsed}}">
+                        <DockPanel Style="{StaticResource SectionHead}">
+                            <TextBlock Text="{DynamicResource Char_Guide_Budget}" Style="{StaticResource SectionHeading}"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <ItemsControl ItemsSource="{Binding Picks}" Focusable="False" Margin="0,0,28,0" VerticalAlignment="Center">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PickIcon}" Margin="0,0,12,0"/>
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="280"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Style="{StaticResource CardButton}" Click="BudgetTeam_Click" VerticalAlignment="Center" Margin="0,4,0,4"
+                                            AutomationProperties.Name="{DynamicResource Char_Guide_BudgetTeam}" AutomationProperties.HelpText="{Binding TeamNames}"
+                                            ToolTip="{Binding TeamNames}" Visibility="{Binding HasTeam, Converter={StaticResource BoolVis}}">
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource Char_Guide_BudgetTeam}" Style="{StaticResource SmallLabel}" Margin="0,0,0,8"/>
+                                            <ItemsControl ItemsSource="{Binding Members}" Focusable="False">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Width="44" Height="44" Margin="0,0,8,0">
+                                                            <Ellipse Fill="{DynamicResource Char_ChipBg}" Stroke="{DynamicResource Char_Ring}" StrokeThickness="1"/>
+                                                            <TextBlock Text="{Binding Initial}" Style="{StaticResource Numeral}" FontSize="15" Foreground="{DynamicResource Char_FgMuted}"
+                                                                       Visibility="{Binding IconPath, Converter={StaticResource MissingIcon}, ConverterParameter={x:Static local:OverviewImageSizes.Member}}"/>
+                                                            <Ellipse Margin="1">
+                                                                <Ellipse.Fill>
+                                                                    <ImageBrush ImageSource="{Binding IconPath, Converter={StaticResource IconImage}, ConverterParameter={x:Static local:OverviewImageSizes.Member}}"
+                                                                                Stretch="UniformToFill"/>
+                                                                </Ellipse.Fill>
+                                                            </Ellipse>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <ToggleButton Style="{StaticResource FoldToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" Margin="0,6,0,0" Content="{DynamicResource Char_Guide_BudgetWhy}"/>
+                                <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolVis}}">
+                                    <TextBlock local:SkillChipText.Text="{Binding Text}" Style="{StaticResource Muted}" Margin="0,4,0,0" Visibility="{Binding Text, Converter={StaticResource EmptyCollapsed}}"/>
+                                    <TextBlock Text="{DynamicResource Char_Guide_NotYet}" Style="{StaticResource SmallLabel}" Margin="0,12,0,0"
+                                               Visibility="{Binding Skip, Converter={StaticResource EmptyCollapsed}}"/>
+                                    <ItemsControl ItemsSource="{Binding Skip}" Focusable="False" ItemTemplate="{StaticResource MinusLine}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <StackPanel x:Name="LowerSections" Visibility="Collapsed">
-                        <!-- ══ Skills: the English name the game shows, the Polish under it ══ -->
                         <StackPanel x:Name="Section_Skills" Visibility="{Binding HasSkills, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}" Margin="0,32,0,4">
                                 <TextBlock Text="{DynamicResource Char_Section_Skills}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
                             <TextBlock Text="{DynamicResource Char_Skills_NamesNote}" Style="{StaticResource Muted}" Margin="0,0,0,14"/>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8" Visibility="{Binding Buttons, Converter={StaticResource EmptyCollapsed}}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Char_Guide_Buttons}" Style="{StaticResource SmallLabel}"/>
+                                    <TextBlock local:SkillChipText.Text="{Binding Buttons}" Style="{StaticResource Body}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
                             <ItemsControl x:Name="SkillCards" ItemsSource="{Binding Skills}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -1094,11 +1288,12 @@
                             </ItemsControl>
                         </StackPanel>
 
-                        <!-- ══ Constellations / Eidolons / Mindscapes: a ladder ══ -->
                         <StackPanel x:Name="Section_Ranks" Visibility="{Binding HasProgression, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}">
                                 <TextBlock local:Loc.Key="{Binding ProgressionKey}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
+                            <TextBlock x:Name="RanksLead" local:SkillChipText.Text="{Binding RanksLead}" Style="{StaticResource Body}" Margin="0,0,0,12"
+                                       Visibility="{Binding RanksLead, Converter={StaticResource EmptyCollapsed}}"/>
                             <Border Style="{StaticResource Card}" Padding="8,8,8,8">
                                 <ItemsControl x:Name="RankCards" ItemsSource="{Binding Progression}" Focusable="False">
                                     <ItemsControl.ItemTemplate>
@@ -1108,7 +1303,6 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-                                                <!-- The rail: one line through the nodes, cut above the first and below the last. -->
                                                 <Grid Width="56">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="10"/>
@@ -1166,10 +1360,16 @@
                                                                 <TextBlock Text="{Binding Numeral}" FontFamily="{DynamicResource FontDisplay}" FontSize="13.5"
                                                                            FontWeight="SemiBold" Margin="0,1,10,0"
                                                                            Foreground="{Binding DataContext.ElementText, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
-                                                                <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" FontSize="15" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" FontSize="15" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                                                                <!-- The guide's word on it: worth considering stands out in the element's colour, the rest is quiet. -->
+                                                                <Border Style="{StaticResource VerdictTag}" Visibility="{Binding HasVerdict, Converter={StaticResource BoolVis}}">
+                                                                    <TextBlock local:Loc.Key="{Binding VerdictKey}" Style="{StaticResource VerdictText}"/>
+                                                                </Border>
                                                             </WrapPanel>
                                                             <TextBlock Text="{Binding Subtitle}" FontSize="12.5" Foreground="{DynamicResource Char_FgSubtle}"
                                                                        Visibility="{Binding Subtitle, Converter={StaticResource EmptyCollapsed}}"/>
+                                                            <TextBlock local:SkillChipText.Text="{Binding Reason}" Style="{StaticResource Muted}" Foreground="{DynamicResource Char_Fg}"
+                                                                       Margin="0,4,0,0" Visibility="{Binding Reason, Converter={StaticResource EmptyCollapsed}}"/>
                                                             <TextBlock local:SkillChipText.Text="{Binding Preview}" Style="{StaticResource OneLine}" Margin="0,6,0,0"
                                                                        Visibility="{Binding ShowPreview, Converter={StaticResource BoolVis}}"/>
                                                             <TextBlock local:SkillChipText.Text="{Binding Description}" Style="{StaticResource Reading}" FontSize="13.5" LineHeight="20.5"
@@ -1187,14 +1387,13 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- ══ Teams ══ -->
                         <StackPanel x:Name="Section_Teams" Visibility="{Binding HasTeams, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}">
                                 <TextBlock Text="{DynamicResource Char_Nav_Teams}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
                             <local:TeamFinderView x:Name="Finder" Margin="0,0,0,6"
                                                   Visibility="{Binding HasTeamCards, Converter={StaticResource BoolVis}}"/>
-                            <ItemsControl x:Name="TeamCards" ItemsSource="{Binding Teams}" Focusable="False"
+                            <ItemsControl x:Name="TeamCards" ItemsSource="{Binding ShownTeams}" Focusable="False"
                                           Visibility="{Binding HasTeamCards, Converter={StaticResource BoolVis}}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -1207,16 +1406,20 @@
                                                 KeyboardNavigation.IsTabStop="False" AutomationProperties.Name="{Binding Name}">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="True">
-                                                    <Grid DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Top">
-                                                        <Border Style="{DynamicResource KTag}" Visibility="{Binding IsOfficial, Converter={StaticResource BoolVis}}">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Top">
+                                                        <Border Style="{DynamicResource KTag}" Margin="0,0,6,0" Visibility="{Binding IsOfficial, Converter={StaticResource BoolVis}}">
                                                             <TextBlock Text="{DynamicResource Char_TeamSource_official}" Style="{DynamicResource KTagText}"/>
                                                         </Border>
-                                                        <Border Style="{DynamicResource KTag}" Visibility="{Binding IsOtherSource, Converter={StaticResource BoolVis}}">
+                                                        <Border Style="{DynamicResource KTag}" Margin="0,0,6,0" Visibility="{Binding IsOtherSource, Converter={StaticResource BoolVis}}">
                                                             <TextBlock Style="{DynamicResource KTagText}">
                                                                 <Run Text="{DynamicResource Char_TeamSource_Other}"/><Run Text=" "/><Run Text="{Binding Source, Mode=OneWay}"/>
                                                             </TextBlock>
                                                         </Border>
-                                                    </Grid>
+                                                        <!-- Preserve the site's label so players can recognize older teams. -->
+                                                        <Border Style="{DynamicResource KTag}" Visibility="{Binding SlotKey, Converter={StaticResource EmptyCollapsed}}">
+                                                            <TextBlock local:Loc.Key="{Binding SlotKey}" Style="{DynamicResource KTagText}"/>
+                                                        </Border>
+                                                    </StackPanel>
                                                     <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontSize="15" FontWeight="SemiBold"
                                                                VerticalAlignment="Center"/>
                                                 </DockPanel>
@@ -1241,7 +1444,6 @@
                                                                         </Ellipse.Fill>
                                                                     </Ellipse>
                                                                 </Grid>
-                                                                <!-- The rank the team assumes for this member follows the name, as a badge. -->
                                                                 <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Char_Fg}"
                                                                            TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"><Run
                                                                      Text="{Binding Name, Mode=OneWay}"/><InlineUIContainer BaselineAlignment="Center"><Border
@@ -1257,8 +1459,39 @@
                                                 </ItemsControl>
                                                 <TextBlock Text="{Binding Why}" Style="{StaticResource Muted}" Margin="0,14,0,0"
                                                            Visibility="{Binding Why, Converter={StaticResource EmptyCollapsed}}"/>
-                                                <!-- The team's rotations, from a guide (its source linked by name) or suggested from the kits: a heading with the member it is for when the page
-                                                     offers alternatives, the turns as one wrapping strip, the named combo spelled out under it. -->
+                                                <!-- The guide's way to play this team: what it wears instead as pictures, the rest under the fold. -->
+                                                <ItemsControl ItemsSource="{Binding Way.Swaps}" Focusable="False" Margin="0,4,0,0"
+                                                              Visibility="{Binding HasSwaps, Converter={StaticResource BoolVis}}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <DockPanel Margin="0,8,0,0">
+                                                                <ContentPresenter DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource PickIcon}" Margin="0,0,12,0"/>
+                                                                <StackPanel VerticalAlignment="Center">
+                                                                    <TextBlock Text="{DynamicResource Char_Guide_Swap}" Style="{StaticResource SmallLabel}"/>
+                                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                </StackPanel>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <StackPanel x:Name="TeamWay" Visibility="{Binding HasWay, Converter={StaticResource BoolVis}}">
+                                                    <ToggleButton Style="{StaticResource FoldToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" Margin="0,8,0,0" Content="{DynamicResource Char_Guide_How}"/>
+                                                    <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolVis}}">
+                                                        <TextBlock local:SkillChipText.Text="{Binding Way.How}" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                                        <TextBlock Text="{DynamicResource Char_Guide_Watch}" Style="{StaticResource SmallLabel}" Margin="0,10,0,0"
+                                                                   Visibility="{Binding Way.Watch, Converter={StaticResource EmptyCollapsed}}"/>
+                                                        <TextBlock local:SkillChipText.Text="{Binding Way.Watch}" Style="{StaticResource Muted}" Margin="0,2,0,0"/>
+                                                        <TextBlock Text="{DynamicResource Char_Guide_OtherStats}" Style="{StaticResource SmallLabel}" Margin="0,10,0,0"
+                                                                   Visibility="{Binding Way.Stats, Converter={StaticResource EmptyCollapsed}}"/>
+                                                        <ItemsControl ItemsSource="{Binding Way.Stats}" Focusable="False">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBlock local:SkillChipText.Text="{Binding}" Style="{StaticResource Muted}" Margin="0,2,0,0"/>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </StackPanel>
                                                 <ItemsControl x:Name="TeamRotations" ItemsSource="{Binding Rotations}" Focusable="False" Margin="0,14,0,0"
                                                               Visibility="{Binding HasRotations, Converter={StaticResource BoolVis}}">
                                                     <ItemsControl.ItemTemplate>
@@ -1266,8 +1499,7 @@
                                                             <Border BorderBrush="{DynamicResource Char_Divider}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
                                                                 <StackPanel>
                                                                     <WrapPanel>
-                                                                        <!-- "Rotacja · wg KQM ↗": one TextBlock, so the link shares the heading's baseline. A
-                                                                             rotation without a usable source has no link (empty, disabled). -->
+                                                                        <!-- Keep the source link on the heading baseline. Disable it if no usable guide is available. -->
                                                                         <TextBlock x:Name="RotationHeading" FontSize="12.5" Foreground="{DynamicResource Char_FgMuted}"
                                                                                    VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"
                                                                                    ToolTip="{Binding HeadingTip, Mode=OneWay}" AutomationProperties.HelpText="{Binding HeadingTip, Mode=OneWay}"><Run
@@ -1279,7 +1511,7 @@
                                                                                    AutomationProperties.HelpText="{Binding SourceHost, Mode=OneWay}"><Run
                                                                                    Text="{Binding SourceLink, Mode=OneWay}"/><Run Text="{Binding SourceGlyph, Mode=OneWay}" FontSize="10"/></Hyperlink></TextBlock>
                                                                         <Border Style="{DynamicResource KTag}" Visibility="{Binding HasVariant, Converter={StaticResource BoolVis}}">
-                                                                            <!-- "z Prune", but "ze Skirk" (VariantTakesZe); English says "with" either way. -->
+                                                                            <!-- Polish uses “z Prune” and “ze Skirk”. English uses “with” for both. -->
                                                                             <TextBlock Style="{DynamicResource KTagText}"><Run Style="{StaticResource RotationWith}"/><Run
                                                                                        Text=" "/><Run Text="{Binding Variant, Mode=OneWay}"/></TextBlock>
                                                                         </Border>
@@ -1311,7 +1543,6 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <!-- No comps yet: the game's own teammates. -->
                             <StackPanel Visibility="{Binding ShowTeammates, Converter={StaticResource BoolVis}}">
                                 <TextBlock Text="{DynamicResource Char_Teams_Fallback}" Style="{StaticResource Muted}" Margin="0,0,0,12"/>
                                 <ItemsControl ItemsSource="{Binding TeammateCards}" Focusable="False">
@@ -1344,8 +1575,6 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
-                            <!-- Also plays in: other characters' teams with a place for this one (the reverse team index), the
-                                 newest host first, six until "Pokaż więcej". On the Characters tab a row opens the host's page. -->
                             <StackPanel x:Name="TeamHostsBlock" Visibility="{Binding HasTeamHosts, Converter={StaticResource BoolVis}}">
                                 <TextBlock Text="{DynamicResource Char_PlaysIn_Title}" Style="{StaticResource Label}"/>
                                 <ItemsControl x:Name="TeamHostsList" ItemsSource="{Binding ShownTeamHosts}" Focusable="False">
@@ -1380,7 +1609,6 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- ══ Materials ══ -->
                         <StackPanel x:Name="Section_Materials" Visibility="{Binding HasMaterials, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}" Margin="0,32,0,0">
                                 <TextBlock Text="{DynamicResource Char_Nav_Materials}" Style="{StaticResource SectionHeading}"/>
@@ -1401,7 +1629,6 @@
                             </ItemsControl>
                         </StackPanel>
 
-                        <!-- ══ The rest of the guide, as an article ══ -->
                         <StackPanel x:Name="Section_Guide" Visibility="{Binding HasGuide, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}">
                                 <TextBlock Text="{DynamicResource Char_Tips_Guide}" Style="{StaticResource SectionHeading}"/>
@@ -1428,12 +1655,10 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- ══ Where to read more: our page first, then the sites ══ -->
                         <StackPanel x:Name="Section_Links" Visibility="{Binding HasLinks, Converter={StaticResource BoolVis}}">
                             <DockPanel Style="{StaticResource SectionHead}">
                                 <TextBlock Text="{DynamicResource Char_Tips_Links}" Style="{StaticResource SectionHeading}"/>
                             </DockPanel>
-                            <!-- Third-party guides; kaption.one's own page is the button at the top, here only a quiet line. -->
                             <StackPanel>
                                 <ItemsControl ItemsSource="{Binding Links}" Focusable="False">
                                     <ItemsControl.ItemsPanel>
@@ -1443,7 +1668,7 @@
                                         <DataTemplate>
                                             <Button Style="{DynamicResource KLinkButton}" Tag="{Binding Url}" Click="Link_Click">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <!-- The site's mark, drawn here (nothing is fetched): its letter, a video glyph, else a link. -->
+                                                    <!-- Draw site marks locally to avoid network requests. -->
                                                     <Grid Width="16" Height="16" Margin="0,0,8,0">
                                                         <Border CornerRadius="4" BorderThickness="1.25" BorderBrush="{DynamicResource Char_FgMuted}"
                                                                 Visibility="{Binding HasMonogram, Converter={StaticResource BoolVis}}">
@@ -1489,7 +1714,6 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- The same tabs, pinned while the hero is scrolled away. -->
         <Border x:Name="PinnedTabs" VerticalAlignment="Top" Visibility="Collapsed" Margin="0,0,10,0"
                 BorderBrush="{DynamicResource Char_Ring}" BorderThickness="0,0,0,1"
                 Background="{DynamicResource Char_Surface}" Padding="{DynamicResource Char_Gutter}">

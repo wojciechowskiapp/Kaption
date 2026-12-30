@@ -16,13 +16,13 @@
   },
   "desktop": {
     "dialogue": { "x": 0.10, "y": 0.66, "w": 0.80, "h": 0.29, "text": { "x": 0.168, "y": 0.748, "w": 0.662, "h": 0.194 } },
-    "answer": { "x": 0.58, "y": 0.38, "w": 0.35, "h": 0.38 },
-    "pacing": { "ocrIntervalMs": 100, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.25 },
+    "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "vision": { "dialogueEvidence": true, "fadedReadFilter": true, "typingWatch": true },
     "dialogueContext": "passthrough",
     "upstreamTextMap": "dimbreath-genshin",
     "displayModeTip": true,
     "endgameTeams": true,
+    "questGuides": true,
     "study": { "playerRole": "TALK_ROLE_PLAYER", "noticeLines": 100 },
     "staminaScreen": {
       "icon": "genshin",
@@ -64,6 +64,7 @@
     "motif": "stars",
     "guessName": "Gendle",
     "currency": "Primogems",
+    "quests": "primogems",
     "library": {
       "paper": "#EFE6D2",
       "ink": "#2A2118",

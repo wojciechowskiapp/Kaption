@@ -27,6 +27,9 @@ namespace GI_Test
             public bool Background { get; set; }
             public bool Sound { get; set; }
             public int ActivityReads;
+            public string Signal;
+            public Task<string> SignalAsync(CancellationToken ct) => Task.FromResult(Signal ?? $"{++_signals}");
+            private int _signals;
             public Task<ChatActivity> Activity = Task.FromResult(new ChatActivity([], []));
             public Task<ChatActivity> ActivityAsync(CancellationToken ct)
             {
@@ -298,6 +301,37 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public async Task TheBadgeAsksTheServerOnlyAfterTheSignalChanged()
+        {
+            var client = new Client { Background = true, Signal = "1" };
+            var vm = new PlayerChatViewModel(client);
+            for (int i = 0; i < 5; i++) await vm.PollActivityAsync();
+            Assert.AreEqual(1, client.ActivityReads);
+            client.Signal = "2";
+            client.Activity = Task.FromResult(new ChatActivity([new(1, "DuskMoth")], []));
+            await vm.PollActivityAsync();
+            await vm.PollActivityAsync();
+            Assert.AreEqual(2, client.ActivityReads);
+            Assert.AreEqual(1, vm.Unread);
+
+            // Announced while General was on screen, not yet in its transcript when the player closed the window.
+            client = new Client { Background = true, Signal = "1" };
+            vm = new PlayerChatViewModel(client);
+            await vm.PollActivityAsync();
+            vm.SetVisible(true);
+            vm.ReadAtEnd(true);
+            client.Signal = "2";
+            client.Activity = Task.FromResult(new ChatActivity([new(100, "DuskMoth")], []));
+            for (int i = 0; i < 3; i++) await vm.PollActivityAsync();
+            Assert.AreEqual(2, client.ActivityReads, "an open Tavern asks once per signal too");
+            Assert.AreEqual(0, vm.Unread);
+            vm.SetVisible(false);
+            for (int i = 0; i < 3; i++) await vm.PollActivityAsync();
+            Assert.AreEqual(3, client.ActivityReads);
+            Assert.AreEqual(1, vm.Unread);
+        }
+
+        [TestMethod]
         public async Task OptOutVisibilityAndIdentityGateReadsAndWrites()
         {
             var client = new Client { Enabled = false, IsSignedIn = false };
@@ -478,7 +512,6 @@ namespace GI_Test
             int reads = client.Reads;
             await vm.PollAsync();
             Assert.AreEqual(reads, client.Reads);
-            // Coming back to the tab asks again: the chat may be open by now.
             client.Pending = null;
             vm.Pause();
             vm.SetVisible(true);
@@ -837,7 +870,6 @@ namespace GI_Test
                     DoEvents();
                     var session = client.LastToken;
                     model.Draft = "Ready?";
-                    // The shell leaves Tavern after showing the popout, then docks during tab selection.
                     tabs.SelectionChanged += (_, e) =>
                     {
                         if (!ReferenceEquals(e.OriginalSource, tabs) || tabs.SelectedIndex != 0 || !popout.IsVisible) return;
@@ -905,8 +937,8 @@ namespace GI_Test
         {
             RunSta(() =>
             {
-                // The window never asks Windows to hide it, so every frame Kaption reads may hold it: it is masked.
-                // A background settings window must not erase the game dialogue on the same monitor.
+                // Mask the chat window because Windows can capture it.
+                // A background settings window must not mask game dialogue.
                 var shell = new System.Drawing.Rectangle(-1920, 0, 1920, 1080);
                 var game = new System.Drawing.Rectangle(-1800, 0, 1600, 900);
                 var areas = new List<System.Drawing.Rectangle>();
@@ -938,7 +970,7 @@ namespace GI_Test
                     Content = target, Width = 120, Height = 80, Left = -20000, Top = -20000,
                     WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false
                 };
-                // WPF reports a tooltip's close after its fade; until then Kaption keeps masking it.
+                // WPF reports closure after the tooltip fades. Keep masking it until then.
                 void WaitForClose()
                 {
                     for (var until = DateTime.UtcNow.AddSeconds(3); view.HasPrivatePopup && DateTime.UtcNow < until;)
@@ -1009,7 +1041,6 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Visible, view.Watch.Visibility);
                     Assert.IsFalse(string.IsNullOrEmpty(AutomationProperties.GetName(view.Watch)));
                     SaveReview(Snapshot(view), $"chat/{output}.png");
-                    // Keep the result, public link and active invitation visible in both review renders.
                     var chat = client.SnapshotFor("general");
                     client.Pending = Task.FromResult(chat with { Messages = [
                         chat.Messages[0],
@@ -1069,17 +1100,15 @@ namespace GI_Test
                     view.Latest.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     Layout(view, 330, 340);
                     Assert.AreEqual(Visibility.Collapsed, view.Latest.Visibility);
-                    // A slightly smaller window keeps the newest line in full.
                     Layout(view, 330, 330);
                     Assert.AreEqual(view.History.ScrollableHeight, view.History.VerticalOffset, 0.5);
-                    // A reader just above the bottom stays put when the window grows: a resize never resumes following.
+                    // Resizing must not resume automatic scrolling for a reader above the bottom.
                     view.History.ScrollToVerticalOffset(view.History.ScrollableHeight - 24);
                     Layout(view, 330, 330);
                     double reading = view.History.VerticalOffset;
                     Layout(view, 330, 346);
                     Assert.AreEqual(reading, view.History.VerticalOffset, 0.5);
                     Assert.IsTrue(view.History.ScrollableHeight - view.History.VerticalOffset > 0.5);
-                    // Nor does a wider window: the next message leaves the reader where they are.
                     Layout(view, 331, 346);
                     reading = view.History.VerticalOffset;
                     client.Pending = Task.FromResult(snapshot with { Messages = [.. history, history[0] with { Id = 46 }, history[1] with { Id = 47 }] });
@@ -1204,7 +1233,7 @@ namespace GI_Test
                     Assert.AreEqual($"{handle.Name} {handle.Tag}, EU?", view.Composer.Text);
                     SaveReview(Snapshot(view), $"chat/{output}-reply.png");
 
-                    // A poll can recycle the button while its menu is open. Only a fresh menu may act on the next player.
+                    // A poll can recycle a button while its menu is open. Never apply the old menu's action to another player.
                     var hidden = vm.Hidden.ToArray();
                     var original = vm.Messages.Last(m => !m.Mine);
                     var next = vm.Messages.First(m => !m.Mine && m.Author != original.Author);

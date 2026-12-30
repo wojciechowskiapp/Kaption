@@ -8,12 +8,13 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>Subtitles published while Kaption is open: fetched and put in use without a restart.</summary>
     public partial class SettingsWindow
     {
         private SubtitleWatch _subtitleWatch;
         private SubtitleWatch Subtitles => _subtitleWatch ??= new SubtitleWatch(() => IsOcrRunning?.Invoke() == true, CheckForNewSubtitlesAsync);
         private readonly CancellationTokenSource _subtitleWatchStop = new();
+
+        internal Func<bool> LoadingWaits { get; set; }
 
         /// <summary>Starts looking once the start's own download is over. UI thread.</summary>
         internal async void StartSubtitleWatch()
@@ -28,13 +29,13 @@ namespace GI_Subtitles.Views
             catch (Exception ex) { Logger.Log.Error($"The subtitle watch stopped: {ex}"); }
         }
 
-        /// <summary>One look for new files. Says nothing to the player by itself; false when something did not answer.</summary>
         internal async Task<bool> CheckForNewSubtitlesAsync(bool retry, CancellationToken ct)
         {
             if (UsesOtherFiles()) return true;
             var license = App.LicenseService;
             if (license is { IsActivated: false, IsSignedOut: false }) await license.ConfirmSessionAsync(App.SessionAnswerLimit);
-            if (!IsMatcherReady)
+            bool waits = LoadingWaits?.Invoke() == true;
+            if (!waits && !IsMatcherReady)
             {
                 await RetryPackAsync();
                 return IsMatcherReady || PackAvailability.IsComing(Game, OutputLanguage);
@@ -45,11 +46,14 @@ namespace GI_Subtitles.Views
             if (found.Updated.Count == 0) return found.Complete;
 
             Logger.Log.Info($"New subtitles while running: {string.Join(", ", found.Updated.Select(u => $"{u.Game}/{u.Language}"))}.");
+            if (LoadingWaits?.Invoke() == true) return found.Complete;   // the first load reads them from the disk
+            if (waits && _firstLoad is { } first) await first.Task;      // it began meanwhile and may have read the old ones
             await Subtitles.ReadingStopsAsync(ct);   // the player may have started meanwhile
-            // Hours may have passed: what was fetched is on the disk for whatever loads that game or language next.
+            // Hours may have passed: what was fetched is on the disk
+            // for whatever loads that game or language next.
             if (UsesOtherFiles() || (game, input, output) != (Game, InputLanguage, OutputLanguage)) return found.Complete;
-            // Two stacks do not fit beside a game on a small PC. A fix can wait for the next start without a word; a new
-            // story is worth the restart request the reload makes.
+            // Two stacks can exhaust memory alongside a game.
+            // Defer fixes until next launch but offer a restart for new story content.
             if (!found.NewGameVersion && !ReloadMemoryGuard.Fits(contentDict.Count, AvailableMemory()))
                 Logger.Log.Info("Too little free memory to load them beside the running ones: the next start uses them.");
             else
@@ -58,7 +62,7 @@ namespace GI_Subtitles.Views
             return found.Complete;
         }
 
-        /// <summary>Another game waits for the restart, or the player reads their own files: nothing of what would come is in use here.</summary>
+        // Skip reloads that cannot affect a pending game switch or the player's own files.
         private bool UsesOtherFiles() =>
             GameSwitchAwaitsRestart?.Invoke() == true || ActiveLocalPair != null || LocalSubtitlePair.Selected(Game, InputLanguage) != null;
     }

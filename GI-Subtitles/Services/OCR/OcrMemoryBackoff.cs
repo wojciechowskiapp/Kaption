@@ -18,7 +18,7 @@ namespace GI_Subtitles.Services.OCR
             for (; error != null; error = error.InnerException)
                 if (error is OpenCVException { Status: ErrorCode.StsNoMem } or OutOfMemoryException ||
                     error.HResult == OutOfMemoryResult ||
-                    // ONNX Runtime has no result code of its own for it: DirectML's stands in the message.
+                    // ONNX Runtime exposes the DirectML code only in the error message.
                     error.Message?.Contains("8007000E", StringComparison.OrdinalIgnoreCase) == true)
                     return true;
             return false;

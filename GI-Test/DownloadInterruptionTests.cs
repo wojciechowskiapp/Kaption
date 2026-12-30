@@ -14,11 +14,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A pack download the network cuts off is a network failure (ApiUnavailableException, logged as a warning), not
-    /// "Could not write downloaded file to disk" (KAPTION-DESKTOP-3), and it resumes from the bytes already on disk
-    /// instead of starting from zero (a slow, flaky link never finished a ~100 MB pack before).
-    /// </summary>
+    // A network interruption must allow resuming a roughly 100 MB pack and must not be reported as a disk error.
     [TestClass]
     public class DownloadInterruptionTests
     {
@@ -64,7 +60,7 @@ namespace GI_Test
         [TestMethod]
         public async Task AServerThatIgnoresRange_StillGivesTheWholeFile()
         {
-            // The Worker before Range support: a 200 with the whole body; the part on disk is started over.
+            // A 200 response to Range contains the full body, so discard the partial file.
             using var server = new ScriptedServer(
                 (_, s) => Send(s, 200, Payload[..Cut], declared: Size),
                 (_, s) => Send(s, 200, Payload, declared: Size));
@@ -95,6 +91,30 @@ namespace GI_Test
                     "the bytes so far stay for the next sync to resume");
             }
             finally { Clean(dest); }
+        }
+
+        [TestMethod]
+        public async Task ARefusedSession_IsReported_EvenWhenTheCallerGivesUpBeforeTheExplanationArrives()
+        {
+            using var gaveUp = new CancellationTokenSource();
+            var silent = new TaskCompletionSource();
+            using var server = new ScriptedServer(async (_, s) =>
+            {
+                await Send(s, 401, "{"u8.ToArray(), declared: 500);
+                gaveUp.CancelAfter(200);
+                await silent.Task;
+            });
+            string dest = TempDest();
+            try
+            {
+                await Assert.ThrowsAsync<UnauthorizedException>(() =>
+                    new KaptionApiClient(server.BaseUrl).DownloadFileAsync("jwt", Meta(), dest, null, gaveUp.Token).WaitAsync(TimeSpan.FromSeconds(20)));
+            }
+            finally
+            {
+                silent.SetResult();
+                Clean(dest);
+            }
         }
 
         [TestMethod]
@@ -166,7 +186,6 @@ namespace GI_Test
             await s.FlushAsync();
         }
 
-        /// <summary>Answers connection i with script i (the request head as text), then closes it.</summary>
         private sealed class ScriptedServer : IDisposable
         {
             private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

@@ -5,10 +5,7 @@ using GI_Subtitles.Services.Network;
 
 namespace GI_Subtitles.Services.Referrals;
 
-/// <summary>
-/// Client copy of the server's claim and attribution contract
-/// (its claim check and its referral routes). Change them together.
-/// </summary>
+// Keep claim and attribution rules aligned with the server's referral routes.
 public static partial class ReferralRules
 {
     public const string Paypal = "paypal";
@@ -40,7 +37,6 @@ public static partial class ReferralRules
     public static ClaimContactInfo ContactForHoyolab(string uid, string region) =>
         new() { Uid = uid?.Trim(), Region = region };
 
-    /// <summary>String resource key for a rejected claim, from the server's error code or status.</summary>
     public static string ClaimErrorKey(int status, string code) => code switch
     {
         "invalid_hoyolab_uid" => "Referrals_Claim_Error_InvalidUid",
@@ -58,7 +54,6 @@ public static partial class ReferralRules
         },
     };
 
-    /// <summary>String resource key for a rejected referral code.</summary>
     public static string AttributionErrorKey(int status, string code) => code switch
     {
         "self_referral" => "Referrals_Attribute_SelfReferral",
@@ -69,7 +64,7 @@ public static partial class ReferralRules
         _ => status == 429 ? RateLimitedKey : "Referrals_Attribute_Rejected",
     };
 
-    /// <summary>Polish needs a separate singular ("1 dzień", not "1 dni"); a count of one uses the <c>_One_Format</c> key.</summary>
+    // Polish uses the _One_Format key for the singular “1 dzień”.
     public static string CountKey(string formatKey, int count)
     {
         const string suffix = "_Format";

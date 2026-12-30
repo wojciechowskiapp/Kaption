@@ -11,10 +11,7 @@ using MachineUiLock = GI_Test.RenderTestKit.MachineUiLock;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Keys, text and clicks from the desktop never reach a window a UI test shows. The input is injected through WPF's
-    /// InputManager, never SendInput, so nothing goes to whatever app the person at the desktop is using.
-    /// </summary>
+    // Inject input through WPF InputManager. SendInput could reach the user's foreground app.
     [TestClass]
     public class RunStaDesktopInputTests
     {
@@ -42,7 +39,7 @@ namespace GI_Test
                     Assert.AreEqual(0, arrived.Count, "reached the box: " + string.Join(", ", arrived));
                     Assert.AreEqual("Linia A.", box.Text);
 
-                    // The control: without the filter the same input arrives, so the check above means something.
+                    // Confirm the input arrives without the filter to rule out a false pass.
                     InputManager.Current.PreProcessInput -= DropDesktopInput;
                     try { Desktop(box); }
                     finally { InputManager.Current.PreProcessInput += DropDesktopInput; }
@@ -55,7 +52,6 @@ namespace GI_Test
             });
         }
 
-        // A typed "/", a Backspace and a left click, as the desktop delivers them to the window under the input.
         private static void Desktop(TextBox box)
         {
             var input = InputManager.Current;
@@ -69,10 +65,7 @@ namespace GI_Test
         }
     }
 
-    /// <summary>
-    /// The machine-wide lock around WPF UI tests. A mutex belongs to a thread, so a second thread here contends the way
-    /// a second test process does. Each test uses its own name, never the real lock.
-    /// </summary>
+    // A mutex is thread-owned. Contend from a second thread using a test-specific name.
     [TestClass]
     public class MachineUiLockTests
     {
@@ -127,7 +120,7 @@ namespace GI_Test
                 done.Set();
                 holder.Join();
             }
-            using (MachineUiLock.Acquire(name, Generous)) { } // a failed wait leaves nothing held
+            using (MachineUiLock.Acquire(name, Generous)) { }
         }
 
         [TestMethod]

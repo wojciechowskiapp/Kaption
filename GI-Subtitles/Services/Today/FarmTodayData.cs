@@ -12,12 +12,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>
-    /// The farm card's two reads, each at most once per server day and kept on disk: the domain schedule
-    /// (kaption.one/data/today/genshin.json → today.json) and the player's showcase (api.kaption.one/api/cards/genshin/
-    /// &lt;uid&gt; → showcase.json), both in %APPDATA%\Kaption\Genshin\. Never throws: a failed read falls back to the
-    /// last good copy, and without one the card simply does not show. Info/Warn logs only, never the UID.
-    /// </summary>
+    // Cache today.json and showcase.json once per server day. Fall back to the last good copy on failure.
+    // Never log the player's UID.
     public static class FarmTodayData
     {
         internal static readonly HttpClient Http = CreateClient();
@@ -30,7 +26,6 @@ namespace GI_Subtitles.Services.Today
         private static string ScheduleUrl => (Config.Get("AppUrl", CharacterPageLink.Site) ?? CharacterPageLink.Site).TrimEnd('/') + "/data/today/genshin.json";
         private static string ApiBase => (Config.Get("ApiUrl", "https://api.kaption.one") ?? "https://api.kaption.one").TrimEnd('/');
 
-        /// <summary>The schedule: the copy on disk when it was fetched during this server day, else a fresh read.</summary>
         public static async Task<TodaySchedule> ScheduleAsync(ServerDay day)
         {
             await Gate.WaitAsync().ConfigureAwait(false);
@@ -68,11 +63,8 @@ namespace GI_Subtitles.Services.Today
         // A UID the API said has no player, and the server day it said so: not asked again until the next reset.
         private static (string Uid, string Day)? _unknownUid;
 
-        /// <summary>
-        /// The player's showcase for this server day: the cached read when it is from today (and for this UID), else one
-        /// read of the API. A failed read keeps the older copy (Roster null when there is none); a UID with no player
-        /// comes back as <see cref="ShowcaseRead.UnknownUid"/>.
-        /// </summary>
+        // Reuse a showcase only for the same UID.
+        // Distinguish an unknown player from an unavailable roster.
         public static async Task<ShowcaseRead> ShowcaseAsync(string uid, ServerDay day, FarmServer server)
         {
             if (uid == null) return ShowcaseRead.None;
@@ -126,19 +118,14 @@ namespace GI_Subtitles.Services.Today
             }
         }
 
-        // The last removal left something on the disk (a file held open).
         private static bool _removalOwed;
 
-        /// <summary>The player asked to remove their data and Windows still held some of it.</summary>
         public static bool RemovalOwed => _removalOwed;
 
-        /// <summary>There is something to remove without a UID in the settings: a showcase, or what a removal could not reach.</summary>
+        // A showcase or a failed deletion can leave data on disk after settings lose the UID.
         public static bool HasLeftovers => _removalOwed || File.Exists(ShowcaseFile);
 
-        /// <summary>
-        /// "Usuń UID i dane": the Genshin UID, typed or read off the screen, and the cached showcase go. False when some
-        /// of it is still on the disk (a file held open).
-        /// </summary>
+        // Erase typed and scanned UIDs with the showcase. Return false if any remain on disk.
         public static bool ForgetPlayer()
         {
             lock (PlayerFile)
@@ -214,7 +201,6 @@ namespace GI_Subtitles.Services.Today
         }
     }
 
-    /// <summary>One showcase lookup: the roster (null when nothing could be read), or the API saying the UID has no player.</summary>
     public sealed record ShowcaseRead(ShowcaseRoster Roster, bool UnknownUid)
     {
         public static readonly ShowcaseRead None = new(null, false);

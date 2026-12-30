@@ -159,7 +159,7 @@ namespace GI_Test
             }
         }
 
-        // The character data folder is generated and not committed: a fresh checkout (the release runner) has none.
+        // Fresh checkouts lack the generated character data folder.
         private static string[] RealOutputFiles()
         {
             string root = FindRepoRoot();
@@ -176,7 +176,6 @@ namespace GI_Test
             return dir?.FullName;
         }
 
-        /// <summary>Reports a huge Length without allocating it.</summary>
         private sealed class LengthOnlyStream : Stream
         {
             private readonly long _length;

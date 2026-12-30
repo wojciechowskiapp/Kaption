@@ -3,22 +3,16 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>
-    /// What was read and when: the pool's value at <see cref="At"/> and how long until its next point
-    /// (<see cref="NextInSeconds"/>: a whole interval right after a point was seen arriving, half of one when the
-    /// moment within the interval is unknown).
-    /// </summary>
+    // Allow a full interval after observing a point arrive.
+    // Estimate half an interval when its timing is unknown.
     public sealed record StaminaReading(int Value, DateTimeOffset At, double NextInSeconds);
 
-    /// <summary>
-    /// The stamina timer's maths, the same rules as the site's timer: whole points only,
-    /// regeneration stops at the pool's max, a value over max stays as it is.
-    /// </summary>
+    // Match the website's timer. Count whole points, stop regeneration
+    // at the cap and preserve values above it.
     public static class StaminaClock
     {
         private static DateTimeOffset FirstTick(StaminaReading r) => r.At + TimeSpan.FromSeconds(r.NextInSeconds);
 
-        /// <summary>The pool at <paramref name="t"/>.</summary>
         public static int ValueAt(GameStaminaPool pool, StaminaReading r, DateTimeOffset t)
         {
             if (r.Value >= pool.Max || t < FirstTick(r)) return r.Value;
@@ -26,10 +20,8 @@ namespace GI_Subtitles.Services.Stamina
             return (int)Math.Min(pool.Max, r.Value + points);
         }
 
-        /// <summary>
-        /// When regeneration brings the pool to <paramref name="target"/>: the reading's own moment when it is there
-        /// already, null when regeneration never gets there (over max).
-        /// </summary>
+        // Return the reading time for a target already reached
+        // and null for one regeneration cannot reach.
         public static DateTimeOffset? ReachAt(GameStaminaPool pool, StaminaReading r, int target)
         {
             if (target <= r.Value) return r.At;
@@ -37,10 +29,9 @@ namespace GI_Subtitles.Services.Stamina
             return FirstTick(r) + TimeSpan.FromSeconds((double)(target - r.Value - 1) * pool.RegenSeconds);
         }
 
-        /// <summary>When the pool is full: the reading's moment when it is at or over max.</summary>
         public static DateTimeOffset FullAt(GameStaminaPool pool, StaminaReading r) => ReachAt(pool, r, pool.Max) ?? r.At;
 
-        /// <summary>Seconds until the next point at <paramref name="t"/>; null at or over max.</summary>
+        // Seconds to the next point, or null at or above the cap.
         public static double? NextInAt(GameStaminaPool pool, StaminaReading r, DateTimeOffset t)
         {
             if (ValueAt(pool, r, t) >= pool.Max) return null;
@@ -50,7 +41,6 @@ namespace GI_Subtitles.Services.Stamina
             return pool.RegenSeconds - into;
         }
 
-        /// <summary>The wait for a point when nothing is known about the moment within the interval: half of it.</summary>
         public static double UnknownPhase(GameStaminaPool pool) => pool.RegenSeconds / 2.0;
     }
 }

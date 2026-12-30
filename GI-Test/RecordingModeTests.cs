@@ -9,17 +9,12 @@ using GI_Subtitles.Services.Rendering;
 using GI_Subtitles.Views;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
-// GI_Test has a Config of its own; the app's is the one the setting lives in.
+// GI_Test.Config shadows the app's Config where recording preferences live.
 using AppConfig = GI_Subtitles.Core.Config.Config;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Show subtitles in recordings and streams": when the overlay asks Windows to hide it, when the app blacks its own
-    /// overlay out of the frames it reads, what the line under the setting says, and the optional Kaption mark. No test
-    /// touches a real window: the Win32 call stays behind MainWindow.TryExcludeFromCapture.
-    /// </summary>
     [TestClass]
     public class RecordingModeTests
     {
@@ -31,7 +26,6 @@ namespace GI_Test
             "MaxOverlayWidth", "MaxOverlayHeight", "AutoShrinkText",
         };
 
-        /// <summary>Runs <paramref name="test"/> with the keys cleared, then puts back exactly what was saved, whatever its type.</summary>
         private static void WithKeysCleared(string[] keys, Action test)
         {
             var saved = keys.Where(AppConfig.Has).ToDictionary(k => k, k => AppConfig.Get<System.Text.Json.Nodes.JsonNode>(k, null)?.ToJsonString());
@@ -44,8 +38,6 @@ namespace GI_Test
                     if (kv.Value != null) AppConfig.Set(kv.Key, System.Text.Json.Nodes.JsonNode.Parse(kv.Value));
             }
         }
-
-        // ── The setting ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void AnAbsentKey_MeansTheNamedDefault_AndNothingIsWritten()
@@ -108,37 +100,16 @@ namespace GI_Test
             }
         }
 
-        // ── Subtitles over the game's text: out of the app's own reads ───────────
-
+        // OBS display capture uses Desktop Duplication. Do not exclude the overlay when recordings must show it.
         [TestMethod]
-        public void ThePlacement_IsBesideTheText_UnlessTheKeySaysOverText()
+        [DataRow(false, false, false)]
+        [DataRow(false, true, false)]
+        [DataRow(true, false, true)]
+        [DataRow(true, true, false)]
+        public void TheOverlayLeavesDesktopDuplication_OnlyOverTheText_AndNeverForRecordings(bool onText, bool show, bool leftOut)
         {
-            Assert.AreEqual(SubtitlePlacement.Beside, CaptureVisibility.ResolvePlacement(null), "no key: as it has always been");
-            Assert.AreEqual(SubtitlePlacement.Beside, CaptureVisibility.ResolvePlacement(""));
-            Assert.AreEqual(SubtitlePlacement.Beside, CaptureVisibility.ResolvePlacement("Beside"));
-            Assert.AreEqual(SubtitlePlacement.Beside, CaptureVisibility.ResolvePlacement("on top"), "a value nobody defined changes nothing");
-            Assert.AreEqual(SubtitlePlacement.OverText, CaptureVisibility.ResolvePlacement("OverText"));
-            Assert.AreEqual(SubtitlePlacement.OverText, CaptureVisibility.ResolvePlacement(" overtext "), "typed by hand");
-            WithKeysCleared(new[] { CaptureVisibility.PlacementKey }, () =>
-            {
-                Assert.AreEqual(SubtitlePlacement.Beside, CaptureVisibility.Placement);
-                Assert.IsFalse(AppConfig.Has(CaptureVisibility.PlacementKey), "reading the placement must not save it");
-            });
+            Assert.AreEqual(leftOut, CaptureVisibility.LeavesOutOfDuplication(onText, show));
         }
-
-        // The overlay leaves Desktop Duplication only for subtitles over the text, and never while recordings must show it:
-        // OBS's display capture reads through Desktop Duplication.
-        [TestMethod]
-        [DataRow(SubtitlePlacement.Beside, false, false)]
-        [DataRow(SubtitlePlacement.Beside, true, false)]
-        [DataRow(SubtitlePlacement.OverText, false, true)]
-        [DataRow(SubtitlePlacement.OverText, true, false)]
-        public void TheOverlayLeavesDesktopDuplication_OnlyOverTheText_AndNeverForRecordings(SubtitlePlacement placement, bool show, bool leftOut)
-        {
-            Assert.AreEqual(leftOut, CaptureVisibility.LeavesOutOfDuplication(placement, show));
-        }
-
-        // ── The line under the setting ──────────────────────────────────────────
 
         [TestMethod]
         [DataRow(true, WindowsHideAnswer.NotAsked, CaptureStatus.Shown)]
@@ -206,8 +177,6 @@ namespace GI_Test
             Assert.IsNull(CaptureVisibility.StatusFallback(CaptureStatus.Unknown));
         }
 
-        // ── The mask ────────────────────────────────────────────────────────────
-
         [TestMethod]
         public void Mask_CoversThePanelInsideTheFrame_InFrameCoordinates()
         {
@@ -239,10 +208,8 @@ namespace GI_Test
             Assert.AreEqual(0, history.Observe(new[] { a }, 1000).Count, "nothing earlier at the first read");
             // A second read of the same tick, after the panel moved from A to B: A must still be covered.
             CollectionAssert.AreEqual(new[] { a }, history.Observe(new[] { b }, 1005).ToList());
-            // The next tick sees both places of the tick before.
             history.NextTick();
             CollectionAssert.AreEquivalent(new[] { a, b }, history.Observe(new[] { c }, 1100).ToList());
-            // And the tick after that has forgotten them.
             history.NextTick();
             CollectionAssert.AreEqual(new[] { c }, history.Observe(new[] { c }, 1200).ToList());
             history.NextTick();
@@ -254,8 +221,7 @@ namespace GI_Test
         [TestMethod]
         public void AreaHistory_ALateReadOfTheSameTick_StillCoversTheTickBefore()
         {
-            // The stamina strip copies the frame the tick already holds, however late it runs: that frame can still
-            // show where the panel was a tick ago, so the tick's later reads mask it like its first.
+            // Late stamina reads use the tick's held frame, which can still contain the previous panel position.
             var a = new Rectangle(0, 0, 10, 10);
             var b = new Rectangle(20, 0, 10, 10);
             var history = new OverlayAreaHistory(500);
@@ -271,8 +237,7 @@ namespace GI_Test
         [TestMethod]
         public void AreaHistory_AnOldTick_IsNotMadeFreshByANewOne()
         {
-            // Translation paused for nine seconds (the game lost focus), then a tick saw the panel at B. Where it
-            // was before the pause is in no frame any more: neither the tick's own reads nor a Ctrl+Q may mask it.
+            // After a nine-second pause the old position is stale. Masking it could hide game text.
             var a = new Rectangle(0, 0, 10, 10);
             var b = new Rectangle(20, 0, 10, 10);
             var history = new OverlayAreaHistory(500);
@@ -288,8 +253,7 @@ namespace GI_Test
         [TestMethod]
         public void AreaHistory_AOneShotRead_GetsTheLastTicksOnlyWhileTheyAreFresh()
         {
-            // Ctrl+Q reads outside the capture tick: where the panel was a moment ago can still be in its frame, but
-            // places from a session that stopped long ago must not black out the game text it is asked to read.
+            // Ctrl+Q runs outside the tick. Its frame can still contain a recent position after the panel moves.
             var a = new Rectangle(0, 0, 10, 10);
             var b = new Rectangle(20, 0, 10, 10);
             var history = new OverlayAreaHistory(500);
@@ -309,8 +273,7 @@ namespace GI_Test
         [TestMethod]
         public void AOneOffRead_MasksWhereThePanelIsNow_AndWhereTheLastTicksSawIt()
         {
-            // The panel moved from A to B just before the dialogue-area search captured: both of its questions answer
-            // B, the frame still shows A. The fresh history supplies A.
+            // The search can query B twice while the captured frame still shows A. Keep recent positions.
             var a = new Rectangle(100, 500, 600, 80);
             var b = new Rectangle(100, 620, 400, 60);
             var history = new OverlayAreaHistory(500);
@@ -321,7 +284,6 @@ namespace GI_Test
             var fills = OverlayMask.Plan(new Rectangle(0, 0, 1920, 1080), areas);
             CollectionAssert.Contains(fills, a, "the place the frame still shows is blacked out");
             CollectionAssert.Contains(fills, b);
-            // Long after translation stopped only the current place counts, and nothing is listed twice.
             CollectionAssert.AreEqual(new[] { b }, history.WithRecent(new[] { b }, 30_000).ToList());
             CollectionAssert.AreEqual(new[] { a }, history.WithRecent(new[] { a }, 20_040).ToList());
             Assert.AreEqual(0, new OverlayAreaHistory(500).WithRecent(null, 0).Count);
@@ -358,8 +320,6 @@ namespace GI_Test
             Assert.AreEqual(System.Drawing.Color.White.ToArgb(), frame.GetPixel(100, 50).ToArgb(), "one pixel past it");
             Assert.AreEqual(0, OverlayMask.Apply(null, new Rectangle(0, 0, 1, 1), new[] { new Rectangle(0, 0, 1, 1) }));
         }
-
-        // ── The mark ────────────────────────────────────────────────────────────
 
         [TestMethod]
         [DataRow(10, 14.0)]
@@ -476,7 +436,7 @@ namespace GI_Test
                 Layout(host, 960, 220);
                 var whole = new Rect(0, 0, 960, 220);
                 Assert.IsTrue(BluePixels(Snapshot(host), whole) > 0, "at rest the mark is drawn");
-                // A short line became this long one: the text is laid out wide already, the panel is drawn half-way.
+                // During expansion the text already uses the final width while the visible panel is still growing.
                 card.PanelWidth = card.ActualWidth / 2;
                 Layout(host, 960, 220);
                 Assert.AreEqual(0, BluePixels(Snapshot(host), whole), "the growing panel does not reach the mark's place yet: no mark over the text");
@@ -487,7 +447,6 @@ namespace GI_Test
             });
         }
 
-        /// <summary>Pixels of the brand blue (the mark's tile) inside <paramref name="box"/>.</summary>
         private static int BluePixels(BitmapSource bitmap, Rect box)
         {
             int w = bitmap.PixelWidth, h = bitmap.PixelHeight, stride = w * 4;

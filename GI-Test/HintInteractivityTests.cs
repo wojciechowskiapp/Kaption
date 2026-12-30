@@ -4,11 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// When the hint card's three buttons can be clicked (Services/Hints/HintInteractivity). The card appears by
-    /// itself over a game, so its buttons must never be where a click meant for the game lands: they open only for
-    /// a visible pointer that has come to rest on the card.
-    /// </summary>
+    // To avoid intercepting game clicks, show buttons only after a visible pointer moves onto the card and settles.
     [TestClass]
     public class HintInteractivityTests
     {
@@ -16,10 +12,9 @@ namespace GI_Test
         // Above the card's top right corner, a small gap between them.
         private static readonly Rectangle Strip = new(216, 430, 100, 30);
         private const int Slop = 4;
-        /// <summary>A place in the game, away from the card and its strip.</summary>
         private static readonly Point? InTheGame = new Point(900, 300);
 
-        /// <summary>One look every 200 ms at where the pointer is; <see cref="Hidden"/> is a pointer the game has hidden.</summary>
+        // Sample every 200 ms. Mouse-look can hide a stationary pointer over the card.
         private static HintPointerState Watch(HintPointerState state, ref long clock, params Point?[] looks)
         {
             foreach (Point? at in looks)
@@ -37,12 +32,10 @@ namespace GI_Test
         public void AHiddenPointer_NeverOpensTheStrip_AndClosesItAtOnce()
         {
             long clock = 1000;
-            // The game is in mouse-look: the pointer is parked on the card's spot, unseen, for two seconds.
             var state = Watch(default, ref clock, Hidden, Hidden, Hidden, Hidden, Hidden, Hidden, Hidden, Hidden, Hidden, Hidden);
             Assert.IsFalse(state.StripOpen);
             Assert.IsFalse(state.Holds, "an unseen pointer does not pause the card's clock either");
 
-            // Open, then the player goes back to the game and the pointer disappears.
             state = Watch(default, ref clock, InTheGame, On(100, 500), On(100, 500), On(100, 500));
             Assert.IsTrue(state.StripOpen);
             state = Watch(state, ref clock, Hidden);
@@ -57,16 +50,14 @@ namespace GI_Test
         public void ACardThatAppearsUnderAParkedPointer_OpensNothing_UntilThePointerLeavesAndComesBack()
         {
             long clock = 1000;
-            // The pointer was parked on a menu entry before the card came up under it (the window starts from default).
+            // A card appearing beneath a parked pointer is not a deliberate visit.
             var state = Watch(default, ref clock, On(100, 500), On(100, 500), On(100, 500), On(101, 500), On(100, 500), On(100, 500));
             Assert.IsFalse(state.StripOpen, "the player never went to the card");
             Assert.IsFalse(state.Holds);
 
-            // Moving about on the card is still not a visit.
             state = Watch(state, ref clock, On(200, 600), On(200, 600), On(200, 600));
             Assert.IsFalse(state.StripOpen);
 
-            // Away and back, and resting there: now it is on purpose.
             state = Watch(state, ref clock, InTheGame, On(100, 500), On(100, 500));
             Assert.IsFalse(state.StripOpen, "200 ms is not a rest");
             state = Watch(state, ref clock, On(100, 500));
@@ -77,7 +68,6 @@ namespace GI_Test
         public void APointerOnItsWayAcross_OpensNothing_HoweverSlowly()
         {
             long clock = 1000;
-            // Across the card in a second and a half, a little further at every look.
             var state = Watch(default, ref clock, On(5, 495), On(20, 500), On(60, 510), On(100, 520), On(140, 530), On(180, 540), On(220, 550), On(260, 560), On(300, 570));
             Assert.IsTrue(state.Armed, "it came from outside: only its not stopping keeps the strip shut");
             Assert.IsFalse(state.StripOpen);
@@ -90,7 +80,7 @@ namespace GI_Test
         public void APointerThatRestsOnTheCard_OpensTheStrip_WhichStaysWhileItIsUsed()
         {
             long clock = 1000;
-            // It arrives, settles (a hand is never quite still), and after 400 ms the strip is there.
+            // Allow small hand movements during the 400 ms dwell.
             var state = Watch(default, ref clock, InTheGame, On(60, 480), On(120, 520));
             Assert.IsFalse(state.StripOpen, "just arrived");
             state = Watch(state, ref clock, On(121, 522));
@@ -104,7 +94,6 @@ namespace GI_Test
             Assert.IsTrue(state.StripOpen);
             Assert.IsTrue(state.Holds, "the card does not run out while the player is at its buttons");
 
-            // Away from both: it stays for a moment, then goes; coming back in time keeps it.
             state = Watch(state, ref clock, On(600, 300), On(650, 300));
             Assert.IsTrue(state.StripOpen, "away for less than 600 ms");
             state = Watch(state, ref clock, On(250, 445), On(600, 300), On(650, 300), On(700, 300));
@@ -112,7 +101,6 @@ namespace GI_Test
             state = Watch(state, ref clock, On(700, 300));
             Assert.IsFalse(state.StripOpen, "600 ms away");
 
-            // Where the strip was is no longer anything: a pointer there opens nothing.
             state = Watch(state, ref clock, On(250, 445), On(250, 445), On(250, 445), On(250, 445));
             Assert.IsFalse(state.StripOpen);
         }

@@ -35,11 +35,8 @@ namespace GI_Subtitles.Views.Shell
         public DateTimeOffset PublishedAt { get; init; }
     }
 
-    /// <summary>
-    /// The Start page's two public, no-sign-in reads from api.kaption.one: the latest pack per game and the newest
-    /// release note. Each is fetched at most once per launch, off the UI thread, with a short timeout and no retries;
-    /// any failure yields null and the card simply stays hidden.
-    /// </summary>
+    // Fetch each public feed once per launch without credentials, off the UI thread.
+    // Hide unavailable cards.
     public static class DashboardFeeds
     {
         private static readonly HttpClient Http = CreateClient();
@@ -73,10 +70,8 @@ namespace GI_Subtitles.Views.Shell
             }
         }
 
-        /// <summary>
-        /// How many lines of a game version have no Polish today, read now and not from the launch's cache; null when
-        /// the feed does not answer or has no note for the version yet.
-        /// </summary>
+        // Bypass the launch cache for live counts.
+        // A missing note or failed request leaves the count unknown.
         public static async Task<long?> MissingLinesAsync(string game, GameVersion version, CancellationToken ct)
         {
             try
@@ -91,7 +86,8 @@ namespace GI_Subtitles.Views.Shell
             }
         }
 
-        /// <summary>The fewest lines left out by any note of the version: a later pack fills them without rewriting the older note.</summary>
+        // Take the smallest missing count because newer packs can fill gaps
+        // without revising earlier notes.
         internal static long? MissingLines(IEnumerable<ReleaseNote> notes, string game, GameVersion version) =>
             notes.Where(n => string.Equals(n.Game, game?.Trim(), StringComparison.OrdinalIgnoreCase)
                              && GameVersion.TryParse(n.GameVersion, out var v) && v == version)

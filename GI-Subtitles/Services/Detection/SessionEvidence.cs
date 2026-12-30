@@ -4,33 +4,29 @@ using OpenCvSharp;
 
 namespace GI_Subtitles.Services.Detection
 {
-    /// <summary>What one read of the dialogue area came to, for the Start card's session check.</summary>
     public enum ReadOutcome
     {
-        /// <summary>Nothing was read.</summary>
         NoText,
-        /// <summary>Text that says nothing either way: HUD numbers, a label, a miss that was already counted.</summary>
         Ignored,
-        /// <summary>The pack knows the text but it is not dialogue (map, menu, item): the game is in English.</summary>
+        /// <summary>A pack hit on a map or menu still confirms the game's language.</summary>
         PackHit,
-        /// <summary>A line was found and painted.</summary>
         Matched,
-        /// <summary>A speaker and a sentence, and the pack has no such line.</summary>
         Unmatched,
     }
 
-    /// <summary>The evidence at one moment; a value, so the card's model is tested without a window.</summary>
     public readonly record struct SessionEvidenceSnapshot(
         int DialogueReads, int MatchedReads, int BlackFrames, int PackHits, int UnmatchedRun,
         double InFrontSeconds, double BlackSeconds, bool SawPicture, double PictureSeconds = 0, int TextReads = 0);
 
     /// <summary>
-    /// What the reading loop saw since translation started: counters only, written with Interlocked on the capture
-    /// path (no allocation, no logging) and read by the Start card once a second.
+    /// Use atomic counters so the Start card can sample the
+    /// capture path without allocations or logging.
     /// </summary>
     public sealed class SessionEvidence
     {
-        /// <summary>A longer pause between two frames (another window in front, sleep) is not time with the game in front.</summary>
+        /// <summary>
+        /// Exclude sleep and time spent in other windows from foreground duration.
+        /// </summary>
         public const long MaxFrameGapMs = 2000;
 
         private const long NoFrame = long.MinValue;
@@ -39,7 +35,7 @@ namespace GI_Subtitles.Services.Detection
         private long _lastFrameMs = NoFrame, _inFrontMs, _blackRunMs, _pictureRunMs;
         private string _lastUnmatched;
 
-        /// <summary>Translation started, or the dialogue area changed: what was seen before no longer counts.</summary>
+        /// <summary>Evidence from another region or run does not apply.</summary>
         public void Reset()
         {
             Interlocked.Exchange(ref _dialogueReads, 0);
@@ -56,14 +52,13 @@ namespace GI_Subtitles.Services.Detection
             Volatile.Write(ref _lastUnmatched, null);
         }
 
-        /// <summary>One captured frame while the game is in front. <paramref name="nowMs"/> is Environment.TickCount64.</summary>
+        /// <summary>Use Environment.TickCount64 milliseconds for foreground frames.</summary>
         public void OnGameFrame(bool black, long nowMs)
         {
             long previous = Interlocked.Exchange(ref _lastFrameMs, nowMs);
             long elapsed = previous == NoFrame ? 0 : nowMs - previous;
             if (elapsed < 0 || elapsed > MaxFrameGapMs)
             {
-                // Nobody watched in between: a run is unbroken frames, so both start over with this frame.
                 elapsed = 0;
                 Interlocked.Exchange(ref _blackRunMs, 0);
                 Interlocked.Exchange(ref _pictureRunMs, 0);
@@ -83,10 +78,10 @@ namespace GI_Subtitles.Services.Detection
             }
         }
 
-        /// <summary>One finished read. <paramref name="text"/> is kept by reference, to count a repeated miss once.</summary>
+        /// <summary>Retain the text reference to count a repeated miss only once.</summary>
         public void OnRead(ReadOutcome outcome, string text)
         {
-            // Any text at all, a repeated line or a HUD number included, shows that the picture is not black.
+            // Even a HUD number rules out a black frame.
             if (outcome != ReadOutcome.NoText) Interlocked.Increment(ref _textReads);
             switch (outcome)
             {
@@ -110,7 +105,6 @@ namespace GI_Subtitles.Services.Detection
             }
         }
 
-        /// <summary>Lines found since translation started: the in-game hint card reads this alone once a second.</summary>
         public int MatchedReads => Volatile.Read(ref _matchedReads);
 
         public SessionEvidenceSnapshot Snapshot() => new(
@@ -120,9 +114,8 @@ namespace GI_Subtitles.Services.Detection
             Volatile.Read(ref _sawPicture) != 0, Interlocked.Read(ref _pictureRunMs) / 1000.0, Volatile.Read(ref _textReads));
 
         /// <summary>
-        /// Only a speaker with a sentence under it counts as a line the pack should have: menus, maps and item panels
-        /// are pack text too (a hit there proves the game is in English), and labels or HUD numbers prove nothing. A
-        /// miss the resolver answered from its memo was counted when it was first read.
+        /// Only speech with a speaker can indicate a missing translation.
+        /// Ignore labels and already-counted cached misses.
         /// </summary>
         public static ReadOutcome Classify(string text, string speaker, in SubtitleResolution resolution, bool gameUi)
         {
@@ -134,21 +127,27 @@ namespace GI_Subtitles.Services.Detection
             return !string.IsNullOrWhiteSpace(speaker) && SubtitleResolver.ReadsAsSpeech(text)
                 ? ReadOutcome.Unmatched : ReadOutcome.Ignored;
         }
+
+        /// <summary>
+        /// A narrator or cropped name can explain missing speakers.
+        /// Count these for reports only.
+        /// </summary>
+        public static bool IsUnnamedMiss(string text, string speaker, in SubtitleResolution resolution, bool gameUi) =>
+            string.IsNullOrWhiteSpace(speaker) && Classify(text, "?", resolution, gameUi) == ReadOutcome.Unmatched;
     }
 
-    /// <summary>Whether a captured frame is black: what exclusive full screen (or a blocked capture) hands back.</summary>
+    /// <summary>Exclusive full screen or blocked capture can return a black frame.</summary>
     public static class FrameBlackness
     {
-        /// <summary>The grid of pixels looked at; a frame with any picture leaves at the first lit one.</summary>
         public const int SampleRows = 8, SampleColumns = 32;
-        /// <summary>A channel above this is picture. A blocked capture is exactly 0; the margin is for dithering.</summary>
+        /// <summary>Blocked captures are zero. Allow a small margin for dithering.</summary>
         public const byte BlackLevel = 8;
 
         public static unsafe bool IsBlack(Mat frame)
         {
             if (frame == null || frame.Empty()) return true;
             int channels = frame.Channels();
-            if (frame.Depth() != MatType.CV_8U) return false;   // not a screen capture: say nothing
+            if (frame.Depth() != MatType.CV_8U) return false;
             int rows = frame.Rows, cols = frame.Cols;
             int colour = channels < 3 ? channels : 3;   // BGRA: alpha is not picture
             long step = frame.Step();

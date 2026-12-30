@@ -7,7 +7,7 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Notices
 {
-    /// <summary>A pack whose installed version changed in one sync: downloaded, or relabelled without a download.</summary>
+    // Relabelling an installed pack also counts as a version change.
     public sealed record PackVersionChange(string Game, string Language, string FromVersion, string ToVersion);
 
     /// <summary>The game version inside a pack version: "7.2.0-r10" is game 7.2, patch 0, revision 10.</summary>
@@ -15,13 +15,9 @@ namespace GI_Subtitles.Services.Notices
     {
         public int CompareTo(GameVersion other) => Major != other.Major ? Major.CompareTo(other.Major) : Minor.CompareTo(other.Minor);
 
-        /// <summary>"7.2", the way players name a patch.</summary>
         public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}");
 
-        /// <summary>
-        /// Reads "7.2", "7.2.0", "7.2.0-r10" or "3.7.1". The third number and the revision are hotfixes of the same
-        /// game version, so they are read past, not compared.
-        /// </summary>
+        // Compare only major and minor numbers. Patch numbers and revisions are hotfixes.
         public static bool TryParse(string packVersion, out GameVersion version)
         {
             version = default;
@@ -38,10 +34,9 @@ namespace GI_Subtitles.Services.Notices
             int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out n);
     }
 
-    /// <summary>One "the new story is in Polish" notice: a game (wire id) and the game version that arrived.</summary>
     public sealed record NewStoryNotice(string Game, GameVersion Version, DateTimeOffset RaisedAt)
     {
-        /// <summary>Part of this version's story is still in English: the notice must not promise the whole.</summary>
+        // Avoid promising a full translation while part of the story is still in English.
         public bool PartMissing { get; init; }
 
         /// <summary>"genshin/7.2": what the once-only memory holds.</summary>
@@ -51,28 +46,20 @@ namespace GI_Subtitles.Services.Notices
         public string PageSlug => string.Create(CultureInfo.InvariantCulture, $"{Game.ToLowerInvariant()}-{Version.Major}-{Version.Minor}");
     }
 
-    /// <summary>The rules, without storage: is this a new game version, and how a notice is written down.</summary>
     public static class NewStoryRules
     {
         /// <summary>The notice says "in Polish", so only a Polish pack raises it.</summary>
         public const string NoticeLanguage = "pl";
 
-        /// <summary>
-        /// From this many lines without Polish the notice says that part of the story comes later. The site and the
-        /// Discord posts use the same number (PART_MISSING_MIN in landing/src/data/release-notes.ts).
-        /// </summary>
+        // Match PART_MISSING_MIN in landing/src/data/release-notes.ts so the site
+        // and notices agree on incomplete translations.
         public const int PartMissingMin = 100;
 
-        /// <summary>A line nobody closed leaves Start after this many days, like the What's new card.</summary>
         public const int PendingDays = 14;
 
-        /// <summary>
-        /// How far ahead of the clock a pending line's time may be and still count: a clock that was set back a little
-        /// keeps its line, an entry dated far in the future (a hand edit, a clock that was wrong) is ignored.
-        /// </summary>
+        // Allow small clock corrections but reject notices dated far in the future.
         public static readonly TimeSpan ClockSkew = TimeSpan.FromDays(1);
 
-        /// <summary>True while a pending line is shown: raised at most <see cref="PendingDays"/> ago, and not in the future.</summary>
         public static bool IsFresh(NewStoryNotice notice, DateTimeOffset now)
         {
             if (notice == null) return false;
@@ -82,11 +69,8 @@ namespace GI_Subtitles.Services.Notices
 
         public static string IdOf(string game, GameVersion version) => $"{(game ?? string.Empty).Trim().ToLowerInvariant()}/{version}";
 
-        /// <summary>
-        /// The game version a sync brought in, when it is news: the pack replaced an installed one (never a first
-        /// install) and its game version is higher (7.1 to 7.2). A revision, a third-number hotfix, the same version
-        /// again, a downgrade and anything unreadable are not.
-        /// </summary>
+        // Announce only a higher game version replacing an installed pack.
+        // Skip first installs and downgrades.
         public static bool IsNewGameVersion(PackVersionChange change, out GameVersion arrived)
         {
             arrived = default;
@@ -121,11 +105,7 @@ namespace GI_Subtitles.Services.Notices
         }
     }
 
-    /// <summary>
-    /// A per-game high-water mark, written as "genshin/7.2": the highest game version a list has seen for each game.
-    /// One entry per game, so it never grows and never forgets: a version at or below the mark stays covered whatever
-    /// happens to the installed pack later (a rollback and a second upgrade included).
-    /// </summary>
+    // Keep the highest version per game so a rollback and upgrade cannot repeat a notice.
     public static class NewStoryMarks
     {
         /// <summary>game → highest version; broken entries are skipped, a repeated game keeps its highest.</summary>
@@ -144,11 +124,9 @@ namespace GI_Subtitles.Services.Notices
             return marks;
         }
 
-        /// <summary>True when <paramref name="version"/> is at or below the game's mark.</summary>
         public static bool Covers(IEnumerable<string> entries, string game, GameVersion version) =>
             !string.IsNullOrWhiteSpace(game) && Read(entries).TryGetValue(game.Trim(), out var mark) && version.CompareTo(mark) <= 0;
 
-        /// <summary>The list with the game's mark raised to <paramref name="version"/> (never lowered), one entry per game.</summary>
         public static IReadOnlyList<string> With(IEnumerable<string> entries, string game, GameVersion version)
         {
             var marks = new Dictionary<string, GameVersion>(Read(entries), StringComparer.OrdinalIgnoreCase);
@@ -157,16 +135,12 @@ namespace GI_Subtitles.Services.Notices
             return marks.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => NewStoryRules.IdOf(m.Key, m.Value)).ToList();
         }
 
-        /// <summary>The list without the game's mark.</summary>
         public static IReadOnlyList<string> Without(IEnumerable<string> entries, string game) =>
             Read(entries).Where(m => !string.Equals(m.Key, game?.Trim(), StringComparison.OrdinalIgnoreCase))
                 .OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => NewStoryRules.IdOf(m.Key, m.Value)).ToList();
     }
 
-    /// <summary>
-    /// The balloons still to show, in the order they were raised. One is shown at a time (Windows shows one), and the
-    /// others keep waiting: showing one never drops another.
-    /// </summary>
+    // Queue balloons in arrival order because Windows shows only one at a time.
     public sealed class NewStoryBalloonQueue
     {
         private readonly List<NewStoryNotice> _waiting = new();
@@ -185,10 +159,8 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>Drops the notices that are no longer pending (closed on Start, switched off, expired).</summary>
         public void KeepOnly(Func<NewStoryNotice, bool> stillPending) => _waiting.RemoveAll(n => !stillPending(n));
 
-        /// <summary>The next balloon to show, removed from the queue; null when none waits.</summary>
         public NewStoryNotice TakeNext()
         {
             if (_waiting.Count == 0) return null;
@@ -198,7 +170,6 @@ namespace GI_Subtitles.Services.Notices
         }
     }
 
-    /// <summary>Where the notices' state lives; Config in the app, a dictionary in tests.</summary>
     public interface INewStoryStore
     {
         bool Enabled { get; }
@@ -213,23 +184,15 @@ namespace GI_Subtitles.Services.Notices
         public void Write(string key, IReadOnlyList<string> values) => Config.Set(key, values.ToArray());
     }
 
-    /// <summary>
-    /// One notice per game and game version, ever: a sync offers its version changes, a game version above the game's
-    /// mark raises a notice (a tray balloon and a line on Start), and that version or a lower one never raises another.
-    /// The one exception: a version that came with part of its story in English gets a second notice when the rest is in.
-    /// Off with <see cref="EnabledKey"/>; a closed line stays closed.
-    /// </summary>
+    // Announce each version once, with one follow-up when the remaining English lines are translated.
     public sealed class NewStoryNotices
     {
         public const string EnabledKey = "NewStory.Enabled";
-        /// <summary>Written by Kaption: per game, the highest game version already announced ("genshin/7.2").</summary>
         public const string NoticedKey = "NewStory.Noticed";
-        /// <summary>Written by Kaption: per game, the highest game version whose notice the player closed or opened.</summary>
         public const string AcknowledgedKey = "NewStory.Acknowledged";
-        /// <summary>Written by Kaption: lines still on Start, "game/version@unix".</summary>
+        // Pending Start entries use game/version@unix.
         public const string PendingKey = "NewStory.Pending";
 
-        /// <summary>Written by Kaption: per game, the version announced with part of its story still in English.</summary>
         public const string PartKey = "NewStory.PartMissing";
 
         private readonly INewStoryStore _store;
@@ -238,7 +201,6 @@ namespace GI_Subtitles.Services.Notices
 
         public NewStoryNotices(INewStoryStore store) => _store = store ?? throw new ArgumentNullException(nameof(store));
 
-        /// <summary>The app's instance, on Config.</summary>
         public static NewStoryNotices Default { get; } = new(new ConfigNewStoryStore());
 
         /// <summary>A notice was raised; may fire on a background thread (the pack sync's).</summary>
@@ -249,11 +211,7 @@ namespace GI_Subtitles.Services.Notices
 
         public bool Enabled => _store.Enabled;
 
-        /// <summary>
-        /// Offers one sync's version changes. Returns the notices raised (usually none). With the switch off nothing is
-        /// raised, and the version still counts as noticed, so switching it on later brings back nothing old.
-        /// <paramref name="partMissing"/>: the new version's pack leaves part of its story in English.
-        /// </summary>
+        // Advance the version even with notices disabled so enabling them never announces old releases.
         public IReadOnlyList<NewStoryNotice> Offer(IEnumerable<PackVersionChange> changes, DateTimeOffset now, bool partMissing = false)
         {
             var raised = new List<NewStoryNotice>();
@@ -272,9 +230,8 @@ namespace GI_Subtitles.Services.Notices
                     else if (part.Count > 0) _store.Write(PartKey, NewStoryMarks.Without(part, notice.Game));
                     if (enabled)
                     {
-                        // The line first, the mark second: each write is saved on its own, and the sync will not offer
-                        // this step again. Stopped between the two, the line is already safe; the other order would
-                        // leave a mark without a line, and the notice would be lost for good.
+                        // Save the line before the version. A crash between writes must not
+                        // lose a change the sync will never offer again.
                         WriteLine(notice);
                     }
                     _store.Write(NoticedKey, NewStoryMarks.With(noticed, notice.Game, version));
@@ -291,10 +248,7 @@ namespace GI_Subtitles.Services.Notices
             return raised;
         }
 
-        /// <summary>
-        /// The game version whose missing lines a finished sync has to look up: one it is about to announce, or one
-        /// announced with a part missing. Null, almost always, when there is nothing to ask.
-        /// </summary>
+        // Check missing lines only for new announcements and previously incomplete packs.
         public GameVersion? VersionToCheck(string game, string language, IEnumerable<PackVersionChange> changes)
         {
             if (!_store.Enabled || !string.Equals(language?.Trim(), NewStoryRules.NoticeLanguage, StringComparison.OrdinalIgnoreCase)) return null;
@@ -307,10 +261,8 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>
-        /// The rest of a version announced with a part missing is installed: the usual notice, once. It is news of its
-        /// own, so it comes back also when the player closed the first one. Null when no part was missing.
-        /// </summary>
+        // Completing the translation warrants a follow-up even
+        // if the player closed the original notice.
         public NewStoryNotice RestArrived(string game, DateTimeOffset now)
         {
             NewStoryNotice notice;
@@ -332,7 +284,6 @@ namespace GI_Subtitles.Services.Notices
             return notice;
         }
 
-        /// <summary>Notices raised in this process that no balloon has shown yet; each is handed out once.</summary>
         public IReadOnlyList<NewStoryNotice> TakeUndelivered()
         {
             lock (_gate)
@@ -343,7 +294,6 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>The line Start shows now: the newest one still pending and fresh; null with the switch off.</summary>
         public NewStoryNotice Current(DateTimeOffset now)
         {
             if (!_store.Enabled) return null;
@@ -353,7 +303,6 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>True while <paramref name="notice"/> still has its line: switch on, not closed, not expired.</summary>
         public bool IsPending(NewStoryNotice notice, DateTimeOffset now)
         {
             if (notice == null || !_store.Enabled) return false;
@@ -363,17 +312,13 @@ namespace GI_Subtitles.Services.Notices
             }
         }
 
-        /// <summary>
-        /// Closes a line for good: the player closed it or opened its page. The version is remembered as acknowledged,
-        /// so nothing else repeats that news later (the What's new card of the same article, whenever its feed loads).
-        /// </summary>
+        // Opening or closing a notice also suppresses the same article on the What's new card.
         public void Dismiss(NewStoryNotice notice)
         {
             if (notice == null) return;
             lock (_gate)
             {
-                // The acknowledgement first: each write is saved on its own, and an acknowledged line is no longer shown
-                // (Shown), so stopped between the two the line is closed all the same and nothing repeats its news.
+                // Save acknowledgement first so a crash cannot reopen the notice.
                 _store.Write(AcknowledgedKey, NewStoryMarks.With(_store.Read(AcknowledgedKey), notice.Game, notice.Version));
                 var kept = Decoded(_store.Read(PendingKey)).Where(p => !string.Equals(p.Id, notice.Id, StringComparison.OrdinalIgnoreCase));
                 _store.Write(PendingKey, kept.Select(NewStoryRules.Encode).ToList());
@@ -382,11 +327,7 @@ namespace GI_Subtitles.Services.Notices
             Notify(Changed);
         }
 
-        /// <summary>
-        /// True when the player already closed or opened the notice for this release note's game version, so its
-        /// What's new card would repeat it. Only a version's own article counts; a note about fixes is different news.
-        /// Switching the notices off acknowledges nothing.
-        /// </summary>
+        // Separate fix articles remain eligible. Turning notices off does not acknowledge them.
         public bool Acknowledges(string noteGame, string noteGameVersion, string noteKind)
         {
             if (!string.Equals(noteKind, NewStoryText.NewVersionKind, StringComparison.OrdinalIgnoreCase)) return false;
@@ -394,10 +335,7 @@ namespace GI_Subtitles.Services.Notices
             lock (_gate) return NewStoryMarks.Covers(_store.Read(AcknowledgedKey), noteGame, version);
         }
 
-        /// <summary>
-        /// The switch moved (the setting itself is written by its owner). Off ends what is pending too: the lines on
-        /// Start and any waiting balloon are gone for good, so switching back on shows nothing old.
-        /// </summary>
+        // Disabling notices discards pending lines and balloons permanently.
         public void OnEnabledChanged()
         {
             if (!_store.Enabled)
@@ -412,7 +350,7 @@ namespace GI_Subtitles.Services.Notices
             Notify(Changed);
         }
 
-        /// <summary>The lines on Start now: pending, fresh, and not already closed or opened. Call under the lock.</summary>
+        // Read pending, fresh and unacknowledged lines under the lock.
         private List<NewStoryNotice> Shown(DateTimeOffset now)
         {
             var acknowledged = _store.Read(AcknowledgedKey);
@@ -423,7 +361,7 @@ namespace GI_Subtitles.Services.Notices
                 .ToList();
         }
 
-        /// <summary>Puts the notice's line on Start; one line per game, so a newer one replaces it. Call under the lock.</summary>
+        // Hold the lock while replacing the previous line for this game.
         private void WriteLine(NewStoryNotice notice)
         {
             var pending = Decoded(_store.Read(PendingKey)).Where(p => !SameGame(p, notice)).Append(notice);
@@ -450,16 +388,14 @@ namespace GI_Subtitles.Services.Notices
         }
     }
 
-    /// <summary>The notice's words and link, from the localized formats; a broken format falls back instead of throwing.</summary>
     public static class NewStoryText
     {
-        /// <summary>The release-note kind of a game version's own article (the feed's <c>kind</c>).</summary>
         public const string NewVersionKind = "new_version";
 
         /// <summary>The link opens only a page of the site, whatever a hand-edited format says.</summary>
         public const string SiteOrigin = "https://kaption.one/";
 
-        /// <summary>"Genshin Impact 7.2: the new story is in Polish now" (format: {0} game, {1} version).</summary>
+        // Localized message placeholders are {0} for the game and {1} for the version.
         public static string Line(string format, string gameName, GameVersion version)
         {
             try { return string.Format(CultureInfo.InvariantCulture, format ?? "{0} {1}", gameName, version); }
@@ -478,10 +414,6 @@ namespace GI_Subtitles.Services.Notices
                 && string.Equals(uri.Host, "kaption.one", StringComparison.OrdinalIgnoreCase) ? url : null;
         }
 
-        /// <summary>
-        /// True when the What's new card would repeat the notice: the newest release note is the same game version's
-        /// own article. A note about fixes for that version is different news and stays.
-        /// </summary>
         public static bool CoversReleaseNote(NewStoryNotice notice, string noteGame, string noteGameVersion, string noteKind) =>
             notice != null
             && string.Equals(noteKind, NewVersionKind, StringComparison.OrdinalIgnoreCase)

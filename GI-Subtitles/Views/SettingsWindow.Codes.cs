@@ -11,17 +11,13 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Start › the codes card: the selected game's active codes from api.kaption.one, read by <see cref="CodesPoller"/>
-    /// off the UI thread, only while this window is on screen. The UI thread only applies the result.
-    /// </summary>
+    // Poll off the UI thread only while the window is visible. Apply results on the dispatcher.
     public partial class SettingsWindow
     {
-        /// <summary>The player folded the codes list (the header stays).</summary>
         public const string CodesCardFoldedKey = "Ui.CodesCard.Folded";
 
         private CodesPoller _codesPoller;
-        /// <summary>One-shot: rebuilds the card when its list goes stale or a shown code expires, read or no read.</summary>
+        // Expire stale codes even when no new response arrives.
         private DispatcherTimer _codesDeadline;
         private volatile bool _codesWindowOnScreen;
 
@@ -30,6 +26,7 @@ namespace GI_Subtitles.Views
             if (CodesCard == null) return;
             CodesCard.OpenUrl += OpenUrlInBrowser;
             GameShortcuts.OpenUrl += OpenUrlInBrowser;
+            GameShortcuts.OpenBuildCard += OpenBuildCardFromStart;
             CodesCard.FoldChanged += folded => Config.Set(CodesCardFoldedKey, folded);
 
             var api = new KaptionApiClient();
@@ -38,7 +35,7 @@ namespace GI_Subtitles.Views
             _codesPoller.ListRead += _ => PostCodesCardUpdate();
             _codesPoller.ReadFailed += _ => PostCodesCardUpdate();
             // Make Home usable before Loaded starts the first network read.
-            GameShortcuts.Apply(GameRegistry.Current.Find(Config.Get("Game", "Genshin")), CodesCard, UiLanguage.Current);
+            GameShortcuts.Apply(GameRegistry.Current.Find(Config.Get("Game", "Genshin")), UiLanguage.Current, L);
 
             IsVisibleChanged += (_, __) => OnCodesWindowShown();
             StateChanged += (_, __) => OnCodesWindowShown();
@@ -62,7 +59,7 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>The selected game's wire id when kaption.one has a codes page for it; null otherwise (nothing is read).</summary>
+        // Skip network reads for games without a codes page.
         private static string CodesGameWireId()
         {
             GameManifest game = GameRegistry.Current.Find(Config.Get("Game", "Genshin"));
@@ -79,20 +76,19 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                _codesDeadline?.Stop();         // nobody sees the card; showing the window rebuilds it
+                _codesDeadline?.Stop();
             }
         }
 
         private void OnCodesLanguageChanged(object sender, EventArgs e) => PostCodesCardUpdate();
 
-        /// <summary>After a game switch: the new game's cached list at once, a read when it is old or missing.</summary>
         private void RefreshCodesCard()
         {
             ApplyCodesCard();
             _codesPoller?.RequestRefresh();
         }
 
-        // BeginInvoke, not Invoke: it never throws once the dispatcher has shut down.
+        // BeginInvoke tolerates dispatcher shutdown.
         private void PostCodesCardUpdate()
         {
             if (Dispatcher.HasShutdownStarted) return;
@@ -110,7 +106,8 @@ namespace GI_Subtitles.Views
                 CultureInfo.CurrentUICulture, words: GameCodesCard.DateWords(L));
             bool leavingCodes = !view.Visible && CodesCard.IsKeyboardFocusWithin;
             CodesCard.Apply(view, Config.Get(CodesCardFoldedKey, false), L, CultureInfo.CurrentUICulture);
-            GameShortcuts.Apply(game, CodesCard, UiLanguage.Current, leavingCodes);
+            GameShortcuts.Apply(game, UiLanguage.Current, L);
+            if (leavingCodes) GameShortcuts.OnlineCodes.Focus(); // Move focus if the last code expires under the keyboard.
 
             _codesDeadline?.Stop();
             DateTimeOffset? next = CodesCardModel.NextChangeAt(game, last?.List, last?.ReadAt, now, staleAfter);

@@ -4,10 +4,6 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Help › Experiments (Views/ExperimentsCard, Services/Experiments): drawn again whenever Help is opened, so it lists
-    /// the selected game's experiments, and when the interface language changes. The card handles its own switches.
-    /// </summary>
     public partial class SettingsWindow
     {
         private void InitializeExperimentsCard()

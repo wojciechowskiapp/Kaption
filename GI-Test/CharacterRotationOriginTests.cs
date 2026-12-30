@@ -8,18 +8,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A rotation's origin: "guide" (transcribed from a page; also when absent) or "model" (composed from
-    /// the members' kits, headed "Suggested rotation"), and a guide rotation's source folded into its heading ("Rotacja · wg
-    /// KQM ↗"). Loading, the host table, the heading and its tooltip per origin and language, the strings.
-    /// </summary>
+    // A missing origin means a guide transcription. Label kit-based rotations as suggestions.
     [TestClass]
     public class CharacterRotationOriginTests
     {
         private const string Varka = CharacterRotationTests.Varka, Durin = CharacterRotationTests.Durin,
             Prune = CharacterRotationTests.Prune, Chiori = CharacterRotationTests.Chiori;
 
-        /// <summary>Chiori's Geo team with one rotation composed from the kits (the same turns as the guide sample), no source.</summary>
         internal const string GeoModelRotation = """
             [
               { "origin": "model", "covers": true,
@@ -31,15 +26,13 @@ namespace GI_Test
             ]
             """;
 
-        /// <summary>The same rotation adapted from a guide's rotation for a similar team: suggested, with that guide as its source.</summary>
+        // Credit the source guide even when adapting a rotation from a similar team.
         internal static readonly string GeoAdaptedRotation = GeoModelRotation.Replace(
             "\"origin\": \"model\",", "\"origin\": \"model\", \"adapted\": true, \"source\": \"https://keqingmains.com/q/chiori-quickguide/\",");
 
-        /// <summary>Varka's team from a guide (no origin written, as every bundle before round 5), Chiori's suggested.</summary>
         internal static CharacterCatalog Mixed() =>
             CharacterRotationTests.Load(CharacterRotationTests.GenshinJson(CharacterRotationTests.VarkaRotations, GeoModelRotation));
 
-        /// <summary>As <see cref="Mixed"/>, Chiori's rotation adapted from a guide.</summary>
         internal static CharacterCatalog Adapted() =>
             CharacterRotationTests.Load(CharacterRotationTests.GenshinJson(CharacterRotationTests.VarkaRotations, GeoAdaptedRotation));
 
@@ -63,7 +56,6 @@ namespace GI_Test
                      })
                 Assert.AreEqual(expected, Loaded("[ " + One(json) + " ]").Single().Origin, json ?? "absent");
 
-            // Every bundle before round 5 carries no origin: all from a guide, as they were.
             var old = Loaded(CharacterRotationTests.VarkaRotations);
             Assert.AreEqual(2, old.Count);
             Assert.IsTrue(old.All(r => r.Origin == RotationNotation.OriginGuide));
@@ -81,7 +73,7 @@ namespace GI_Test
                 Assert.AreEqual(expected, Loaded("[ { \"origin\": \"model\", \"adapted\": " + json + ", \"steps\": [ { \"member\": \"" + Durin +
                                                  "\", \"actions\": [ { \"a\": \"E\" } ] } ] } ]").Single().Adapted, json);
 
-            // The URL rule is the guide's: a bad source on a suggested rotation is no source, the rotation stays.
+            // An invalid URL drops the citation but keeps the suggested rotation.
             var bad = Loaded("[ { \"origin\": \"model\", \"adapted\": true, \"source\": \"http://keqingmains.com/q/\", \"steps\": [ { \"member\": \"" + Durin +
                              "\", \"actions\": [ { \"a\": \"E\" } ] } ] } ]").Single();
             Assert.AreEqual("", bad.Source);
@@ -129,8 +121,6 @@ namespace GI_Test
             string guideText = new CharacterOverviewViewModel(CharacterOverviewBuilder.Build(guides.Find(Chiori), guides, null)).Teams.Single().Rotations[0].Text;
             Assert.AreEqual(guideText, new CharacterOverviewViewModel(chiori).Teams.Single().Rotations.Single().Text);
         }
-
-        // ── source ──────────────────────────────────────────────────────────
 
         private static string WithSource(string sourceJson) =>
             "{ \"source\": " + sourceJson + ", \"steps\": [ { \"member\": \"" + Durin + "\", \"actions\": [ { \"a\": \"E\" } ] } ] }";
@@ -197,7 +187,6 @@ namespace GI_Test
             Assert.AreEqual("www.keqingmains.com", RotationSource.Host("https://www.keqingmains.com/varka/"), "the tooltip is the host");
         }
 
-        /// <summary>The strip's words as the view reads them from Strings.{culture}.xaml.</summary>
         internal static RotationWords WordsOf(string culture)
         {
             XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";

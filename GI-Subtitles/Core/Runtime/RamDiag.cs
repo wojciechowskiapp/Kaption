@@ -2,23 +2,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
-using GI_Subtitles.Common;   // Logger — was resolved via the removed Views.Logger
 
 namespace GI_Subtitles.Core.Runtime
 {
-    /// <summary>
-    /// RAM log lines, and the full collection at start.
-    ///
-    /// Nothing here trims the working set. That only moved memory from "in use" to "standby" in Task Manager, and
-    /// the first line after a pause had to wait while Windows brought the matcher's pages back.
-    /// </summary>
+    // Trimming the working set or forcing a blocking collection delays the next subtitle.
     internal static class RamDiag
     {
-        /// <summary>
-        /// Emits one INFO log line with working-set, commit size, and GC
-        /// generation counts. Use at before/after boundaries of heavy
-        /// allocation phases to pinpoint where RSS grows.
-        /// </summary>
         public static void LogCheckpoint(string name)
         {
             if (string.IsNullOrEmpty(name)) name = "(unnamed)";
@@ -39,37 +28,15 @@ namespace GI_Subtitles.Core.Runtime
             }
             catch (Exception ex)
             {
-                // Never let diagnostic code break the app.
-                try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] {name}: checkpoint failed: {ex.Message}"); } catch { /* swallow */ }
+                try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] {name}: checkpoint failed: {ex.Message}"); } catch { }
             }
         }
 
-        /// <summary>
-        /// Full release hint: forces a Gen2 GC + LOH compact.
-        /// Use at transitional moments (OCR stop, game switch, settings close)
-        /// where the user is not actively translating — blocking Gen2 here is
-        /// acceptable. Never call during an OCR tick.
-        /// </summary>
-        public static void AggressiveReclaim(string reason)
-        {
-            try
-            {
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-                LogCheckpoint($"after AggressiveReclaim ({reason})");
-            }
-            catch (Exception ex)
-            {
-                try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] AggressiveReclaim({reason}) failed: {ex.Message}"); } catch { /* swallow */ }
-            }
-        }
+        // Loading leaves about 200 MB collectible while the app may sit idle.
+        // A background collection paused the app for 10 ms versus 300 ms for a forced one.
+        public static void SweepAfterLoading() => GC.Collect(2, GCCollectionMode.Default, blocking: false);
 
-        /// <summary>
-        /// Watches memory while <paramref name="step"/> runs and logs its highest point when disposed: a checkpoint after
-        /// the step comes too late, and that point is what makes a small PC swap.
-        /// </summary>
+        // Sampling during the step catches peaks that can trigger paging before the next checkpoint.
         public static PeakScope TrackPeak(string step) => new(step);
 
         internal sealed class PeakScope : IDisposable
@@ -80,7 +47,7 @@ namespace GI_Subtitles.Core.Runtime
             private readonly ManualResetEventSlim _over = new();
             private readonly Thread _sampler;
             private readonly long _privateAtStart;
-            // Windows' own highest values since the process started. It sees what the samples step over (a collection stops the sampler too).
+            // Windows records peaks even when a collection pauses the sampler.
             private readonly long _osPeakPrivateAtStart, _osPeakWorkingSetAtStart;
             private long _private, _workingSet, _heap;
 
@@ -120,9 +87,15 @@ namespace GI_Subtitles.Core.Runtime
             }
 
             // Not System.Diagnostics.Process: each refresh there lists every process of the PC, forty times a second.
-            private MemoryCounters Sample()
+            internal static MemoryCounters Now()
             {
                 K32GetProcessMemoryInfo(GetCurrentProcess(), out var now, Marshal.SizeOf<MemoryCounters>());
+                return now;
+            }
+
+            private MemoryCounters Sample()
+            {
+                var now = Now();
                 _private = Math.Max(_private, (long)now.PagefileUsage);
                 _workingSet = Math.Max(_workingSet, (long)now.WorkingSetSize);
                 _heap = Math.Max(_heap, GC.GetTotalMemory(forceFullCollection: false));
@@ -131,7 +104,7 @@ namespace GI_Subtitles.Core.Runtime
 
             /// <summary>PROCESS_MEMORY_COUNTERS.</summary>
             [StructLayout(LayoutKind.Sequential)]
-            private struct MemoryCounters
+            internal struct MemoryCounters
             {
                 public uint Size, PageFaultCount;
                 public nuint PeakWorkingSetSize, WorkingSetSize;
@@ -146,139 +119,20 @@ namespace GI_Subtitles.Core.Runtime
             private static extern bool K32GetProcessMemoryInfo(IntPtr process, out MemoryCounters counters, int size);
         }
 
-        // ── Background memory watchdog ────────────────────────────────────
-        //
-        // Runs ONE long-lived background thread that:
-        //   (1) Sits on GC.WaitForFullGCApproach / Complete and logs .NET's
-        //       natural full GCs (Gen2 threshold, OS low-mem pressure) — NOT
-        //       our own AggressiveReclaim calls. It only logs: this runs
-        //       during play.
-        //   (2) Separately, on a cheap timer, emits a [RAM] checkpoint every
-        //       N seconds so long-running sessions have a trend log.
-        //
-        // Zero cost when GC is idle — `WaitForFullGCApproach` blocks without
-        // polling. The periodic timer is a simple Timer that fires on a
-        // ThreadPool thread; its overhead is a single log line per interval.
+        private const int CheckIntervalMs = 120_000, ChecksPerHour = 30;
+        private static Timer _periodicLogTimer;
+        private static long _loggedPrivate;
+        private static int _checksSinceLog;
 
-        private static int _monitorStarted;           // 0 = not started, 1 = started
-        private static System.Threading.Timer _periodicLogTimer;
-        private const int PeriodicLogIntervalMs = 120_000;   // 2 min
-        private const int MaxNotificationThreshold = 99;     // .NET accepts 1..99
-        private const int MinNotificationThreshold = 25;     // trigger when heap is 25% toward Gen2 budget
+        public static void StartPeriodicLog() =>
+            _periodicLogTimer ??= new Timer(_ => LogWhenChanged(), null, CheckIntervalMs, CheckIntervalMs);
 
-        /// <summary>
-        /// Starts the background memory watchdog. Safe to call once; repeat
-        /// calls are no-ops. Idempotent across app domain lifetimes.
-        /// </summary>
-        public static void StartBackgroundMonitor()
+        private static void LogWhenChanged()
         {
-            if (System.Threading.Interlocked.Exchange(ref _monitorStarted, 1) != 0)
-            {
-                return; // already running
-            }
-
-            try
-            {
-                // Register for full GC notifications. The two numbers are
-                // thresholds for "approach" and "complete" — low values mean
-                // we get notified earlier. CLR docs say 1..99.
-                GC.RegisterForFullGCNotification(MinNotificationThreshold, MinNotificationThreshold);
-
-                var waiter = new System.Threading.Thread(FullGcWaiterLoop)
-                {
-                    IsBackground = true,
-                    Name = "Kaption-RamDiag-GCWaiter",
-                    Priority = System.Threading.ThreadPriority.BelowNormal,
-                };
-                waiter.Start();
-
-                _periodicLogTimer = new System.Threading.Timer(
-                    _ => LogCheckpoint("periodic"),
-                    state: null,
-                    dueTime: PeriodicLogIntervalMs,
-                    period: PeriodicLogIntervalMs);
-
-                Common.Logger.Log.Info($"[RAM] Background monitor started (full-GC watcher + {PeriodicLogIntervalMs / 1000}s periodic log).");
-            }
-            catch (Exception ex)
-            {
-                try { Common.Logger.Log.Warn($"[RAM] StartBackgroundMonitor failed: {ex.Message}"); } catch { /* swallow */ }
-                System.Threading.Interlocked.Exchange(ref _monitorStarted, 0);
-            }
-        }
-
-        /// <summary>
-        /// Stops the background watchdog. Call on app shutdown so the
-        /// waiter thread doesn't block the CLR teardown.
-        /// </summary>
-        public static void StopBackgroundMonitor()
-        {
-            try
-            {
-                GC.CancelFullGCNotification();
-                var t = _periodicLogTimer;
-                _periodicLogTimer = null;
-                t?.Dispose();
-            }
-            catch (Exception ex)
-            {
-                try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] StopBackgroundMonitor: {ex.Message}"); } catch { /* swallow */ }
-            }
-        }
-
-        private static void FullGcWaiterLoop()
-        {
-            while (System.Threading.Volatile.Read(ref _monitorStarted) == 1)
-            {
-                GCNotificationStatus approach;
-                try
-                {
-                    // Block until the CLR says a full GC is approaching, or
-                    // notifications are cancelled. No polling — returns
-                    // immediately on event.
-                    approach = GC.WaitForFullGCApproach();
-                }
-                catch (InvalidOperationException)
-                {
-                    // Notifications were cancelled while we were waiting.
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] WaitForFullGCApproach: {ex.Message}"); } catch { /* swallow */ }
-                    break;
-                }
-
-                if (approach == GCNotificationStatus.Canceled || approach == GCNotificationStatus.NotApplicable)
-                {
-                    break;
-                }
-
-                if (approach == GCNotificationStatus.Succeeded)
-                {
-                    // Full GC is imminent. We don't try to front-run it —
-                    // just log for visibility and let it happen.
-                    try { Common.Logger.Log.Info("[RAM] auto: full GC approaching"); } catch { /* swallow */ }
-
-                    try
-                    {
-                        GCNotificationStatus complete = GC.WaitForFullGCComplete();
-                        if (complete == GCNotificationStatus.Succeeded)
-                        {
-                            LogCheckpoint("auto after full GC");
-                        }
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // Notifications cancelled between approach and complete.
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        try { if (Common.Logger.IsDebugEnabled) Common.Logger.Log.Debug($"[RAM] WaitForFullGCComplete: {ex.Message}"); } catch { /* swallow */ }
-                    }
-                }
-            }
+            long now = (long)PeakScope.Now().PagefileUsage;
+            if (Math.Abs(now - _loggedPrivate) < _loggedPrivate / 10 && ++_checksSinceLog < ChecksPerHour) return;
+            (_loggedPrivate, _checksSinceLog) = (now, 0);
+            LogCheckpoint("periodic");
         }
     }
 }

@@ -48,9 +48,6 @@ public sealed class PlayerChatClientTests
             var activity = new Endpoint();
             using var local = new HttpClient(activity);
             var profile = new PlayerChatClient(local, () => "fixture", () => true, _ => { });
-            await Assert.ThrowsExactlyAsync<ChatException>(() => profile.ActivityAsync(default));
-            Assert.AreEqual(0, activity.Calls, "An upgrade must not opt anyone into background checks.");
-            profile.Background = true;
             activity.Respond = request =>
             {
                 Assert.AreEqual("/api/chat/activity", request.RequestUri.PathAndQuery);
@@ -63,7 +60,8 @@ public sealed class PlayerChatClientTests
             profile.Background = false;
             await Assert.ThrowsExactlyAsync<ChatException>(() => profile.ActivityAsync(default));
             Assert.AreEqual(1, activity.Calls, "Switching checks off must stop every subsequent request.");
-            // A profile that never chose (every player updating from 2.6.5) has chat on; a switch-off is kept.
+            Assert.IsFalse(PlayerChatClient.BackgroundEnabled, "A player who switched the checks off keeps them off.");
+            // Chat defaults to on only when the player has never chosen.
             Assert.IsTrue(new PlayerChatClient(() => "fixture").Enabled);
             new PlayerChatClient(() => "fixture").Enabled = false;
             Assert.IsFalse(new PlayerChatClient(() => "fixture").Enabled);

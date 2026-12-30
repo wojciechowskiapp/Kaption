@@ -8,31 +8,35 @@ namespace GI_Subtitles.Services.Observability
     public enum CrashReportLevel
     {
         Off = 0,
-        /// <summary>Yes to the first text (2.7.0 and older): the error and the Windows version, nothing about the PC.</summary>
+        /// <summary>Text 1 covers only the error and Windows version.</summary>
         ErrorsOnly = 1,
-        /// <summary>Yes to the current text: also memory, cores, processor and graphics card, the reader and read times.</summary>
+        /// <summary>Text 2 adds memory, cores, CPU, GPU, reader and read times.</summary>
         WithPcFacts = 2,
+        /// <summary>Text 3 also allows one account-linked report per run.</summary>
+        WithRunReports = 3,
     }
 
     /// <summary>
-    /// The one owner of the crash-report consent. Every door (setup, the licence window, the privacy question, Help ›
-    /// Privacy) answers through <see cref="Answer"/>, so a yes is always stamped with the text it was given to. A yes to
-    /// the old text keeps sending what the old text said until the player answers the new question.
+    /// Record which text the player accepted.
+    /// Earlier consent keeps its original scope until they answer again.
     /// </summary>
     public sealed class CrashConsent
     {
         /// <summary>Version of the consent text the app shows now. Raise it when what a report carries changes.</summary>
-        public const int CurrentTextVersion = 2;
+        public const int CurrentTextVersion = 3;
 
-        /// <summary>Version of the crash-report row of the privacy question window (usage counts: Services/Usage/UsageConsent.cs).</summary>
-        public const int CurrentQuestionVersion = 2;
+        private const int PcFactsTextVersion = 2;
+
+        public const int CurrentQuestionVersion = 3;
 
         public const string EnabledKey = "CrashReportingEnabled";
         public const string TextVersionKey = "CrashReportingConsentVersion";
         public const string PromptShownKey = "CrashReportingPromptShown";
         public const string PromptShownAtKey = "CrashReportingPromptShownAtUnix";
         public const string QuestionVersionKey = "PrivacyQuestion.AskedVersion";
-        /// <summary>The answer to text 2+ itself. Older versions write only <see cref="EnabledKey"/>, so a later tick there is no yes to PC facts.</summary>
+        /// <summary>
+        /// Older clients write only EnabledKey. That flag alone cannot authorize PC details.
+        /// </summary>
         public const string PcFactsKey = "CrashReportingPcFacts";
 
         public static CrashConsent Default { get; } = new(ConfigSettingsStore.Instance);
@@ -43,7 +47,7 @@ namespace GI_Subtitles.Services.Observability
 
         public bool Enabled => _store.Get(EnabledKey, false);
 
-        /// <summary>The text version the last answer was given to: 1 for an answer from before versions were kept.</summary>
+        /// <summary>Answers predating version tracking count as text 1.</summary>
         public int AnsweredTextVersion
         {
             get
@@ -57,23 +61,20 @@ namespace GI_Subtitles.Services.Observability
         public CrashReportLevel Level => LevelFor(Enabled, AnsweredTextVersion, _store.Get(PcFactsKey, false));
 
         /// <summary>
-        /// Setup's crash box. The first run ticks it only for a yes to the text beside it (an old yes is no yes to that);
-        /// a rerun shows what is sent now and answers only a change.
+        /// First setup requires consent to the displayed text.
+        /// Later setup runs save only an explicit change.
         /// </summary>
-        public bool SetupBoxTicked(bool rerun) => rerun ? Enabled : Level == CrashReportLevel.WithPcFacts;
+        public bool SetupBoxTicked(bool rerun) => rerun ? Enabled : Level == CrashReportLevel.WithRunReports;
 
         public static CrashReportLevel LevelFor(bool enabled, int textVersion, bool pcFactsGranted) =>
             !enabled ? CrashReportLevel.Off
-            : textVersion >= CurrentTextVersion && pcFactsGranted ? CrashReportLevel.WithPcFacts
-            : CrashReportLevel.ErrorsOnly;
+            : textVersion < PcFactsTextVersion || !pcFactsGranted ? CrashReportLevel.ErrorsOnly
+            : textVersion < CurrentTextVersion ? CrashReportLevel.WithPcFacts
+            : CrashReportLevel.WithRunReports;
 
-        /// <summary>
-        /// The privacy question is owed: never answered, or answered to an older text and not shown since. Asked once;
-        /// closing it without an answer counts as shown.
-        /// </summary>
+        /// <summary>Closing the question counts as shown, even without an answer.</summary>
         public bool QuestionOwed => Math.Max(_store.Get(QuestionVersionKey, 0), AnsweredTextVersion) < CurrentQuestionVersion;
 
-        /// <summary>The player answered the current text (any door). Takes effect at once.</summary>
         public void Answer(bool send, string where)
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

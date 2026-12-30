@@ -1,61 +1,4 @@
-﻿// ─────────────────────────────────────────────────────────────────────────────
-//  GameDataUpdateService.cs
-//  ---------------------------------------------------------------------------
-//  Keeps the public game-data `TextMap*.json` files on disk in sync with the
-//  upstream mirrors (Dimbreath/animegamedata2 for Genshin, Dimbreath's
-//  turnbasedgamedata GitLab for Honkai Star Rail).
-//
-//  The mirrors carry different language sets and different file-name shapes,
-//  so IsUpstreamMirrored and ResolveUpstream are both per-game.
-//
-//  Zenless Zone Zero has NO runtime mirror here on purpose. Its on-disk
-//  TextMapEN.json is minted by the gamedata builder and delivered as
-//  the gamedata bundle's `textmap_en` section (GamedataSyncService); the
-//  string-keyed file on git.mero.moe is a publish-time build input, not
-//  something this service may ever write into a game folder. See
-//  IsUpstreamMirrored for the full reasoning.
-//
-//  Why this exists:
-//    Input-side TextMaps (what the OCR reads + what we use to resolve
-//    dialogue hashes to English text) arrive from public game-data mirrors,
-//    not from our backend. Historically the app downloaded them once on
-//    first launch via the "Download Data" button and then never checked
-//    again — meaning a user who installed before game patch 6.5 would see
-//    6.4-era English strings for anything new that shipped after their
-//    install, with no way to refresh short of a full reinstall.
-//
-//    Output-side TextMaps from the same mirror (DE, ES, FR, etc.) have the
-//    same problem. Polish is NOT mirrored, so its upstream is Kaption's own
-//    R2 and DictionarySyncService handles that path separately.
-//
-//  What this service does, per check pass:
-//    1. For each (game, lang) pair in scope, locate the sibling
-//       `TextMap<Lang>.meta.json` sidecar.
-//    2. If the sidecar says we checked within the throttle window
-//       (<see cref="CheckThrottle"/>), skip entirely — no network call.
-//    3. Otherwise issue a conditional GET with If-None-Match (ETag) +
-//       If-Modified-Since (Last-Modified) populated from the sidecar; an
-//       unconditional one when the text itself is missing or empty.
-//    4. Genshin's text is two files, the second with dialogue. Both download
-//       to temp files and merge there; only a whole text replaces the one on
-//       disk, then the `.gisub` caches built from it go and the sidecars are
-//       saved. A file that is not a table of game text never gets that far.
-//       Any failure before that leaves the old text and its sidecars,
-//       so the next check tries again.
-//    5. Return a `CheckResult` carrying per-lang outcomes so the caller
-//       (MainWindow) can decide whether to prompt the user to restart.
-//
-//  Threading:
-//    * All public methods are async and safe from any thread.
-//    * The service holds no mutable state.
-//
-//  Budget awareness:
-//    * Conditional GETs against raw.githubusercontent.com cost ~200 bytes of
-//      request + either a 304 (empty body) or a full 65 MB payload. At
-//      CheckThrottle=6h cadence that's 4 checks/day/user — negligible.
-// ─────────────────────────────────────────────────────────────────────────────
-
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -74,21 +17,14 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>Per-language result of an upstream check.</summary>
     public enum GameDataUpdateOutcome
     {
-        /// <summary>Sidecar said we checked recently — no network call made.</summary>
         Throttled,
-        /// <summary>Conditional GET returned 304 — nothing changed.</summary>
         UpToDate,
-        /// <summary>Content was new; downloaded, verified, staged; caller should prompt restart.</summary>
+        /// <summary>A refreshed language needs a restart prompt.</summary>
         Updated,
-        /// <summary>
-        /// Upstream doesn't have this language mirrored (e.g. Polish on
-        /// DimbreathBot). Not an error — caller treats as a no-op.
-        /// </summary>
+        /// <summary>An unmirrored language is an expected result.</summary>
         NotMirrored,
-        /// <summary>Network / parse / disk error. See <see cref="GameDataUpdateLanguageResult.ErrorMessage"/>.</summary>
         Failed,
     }
 
@@ -99,7 +35,6 @@ namespace GI_Subtitles.Services.Translation
         public GameDataUpdateOutcome Outcome { get; internal set; }
         public string LocalPath { get; internal set; }
         public string ErrorMessage { get; internal set; }
-        /// <summary>What stopped a Failed check, so the caller can tell a full disk or no internet.</summary>
         internal Exception Error { get; set; }
     }
 
@@ -107,7 +42,6 @@ namespace GI_Subtitles.Services.Translation
     {
         public List<GameDataUpdateLanguageResult> Languages { get; } = new List<GameDataUpdateLanguageResult>();
 
-        /// <summary>Convenience: true when at least one language was refreshed during this check.</summary>
         public bool AnyUpdated
         {
             get
@@ -120,10 +54,7 @@ namespace GI_Subtitles.Services.Translation
     }
 
     /// <summary>
-    /// On-disk shape of <c>TextMap&lt;Lang&gt;.meta.json</c>. Persisted as
-    /// JSON for consistency with the rest of the app's config I/O.
-    /// Any shape change needs to stay backwards-compatible — a stale sidecar
-    /// just means we'll hit upstream once unnecessarily, which is fine.
+    /// Keep TextMap sidecars backward compatible. A stale record costs an extra request.
     /// </summary>
     public sealed class GameDataMetaSidecar
     {
@@ -152,39 +83,28 @@ namespace GI_Subtitles.Services.Translation
         public long FileSize { get; set; }
 
         /// <summary>
-        /// Genshin: the text on disk holds the dialogue file too. Older versions did not write this, so their
-        /// text fetches the dialogue file once more.
+        /// Without the dialogue marker, fetch the second Genshin
+        /// file once to complete the local map.
         /// </summary>
         [JsonPropertyName("merged")]
         public bool Merged { get; set; }
     }
 
-    /// <summary>
-    /// Stateless orchestrator. See file header for full behaviour. Construct
-    /// per call — no persistent state beyond the HttpClient it shares with
-    /// the rest of the process.
-    /// </summary>
+    // Refresh Dimbreath's public maps after game patches so new dialogue resolves locally.
+    // Background checks share a client and can run from any thread.
     public sealed class GameDataUpdateService
     {
-        // 6-hour throttle between upstream checks — keeps a user who
-        // relaunches frequently from hammering GitHub/GitLab without
-        // adding much latency to actual updates (game patches ship every
-        // ~6 weeks; a 6-hour delay on picking up a new one is invisible).
+        // Six hours limits frequent relaunches to four routine checks a
+        // day between patches about six weeks apart.
         private static readonly TimeSpan CheckThrottle = TimeSpan.FromHours(6);
 
-        // Startup deliberately performs a conditional check on every launch,
-        // but an offline network or captive portal must not hold the matcher
-        // gate for HttpClient's full download timeout. This deadline covers
-        // only the wait for response headers; once a real update starts, the
-        // body keeps streaming with the caller's token so slower connections
-        // can still finish a large TextMap safely.
+        // Limit the wait for headers so an offline launch or captive portal cannot stall startup.
+        // Allow slow 65 MB updates to finish once the response begins.
         private static readonly TimeSpan ResponseHeadersTimeout = TimeSpan.FromSeconds(20);
 
-        // The body may take any time as long as bytes keep coming. Startup waits for this check, so a connection
-        // that goes silent must end.
+        // Startup waits here. Stop stalled transfers while allowing steady downloads.
         private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
 
-        // Same shared HttpClient as elsewhere in the app.
         private static readonly HttpClient _http = BuildHttpClient();
 
         private static HttpClient BuildHttpClient()
@@ -200,7 +120,6 @@ namespace GI_Subtitles.Services.Translation
 
         public GameDataUpdateService() { }
 
-        /// <summary>Tests: their own server and their own folder.</summary>
         internal GameDataUpdateService(HttpMessageHandler upstream, string root)
         {
             _client = new HttpClient(upstream);
@@ -233,10 +152,8 @@ namespace GI_Subtitles.Services.Translation
             catch { return "0"; }
         }
 
-        // Languages Dimbreath's GitLab mirrors carry for Genshin and Star Rail.
-        // User confirmed via directory listing on 2026-04-15. Polish is
-        // deliberately absent — it's Kaption-exclusive and DictionarySyncService
-        // owns that path.
+        // Polish is exclusive to DictionarySync.
+        // Only public languages belong in the mirror list.
         private static readonly HashSet<string> MirroredDimbreath =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -245,45 +162,14 @@ namespace GI_Subtitles.Services.Translation
             };
 
         /// <summary>
-        /// Whether the given (game, lang) pair has an upstream mirror this
-        /// service may fetch into
-        /// <c>%APPDATA%\Kaption\&lt;Game&gt;\TextMap&lt;LANG&gt;.json</c>.
-        /// Polish and any future Kaption-exclusive translation return false —
-        /// they are handled by <see cref="DictionarySyncService"/>, not here.
-        ///
-        /// <para>This is the single routing predicate for "where does this
-        /// game's on-disk TextMap come from", and three call sites depend on
-        /// exactly that meaning: <see cref="ResolveUpstream"/> (returns null
-        /// when it is false, making <c>CheckOneAsync</c> a no-op),
-        /// <c>GameDataBootstrapService</c> step 1 (must not hard-fail on a
-        /// missing input TextMap that the gamedata bundle is going to supply),
-        /// and <c>GamedataSyncService</c>'s <c>textmap_en</c> section (which
-        /// must be the ONLY writer of TextMapEN.json for the games that carry
-        /// it).</para>
-        ///
-        /// <para><b>ZZZ returns false for every language, deliberately.</b>
-        /// ZenlessData does mirror 13 TextMaps, but they are keyed by
-        /// human-readable strings ("Main_Chat_Chapter01_3000024_01") while the
-        /// desktop reads <c>dialog_graph.h</c> as a <c>ulong</c>. Kaption's ZZZ
-        /// id space is therefore synthetic — minted by
-        /// the gamedata builder and delivered in the bundle's
-        /// <c>textmap_en</c> section — so a string-keyed upstream file dropped
-        /// into that folder would resolve zero hashes while looking perfectly
-        /// healthy. The upstream ZZZ TextMap is a BUILD INPUT
-        /// (the private publishing tools
-        /// and the gamedata publish script
-        /// both pull it from Gitea at publish time), never a runtime
-        /// download.</para>
-        ///
-        /// <para>Which mirror a game has is its manifest's
-        /// <c>desktop.upstreamTextMap</c>. An unregistered game returns false,
-        /// which matches what <see cref="ResolveUpstream"/> already did for it.</para>
+        /// This decision assigns a single writer per map and tells bootstrap when to wait for the bundle.
+        /// ZZZ's upstream string keys cannot resolve numeric dialogue IDs. Only the builder's bundled map can.
         /// </summary>
         public static bool IsUpstreamMirrored(string game, string lang)
         {
             if (string.IsNullOrEmpty(game) || string.IsNullOrEmpty(lang)) return false;
 
-            // The manifest's desktop.upstreamTextMap ("none" for ZZZ, see above); matched on the wire id only.
+            // Use the wire ID to find desktop.upstreamTextMap.
             return UpstreamMirrorOf(game) is GameDesktop.MirrorGenshin or GameDesktop.MirrorStarRail
                    && MirroredDimbreath.Contains(lang);
         }
@@ -295,18 +181,10 @@ namespace GI_Subtitles.Services.Translation
         private static bool HasMediumShard(string game) =>
             !string.IsNullOrEmpty(game) && UpstreamMirrorOf(game) == GameDesktop.MirrorGenshin;
 
-        /// <summary>
-        /// Resolve the upstream URL + source label for (game, lang).
-        /// Returns null when no upstream mirror is known — PL on DimbreathBot,
-        /// or any ZZZ language (see <see cref="IsUpstreamMirrored"/>). Callers
-        /// skip the pair.
-        /// </summary>
         public static (string url, string source) ResolveUpstream(string game, string lang)
         {
             if (!IsUpstreamMirrored(game, lang)) return (null, null);
 
-            // Keep the URL shapes in one place so this auto-check path and any
-            // manual re-download path someone adds later cannot drift.
             switch (UpstreamMirrorOf(game))
             {
                 case GameDesktop.MirrorGenshin:
@@ -320,17 +198,10 @@ namespace GI_Subtitles.Services.Translation
                         "gitlab:Dimbreath/turnbasedgamedata"
                     );
                 default:
-                    // Unreachable for ZZZ: IsUpstreamMirrored already returned
-                    // false. There is no ZZZ arm on purpose — one would hand a
-                    // string-keyed TextMap to a numeric-keyed graph. If you
-                    // need the Gitea raw URL, it belongs in the publish
-                    // tooling, which is where the two callers that legitimately
-                    // want it already keep it.
                     return (null, null);
             }
         }
 
-        /// <summary>Where one language's text comes from. <c>DialogueUrl</c> is null when the text is one file.</summary>
         private sealed record Upstream(string Source, string Url, string DialogueUrl, bool IsFallback);
 
         private static Upstream GitLab(string game, string lang)
@@ -339,8 +210,7 @@ namespace GI_Subtitles.Services.Translation
             return new Upstream(source, url, HasMediumShard(game) ? url.Replace("/TextMap/TextMap", "/TextMap/TextMap_Medium") : null, false);
         }
 
-        // The same author's GitHub copies, byte-identical when checked on 2026-12-22. Their `master` branch is an
-        // old copy; `main` is the current one.
+        // Use main for the author's GitHub copies. The master branch holds stale data.
         private static Upstream GitHub(string game, string lang)
         {
             string repo = UpstreamMirrorOf(game) == GameDesktop.MirrorGenshin ? "DimbreathBot/AnimeGameData" : "DimbreathBot/TurnBasedGameData";
@@ -349,10 +219,6 @@ namespace GI_Subtitles.Services.Translation
             return new Upstream("github:" + repo, folder + file, HasMediumShard(game) ? folder + "_Medium" + file : null, true);
         }
 
-        /// <summary>
-        /// Check + (if needed) refresh the public TextMaps for the user's
-        /// currently configured (game, input, output) triple.
-        /// </summary>
         public async Task<GameDataUpdateResult> CheckAndUpdateAsync(
             string game, string inputLang, string outputLang, CancellationToken ct,
             bool forceCheck = false)
@@ -360,17 +226,9 @@ namespace GI_Subtitles.Services.Translation
             var result = new GameDataUpdateResult();
             if (string.IsNullOrWhiteSpace(game)) return result;
 
-            // Input language — checked whenever a mirror is the authoritative
-            // source for it, because the PaddleOCR recognizer + hash-resolution
-            // chain needs that mirror's canonical TextMap. CheckOneAsync
-            // no-ops (NotMirrored) for a game whose TextMap comes from the
-            // gamedata bundle instead, so there is exactly one writer per file.
             if (!string.IsNullOrWhiteSpace(inputLang))
                 result.Languages.Add(await CheckOneAsync(game, inputLang, ct, forceCheck).ConfigureAwait(false));
 
-            // Output language — check only when the mirror covers it. If
-            // it doesn't (e.g. Polish), DictionarySyncService is the
-            // authoritative update path. Avoid duplicating work.
             if (!string.IsNullOrWhiteSpace(outputLang) &&
                 !string.Equals(outputLang, inputLang, StringComparison.OrdinalIgnoreCase) &&
                 IsUpstreamMirrored(game, outputLang))
@@ -380,10 +238,6 @@ namespace GI_Subtitles.Services.Translation
 
             return result;
         }
-
-        // ────────────────────────────────────────────────────────────────────
-        //  Per-file pipeline
-        // ────────────────────────────────────────────────────────────────────
 
         private async Task<GameDataUpdateLanguageResult> CheckOneAsync(
             string game, string lang, CancellationToken ct, bool forceCheck)
@@ -456,11 +310,8 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>
-        /// Brings the text on disk up to date from one upstream. True when it changed. Throws when any file it needs
-        /// did not arrive whole; the text and both sidecars are then untouched.
-        /// </summary>
-        /// <param name="known">The text's sidecar, or null when there is no text on disk.</param>
+        // Stage all required files before replacement.
+        // A failed transfer must leave the previous text and sidecars intact.
         private async Task<bool> UpdateFromAsync(
             Upstream upstream, string game, string lang, string jsonPath, string metaPath, GameDataMetaSidecar known, CancellationToken ct)
         {
@@ -480,7 +331,8 @@ namespace GI_Subtitles.Services.Translation
                 bool dialogueChanged = false;
                 if (upstream.DialogueUrl != null)
                 {
-                    // A new first file holds no dialogue, so "not modified" is no use then: ask for the whole file.
+                    // A new first shard lacks dialogue.
+                    // A 304 for the second shard would leave the merged map incomplete.
                     if (!firstChanged && known is { Merged: true }) knownDialogue = LoadSidecar(dialogueMetaPath);
                     try
                     {
@@ -488,8 +340,8 @@ namespace GI_Subtitles.Services.Translation
                     }
                     catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
                     {
-                        // Upstream has changed how it splits the files before. The text then starts, or goes on, with the
-                        // first file and without the mark, so each check looks for the dialogue again.
+                        // The upstream split can change.
+                        // Keep checking for dialogue until the merged map carries its marker.
                         if (!upstream.IsFallback)
                         {
                             dialogueFrom = GitHub(game, lang);
@@ -518,7 +370,7 @@ namespace GI_Subtitles.Services.Translation
                         CheckTable(firstTmp);
                         next = firstTmp;
                     }
-                    File.Move(next, jsonPath, overwrite: true);
+                    SafeFile.Replace(next, jsonPath);
                     int invalidated = InvalidateDownstreamCaches(gameDir, lang);
                     Logger.Log.Info(
                         $"GameDataUpdate: {Path.GetFileName(jsonPath)} updated from {upstream.Source}, " +
@@ -529,7 +381,8 @@ namespace GI_Subtitles.Services.Translation
                     Logger.Log.Info($"GameDataUpdate: {Path.GetFileName(jsonPath)} is up to date.");
                 }
 
-                // Last, and the text's own sidecar after the dialogue one: a crash before this only costs another download.
+                // Save the primary sidecar last so an interruption
+                // costs at most another download.
                 bool hasDialogue = dialogue != null || knownDialogue != null;
                 if (hasDialogue)
                     SaveSidecar(dialogueMetaPath, Describe(dialogueFrom, dialogueFrom.DialogueUrl, dialogue, knownDialogue));
@@ -551,7 +404,6 @@ namespace GI_Subtitles.Services.Translation
         private static bool SameContent(Download download, GameDataMetaSidecar known) =>
             string.Equals(download.Sha256, known?.FileSha256, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>The sidecar after a finished check; <paramref name="download"/> is null when the server said "not modified".</summary>
         private static GameDataMetaSidecar Describe(Upstream upstream, string url, Download download, GameDataMetaSidecar known)
         {
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -574,11 +426,8 @@ namespace GI_Subtitles.Services.Translation
             };
         }
 
-        /// <summary>
-        /// Streams one file to <paramref name="path"/>. Null when the server says it is still the one
-        /// <paramref name="known"/> describes. The request is unconditional without <paramref name="known"/>, and when
-        /// that came from another address: one host's tag or date means nothing to the other.
-        /// </summary>
+        // Conditional headers belong to the original host.
+        // Never reuse another mirror's ETag or timestamp.
         private async Task<Download> DownloadAsync(string url, string path, GameDataMetaSidecar known, CancellationToken ct)
         {
             if (known?.Url != url) known = null;
@@ -620,7 +469,7 @@ namespace GI_Subtitles.Services.Translation
                     }
                     catch (IOException ex)
                     {
-                        // Told apart from a disk error, which another host would not fix.
+                        // Switching hosts cannot remedy disk errors.
                         throw new HttpRequestException("the download was cut off", ex);
                     }
                     stall.CancelAfter(Timeout.InfiniteTimeSpan); // a slow disk is not a silent server
@@ -639,7 +488,6 @@ namespace GI_Subtitles.Services.Translation
                 response.Content.Headers.LastModified?.ToString("R"));
         }
 
-        /// <summary>One more host asked for a file Kaption can go on without: null when it has no readable or no newer one.</summary>
         private async Task<Download> TryDownloadTableAsync(string url, string path, GameDataMetaSidecar known, CancellationToken ct)
         {
             try
@@ -655,14 +503,11 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>The host did not give a usable file; a disk error is not one of these.</summary>
         private static bool IsUpstreamFailure(Exception ex) =>
             ex is HttpRequestException or TimeoutException or JsonException or InvalidDataException;
 
-        /// <summary>
-        /// Writes the union of two files to <paramref name="mergedPath"/>; <paramref name="overPath"/> wins where they
-        /// share an id. JsonNode values take Genshin's {"value": ...} wrapper and plain strings alike.
-        /// </summary>
+        // The overlay wins on duplicate IDs.
+        // Accept both plain strings and Genshin's value wrapper.
         private static void Merge(string basePath, string overPath, string mergedPath)
         {
             var merged = ReadTable(basePath);
@@ -678,10 +523,8 @@ namespace GI_Subtitles.Services.Translation
             return table != null && table.Keys.Any(IsTextId) ? table : throw NotText(path);
         }
 
-        /// <summary>
-        /// Throws unless the whole file is JSON with text ids at its top level: a sign-in page, an error message or a
-        /// file that ends early must not replace the text. Reads token by token, so the table is never held in memory.
-        /// </summary>
+        // Validate the entire table before replacing game text.
+        // A truncated file or captive portal can also return HTTP 200.
         private static void CheckTable(string path)
         {
             using var reader = new Utf8StreamJsonReader(File.OpenRead(path));
@@ -702,35 +545,8 @@ namespace GI_Subtitles.Services.Translation
 
         private static InvalidDataException NotText(string path) => new($"{Path.GetFileName(path)} is not a table of game text");
 
-        // ────────────────────────────────────────────────────────────────────
-        //  Cache invalidation
-        // ────────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Delete every cached `.gisub` that could have been built from a
-        /// now-stale <c>TextMap&lt;Lang&gt;.json</c> or TextMap&lt;Lang&gt;.gisub.
-        /// Specifically:
-        ///   * <c>TextMap&lt;Lang&gt;.gisub</c>            — encrypted sibling (only for the EN-update path; DictionarySync explicitly excludes the just-installed target)
-        ///   * <c>TextMap&lt;*&gt;_TextMap&lt;Lang&gt;.*.gisub</c> — paired matcher cache
-        ///   * <c>TextMap&lt;Lang&gt;_TextMap&lt;*&gt;.*.gisub</c> — reverse paired cache
-        ///   * <c>*.gsmx.gisub</c>                          — serialized matcher index
-        /// Logs a warning but doesn't throw on individual file failures — we
-        /// want the service to complete even if one cache file is locked by
-        /// an antivirus scanner.
-        ///
-        /// Promoted from `private` to `internal` so
-        /// DictionarySyncService can reuse the same sweep after installing
-        /// a fresh translation pack — without this, a new pack left the
-        /// pre-serialized matcher index (.gsmx.gisub) pointing at the
-        /// previous pack's content, and FindClosestMatch silently returned
-        /// empty for every lookup. HOT CACHE still worked because it
-        /// consults contentDict directly, which masked the bug until a
-        /// user tried text not in the dialogue-graph chain.
-        ///
-        /// <paramref name="preserveTargetGisub"/> is set to <c>true</c> by
-        /// DictionarySync so this sweep doesn't delete the TextMap<Lang>.gisub
-        /// the caller just wrote to disk.
-        /// </summary>
+        // Invalidate both directions of paired caches, preserving any source pack DictionarySync just installed.
+        // A locked cache, such as one being scanned by antivirus, must not abort the update.
         internal static int InvalidateDownstreamCaches(string gameDir, string lang, bool preserveTargetGisub = false)
         {
             int removed = 0;
@@ -739,17 +555,17 @@ namespace GI_Subtitles.Services.Translation
             string upper = lang.ToUpperInvariant();
             try
             {
-                foreach (var f in Directory.EnumerateFiles(gameDir, "*.gisub"))
+                // The joined file of two public languages is plain; the protected ones end in .gisub.
+                foreach (var f in Directory.EnumerateFiles(gameDir, "*.gisub").Concat(Directory.EnumerateFiles(gameDir, "TextMap*_TextMap*.json")))
                 {
                     string name = Path.GetFileName(f);
                     bool isTargetItself = name.Equals($"TextMap{upper}.gisub", StringComparison.OrdinalIgnoreCase);
                     bool matches =
                         (isTargetItself && !preserveTargetGisub) ||
                         name.IndexOf($"_TextMap{upper}.", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        name.StartsWith($"TextMap{upper}_", StringComparison.OrdinalIgnoreCase) ||
-                        name.EndsWith(".gsmx.gisub", StringComparison.OrdinalIgnoreCase);
+                        name.StartsWith($"TextMap{upper}_", StringComparison.OrdinalIgnoreCase);
 
-                    if (!matches) continue;
+                    if (!matches || (!isTargetItself && !Data.GameDataPaths.IsBuiltFromMaps(name))) continue;
 
                     try
                     {
@@ -768,10 +584,6 @@ namespace GI_Subtitles.Services.Translation
             }
             return removed;
         }
-
-        // ────────────────────────────────────────────────────────────────────
-        //  Sidecar I/O
-        // ────────────────────────────────────────────────────────────────────
 
         private static GameDataMetaSidecar LoadSidecar(string path)
         {
@@ -806,8 +618,8 @@ namespace GI_Subtitles.Services.Translation
         private static void TryDelete(string path)
         {
             try { if (File.Exists(path)) File.Delete(path); }
-            catch (IOException) { /* benign */ }
-            catch (UnauthorizedAccessException) { /* benign */ }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 }

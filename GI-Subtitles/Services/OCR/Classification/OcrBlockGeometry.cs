@@ -4,21 +4,10 @@ using PaddleOCRSharp;
 
 namespace GI_Subtitles.Services.OCR.Classification
 {
-    /// <summary>
-    /// Shared box arithmetic for the classifiers. Kept in one place so the
-    /// accent and geometry paths derive identical bounding rectangles from the
-    /// same OCR output — a divergence here would show up as an unexplained
-    /// layout shift when a user switches games.
-    /// </summary>
+    // Use identical bounds across classifiers to prevent layout shifts when switching games.
     internal static class OcrBlockGeometry
     {
-        /// <summary>
-        /// Convert a PaddleOCR <see cref="TextBlock"/> to a <see cref="TextBlockInfo"/>
-        /// with an axis-aligned bounding rect computed from its four (possibly
-        /// rotated) corners. Blocks without usable corners collapse to a
-        /// zero rect rather than throwing — the caller decides what to do
-        /// with a degenerate block.
-        /// </summary>
+        // Rotated boxes need all four corners. Missing corners produce an empty rectangle.
         internal static TextBlockInfo ToTextBlockInfo(TextBlock block, bool isNpc)
         {
             float minX = float.MaxValue, minY = float.MaxValue;

@@ -19,10 +19,6 @@ namespace GI_Subtitles.Views
         protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
     }
 
-    /// <summary>
-    /// Read-only character page; shared by the Ctrl+Q popup and the Characters tab. It scrolls itself so the
-    /// section tabs can stay pinned once the hero has scrolled away.
-    /// </summary>
     public partial class CharacterOverviewView : UserControl
     {
         private bool _surfaceKnown;
@@ -44,8 +40,13 @@ namespace GI_Subtitles.Views
             DataContext = vm;
             SyncSiteLanguage();
             if (vm.Sections.Count > 0) SetActive(vm.Sections[0].Key);
-            // The hero, the summary and the build paint first; the long lists follow a frame later.
-            Dispatcher.BeginInvoke(new Action(RevealLowerSections), DispatcherPriority.Background);
+            // The rest of the page follows in small steps, so a click or the wheel never waits for all of it.
+            Dispatcher.BeginInvoke(() => { vm.ShowTeams(1); LowerSections.Visibility = Visibility.Visible; }, DispatcherPriority.Background);
+            for (int i = 2; i <= vm.Teams.Count; i++)
+            {
+                int count = i;
+                Dispatcher.BeginInvoke(() => vm.ShowTeams(count), DispatcherPriority.Background);
+            }
         }
 
         private CharacterOverviewViewModel Vm => DataContext as CharacterOverviewViewModel;
@@ -59,21 +60,78 @@ namespace GI_Subtitles.Views
             set => Hero.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        /// <summary>
-        /// Restores a reading position (a host redraws the page once images arrive). The lower sections are laid
-        /// out first when the offset needs them, or the offset would clamp to the top part's height.
-        /// </summary>
+        // Lay out deferred sections before restoring scroll position
+        // or WPF clamps it to the shorter page.
         public void ScrollTo(double offset)
         {
-            if (offset > Scroller.ScrollableHeight && LowerSections.Visibility != Visibility.Visible)
-            {
-                RevealLowerSections();
-                UpdateLayout();
-            }
+            if (offset > Scroller.ScrollableHeight) Complete();
             Scroller.ScrollToVerticalOffset(offset);
         }
 
-        // The host palette says whether the surface is dark; element text is tuned to it before the first paint.
+        /// <summary>What the player is reading: the lines on the screen, the section at the top (null for the page's head) and how far into it.</summary>
+        internal readonly record struct ReadingPlace(string Section, double Into, double Offset, IReadOnlyList<(string Text, double Top)> Lines);
+
+        internal ReadingPlace Place
+        {
+            get
+            {
+                var place = new ReadingPlace(null, 0, Scroller.VerticalOffset, LinesOnce()
+                    .Where(l => l.Value is { } at && at.Bottom > InlineTabs.ActualHeight && at.Top < Scroller.ViewportHeight)
+                    .Select(l => (Text: l.Key, l.Value.Value.Top)).OrderBy(l => l.Top).ToList());
+                foreach (var s in Vm?.Sections ?? [])
+                    if (TopOf(s.Key) is { } top && top <= InlineTabs.ActualHeight + 24) place = place with { Section = s.Key, Into = -top };
+                return place;
+            }
+        }
+
+        // The page's texts and where they stand now; null for one that stands on it more than once and so marks no place.
+        private Dictionary<string, Rect?> LinesOnce()
+        {
+            var lines = new Dictionary<string, Rect?>();
+            void Walk(DependencyObject parent)
+            {
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                {
+                    if (VisualTreeHelper.GetChild(parent, i) is not UIElement { Visibility: Visibility.Visible } child) continue;
+                    if (child is not TextBlock text) Walk(child);
+                    else if ((SkillChipText.GetText(text) ?? text.Text) is { Length: > 0 } key)
+                        lines[key] = lines.ContainsKey(key) ? null : text.TransformToAncestor(Scroller).TransformBounds(new Rect(text.RenderSize));
+                }
+            }
+            if (Scroller.Content is Visual page && Scroller.IsAncestorOf(page)) Walk(page); // not before the first layout
+            return lines;
+        }
+
+        private double? TopOf(string section) =>
+            FindName("Section_" + section) is FrameworkElement el && IsShown(el) && Scroller.IsAncestorOf(el)
+                ? el.TransformToAncestor(Scroller).Transform(new Point(0, 0)).Y : null;
+
+        /// <summary>
+        /// Goes back to a place on the page this one replaces, and to its focused button. What was read stays at the same height
+        /// although the text above it may have grown. All before the page is drawn, so the player never sees its top in between.
+        /// </summary>
+        internal void ReturnTo(ReadingPlace place, string focused)
+        {
+            UpdateLayout();
+            var button = focused == null ? null : FindName(focused) as FrameworkElement;
+            // The lower sections come a moment later by themselves; hidden, they take neither the focus nor a place.
+            bool Lower(FrameworkElement part) => part != null && LowerSections.IsAncestorOf(part);
+            if (Lower(button) || Lower(place.Section == null ? null : FindName("Section_" + place.Section) as FrameworkElement)) Complete();
+            button?.Focus();
+            if (place.Offset < 1) return;
+            // The first line that was on the screen and is on this page too stays where it was; else the section does.
+            var now = LinesOnce();
+            foreach (var (text, was) in place.Lines)
+                if (now.GetValueOrDefault(text) is { } at) { Go(Scroller.VerticalOffset + at.Top - was); return; }
+            Go(place.Section != null && TopOf(place.Section) is { } top ? Scroller.VerticalOffset + top + place.Into : place.Offset);
+
+            void Go(double offset)
+            {
+                ScrollTo(Math.Max(0, offset));
+                UpdateLayout();
+            }
+        }
+
         protected override Size MeasureOverride(Size constraint)
         {
             if (!_surfaceKnown && Vm != null)
@@ -85,8 +143,7 @@ namespace GI_Subtitles.Views
             return base.MeasureOverride(constraint);
         }
 
-        // The page link follows the strings in use: Polish opens the Polish page, every other language the English one. The
-        // rotation strips' words (flags, headings, the source link and tooltips) follow them too.
+        // Site links follow the UI language, with English as the fallback.
         private void SyncSiteLanguage()
         {
             var vm = Vm;
@@ -107,9 +164,7 @@ namespace GI_Subtitles.Views
             });
         }
 
-        // The title row (name, chips, the actions) stays clear of the art's opaque part; when the actions do not fit
-        // beside the title, they wrap under it, and the build card under the kaption.one button. Never narrower than a
-        // button or the title: wrap, never clip.
+        // Wrap the actions before they overlap the art or clip the title.
         private void FitTitleRow()
         {
             double art = TryFindResource("Char_ArtWidth") is double w ? w : 300;
@@ -122,19 +177,18 @@ namespace GI_Subtitles.Views
             TitleRow.MaxWidth = Math.Max(widest, Hero.ActualWidth - gutters - art * 0.55);
         }
 
-        private void RevealLowerSections()
+        // The whole page at once, for a jump that needs everything above its target in place.
+        private void Complete()
         {
-            if (LowerSections.Visibility != Visibility.Visible) LowerSections.Visibility = Visibility.Visible;
+            if (Vm is not { } vm || (LowerSections.Visibility == Visibility.Visible && vm.AllTeamsShown)) return;
+            vm.ShowTeams(vm.Teams.Count);
+            LowerSections.Visibility = Visibility.Visible;
+            UpdateLayout();
         }
 
-        /// <summary>Scrolls so the section's heading sits under the pinned tabs.</summary>
         public bool ScrollToSection(string key)
         {
-            if (LowerSections.Visibility != Visibility.Visible)
-            {
-                RevealLowerSections();
-                UpdateLayout();
-            }
+            Complete();
             if (!(FindName("Section_" + key) is FrameworkElement target) || target.Visibility != Visibility.Visible) return false;
             try
             {
@@ -152,9 +206,12 @@ namespace GI_Subtitles.Views
 
         internal void RestoreSkills(CharacterOverviewView previous)
         {
-            if (previous?.Vm == null || Vm == null || previous.Vm.Model != Vm.Model) return;
-            for (int i = 0; i < Vm.Skills.Count; i++) Vm.Skills[i].IsExpanded = previous.Vm.Skills[i].IsExpanded;
-            for (int i = 0; i < Vm.Progression.Count; i++) Vm.Progression[i].IsExpanded = previous.Vm.Progression[i].IsExpanded;
+            if (previous?.Vm == null || Vm == null || previous.Vm.Game != Vm.Game || previous.Vm.Model.CharacterId != Vm.Model.CharacterId) return;
+            SyncSiteLanguage(); // Resolving the host's language can recreate the guide rows.
+            var before = previous.Vm.OpenableRows().ToLookup(r => r.Key, r => r.Row.IsExpanded);
+            foreach (var group in Vm.OpenableRows().GroupBy(r => r.Key))
+                foreach (var (current, expanded) in group.Zip(before[group.Key]))
+                    current.Row.IsExpanded = expanded;
         }
 
         internal void ShowSkill(OverviewSkill skill, bool scroll)
@@ -182,6 +239,7 @@ namespace GI_Subtitles.Views
 
         internal void ShowTeamCard(int index)
         {
+            Complete();
             if (TeamCards.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement card) return;
             _activeTeam?.ClearValue(Border.BorderBrushProperty);
             _activeTeam = Descendants<Border>(card).FirstOrDefault();
@@ -198,7 +256,6 @@ namespace GI_Subtitles.Views
         private void TabsForward_Click(object sender, RoutedEventArgs e) =>
             HorizontalOverflow.Page((sender as FrameworkElement)?.Tag as ScrollViewer, +1);
 
-        // Left / Right on a tab moves to the previous / next section, like the arrows of a tab strip.
         private void Tabs_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             var vm = Vm;
@@ -246,7 +303,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Both tab rows (inline and pinned) scroll sideways to show the active tab whole.</summary>
         internal void KeepActiveTabInView()
         {
             var vm = Vm;
@@ -271,7 +327,6 @@ namespace GI_Subtitles.Views
             Dispatcher.BeginInvoke(new Action(KeepActiveTabInView), DispatcherPriority.Loaded);
         }
 
-        // Pins the tabs once the inline row leaves the top and marks the section being read.
         private void Scroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
         {
             if (e.VerticalChange == 0 && e.ExtentHeightChange == 0) return;
@@ -294,19 +349,19 @@ namespace GI_Subtitles.Views
                     if (!(FindName("Section_" + s.Key) is FrameworkElement el) || !IsShown(el)) continue;
                     if (el.TransformToAncestor(Scroller).Transform(new Point(0, 0)).Y <= line) active = s.Key;
                 }
-                // At the very bottom the last section is the one being read, however short it is.
+                // At the very bottom the last section is the one being read,
+                // however short it is.
                 if (Scroller.ScrollableHeight > 0 && Scroller.VerticalOffset >= Scroller.ScrollableHeight - 1 && vm.Sections.Count > 0)
                     active = vm.Sections[vm.Sections.Count - 1].Key;
                 if (active != null) SetActive(active);
             }
             catch (InvalidOperationException)
             {
-                // a section was not in the tree yet; the next scroll event catches up
             }
         }
 
-        // Shown within the page (itself and every parent up to the scroller); unlike IsVisible, this holds for a
-        // page laid out off screen too.
+        // Check visibility through the scroller
+        // because IsVisible excludes pages laid out off screen.
         private bool IsShown(FrameworkElement el)
         {
             for (DependencyObject d = el; d != null && !ReferenceEquals(d, Scroller); d = VisualTreeHelper.GetParent(d))
@@ -317,7 +372,6 @@ namespace GI_Subtitles.Views
         // Links come from game data verified at build time, and only https ever reaches the UI.
         private void Link_Click(object sender, RoutedEventArgs e) => OpenHttps((sender as ButtonBase)?.Tag as string);
 
-        // A rotation's source link after its heading: the same rule, https only.
         private void Hyperlink_Click(object sender, RoutedEventArgs e) => OpenHttps((sender as FrameworkContentElement)?.Tag as string);
 
         internal static void OpenHttps(string url)
@@ -336,10 +390,7 @@ namespace GI_Subtitles.Views
 
         private Action<string> _openCharacter;
 
-        /// <summary>
-        /// Lets "Gra też w drużynach" open the host's page: <paramref name="open"/> gets the character id. Only a host
-        /// that can switch pages calls this (the Characters tab); elsewhere the rows are plain cards.
-        /// </summary>
+        // Only hosts that can switch characters should enable team links.
         public void EnableCharacterLinks(Action<string> open)
         {
             _openCharacter = open;
@@ -348,11 +399,6 @@ namespace GI_Subtitles.Views
 
         private Func<Action<string>, Task> _openBuildCard;
 
-        /// <summary>
-        /// Shows "Karta buildu" next to the kaption.one button: <paramref name="open"/> opens the build card maker and gets
-        /// the line to show under the buttons (null hides it). Only the Characters tab calls this; elsewhere (the Ctrl+Q
-        /// popup) the button stays hidden. Null hides it again.
-        /// </summary>
         public void EnableBuildCard(Func<Action<string>, Task> open)
         {
             _openBuildCard = open;
@@ -360,7 +406,6 @@ namespace GI_Subtitles.Views
             if (open == null) ShowBuildCardNote(null);
         }
 
-        /// <summary>The quiet line under the header's buttons: reading the UID, it could not be read, or none (null).</summary>
         public void ShowBuildCardNote(string text)
         {
             BuildCardNote.Text = text ?? string.Empty;
@@ -384,6 +429,12 @@ namespace GI_Subtitles.Views
             {
                 BuildCardButton.IsEnabled = true;
             }
+        }
+
+        private void BudgetTeam_Click(object sender, RoutedEventArgs e)
+        {
+            if (Vm?.Budget is not { HasTeam: true } budget) return;
+            ShowTeamCard(budget.TeamIndex);
         }
 
         private void TeamHost_Click(object sender, RoutedEventArgs e)

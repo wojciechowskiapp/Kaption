@@ -5,10 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A game on site.upcoming "teaser" ships a character not out yet as a record without its kit
-    /// (the data builder writes it so): the desktop must load it, and every older section still loads.
-    /// </summary>
+    // The data builder omits kits for unreleased characters. Teasers must still load.
     [TestClass]
     public class CharacterCatalogTeaserTests
     {
@@ -53,7 +50,6 @@ namespace GI_Test
         [TestMethod]
         public void Overview_OfATeaser_IsNameAndFactsOnly()
         {
-            // What the Characters tab and the Ctrl+Q popup draw from a teaser record: no kit to show.
             var c = CharacterCatalog.Load(S(TeaserJson), "StarRail");
             var m = CharacterOverviewBuilder.Build(c.Find("1499"), c, null);
 

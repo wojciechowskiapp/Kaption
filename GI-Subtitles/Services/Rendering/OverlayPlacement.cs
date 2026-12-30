@@ -4,42 +4,37 @@ using System.Drawing;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// Where the overlay window goes for a saved vertical offset ("Pad", DIPs from the dialogue area's top).
-    /// <para>Before 2.6 the offset placed the panel's top and a longer line grew downward, towards the game's dialogue.
-    /// Now the panel grows away from the dialogue: above it, the bottom edge stays put and a second line extends upward;
-    /// below it, the top stays. The fixed edge is where a one-line subtitle with a name lands, which is exactly where the
-    /// same saved offset put it before, so nobody's position moves with the update.</para>
-    /// All values in DIPs; the window is the panel plus <see cref="OverlayStyle.WindowMargin"/> above and below.
-    /// </summary>
+    // Pad is measured in DIPs from the dialogue top to the top of a one-line panel. Window margins apply on both sides.
+    // Above the dialogue a longer subtitle grows up, under it and inside it down. Across the dialogue's top edge
+    // the panel keeps the same share of its height above that edge, so a dropped panel stays where it was dropped.
     public static class OverlayPlacement
     {
-        /// <summary>True when a reference panel at this offset ends above the middle of the dialogue area.</summary>
-        public static bool GrowsUpward(double regionTop, double regionHeight, double pad, double referenceWindowHeight) =>
-            regionTop + pad + referenceWindowHeight <= regionTop + Math.Max(0, regionHeight) / 2;
+        private static double ShareAbove(double pad, double referenceWindowHeight) => Math.Clamp(-pad / referenceWindowHeight, 0, 1);
 
-        /// <summary>The window's top for content of <paramref name="windowHeight"/>.</summary>
-        public static double WindowTop(double regionTop, double regionHeight, double pad, double referenceWindowHeight, double windowHeight)
+        public static bool GrowsUpward(double pad, double referenceWindowHeight) => ShareAbove(pad, referenceWindowHeight) > 0.5;
+
+        public static double WindowTop(double regionTop, double pad, double referenceWindowHeight, double windowHeight) =>
+            regionTop + pad - ShareAbove(pad, referenceWindowHeight) * (windowHeight - referenceWindowHeight);
+
+        // Limit growth before the screen edge pushes the panel over the dialogue.
+        public static double Room(double regionTop, double regionHeight, double pad, double referenceWindowHeight, double screenTop, double screenBottom)
         {
-            double referenceTop = regionTop + pad;
-            return GrowsUpward(regionTop, regionHeight, pad, referenceWindowHeight)
-                ? referenceTop + referenceWindowHeight - windowHeight
-                : referenceTop;
+            if (pad >= 0) return Math.Max(0, screenBottom - regionTop - Math.Min(pad, Math.Max(0, regionHeight)));
+            double above = ShareAbove(pad, referenceWindowHeight);
+            double room = (regionTop - screenTop) / above;
+            return Math.Max(0, above < 1 ? Math.Min(room, (screenBottom - regionTop) / (1 - above)) : room);
         }
 
-        /// <summary>The saved offset that puts a window of <paramref name="windowHeight"/> at <paramref name="windowTop"/> (after a drag).</summary>
-        public static int PadFor(double windowTop, double windowHeight, double regionTop, double regionHeight, double referenceWindowHeight)
+        public static int PadFor(double windowTop, double windowHeight, double regionTop, double referenceWindowHeight)
         {
-            double upward = windowTop + windowHeight - referenceWindowHeight - regionTop;
-            if (GrowsUpward(regionTop, regionHeight, upward, referenceWindowHeight)) return (int)Math.Round(upward);
-            return (int)Math.Round(windowTop - regionTop);
+            double top = windowTop - regionTop;
+            if (top >= 0) return (int)Math.Round(top);
+            if (top + windowHeight <= 0) return (int)Math.Round(top + windowHeight - referenceWindowHeight);
+            return (int)Math.Round(top * referenceWindowHeight / windowHeight);
         }
 
-        /// <summary>
-        /// The monitor the panel goes on: the one holding the game window's centre while Kaption keeps the frame on
-        /// that window (a windowed game straddling two monitors is over the one its middle is on), else the one holding
-        /// the frame's top-left corner. -1 when no monitor holds either.
-        /// </summary>
+        // For games spanning monitors, use the screen containing the tracked
+        // window's center, then the frame's top-left corner.
         public static int MonitorFor(IReadOnlyList<Rectangle> monitors, Point frameTopLeft, Rectangle? gameClient)
         {
             if (monitors == null) return -1;
@@ -58,10 +53,8 @@ namespace GI_Subtitles.Services.Rendering
             return -1;
         }
 
-        /// <summary>
-        /// The x the panel is centred on, in DIPs: the game window's centre when it is on this monitor, else the
-        /// monitor's own centre. Saving a drag and applying the saved offset must both use this one value.
-        /// </summary>
+        // Saving and restoring a drag must use the same center in DIPs,
+        // the game center when present or the monitor center.
         public static double CentreDip(Rectangle monitor, double scale, Rectangle? gameClient)
         {
             if (gameClient is Rectangle c)
@@ -72,10 +65,8 @@ namespace GI_Subtitles.Services.Rendering
             return monitor.Left / scale + monitor.Width / scale / 2;
         }
 
-        /// <summary>
-        /// The saved horizontal offset, or 0 when no monitor holds the panel's middle any more (an offset saved with a second
-        /// monitor that is gone): the panel is whole again, centred. One put on another monitor stays there.
-        /// </summary>
+        // Recenter only if no monitor contains the panel's midpoint.
+        // Preserve intentional moves to another monitor.
         public static int ReachablePad(IReadOnlyList<Rectangle> monitors, double scale, double centre, int pad)
         {
             double middle = (centre + pad) * scale;
@@ -84,10 +75,8 @@ namespace GI_Subtitles.Services.Rendering
             return 0;
         }
 
-        /// <summary>The window's left edge for a panel of <paramref name="width"/> centred on <paramref name="centre"/> and moved by the saved offset.</summary>
         public static double WindowLeft(double centre, double width, int padHorizontal) => centre - width / 2 + padHorizontal;
 
-        /// <summary>The saved horizontal offset that puts a window of <paramref name="width"/> at <paramref name="left"/> (after a drag).</summary>
         public static int HorizontalPadFor(double left, double centre, double width) => (int)Math.Round(left - (centre - width / 2));
     }
 }

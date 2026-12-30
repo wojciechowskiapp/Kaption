@@ -8,13 +8,9 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Games
 {
-    /// <summary>
-    /// Reads the game manifests embedded at build time (games/*.json, see GI-Subtitles.csproj). A manifest that does
-    /// not parse or misses what the app needs is skipped with an Error: it is a packaging bug, not a user problem.
-    /// </summary>
+    // Invalid embedded manifests indicate packaging errors. Skip the affected game and log the failure.
     public static class GameManifestLoader
     {
-        /// <summary>LogicalName prefix of the embedded manifests.</summary>
         public const string ResourcePrefix = "Kaption.Games.";
 
         public static IReadOnlyList<GameManifest> LoadEmbedded()
@@ -35,7 +31,6 @@ namespace GI_Subtitles.Services.Games
             return manifests;
         }
 
-        /// <summary>The manifest, or null (logged) when it doesn't parse or misses what the app reads.</summary>
         public static GameManifest TryParse(string json, string source)
         {
             GameManifest m;
@@ -73,16 +68,13 @@ namespace GI_Subtitles.Services.Games
                 if (m.Detect == null) problems.Add("detect is required for a beta or live game");
                 else if (m.Detect.RequireTitle && (m.Detect.WindowTitles == null || m.Detect.WindowTitles.Length == 0))
                     problems.Add("detect.requireTitle needs at least one windowTitles entry");
-                if (m.Desktop?.Dialogue == null || m.Desktop.Answer == null) problems.Add("desktop.dialogue and desktop.answer are required for a beta or live game");
+                if (m.Desktop?.Dialogue == null) problems.Add("desktop.dialogue is required for a beta or live game");
             }
             return problems;
         }
     }
 
-    /// <summary>
-    /// The manifests are read at every start, before the first window: source-generated, so no reflection runs for
-    /// them (the options are the ones the reflection reader used).
-    /// </summary>
+    // Source generation avoids reflection before the first window opens.
     [JsonSourceGenerationOptions(
         PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
         ReadCommentHandling = JsonCommentHandling.Skip,

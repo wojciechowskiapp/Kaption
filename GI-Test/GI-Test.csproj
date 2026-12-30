@@ -29,7 +29,7 @@
 
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
 
-    <!-- Windows-only test project (touches WPF + System.Drawing.Bitmap + WinForms).
+    <!-- Windows-only test project (touches WPF + System.Drawing.Bitmap).
          Suppress CA1416 to match the main project. -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
 

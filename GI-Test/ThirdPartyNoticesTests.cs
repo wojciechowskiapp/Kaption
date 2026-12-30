@@ -5,11 +5,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// THIRD_PARTY_LICENSES.txt is written by hand and ships next to Kaption.exe. The runtime it names must be the one the
-    /// Release build bundles (the csproj's RuntimeFrameworkVersion pin), or every installer states the wrong version: it
-    /// said 10.0.14 through the 10.0.15 pin and the move to .NET 11.
-    /// </summary>
+    // The installer ships a hand-written THIRD_PARTY_LICENSES.txt beside Kaption.exe.
+    // Its runtime version must match the Release RuntimeFrameworkVersion pin.
     [TestClass]
     public class ThirdPartyNoticesTests
     {

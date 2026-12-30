@@ -3,7 +3,6 @@ Kaption — Third-Party Licenses
 ================================================================================
 
 These notices cover the desktop app and its optional build components.
-Items 8 and 9 apply only to builds with the experimental KMX index.
 Each is used under its original license. Attribution, full license texts, and
 copyright notices are reproduced below.
 
@@ -20,8 +19,8 @@ Table of contents
     5.  log4net                           Apache-2.0
     6.  Velopack                          MIT
     7.  Sentry SDK for .NET               MIT
-    8.  Lucene.Net                        Apache-2.0
-    9.  ZstdSharp.Port                    MIT
+    8.  (no longer used)
+    9.  (no longer used)
    10.  DirectML                          Microsoft system library (notice)
    11.  qew21/Genshin-Subtitles           Apache-2.0  (upstream fork)
    12.  PaddleOCR model weights            Apache-2.0
@@ -302,40 +301,6 @@ Copyright: Copyright (c) 2018 Sentry (https://sentry.io) and individual contribu
 
 
 ================================================================================
-8. Lucene.Net
-================================================================================
-
-Project:   https://lucenenet.apache.org/
-License:   Apache License, Version 2.0
-Copyright: Copyright 2006-2024 The Apache Software Foundation
-
- Licensed under the Apache License, Version 2.0 (see section 2 above for the
- full text). Full verbatim text at
- https://www.apache.org/licenses/LICENSE-2.0.txt
-
- NOTICE (per Apache-2.0 §4(d)):
-   Apache Lucene.Net
-   Copyright 2006-2024 The Apache Software Foundation
-
-   This product includes software developed at
-   The Apache Software Foundation (https://www.apache.org/).
-
-
-================================================================================
-9. ZstdSharp.Port
-================================================================================
-
-Project:   https://github.com/oleg-st/ZstdSharp
-License:   MIT License
-Copyright: Copyright (c) 2021 Oleg Stepanischev and contributors
-
- MIT License (see Velopack section above for full text).
-
- ZstdSharp.Port is a managed C# port of the Zstandard compression library
- (Facebook / Meta, BSD-licensed). The port itself is MIT-licensed.
-
-
-================================================================================
 10. DirectML
 ================================================================================
 
@@ -419,7 +384,7 @@ License:   MIT License
 Copyright: Copyright (c) .NET Foundation and Contributors
 Notice:    Kaption is published self-contained: the .NET 11.0.1 runtime
            (Microsoft.NETCore.App) and the Windows Desktop runtime
-           (Microsoft.WindowsDesktop.App, WPF and Windows Forms) are bundled
+           (Microsoft.WindowsDesktop.App, WPF and System.Drawing) are bundled
            in the install directory. Their own third-party notices:
            https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT
            https://github.com/dotnet/wpf/blob/main/THIRD-PARTY-NOTICES.TXT

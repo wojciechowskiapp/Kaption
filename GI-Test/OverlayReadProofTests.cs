@@ -3,16 +3,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the app holds about the read check. The panel stops being blacked out of a read only while the proof holds
-    /// for the reader that read is made with, so each test is one way an old proof could outlive what it was about.
-    /// </summary>
+    // Skip masking only for the reader and configuration that passed the exclusion check.
     [TestClass]
     public class OverlayReadProofTests
     {
         private static readonly object ReaderA = new(), ReaderB = new();
 
-        /// <summary>Over the text is asked for, and a check through reader A in its setup 3 said "out of the frame".</summary>
         private static OverlayReadProof Proven(long now = 1_000)
         {
             var proof = new OverlayReadProof();
@@ -76,23 +72,21 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void ACheckThatProvedNothing_IsTriedAgain_LaterEachTime_UpToTheCap()
+        public void ACheckThatProvedNothing_IsTriedAgainSoon_AndAfterThreeTriesNotUntilThePanelIsPutDownAgain()
         {
             var proof = new OverlayReadProof();
             proof.SettingsSay(true, 0);
-            long now = 0;
-            long[] waits = new long[6];
-            for (int i = 0; i < waits.Length; i++)
+            for (long now = 0; now < 3_000; now += 1_000)
             {
-                Assert.IsTrue(proof.Due(now));
+                Assert.IsTrue(proof.Undecided && proof.Due(now), $"{now}: nothing is read meanwhile, so the wait is short");
                 proof.End(proof.Begin(), OverlayReadState.Unknown, ReaderA, 0, now);
                 Assert.IsFalse(proof.Due(now), "not in the same tick again");
-                waits[i] = proof.DueAtMs - now;
-                now = proof.DueAtMs;
             }
-            CollectionAssert.AreEqual(new long[] { 10_000, 20_000, 40_000, 80_000, 120_000, 120_000 }, waits);
-            Assert.AreEqual(6, proof.ChecksWithoutProof);
+            Assert.IsFalse(proof.Undecided, "the player is told");
+            Assert.IsFalse(proof.Due(long.MaxValue - 1));
             Assert.IsFalse(proof.Holds(ReaderA, 0));
+            proof.AskAgain(60_000);
+            Assert.IsTrue(proof.Undecided && proof.Due(60_000));
         }
 
         [TestMethod]
@@ -126,10 +120,14 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void TheAppReadingItsOwnLine_TakesTheProofAway_UntilTheNextStart()
+        public void TheAppReadingItsOwnLine_TakesTheProofAway_AndTheSecondTimeUntilTheNextStart()
         {
             OverlayReadProof proof = Proven();
-            proof.Tripped();
+            Assert.IsFalse(proof.OwnLineRead(2_000), "once can be a coincidence");
+            Assert.IsFalse(proof.Holds(ReaderA, 3));
+            Assert.IsTrue(proof.Due(2_000), "but the overlay is checked again at once");
+            Assert.IsTrue(proof.End(proof.Begin(), OverlayReadState.OutOfFrame, ReaderA, 3, 2_100));
+            Assert.IsTrue(proof.OwnLineRead(60_000), "the check passes and the app still reads itself");
             Assert.AreEqual(OverlayReadState.InFrame, proof.State);
             Assert.IsFalse(proof.Holds(ReaderA, 3));
             Assert.IsFalse(proof.Due(long.MaxValue - 1));

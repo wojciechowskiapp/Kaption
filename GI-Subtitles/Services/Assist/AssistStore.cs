@@ -12,32 +12,22 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>One thing Kaption read off a game's screen and still remembers.</summary>
     public sealed record AssistStoredReading(string Account, string ReaderId, string Value, string Screen, DateTimeOffset SeenUtc);
 
-    /// <summary>
-    /// How a reader is doing: when it last read anything and how many sessions it has been switched on since. A
-    /// game update can move the interface, and then a reader just stops reading: this is where that shows.
-    /// </summary>
+    // A long gap between readings can reveal a moved interface after a game update.
     public sealed record AssistReaderHealth(string ReaderId, DateTimeOffset? LastSeenUtc, int SessionsSinceSeen);
 
-    /// <summary>
-    /// What the in-game helper has read, per game: <c>%APPDATA%\Kaption\&lt;Game&gt;\assist.json</c>. Readings are
-    /// filed under the account that was on screen (a local tag, never the UID itself), so two accounts on one PC do
-    /// not mix. Writes are atomic and debounced; <see cref="DeleteGame"/> forgets everything read for a game.
-    /// Thread-safe. Nothing here is sent anywhere.
-    /// </summary>
+    // Store readings locally in each game's assist.json, separated by account tag.
+    // Writes are atomic and debounced.
     public sealed class AssistStore
     {
         public const string FileName = "assist.json";
 
-        /// <summary>The account readings are filed under while no reader has seen a UID.</summary>
+        // Use this local account until a UID is known.
         public const string LocalAccount = "local";
 
-        /// <summary>A reader's "last read" moves on disk at most this often while it keeps reading.</summary>
         public static readonly TimeSpan SeenSaveEvery = TimeSpan.FromMinutes(10);
 
-        /// <summary>How long a write that failed waits before it is tried again.</summary>
         public static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions
@@ -62,7 +52,7 @@ namespace GI_Subtitles.Services.Assist
         private sealed class GameFile
         {
             public int Version { get; set; } = 1;
-            /// <summary>Random, made on this PC: what turns a UID into a tag that means nothing anywhere else.</summary>
+            // A random local salt makes account tags specific to this PC.
             public string Salt { get; set; }
             public Dictionary<string, Dictionary<string, StoredReading>> Accounts { get; set; } = new();
             public Dictionary<string, StoredHealth> Health { get; set; } = new();
@@ -74,27 +64,24 @@ namespace GI_Subtitles.Services.Assist
         private readonly Dictionary<string, GameFile> _games = new(StringComparer.Ordinal);
         private readonly HashSet<string> _dirty = new(StringComparer.Ordinal);
         private readonly HashSet<string> _sessions = new(StringComparer.Ordinal);
-        /// <summary>Games whose file is there but could not be read yet: what is in memory is only what happened since.</summary>
+        // For unreadable files, memory holds only changes since the failed read.
         private readonly HashSet<string> _unread = new(StringComparer.Ordinal);
         private Timer _timer;
 
         /// <summary>Raised after a game's readings changed or were deleted, from the thread that changed them.</summary>
         public event Action<string> Changed;
 
-        /// <summary>Raised after <see cref="DeleteGame"/>: whoever keeps a copy of a reading forgets it too.</summary>
+        // Subscribers must discard their copies after DeleteGame.
         public event Action<string> Deleted;
 
         public static AssistStore Default { get; } = new AssistStore(game => Path.Combine(GameDataPaths.GameDir(game), FileName), TimeSpan.FromSeconds(2));
 
-        /// <param name="fileFor">The file of a game (GameId, as the data folder spells it).</param>
-        /// <param name="debounce">How long a change waits for more before it is written; zero writes at once.</param>
         public AssistStore(Func<string, string> fileFor, TimeSpan debounce)
         {
             _fileFor = fileFor ?? throw new ArgumentNullException(nameof(fileFor));
             _debounce = debounce < TimeSpan.Zero ? TimeSpan.Zero : debounce;
         }
 
-        /// <summary>Remembers a reading; a newer one of the same reader and account replaces it.</summary>
         public void Record(string gameId, string account, string readerId, string value, string screen, DateTimeOffset seenUtc)
         {
             if (string.IsNullOrEmpty(gameId) || string.IsNullOrEmpty(readerId) || value == null) return;
@@ -110,7 +97,7 @@ namespace GI_Subtitles.Services.Assist
             Changed?.Invoke(gameId);
         }
 
-        /// <summary>A reader read something (whether or not it is kept): its health clock starts again.</summary>
+        // Even an unsaved reading resets the health counter.
         public void MarkSeen(string gameId, string readerId, DateTimeOffset at)
         {
             if (string.IsNullOrEmpty(gameId) || string.IsNullOrEmpty(readerId)) return;
@@ -130,10 +117,7 @@ namespace GI_Subtitles.Services.Assist
             return true;
         }
 
-        /// <summary>
-        /// The watch starts looking for these readers in this run of the app: one more session each has been on.
-        /// Counted once per game per process.
-        /// </summary>
+        // Count each enabled reader once per game and process.
         public void SessionStarted(string gameId, IEnumerable<string> readerIds)
         {
             if (string.IsNullOrEmpty(gameId) || readerIds == null) return;
@@ -153,7 +137,6 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>Everything remembered for a game, newest first.</summary>
         public IReadOnlyList<AssistStoredReading> Readings(string gameId)
         {
             if (string.IsNullOrEmpty(gameId)) return Array.Empty<AssistStoredReading>();
@@ -176,10 +159,7 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>
-        /// The tag readings of the account with this UID are filed under: a salted hash cut short. The UID is not
-        /// kept, and the tag is not written to any log.
-        /// </summary>
+        // Never store the UID or log the derived account tag.
         public string AccountTag(string gameId, string uid)
         {
             if (string.IsNullOrEmpty(gameId) || string.IsNullOrWhiteSpace(uid)) return LocalAccount;
@@ -201,11 +181,8 @@ namespace GI_Subtitles.Services.Assist
             return "a-" + Convert.ToHexString(hash, 0, 5).ToLowerInvariant();
         }
 
-        /// <summary>
-        /// Forgets everything read for a game: the readings, the health counters and the file. False when the file
-        /// could not be removed (held open, read-only): memory is empty either way, and an empty file is written
-        /// over the old one as soon as the disk allows, so the old readings cannot come back in this run.
-        /// </summary>
+        // Clear memory even if deletion fails.
+        // Retry with an empty file so stale readings cannot return.
         public bool DeleteGame(string gameId)
         {
             if (string.IsNullOrEmpty(gameId)) return true;
@@ -232,7 +209,6 @@ namespace GI_Subtitles.Services.Assist
             return gone;
         }
 
-        /// <summary>Writes what is waiting, now (the app is closing, a test wants to read the file). What fails stays waiting.</summary>
         public void Flush()
         {
             lock (_lock)
@@ -265,8 +241,8 @@ namespace GI_Subtitles.Services.Assist
             {
                 if (_unread.Contains(gameId))
                 {
-                    // The file was held by something else when it was first asked for. It is read now, and what
-                    // happened since is laid over it; while it still cannot be read it is not written over.
+                    // Merge changes made while the file was locked before writing.
+                    // Never overwrite an unread file.
                     GameFile onDisk = Read(gameId, out bool stillHeld);
                     if (stillHeld) return false;
                     _unread.Remove(gameId);
@@ -284,11 +260,7 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>
-        /// Tolerant: a file that is missing, cut off or from a later version reads as empty. A file that is there
-        /// but held by something else is another matter: memory starts empty, and the file is merged in before the
-        /// first write (<see cref="Write"/>), never replaced.
-        /// </summary>
+        // Treat missing, truncated or unsupported files as empty. A locked file still needs recovery.
         private GameFile Load(string gameId)
         {
             if (_games.TryGetValue(gameId, out GameFile loaded)) return loaded;
@@ -303,7 +275,6 @@ namespace GI_Subtitles.Services.Assist
             return file;
         }
 
-        /// <summary>The file's content; null when there is none or it is broken. <paramref name="held"/>: it is there and could not be opened.</summary>
         private GameFile Read(string gameId, out bool held)
         {
             held = false;
@@ -326,7 +297,6 @@ namespace GI_Subtitles.Services.Assist
             }
         }
 
-        /// <summary>A file someone edited: an entry without its content is dropped, not carried around as a null.</summary>
         private static GameFile Clean(GameFile file)
         {
             file.Accounts ??= new();
@@ -340,7 +310,7 @@ namespace GI_Subtitles.Services.Assist
             return file;
         }
 
-        /// <summary>What happened in this run laid over what the file held: newer readings win, session counts add up.</summary>
+        // Keep newer readings and add session counts when merging.
         private static GameFile Merge(GameFile onDisk, GameFile since)
         {
             onDisk.Salt ??= since.Salt;

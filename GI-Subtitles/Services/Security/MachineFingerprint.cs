@@ -6,14 +6,7 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Security
 {
-    /// <summary>
-    /// Generates a stable, unique fingerprint from hardware identifiers.
-    /// Used to derive machine-bound encryption keys — files encrypted on
-    /// one machine cannot be decrypted on another.
-    ///
-    /// Components: CPU ProcessorId + Motherboard SerialNumber + First disk SerialNumber.
-    /// These survive OS reinstalls and Windows updates.
-    /// </summary>
+    // The combined hardware fingerprint binds cached files to this PC across OS updates.
     internal static class MachineFingerprint
     {
         private static byte[] _cachedFingerprint;
@@ -21,8 +14,8 @@ namespace GI_Subtitles.Services.Security
         private static readonly object _lock = new object();
 
         /// <summary>
-        /// Get the machine fingerprint as a SHA-256 hash (32 bytes).
-        /// Result is cached for the process lifetime (hardware doesn't change mid-session).
+        /// Cache the fingerprint for the process lifetime so
+        /// all file operations use the same key.
         /// </summary>
         public static byte[] GetFingerprint()
         {
@@ -43,7 +36,6 @@ namespace GI_Subtitles.Services.Security
         {
             var sb = new StringBuilder(256);
 
-            // Component 1: CPU Processor ID
             try
             {
                 using (var searcher = new ManagementObjectSearcher(
@@ -62,7 +54,6 @@ namespace GI_Subtitles.Services.Security
                 sb.Append("CPU_FALLBACK");
             }
 
-            // Component 2: Motherboard Serial Number
             try
             {
                 using (var searcher = new ManagementObjectSearcher(
@@ -81,7 +72,6 @@ namespace GI_Subtitles.Services.Security
                 sb.Append("MB_FALLBACK");
             }
 
-            // Component 3: First Disk Serial Number
             try
             {
                 using (var searcher = new ManagementObjectSearcher(
@@ -100,7 +90,6 @@ namespace GI_Subtitles.Services.Security
                 sb.Append("DISK_FALLBACK");
             }
 
-            // Hash the combined hardware string into a stable 32-byte fingerprint
             using (var sha256 = SHA256.Create())
             {
                 return sha256.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
@@ -108,18 +97,8 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Returns per-component SHA-256 hex hashes (CPU, motherboard, disk).
-        /// The server uses these to perform a soft-match when a user replaces
-        /// one hardware component (2-of-3 still identifies the same device).
-        ///
-        /// Each component is hashed independently — unlike <see cref="GetFingerprint"/>,
-        /// which hashes the concatenated string. Result is cached for the process
-        /// lifetime alongside the combined fingerprint.
-        ///
-        /// Fallback tokens (CPU_FALLBACK / MB_FALLBACK / DISK_FALLBACK) are still
-        /// hashed so the server always sees a 64-char hex value — it can decide
-        /// how to weight components it knows are fallbacks by comparing against
-        /// other machines' fallback patterns.
+        /// Hash components separately so the server can recognize two of three after a hardware change.
+        /// Hash fallback tokens too to preserve the 64-character hex format.
         /// </summary>
         public static (string Cpu, string Mobo, string Disk) GetComponentHashesHex()
         {

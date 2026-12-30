@@ -9,32 +9,24 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.Startup
 {
-    /// <summary>
-    /// Windows or an antivirus can block a required file before the first subtitle appears. Report the file and quit
-    /// cleanly (KAPTION-DESKTOP-4: a blocked OpenCvSharp.dll used to leave a process with no window).
-    /// </summary>
+    // A blocked dependency can leave the process running without a window.
+    // Identify the file and exit cleanly.
     public static partial class AppControlBlock
     {
-        // winerror.h (Windows SDK 10.0.26100): ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION 4551 ("An Application Control
-        // policy has blocked this file"), _POLICY_NOT_SIGNED 4553, _REPUTATION_MALICIOUS 4556, _PUA 4557,
-        // _DANGEROUS_EXT 4558, _OFFLINE 4559, _UNFRIENDLY_FILE 4580, _UNATTAINABLE 4581, _EXPLICIT_DENY_FILE 4582.
-        // ERROR_INVALID_IMAGE_HASH (577), ERROR_ACCESS_DISABLED_BY_POLICY (1260).
+        // winerror.h maps 4551, 4553, 4556–4559 and 4580–4582 to integrity and reputation policy failures.
+        // 577 means invalid image hash and 1260 means access disabled by policy.
         private static readonly int[] Codes = [577, 1260, 4551, 4553, 4556, 4557, 4558, 4559, 4580, 4581, 4582];
 
         // ERROR_VIRUS_INFECTED 225 and ERROR_VIRUS_DELETED 226: the antivirus stopped the file.
         private static readonly int[] AntivirusCodes = [225, 226];
 
-        /// <summary>
-        /// Both reader models require this native library.
-        /// </summary>
+        // Both reader models require this native library.
         public const string NativeLibraryName = "OpenCvSharpExtern";
         private static readonly string[] ReaderLibraries =
             [NativeLibraryName, "onnxruntime_providers_shared", "onnxruntime", "DirectML"];
 
-        /// <summary>True when <paramref name="ex"/>, or an exception inside it, is such a refusal; the file's name when known.</summary>
         public static bool TryMatch(Exception ex, out string file) => TryMatch(ex, out file, out _);
 
-        /// <param name="antivirus">The antivirus stopped it, not Windows App Control.</param>
         public static bool TryMatch(Exception ex, out string file, out bool antivirus)
         {
             var block = Find(ex);
@@ -59,8 +51,8 @@ namespace GI_Subtitles.Services.Startup
             while (pending.TryPop(out var branch))
             {
                 var (e, loader) = branch;
-                // In a general UI/task handler a policy can also refuse an external program (e.g. opening a link).
-                // The loader and its Win32 error can be separate exceptions, but must be on the same branch.
+                // Require the loader failure and Win32 refusal on the same exception branch
+                // to exclude blocked external programs.
                 if (e is FileLoadException or DllNotFoundException or BadImageFormatException)
                     loader = e;
                 if ((!requireLibraryLoad || loader != null) && RefusedLoad(e, loader) is { } block)
@@ -141,11 +133,8 @@ namespace GI_Subtitles.Services.Startup
         [GeneratedRegex("0x8007[0-9A-F]{4}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex HResultInText();
 
-        /// <summary>
-        /// Loads every assembly <paramref name="app"/> references and returns the first refusal, so a player learns at
-        /// once, not after setup and sign-in (the reported block came almost seven minutes into the first start). Any other
-        /// load failure is left to the code that uses the assembly.
-        /// </summary>
+        // Check for policy blocks before setup and sign-in.
+        // Leave unrelated load failures to the consumer.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static Exception FindBlockedReference(Assembly app)
         {
@@ -153,22 +142,21 @@ namespace GI_Subtitles.Services.Startup
             {
                 try { Assembly.Load(name); }
                 catch (Exception ex) when (TryMatch(ex, out _)) { return ex; }
-                catch (Exception) { /* not this check's business */ }
+                catch (Exception) { }
             }
             return null;
         }
 
-        /// <summary>The same for <see cref="NativeLibraryName"/>. It stays loaded: the reader needs it a moment later.</summary>
+        // Leave the native library loaded for the reader.
         public static Exception FindBlockedLibrary()
         {
             // By name: a load by path fails without the code in its text, and TryMatch needs it.
             try { NativeLibrary.Load(NativeLibraryName, typeof(AppControlBlock).Assembly, null); }
             catch (Exception ex) when (TryMatch(ex, out _)) { return ex; }
-            catch (Exception) { /* not this check's business */ }
+            catch (Exception) { }
             return null;
         }
 
-        // A path ("C:\...\OpenCvSharp.dll") or an assembly name ("OpenCvSharp, Version=..."): the file a player can find.
         private static string ShortName(string name)
         {
             if (name.IndexOfAny(['\\', '/']) >= 0) return Path.GetFileName(name);   // a folder may hold a comma

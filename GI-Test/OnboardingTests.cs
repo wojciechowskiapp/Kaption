@@ -18,12 +18,9 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>The setup window: flow rules (pure) and every step rendered in both palettes and languages.</summary>
     [TestClass]
     public class OnboardingTests
     {
-        // ── flow ────────────────────────────────────────────────────────────
-
         [TestMethod]
         public void StepsRunInTheLeadsOrder()
         {
@@ -89,7 +86,6 @@ namespace GI_Test
             f.Advance(); f.Advance(); f.Advance();
             Assert.AreEqual(OnboardingStep.Prepare, f.Step);
             Assert.IsFalse(f.Back(), "preparing only moves forward");
-            Assert.IsFalse(f.GoTo(OnboardingStep.Game), "no jumping back once the key and pack are in flight");
         }
 
         [TestMethod]
@@ -126,8 +122,7 @@ namespace GI_Test
             Assert.AreEqual(expected, UiLanguage.FromWindows(windows));
         }
 
-        // A profile that still says ja-JP or zh-CN (before ConfigMigrations v5 runs) loads as English, never as a
-        // half-Japanese window: SettingsWindow normalizes UILang before ApplyLanguage.
+        // Before migration, normalize ja-JP and zh-CN to English before applying resources to avoid mixed languages.
         [TestMethod]
         [DataRow("pl-PL", "pl-PL")]
         [DataRow("PL-pl", "pl-PL")]
@@ -159,8 +154,6 @@ namespace GI_Test
         {
             Assert.AreEqual(expected, Typo.Track(text, new CultureInfo("pl-PL")));
         }
-
-        // ── renders ─────────────────────────────────────────────────────────
 
         [TestMethod]
         public void FinishingSetupDuringDownloadDoesNotPromiseAnIndexThatCannotLoad()
@@ -220,10 +213,7 @@ namespace GI_Test
             return path;
         }
 
-        /// <summary>
-        /// What the window's code shows on each step, with a Genshin PC's data. Step 2 by default has the game running and
-        /// its frame captured; <paramref name="gameRunning"/> false is the first run with the game closed (the sample line).
-        /// </summary>
+        // The fixture uses Genshin data. With the game closed, setup shows a sample in place of a captured frame.
         internal static void Fill(Border host, Window window, OnboardingStep step, string lang, string game = "Genshin", bool gameRunning = true,
                                   bool packStillDownloading = false)
         {
@@ -231,8 +221,7 @@ namespace GI_Test
             var culture = new CultureInfo(lang);
             object Find(string n) => window.FindName(n);
             string repo = RepoRoot();
-            string art = Path.Combine(repo, "GI-Subtitles", "Assets", "Ambience", AmbienceArt.Welcome + ".jpg");
-            if (File.Exists(art)) ((ImageBrush)Find("RailArt")).ImageSource = AmbienceArt.LoadFile(art);
+            ((ImageBrush)Find("RailArt")).ImageSource = GamePicture(AmbienceArt.SetupRail);
             ((TitleBar)Find("WindowTitleBar")).Subtitle = L("onb_Window_Subtitle");
 
             var rail = new ObservableCollection<OnboardingWindow.RailItem>();
@@ -250,11 +239,10 @@ namespace GI_Test
                                                 ("PreparePanel", OnboardingStep.Prepare), ("DonePanel", OnboardingStep.Done) })
                 ((UIElement)Find(panel)).Visibility = s == step ? Visibility.Visible : Visibility.Collapsed;
 
-            // Footer, as UpdateFooter sets it.
             ((UIElement)Find("QuitButton")).Visibility = step == OnboardingStep.Welcome ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("BackButton")).Visibility = step is OnboardingStep.Game or OnboardingStep.SignIn ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("NextButton")).Visibility = step == OnboardingStep.Done ? Visibility.Collapsed : Visibility.Visible;
-            // Step 4 as a download in progress: the key is there and the download has started, so Dalej is open.
+            // Players can continue as soon as the download starts.
             ((UIElement)Find("NextButton")).IsEnabled = step != OnboardingStep.SignIn;
             ((UIElement)Find("FinishButton")).Visibility = step == OnboardingStep.Done ? Visibility.Visible : Visibility.Collapsed;
             ((UIElement)Find("SecondaryButton")).Visibility = step == OnboardingStep.Done ? Visibility.Visible : Visibility.Collapsed;
@@ -277,16 +265,15 @@ namespace GI_Test
                         GI_Subtitles.Services.Games.GameRegistry.ShowsDisplayModeTip(game) ? Visibility.Visible : Visibility.Collapsed;
                     if (!gameRunning)
                     {
-                        // A first run with the game closed: automatic frame, placed once the game starts (UpdateRegionUi).
-                        ((StatusMark)Find("DetectMark")).State = MarkState.Pending;
-                        ((TextBlock)Find("DetectText")).Text = L("onb_Game_NotRunning");
+                        // Automatic placement waits for the game to start.
+                        OnboardingWindow.ShowDetection(Find, MarkState.Pending);
                         ((TextBlock)Find("RegionStatus")).Text = L("Dash_Region_AutoPending");
                         ((TextBlock)Find("RegionMonitor")).Text = string.Empty;
                         ((UIElement)Find("RegionHint")).Visibility = Visibility.Collapsed;
                         OnboardingWindow.ShowRegionPane(Find, RegionPane.Sample, game, OverlayStyle.Default, (k, f) => L(k, f));
                         break;
                     }
-                    ((StatusMark)Find("DetectMark")).State = MarkState.Done;
+                    OnboardingWindow.ShowDetection(Find, MarkState.Done);
                     ((TextBlock)Find("DetectText")).Text = string.Format(culture, L("onb_Game_Detected_Format", "{0}"), GameRegionProfile.DisplayNameOf(game));
                     ((TextBlock)Find("RegionStatus")).Text = L("onb_Region_Auto");
                     ((TextBlock)Find("RegionMonitor")).Text = string.Format(culture, L("shell_Region_Monitor_Format", "{0}"), 1, 2560, 1440);

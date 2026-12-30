@@ -10,11 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// MainWindow warms the dialogue graph on a pool thread when OCR starts, so the first matched line
-    /// no longer loads it inside a UI tick (1.9-2.5 s on Genshin). Same synthetic bundle format as
-    /// DialogueEvidencePackKeyTests, sized so a cold load is measurable.
-    /// </summary>
+    // A cold Genshin graph load blocks the UI for 1.9–2.5 seconds. Warm it on a pool thread when OCR starts.
     [TestClass]
     public class DialogueWarmUpTests
     {
@@ -28,7 +24,7 @@ namespace GI_Test
             foreach (string dir in _tempDirs)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-                catch { /* best-effort */ }
+                catch { }
             }
         }
 
@@ -38,7 +34,7 @@ namespace GI_Test
             var engine = LoadEngine(out string dir);
             Assert.IsFalse(engine.IsFullyLoaded, "Load alone must stay lazy");
 
-            // Through the interface, as MainWindow calls it: must reach the class, not the default no-op.
+            // MainWindow calls through the interface, whose default implementation does nothing.
             var warm = Stopwatch.StartNew();
             Task warmUp = ((IGameDialogueContext)engine).WarmUpAsync();
             Assert.IsTrue(warmUp.Wait(WarmUpBudget), "warm-up did not finish");
@@ -55,7 +51,6 @@ namespace GI_Test
             Assert.IsTrue(first.ElapsedMilliseconds < 50,
                 $"first hot-path call took {first.ElapsedMilliseconds} ms after warm-up");
 
-            // Same graph, no warm-up: what the first matched line used to pay on the UI thread.
             var cold = new NormalizedDialogueContext();
             cold.Load(dir, Path.Combine(dir, "TextMapEN.json"));
             var coldSw = Stopwatch.StartNew();
@@ -90,7 +85,7 @@ namespace GI_Test
             Assert.IsTrue(first.Wait(WarmUpBudget));
             Assert.IsTrue(engine.IsFullyLoaded);
 
-            // Load resets the slot along with the lazy state, so the next warm-up loads the new bundle.
+            // Loading another bundle must reset the warm-up slot.
             string secondDir = WriteBundle();
             engine.Load(secondDir, Path.Combine(secondDir, "TextMapEN.json"));
             Assert.IsFalse(engine.IsFullyLoaded, "a re-Load must drop the resident graph");
@@ -110,7 +105,6 @@ namespace GI_Test
             Assert.IsTrue(none.IsCompleted);
             Assert.IsFalse(neverLoaded.IsFullyLoaded);
 
-            // Contexts without a graph of their own (test fakes, future strategies) inherit the interface default.
             IGameDialogueContext graphless = new GraphlessContext();
             Task fromDefault = graphless.WarmUpAsync();
             Assert.IsTrue(fromDefault.IsCompletedSuccessfully);
@@ -152,7 +146,7 @@ namespace GI_Test
             public int HotCacheMisses => 0;
             public bool HasSingleChainPrediction => false;
             public void Load(string dir, string map, IProgress<(int percent, string message)> progress = null,
-                FileProtectionHelper protectionHelper = null) { }
+                FileProtectionHelper protectionHelper = null, Dictionary<string, string> pack = null) { }
             public string TryHotCacheMatch(string input, out string key, out bool partial)
             {
                 key = "";
@@ -167,12 +161,10 @@ namespace GI_Test
             public void PreloadForNpc(string npc, Dictionary<string, string> dict) { }
             public void OnTextMatched(string key, string npc, Dictionary<string, string> dict) { }
             public void Reset() { }
-            public PredictionResult? GetSingleChainPrediction() => null;
-            public List<PredictionResult> GetPredictedAnswers(Dictionary<string, string> dict) => new List<PredictionResult>();
             public List<PredictionResult> GetNpcCachePredictions() => new List<PredictionResult>();
+            public PredictionResult? GetSingleChainPrediction() => null;
             public (string title, string type)? GetCurrentQuestInfo() => null;
             public string GetTranslatedQuestTitle(Dictionary<string, string> dict) => null;
-            public string GetStats() => "";
         }
     }
 }

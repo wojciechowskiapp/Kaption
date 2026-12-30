@@ -1,6 +1,3 @@
-// Pictures of the PC check's line on Start and the privacy question, both palettes and both languages, for the pull
-// request. Output: %TEMP%\kaption-w26\renders\<stamp>\pccheck\. Nothing touches the real profile.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -52,7 +49,7 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void ThePrivacyQuestion_ListsChoices_AllSwitchedOff()
+        public void ThePrivacyQuestion_StartsOffWhereAYesIsNeeded()
         {
             var written = new List<string>();
             RunSta(() =>
@@ -71,12 +68,19 @@ namespace GI_Test
                     stage.SetResourceReference(Border.BackgroundProperty, "BgBrush");
                     Layout(stage, 520 + 48);
 
-                    // A ticked box is no consent: every choice starts off.
-                    Assert.IsTrue(rows.Count > 0 && rows.All(r => !r.On), "every switch starts off");
+                    // A ticked box is no consent. Only the play statistics are on, and the window says so.
+                    Assert.IsTrue(rows.Count == 3 && rows.All(r => r.On == (r.Id == PrivacyQuestionWindow.PlayChoice)));
                     var switches = Descendants<CheckBox>(host).ToList();
                     Assert.AreEqual(rows.Count, switches.Count, "one switch per choice");
-                    Assert.IsTrue(switches.All(s => s.IsChecked == false));
+                    Assert.IsTrue(switches.All(s => s.IsChecked == (((PrivacyQuestionWindow.Choice)s.DataContext).Id == PrivacyQuestionWindow.PlayChoice)));
                     written.Add(SaveReview(Snapshot(stage), $"pccheck/privacy-question-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
+
+                    // A 768 px screen at 150 %, less the taskbar: 472 units. The choices scroll, Save stays.
+                    stage.Padding = new Thickness(0);
+                    Layout(stage, 520, 472);
+                    var save = Descendants<Button>(host).Single(b => b.Name == "SaveButton");
+                    Assert.IsTrue(save.TranslatePoint(new Point(0, save.ActualHeight), stage).Y <= 472, "Save is on the screen");
+                    written.Add(SaveReview(Snapshot(stage, 1.5), $"pccheck/privacy-question-768-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
                 }
             });
             foreach (string p in written) Console.WriteLine(p);

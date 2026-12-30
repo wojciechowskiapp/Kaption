@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
         Title="{DynamicResource Feedback_WindowTitle}"
-        Height="560" Width="540"
+        Height="700" Width="540"
         Icon="../Resources/kaption.ico"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
@@ -34,21 +34,23 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <TextBlock Grid.Row="0" Text="{DynamicResource Feedback_Heading}" Style="{StaticResource PageHeading}"/>
             <TextBlock Grid.Row="1" Text="{DynamicResource Feedback_Explainer}" Style="{StaticResource BodyText}" Margin="0,6,0,14"/>
 
-            <!-- One click to say what kind of note this is; prepended as "[Bug] …" for the backend. -->
+            <!-- One click to say what kind of note this is; prepended as "[Bug] …" for the backend.
+                 The four fit in one row in both languages: a second row takes the height from the note's box. -->
             <WrapPanel x:Name="CategoryPanel" Grid.Row="2" Margin="0,0,0,12">
                 <Button x:Name="CatBug" Tag="Bug" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Feedback_Cat_Bug}"
-                        Padding="14,0" Margin="0,0,8,8" Click="CategoryChip_Click"/>
+                        Padding="12,0" Margin="0,0,6,8" Click="CategoryChip_Click"/>
                 <Button x:Name="CatIdea" Tag="Idea" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Feedback_Cat_Idea}"
-                        Padding="14,0" Margin="0,0,8,8" Click="CategoryChip_Click"/>
+                        Padding="12,0" Margin="0,0,6,8" Click="CategoryChip_Click"/>
                 <Button x:Name="CatLove" Tag="Love" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Feedback_Cat_Love}"
-                        Padding="14,0" Margin="0,0,8,8" Click="CategoryChip_Click"/>
+                        Padding="12,0" Margin="0,0,6,8" Click="CategoryChip_Click"/>
                 <Button x:Name="CatOther" Tag="Other" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Feedback_Cat_Other}"
-                        Padding="14,0" Margin="0,0,0,8" Click="CategoryChip_Click"/>
+                        Padding="12,0" Margin="0,0,0,8" Click="CategoryChip_Click"/>
             </WrapPanel>
 
             <Grid x:Name="ComposePanel" Grid.Row="3">
@@ -58,29 +60,50 @@
                          TextChanged="MessageBox_TextChanged"/>
             </Grid>
 
-            <!-- Counter turns amber at 80 % and red at 100 % (code-behind). -->
             <Grid Grid.Row="4" Margin="2,8,2,0">
                 <TextBlock x:Name="ErrorText" HorizontalAlignment="Left" Style="{StaticResource HintText}"
                            Foreground="{DynamicResource ErrorBrush}" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>
                 <TextBlock x:Name="CharCount" HorizontalAlignment="Right" Style="{StaticResource CaptionText}" Text="0 / 2000"/>
             </Grid>
 
-            <Grid Grid.Row="5" Margin="0,16,0,0">
+            <!-- Players can deselect the diagnostic file and choose their own attachments. -->
+            <StackPanel x:Name="AttachPanel" Grid.Row="5" Margin="0,12,0,0">
+                <CheckBox x:Name="AddDiagnostics" Style="{StaticResource ModernCheckBox}" IsChecked="True"
+                          Content="{DynamicResource Feedback_AddDiagnostics}"/>
+                <TextBlock Text="{DynamicResource Feedback_AddDiagnosticsHint}" Style="{StaticResource HintText}" Margin="28,2,0,0"/>
+                <!-- Two rows at most: on a small laptop screen the height belongs to the note's box. -->
+                <ScrollViewer MaxHeight="72" Margin="0,8,0,8" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <ItemsControl x:Name="FileList" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="{DynamicResource Feedback_RemoveFile}"
+                                        Height="32" MinHeight="0" Padding="10,0" Click="RemoveFile_Click" AutomationProperties.HelpText="{Binding Name}"/>
+                                <TextBlock Text="{Binding Label}" Style="{StaticResource BodyText}" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Text="{DynamicResource Feedback_PrivacyNote}" Style="{StaticResource HintText}"/>
+            </StackPanel>
+
+            <Grid Grid.Row="6" Margin="0,12,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{DynamicResource Feedback_PrivacyNote}" Style="{StaticResource HintText}" VerticalAlignment="Center"
-                           Margin="0,0,16,0"/>
+                <Button x:Name="BtnAddFile" Style="{StaticResource SecondaryButton}" Content="{DynamicResource Feedback_AddFile}"
+                        HorizontalAlignment="Left" Padding="14,0" ToolTip="{DynamicResource Feedback_AddFileTip}" Click="AddFile_Click"/>
                 <Button x:Name="BtnCancel" Grid.Column="1" Style="{StaticResource GhostButton}" Content="{DynamicResource Common_Cancel}"
                         Margin="0,0,8,0" Click="Cancel_Click" IsCancel="True"/>
                 <Button x:Name="BtnSend" Grid.Column="2" Style="{StaticResource ModernButton}" Content="{DynamicResource Feedback_Send}"
                         MinWidth="110" Margin="0" IsEnabled="False" Click="Send_Click" IsDefault="True"/>
             </Grid>
 
-            <!-- Thank-you state, in the compose area's place. -->
-            <StackPanel x:Name="ThanksPanel" Grid.Row="3" Grid.RowSpan="3" VerticalAlignment="Center" HorizontalAlignment="Center"
+            <StackPanel x:Name="ThanksPanel" Grid.Row="3" Grid.RowSpan="4" VerticalAlignment="Center" HorizontalAlignment="Center"
                         Visibility="Collapsed">
                 <Border Width="56" Height="56" CornerRadius="28" Background="{DynamicResource SuccessLightBrush}" HorizontalAlignment="Center"
                         Margin="0,0,0,14">
@@ -95,6 +118,8 @@
                 <TextBlock Text="{DynamicResource Feedback_ThanksTitle}" Style="{StaticResource SectionTitle}" HorizontalAlignment="Center"
                            Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock Text="{DynamicResource Feedback_ThanksBody}" Style="{StaticResource BodyText}" TextAlignment="Center" MaxWidth="360"/>
+                <TextBlock x:Name="FilesNotSent" Style="{StaticResource HintText}" TextAlignment="Center" MaxWidth="360" Margin="0,10,0,0"
+                           Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                 <Button x:Name="BtnClose" Style="{StaticResource ModernButton}" Content="{DynamicResource Common_Close}"
                         HorizontalAlignment="Center" MinWidth="120" Margin="0,18,0,0" Click="Cancel_Click"/>
             </StackPanel>

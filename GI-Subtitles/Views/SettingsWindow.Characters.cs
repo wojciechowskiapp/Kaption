@@ -4,7 +4,6 @@ using GI_Subtitles.Services.Translation;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>The Characters tab is <see cref="CharactersPage"/>; the window only lends it the pack and the game.</summary>
     public partial class SettingsWindow : ICharacterPageHost
     {
         internal System.Collections.Generic.IReadOnlyList<System.Drawing.Rectangle> ScanMasks() =>
@@ -17,10 +16,9 @@ namespace GI_Subtitles.Views
             _hotkeys?.FirstOrDefault(h => h.Id == Services.Hints.HintCatalog.KeyQuickTranslate &&
                                          h.SelectedKey != '\0' && !_hotkeysRefused.Contains(h.Id))?.GetHotkeyText();
 
-        /// <summary>Lower-case, no diacritics ("Łowca" → "lowca"), whitespace kept.</summary>
+        // Normalize case and diacritics but preserve whitespace.
         internal static string FoldForSearch(string s) => CharactersPage.FoldForSearch(s);
 
-        /// <summary>True when text was built without the now-ready pack (or with an older one).</summary>
         internal static bool NeedsRetranslation(object translatedWith, object current, bool currentReady) =>
             CharactersPage.NeedsRetranslation(translatedWith, current, currentReady);
     }

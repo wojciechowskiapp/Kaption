@@ -8,14 +8,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Owner rule: every term a player has to find in the game's UI reads as the game shows it (English), the
-    /// Polish as a smaller gloss; skill names carry the game's type marker wherever they appear outside their card.
-    /// </summary>
+    // Keep searchable terms in the game's English with Polish as a gloss.
+    // Label skill types outside their cards.
     [TestClass]
     public class CharacterGameTermsTests
     {
-        // Aino-like fixture: Genshin stats, a set, a weapon, a material, three skills and three constellations.
+        // The fixture models Aino's Genshin kit.
         private const string Json = @"{
   ""schema"": 1, ""game"": ""genshin"", ""game_version"": ""7.1.0"",
   ""stats"": { ""FIGHT_PROP_ELEMENT_MASTERY"": ""Elemental Mastery"", ""FIGHT_PROP_WATER_ADD_HURT"": ""Hydro DMG Bonus"",
@@ -131,7 +129,6 @@ namespace GI_Test
             model.MaterialsAscension = new[] { new OverviewMaterial { Name = "Mora", EnglishName = "Mora", Count = 1 } };
             Assert.IsFalse(new CharacterOverviewViewModel(model).MaterialsAscension[0].HasGloss);
 
-            // No pack: English everywhere, nothing to gloss.
             var catalog = CharacterCatalog.Load(new MemoryStream(Encoding.UTF8.GetBytes(Json)), "genshin");
             var plain = CharacterOverviewBuilder.Build(catalog.Find("10000121"), catalog, null);
             Assert.IsTrue(plain.Highlights.All(h => h.Gloss.Length == 0));
@@ -146,7 +143,6 @@ namespace GI_Test
                 m.Highlights.Single(h => h.LabelKey == "Char_Tip_Leveling").Text);
             Assert.AreEqual("Overclocking (C2), Firmware Upgrade (C3)", m.Highlights.Single(h => h.LabelKey == "Char_Tip_WorthIt").Text);
 
-            // Free text: the AI summary, team notes and the game's own descriptions.
             StringAssert.Contains(m.Guide[0].Body, "Musecatcher (E) zostawia");
             StringAssert.Contains(m.Guide[0].Body, "Precision Hydronic Cooler (Q) strzela");
             StringAssert.Contains(m.Guide[0].Body, "Overclocking (C2) się");
@@ -154,7 +150,6 @@ namespace GI_Test
             StringAssert.Contains(m.Teams[0].Why, "Precision Hydronic Cooler's kule", "never inside a possessive");
             Assert.AreEqual("Increases the Level of Musecatcher (E) by 3.", m.Skills.Single(s => s.EnglishName == "Firmware Upgrade").Description);
 
-            // The at-a-glance tiles too; the skill cards keep their badge instead.
             var vm = new CharacterOverviewViewModel(m);
             Assert.AreEqual("Precision Hydronic Cooler (Q)", vm.Facts.Single(f => f.LabelKey == "Char_Fact_Signature").Text);
             Assert.AreEqual("Precision Hydronic Cooler (Q)", vm.Facts.Single(f => f.LabelKey == "Char_Fact_LevelFirst").Text);

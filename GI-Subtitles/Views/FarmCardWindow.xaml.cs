@@ -9,15 +9,12 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using GI_Subtitles.Services.QuickTranslate;
 using GI_Subtitles.Services.Today;
+using GI_Subtitles.Core.Monitors;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Hosts <see cref="FarmCardView"/> over the game like the Ctrl+Q popup: no activation (ShowActivated=false and
-    /// WS_EX_NOACTIVATE), excluded from captures, placed with SetWindowPos in physical pixels on the game's monitor,
-    /// closed after the reading time (hover pauses, a click pins).
-    /// </summary>
+    // Keep focus with the game and exclude the card from captures.
     public partial class FarmCardWindow : Window
     {
         private const int GWL_EXSTYLE = -20;
@@ -46,20 +43,18 @@ namespace GI_Subtitles.Views
 
         public FarmCardView View => Card;
 
-        /// <param name="workAreaPx">The game monitor's work area in physical pixels.</param>
-        /// <param name="avoidPx">Boxes the card must not cover (the dialogue region), physical pixels.</param>
+        // Work area and exclusion rectangles use physical pixels on the game's monitor.
         public FarmCardWindow(FarmCardViewModel vm, System.Drawing.Rectangle workAreaPx, IReadOnlyList<Rect> avoidPx, bool dark)
             : this(new TodayCardViewModel(vm), workAreaPx, avoidPx, dark)
         {
         }
 
-        /// <summary>Any game's Today card, in that game's accent.</summary>
         public FarmCardWindow(TodayCardViewModel vm, System.Drawing.Rectangle workAreaPx, IReadOnlyList<Rect> avoidPx, bool dark)
         {
             InitializeComponent();
             _workAreaPx = workAreaPx;
             _avoidPx = avoidPx ?? Array.Empty<Rect>();
-            var screen = System.Windows.Forms.Screen.FromRectangle(workAreaPx);
+            var screen = Screen.FromRectangle(workAreaPx);
             double scale = MainWindow.GetScaleForScreen(screen);
             if (!(scale > 0)) scale = 1;
             MaxHeight = Math.Max(320, workAreaPx.Height / scale - 2 * FarmCardPlacement.Margin);
@@ -67,7 +62,8 @@ namespace GI_Subtitles.Views
             Card.UsePalette(dark);
             Card.Show(vm);
 
-            // The card is a notification: Auto reading time whatever the Ctrl+Q setting is.
+            // Notifications always use automatic reading time,
+            // independent of Ctrl+Q preferences.
             var auto = QuickTranslateSettings.FromValues("Auto", QuickTranslateSettings.DefaultSeconds, QuickTranslateSettings.DefaultFontSize);
             _dismissal = new QuickTranslateDismissal(ReadingTime.Compute(vm.Model.ReadingChars, auto));
 
@@ -90,6 +86,8 @@ namespace GI_Subtitles.Views
         public void Pin()
         {
             _dismissal.Pin();
+            _timer.Stop();
+            _clock.Stop();
             Card.SetCountdown(null);
         }
 
@@ -123,6 +121,7 @@ namespace GI_Subtitles.Views
                 slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
                 Card.PlayEntrance();
             }
+            if (_dismissal.IsPinned) return;
             _clock.Start();
             _timer.Start();
         }

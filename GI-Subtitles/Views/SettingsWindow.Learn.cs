@@ -67,7 +67,6 @@ public partial class SettingsWindow
         }
         UiLanguage.Changed += LanguageChanged;
         Closed += (_, _) => UiLanguage.Changed -= LanguageChanged;
-        GameShortcuts.OpenLearn += () => SelectTabByTag(SettingsNavigation.Learn);
         LearnStart.Click += (_, _) =>
         {
             var current = Plan();
@@ -78,34 +77,29 @@ public partial class SettingsWindow
         RefreshLastGame();
     }
 
-    /// <summary>
-    /// The lesson from the last game. The key set to false in Config.json closes it on one PC: no card, no link, and no
-    /// line is kept.
-    /// </summary>
+    // Disabling lessons also stops retention of dialogue lines on this PC.
     internal const string LastGameLessonKey = "LastGameLesson";
-    // The privacy text (spec, section 11) and the link page of learn.kaption.one have been live since 23 December 2026.
     private const bool LastGameLessonDefault = true;
     private readonly bool _lastGameLesson = Config.Get(LastGameLessonKey, LastGameLessonDefault);
 
-    /// <summary>The conversations of the last game: memory only, and only the player's click takes them out.</summary>
+    // Keep dialogue in memory only. Sending it requires the player's click.
     internal StudySession Study { get; } = new();
     private enum LessonBlock { None, OwnFiles, TwoLanguages, Language, Game }
     private LessonBlock _lessonBlock;
     private bool _openingLesson;
     internal Action<string> OpenLesson { get; set; } = OpenUrlInBrowser;
 
-    /// <summary>The button, or why it is not there yet.</summary>
     internal void RefreshLastGame()
     {
         if (!_lastGameLesson) return;
         var lesson = Study.Lesson;
-        // One button for one lesson: the first-visit card stands in for the ordinary one.
+        // The introduction replaces the ordinary lesson button
+        // to avoid offering the same action twice.
         _learnIntro &= lesson != null;
-        LearnIntro.ShowLine(_learnIntro ? lesson.Lines.LastOrDefault(IsGoodSample) : null); // this lesson's, not the first one's
+        LearnIntro.ShowLine(_learnIntro ? lesson.Lines.LastOrDefault(IsGoodSample) : null);
         LearnIntro.Visibility = _learnIntro ? Visibility.Visible : Visibility.Collapsed;
         LearnLastGameCard.Visibility = _learnIntro ? Visibility.Collapsed : Visibility.Visible;
         LearnLastGameReady.Visibility = lesson != null ? Visibility.Visible : Visibility.Collapsed;
-        // One button stands out: the lesson from the game when there is one, the course otherwise.
         LearnStart.SetResourceReference(StyleProperty, lesson != null ? "SecondaryButton" : "PrimaryHeroButton");
         LearnLastGameTitle.Visibility = lesson != null ? Visibility.Collapsed : Visibility.Visible;
         LearnLastGameInfo.Text = lesson != null
@@ -133,7 +127,8 @@ public partial class SettingsWindow
         try
         {
             string language = UiLanguage.Current;
-            // Packing a long evening takes a moment, and a game may be running beside this window.
+            // Packing a long evening takes a moment,
+            // and a game may be running beside this window.
             OpenLesson(await Task.Run(() => StudyHandoff.Serve(StudyLink.Url(lesson, language)) ?? StudyLink.Url(lesson, language, brief: true)));
             IntroMemory.Add(IntroMemory.LessonBadge, "used");
             EndLearnIntro("used");
@@ -179,7 +174,7 @@ public partial class SettingsWindow
         ShowLearnChoice();
     }
 
-    /// <summary>What the player will see with this choice, or why words cannot show. The saved choice stays either way.</summary>
+    // Keep the saved choice even when words cannot be displayed.
     private void ShowLearnChoice()
     {
         LearnMode mode = _learnWords?.Mode ?? LearnMode.Full;
@@ -207,11 +202,10 @@ public partial class SettingsWindow
                 LearnWordList.ItemsSource = null;
                 LearnWordFilter.Clear();
             }
-            // Ticks inside a closed list look lost.
             else if (_learnWords.Selection.Count > 0) LearnPickWords.IsExpanded = true;
             RefreshLearnWordSelection();
             ShowLearnChoice();
-            if (IsLoaded) UpdateDashboardStatus(); // Start says "words only"
+            if (IsLoaded) UpdateDashboardStatus();
         }
 
         void Filter()

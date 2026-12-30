@@ -11,18 +11,14 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A card is built from one snapshot of the server and the saved UID (Services/Today/TodayCardLoader). The
-    /// regressions here: the player picks another server while the card's data is still on its way, across the two
-    /// servers' day boundary, and the card must not come out with one server's books under another server's day; and
-    /// the player saves another account's UID while the showcase is on its way, and the card must not show the first
-    /// account's characters, nor use up the day's card.
-    /// </summary>
+    // Build from one server and UID snapshot. A stale card can mix game days, show another account's
+    // characters and consume the day's only showing.
     [TestClass]
     [DoNotParallelize] // the server choice and the UID are Config keys
     public class TodayCardLoaderTests
     {
-        /// <summary>Monday 01:00 UTC: 02:00 on Europe, still Sunday's game day; 09:00 on Asia, already Monday's.</summary>
+        // At 01:00 UTC on Monday, Europe is still on Sunday's game day (02:00).
+        // Asia has reached Monday (09:00).
         private static readonly DateTimeOffset AcrossTheBoundary = Utc("2026-11-16T01:00:00Z");
 
         private static GameManifest Game(string id) => GameRegistry.Current.FindByWireId(id);
@@ -33,7 +29,6 @@ namespace GI_Test
 
         private string _serverBefore, _uidBefore;
 
-        // Every test starts with no UID saved; the ones about accounts save their own.
         [TestInitialize]
         public void RememberTheServerAndTheUid()
         {
@@ -51,7 +46,6 @@ namespace GI_Test
             else AppConfig.Set(UidKey, _uidBefore);
         }
 
-        /// <summary>Sources whose schedule answers only when the test lets it, and that note what they were asked.</summary>
         private sealed class DelayedSources
         {
             public readonly TaskCompletionSource<TodaySchedule> ScheduleGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,13 +73,12 @@ namespace GI_Test
             Task<TodayCardModel> build = TodayCardLoader.BuildAsync(request, "en-US", delayed.Sources);
             Assert.IsFalse(build.IsCompleted, "the build waits for the schedule");
 
-            // The player picks Asia while the schedule is on its way. Asia is already on Monday.
+            // Switching to Asia during the request crosses a game-day boundary.
             AppConfig.Set(FarmCardSettings.RegionKey, "asia");
             Assert.AreEqual("2026-11-16", TodayCardSettings.DayKey(genshin, AcrossTheBoundary, TodayCardSettings.ServerId));
             delayed.ScheduleGate.SetResult(FarmCardSamples.Schedule());
             TodayCardModel model = await build;
 
-            // Every section is Europe's Sunday: the books, the card's day, the resets, the server asked for the showcase.
             Assert.AreEqual(DayOfWeek.Sunday, delayed.ScheduleDay.Value.Weekday);
             Assert.AreEqual(FarmServer.Europe, delayed.ShowcaseServer);
             Assert.IsNotNull(model.Farm);
@@ -95,18 +88,13 @@ namespace GI_Test
             Assert.AreEqual(Utc("2026-11-16T03:00:00Z"), model.Resets.Daily);
             Assert.AreEqual(model.Farm.Reset, model.Resets.Daily, "one reset, not Europe's books under Asia's countdown");
 
-            // And the host can tell the card is no longer what is selected: it discards or builds again.
             Assert.IsFalse(request.StillCurrent(genshin, TodayCardSettings.ServerId, FarmCardSettings.Uid, AcrossTheBoundary));
         }
 
-        /// <summary>
-        /// The host's own steps on a fake: the data (through the real loader), then a second wait standing for the
-        /// icons and the screen, which answers only when the test lets it.
-        /// </summary>
+        // A second wait models the time between loading the model and displaying the icons.
         private sealed class Showing
         {
             public readonly List<TodayCardRequest> Prepared = new();
-            /// <summary>What was shown, and the server selected at that moment.</summary>
             public readonly List<(TodayCardRequest Request, string SelectedThen)> Shown = new();
             public readonly List<TaskCompletionSource<bool>> IconGates = new();
             private readonly GameManifest _game;
@@ -234,7 +222,7 @@ namespace GI_Test
             // The reset passed while the card was being built: the card is yesterday's.
             Assert.IsFalse(request.StillCurrent(genshin, "europe", null, Utc("2026-11-16T03:00:00Z")));
 
-            // The saved UID is part of what Genshin's card is for: another account's, or none, is another card.
+            // Removing a UID invalidates the Genshin card just like changing accounts.
             Assert.IsNull(request.Uid);
             Assert.IsFalse(request.StillCurrent(genshin, "europe", First, AcrossTheBoundary), "a UID saved while a card without one was built");
             Assert.IsTrue(FarmCardSettings.SaveUid(First));
@@ -281,12 +269,6 @@ namespace GI_Test
             Assert.AreEqual(Utc("2026-11-16T03:00:00Z"), model.Resets.Daily);
         }
 
-        // ── The account ──
-
-        /// <summary>
-        /// Sources whose showcase answers only when the test lets it, one gate per ask, noting the UID asked for.
-        /// The schedule answers at once unless a test holds it.
-        /// </summary>
         private sealed class Accounts
         {
             private readonly List<(string Uid, TaskCompletionSource<ShowcaseRead> Gate)> _asked = new();
@@ -306,7 +288,6 @@ namespace GI_Test
 
             public string[] AskedUids { get { lock (_asked) return _asked.ConvertAll(a => a.Uid).ToArray(); } }
 
-            /// <summary>Waits for the showcase to be asked the <paramref name="count"/>th time; returns the UID it was asked for.</summary>
             public async Task<string> WaitForAsk(int count)
             {
                 for (int i = 0; i < 400 && AskedUids.Length < count; i++) await Task.Delay(5);
@@ -323,7 +304,6 @@ namespace GI_Test
         /// <summary>The first account's showcase: characters with books to farm, so the card has the player's rows.</summary>
         private static ShowcaseRead Characters() => new(FarmCardSamples.Roster(FarmCardSamples.Wednesday), false);
 
-        /// <summary>The host's steps (MainWindow.FarmCard.cs) for Genshin's card, with the test's clock and sources.</summary>
         private static Task<TodayCardAttempt<TodayCardModel>> ShowGenshin(Accounts accounts, int rebuilds, List<TodayCardModel> shown)
         {
             GameManifest genshin = Game("genshin");
@@ -344,7 +324,6 @@ namespace GI_Test
             var run = ShowGenshin(accounts, rebuilds: 0, shown);
             Assert.AreEqual(First, await accounts.WaitForAsk(1));
 
-            // The player saves the second account's UID while the first one's showcase is on its way.
             Assert.IsTrue(FarmCardSettings.SaveUid(Second));
             accounts.Answer(1, Characters());
             TodayCardAttempt<TodayCardModel> attempt = await run;
@@ -354,7 +333,6 @@ namespace GI_Test
             Assert.AreEqual(First, attempt.Request.Uid);
             Assert.AreEqual(0, shown.Count, "the first account's characters never show under the second account's UID");
 
-            // The watcher's next look takes a fresh snapshot: the second account's showcase is read, and that card shows.
             var next = ShowGenshin(accounts, rebuilds: 0, shown);
             Assert.AreEqual(Second, await accounts.WaitForAsk(2));
             accounts.Answer(2, ShowcaseRead.None);
@@ -400,7 +378,6 @@ namespace GI_Test
 
             Assert.IsTrue(FarmCardSettings.SaveUid(Second));
             accounts.Answer(1, Characters());
-            // The second build is for the second account; the player goes back to the first while it loads.
             Assert.AreEqual(Second, await accounts.WaitForAsk(2));
             Assert.IsTrue(FarmCardSettings.SaveUid(First));
             accounts.Answer(2, ShowcaseRead.None);
@@ -468,18 +445,17 @@ namespace GI_Test
         {
             AppConfig.Set(FarmCardSettings.RegionKey, "europe");
             Assert.IsTrue(FarmCardSettings.SaveUid(First));
-            // The schedule waits too: the loader used to read the saved UID only after it.
+            // Snapshot the UID before waiting for the schedule.
             var schedule = new TaskCompletionSource<TodaySchedule>(TaskCreationOptions.RunContinuationsAsynchronously);
             var accounts = new Accounts { Schedule = schedule.Task };
             var shown = new List<TodayCardModel>();
             var run = ShowGenshin(accounts, rebuilds: 0, shown);
 
-            // First -> Second while the schedule is on its way.
             Assert.IsTrue(FarmCardSettings.SaveUid(Second));
             schedule.SetResult(FarmCardSamples.Schedule());
             Assert.AreEqual(First, await accounts.WaitForAsk(1), "the showcase asked for is the account the card was started for");
 
-            // Second -> First before the showcase arrives: the saved account is the request's again.
+            // Switching back before delivery can hide the interim change from the final UID check.
             Assert.IsTrue(FarmCardSettings.SaveUid(First));
             accounts.Answer(1, Characters());
             TodayCardAttempt<TodayCardModel> attempt = await run;
@@ -491,14 +467,8 @@ namespace GI_Test
             Assert.AreEqual(FarmPlayerState.Rows, shown[0].Farm.Player);
         }
 
-        // ── On the dispatcher ──
-
-        /// <summary>
-        /// The app's own conditions: a WPF dispatcher, where a method that resumes after a wait is a queued operation
-        /// and others can run before it. A server change is queued, ahead of everything else, at the very moment the
-        /// freshness check says "current". The card must be shown before that change runs, never after it: the check
-        /// and the showing are one step, with no wait between them.
-        /// </summary>
+        // On WPF, awaiting after the freshness check lets a queued server change overtake display.
+        // Check freshness and show the card in a single dispatcher operation.
         [TestMethod]
         public void OnTheDispatcher_NothingRunsBetweenTheLastCheckAndTheCard()
         {
@@ -525,7 +495,7 @@ namespace GI_Test
                 bool StillCurrent(TodayCardRequest r)
                 {
                     bool current = r.StillCurrent(genshin, TodayCardSettings.ServerId, FarmCardSettings.Uid, AcrossTheBoundary);
-                    // The player's click lands now: queued before anything that is posted after this answer.
+                    // Queue the click ahead of any continuation posted after this result.
                     if (current) dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => AppConfig.Set(FarmCardSettings.RegionKey, "asia")));
                     return current;
                 }
@@ -544,7 +514,6 @@ namespace GI_Test
                     Assert.IsTrue(attempt.Current);
                 }
 
-                // Started from a dispatcher operation, as every showing in the app is (a timer tick, a click).
                 dispatcher.BeginInvoke(new Action(async () =>
                 {
                     try { await Host(); }
@@ -554,7 +523,6 @@ namespace GI_Test
                 var guard = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Normal, (_, __) => frame.Continue = false, dispatcher);
                 Dispatcher.PushFrame(frame);
                 guard.Stop();
-                // Let the queued server change run: it comes after the card, not before it.
                 dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
             });
             if (error != null) throw new AssertFailedException("the host failed: " + error);

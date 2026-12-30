@@ -4,7 +4,6 @@ using System.Windows;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>A change that needs a new process to take effect, as the restart prompt and the Start card describe it.</summary>
     public sealed class RestartRequest
     {
         public string Title { get; init; }
@@ -15,23 +14,16 @@ namespace GI_Subtitles.Views.Shell
         public DialogSeverity Severity { get; init; } = DialogSeverity.Info;
         /// <summary>Runs when the player answers "Later" (never when the dialog was routed away).</summary>
         public Action OnDeferred { get; init; }
-        /// <summary>False once the reason is gone (the change was undone, a reload applied it); null means it still applies.</summary>
+        // A null validity check means the request still applies.
         public Func<bool> StillApplies { get; init; }
-        /// <summary>What the request is about, so a reload that applied "translation" can settle it.</summary>
         public string Tag { get; init; }
         public Window Owner { get; init; }
         /// <summary>The tray notice for this request went out (or was refused for good): one at most.</summary>
         internal bool NoticeSent { get; set; }
     }
 
-    /// <summary>
-    /// Where a restart prompt goes. A prompt opens as a dialog only while one of Kaption's windows is in front: a click
-    /// in Settings always is, a download that finishes after the player went back to the game never is. Otherwise the
-    /// request waits: the Start card shows "restart to apply", one tray notice may follow, and the dialog opens once
-    /// when a Kaption window comes to the front again, if the request still applies. Reasons are kept apart: a request
-    /// with the same tag (or, without one, the same title) replaces its earlier self, and settling one tag leaves the
-    /// others.
-    /// </summary>
+    // Defer the dialog during gameplay.
+    // Deduplicate by tag or, when absent, title so unrelated requests survive.
     internal sealed class RestartRouter
     {
         private sealed class Entry
@@ -46,9 +38,6 @@ namespace GI_Subtitles.Views.Shell
         private readonly object _lock = new();
         private readonly List<Entry> _entries = new();
 
-        /// <param name="kaptionInFront">True when the window in front belongs to Kaption.</param>
-        /// <param name="showDialog">Asks the player; true when they chose to restart.</param>
-        /// <param name="restart">Relaunches and exits.</param>
         public RestartRouter(Func<bool> kaptionInFront, Func<RestartRequest, bool> showDialog, Action restart)
         {
             _kaptionInFront = kaptionInFront ?? throw new ArgumentNullException(nameof(kaptionInFront));
@@ -56,7 +45,7 @@ namespace GI_Subtitles.Views.Shell
             _restart = restart ?? throw new ArgumentNullException(nameof(restart));
         }
 
-        /// <summary>The newest request, which the Start card shows, or null. <see cref="Changed"/> is raised on whichever thread changed it.</summary>
+        // Changed runs on the thread that updated the request.
         public RestartRequest Pending { get { lock (_lock) return _entries.Count == 0 ? null : _entries[^1].Request; } }
 
         /// <summary>A later request can cover an outstanding change on the card without settling it.</summary>
@@ -65,12 +54,10 @@ namespace GI_Subtitles.Views.Shell
             lock (_lock) return _entries.Exists(e => e.Request.Tag == tag);
         }
 
-        /// <summary>A dialog still has to be shown once Kaption is in front.</summary>
         public bool DialogOwed { get { lock (_lock) return _entries.Exists(e => e.DialogOwed); } }
 
         public event Action Changed;
 
-        /// <summary>True when the player chose to restart (the process is about to exit).</summary>
         public bool Request(RestartRequest request)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
@@ -83,10 +70,8 @@ namespace GI_Subtitles.Views.Shell
             return Present(request, owner: null);
         }
 
-        /// <summary>A Kaption window came to the front: the newest held dialog opens now, once, if it still applies.</summary>
         public bool OnKaptionActivated(Window owner)
         {
-            // The newest reason that still applies gets the dialog; one that no longer does is dropped on the way.
             bool dropped = false;
             while (true)
             {
@@ -96,7 +81,8 @@ namespace GI_Subtitles.Views.Shell
                     Entry owed = _entries.FindLast(e => e.DialogOwed);
                     if (owed == null) break;
                     request = owed.Request;
-                    // One dialog per return to Kaption; the card keeps every reason that is still open.
+                    // Show one dialog per return to Kaption
+                    // and keep outstanding reasons on the card.
                     if (request.StillApplies?.Invoke() != false)
                         foreach (Entry e in _entries) e.DialogOwed = false;
                     else
@@ -113,7 +99,6 @@ namespace GI_Subtitles.Views.Shell
             return false;
         }
 
-        /// <summary>The change no longer needs a restart (a reload applied it): its card and held dialog go; other reasons stay.</summary>
         public void Settle(string tag)
         {
             int removed;
@@ -132,21 +117,21 @@ namespace GI_Subtitles.Views.Shell
 
         private bool Present(RestartRequest request, Window owner)
         {
-            // Nothing is lost on "Later": the card keeps saying so, and the dialog does not come back by itself.
+            // Choosing Later keeps the card but prevents another automatic prompt.
             lock (_lock) Put(request, owed: false);
             bool accepted;
             try { accepted = _showDialog(owner == null ? request : WithOwner(request, owner)); }
             catch
             {
-                // The dialog never opened: not an answer. The card keeps the request, and "Later"'s side effects
-                // (stopping translation) do not run for a player who was asked nothing.
+                // A failed dialog is no answer. Keep the request
+                // without running deferral actions that could stop translation.
                 Changed?.Invoke();
                 return false;
             }
             bool stillOpen;
             lock (_lock) stillOpen = _entries.Exists(e => ReferenceEquals(e.Request, request));
-            // Settled while the dialog was open (a reload applied the change): neither answer means anything now.
-            // A restart would interrupt translation for a change that is already in; "Later" would stop it.
+            // Ignore both answers if a reload settled the request while the dialog was open.
+            // Either could interrupt translation.
             if (accepted && stillOpen)
             {
                 _restart();

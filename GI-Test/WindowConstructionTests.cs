@@ -10,16 +10,13 @@ using GI_Subtitles.Views;
 using GI_Subtitles.Views.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
-// GI_Test has a Config of its own; these windows read and write the app's.
+// GI_Test.Config shadows the app's Config used by the windows.
 using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Windows built with their code-behind, as the app builds them. The render tests load the XAML loose, without
-    /// handlers, so they cannot see a handler that runs while InitializeComponent applies the XAML defaults: in 2.5
-    /// RC that turned a saved "off" for auto-start back on at every launch and threw before Settings could open.
-    /// </summary>
+    // Loose XAML renders skip handlers. During InitializeComponent a default can overwrite saved choices
+    // or fire before Settings is ready.
     [TestClass]
     public class WindowConstructionTests
     {
@@ -28,7 +25,6 @@ namespace GI_Test
 
         private static string ConfigFile => Path.Combine(TestEnvironment.ConfigDir, "Config.json");
 
-        /// <summary>The saved settings, key by key, as the app wrote them to disk.</summary>
         private static Dictionary<string, string> Saved() =>
             (JsonNode.Parse(File.ReadAllText(ConfigFile)) as JsonObject)?
                 .ToDictionary(kv => kv.Key, kv => kv.Value?.ToJsonString() ?? "null") ?? new Dictionary<string, string>();
@@ -61,7 +57,7 @@ namespace GI_Test
                 AppConfig.Set(SettingsWindow.Intro25SeenKey, false); // a returning user who has not dismissed the 2.5 card
                 AppConfig.Remove("Region");
 
-                // Settings builds its file protection while it is constructed; see TestProtection.UseFakeLicense.
+                // Install the fake license before the Settings constructor creates file protection.
                 using var license = TestProtection.UseFakeLicense();
                 var w = new SettingsWindow("2.5.0", null, 1.0);
                 try
@@ -77,8 +73,7 @@ namespace GI_Test
                     Assert.AreEqual(false, card.IsChecked);
                     Assert.AreEqual(false, focus.IsChecked);
 
-                    // No frame is saved: the four boxes are empty, and tabbing through them saves none. They showed made-up
-                    // numbers, which leaving a box turned into "exactly as typed", off the dialogue on most screens.
+                    // Tabbing through empty boxes must not save placeholder numbers as an exact frame.
                     var boxes = new[] { "RegionX", "RegionY", "RegionWidth", "RegionHeight" }.Select(name => Find<TextBox>(w, name)).ToArray();
                     string Shown() => string.Join(",", boxes.Select(box => box.Text));
                     void Leave(TextBox box) => box.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.UIElement.LostFocusEvent));
@@ -98,7 +93,6 @@ namespace GI_Test
                     Assert.AreEqual(("50,60,700,80", "auto"), (AppConfig.Get("Region", ""), AppConfig.Get("Region.Mode", "")), "nothing was typed");
                     Assert.AreEqual("50,60,700,80", Shown());
 
-                    // The user's own changes still write, from either switch, and both show them.
                     toggle.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(SettingsWindow.AutoStartTranslationKey, false));
                     Assert.AreEqual(true, card.IsChecked);
@@ -113,7 +107,6 @@ namespace GI_Test
                     focus.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(SettingsWindow.AutoStartFocusKey, false));
 
-                    // "Rozumiem" on the 2.5 card writes only its own key.
                     var before = Saved();
                     typeof(SettingsWindow).GetMethod("Intro25Ok_Click", BindingFlags.Instance | BindingFlags.NonPublic)
                         .Invoke(w, new object[] { null, null });
@@ -141,7 +134,6 @@ namespace GI_Test
             {
                 AppConfig.Remove(SettingsWindow.AutoStartTranslationKey);
                 AppConfig.Remove(SettingsWindow.AutoStartFocusKey);
-                // Settings builds its file protection while it is constructed; see TestProtection.UseFakeLicense.
                 using var license = TestProtection.UseFakeLicense();
                 var w = new SettingsWindow("2.5.0", null, 1.0);
                 try
@@ -171,7 +163,6 @@ namespace GI_Test
                 AppConfig.Set("FontFamily", "Consolas");
                 AppConfig.Set("Size", 30);
                 var before = Saved();
-                // Settings builds its file protection while it is constructed; see TestProtection.UseFakeLicense.
                 using var license = TestProtection.UseFakeLicense();
                 var w = new SettingsWindow("2.5.0", null, 1.0);
                 try
@@ -187,10 +178,7 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// The Ctrl+Q card is bound to its view model (QuickTranslateCardViewModel): a binding path typo fails silently,
-        /// so this reads the real window's controls and the saved file.
-        /// </summary>
+        // WPF binding path typos fail silently. Compare the live controls with the saved file.
         [TestMethod]
         public void Settings_QuickTranslateCard_ShowsTheSavedValues_AndThePlayersChangesWrite()
         {
@@ -236,6 +224,7 @@ namespace GI_Test
                     font.Value = 24;
                     seconds.Value = 45;
                     DoEvents();
+                    AppConfig.FlushPending();
                     Assert.AreEqual("24", Saved()[QuickTranslateSettings.FontSizeKey], "a whole number, as before");
                     Assert.AreEqual("45", Saved()[QuickTranslateSettings.SecondsKey]);
                     var next = QuickTranslateSettings.Load();
@@ -316,11 +305,45 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// "Karta buildu" in the real window: the Skróty tile on Start opens the maker in the browser (a recorder here),
-        /// reads the UID off the screen only when none is remembered, says so in one quiet line when it could not read
-        /// one, and "Zapomnij UID" under Start › Zaawansowane forgets it, touching no other setting.
-        /// </summary>
+        // Tray and toast links can still use IDs from earlier navigation layouts.
+        [TestMethod]
+        public void Settings_AnIdOfAClosedSection_OpensItsPageAndTheSection()
+        {
+            RunSta(() =>
+            {
+                using var license = TestProtection.UseFakeLicense();
+                var w = new SettingsWindow("2.5.0", null, 1.0);
+                try
+                {
+                    var tabs = Find<System.Windows.Controls.TabControl>(w, "NavTabs");
+                    foreach (var (id, page, section) in new[]
+                    {
+                        ("Translations", SettingsNavigation.Game, "PacksSection"),
+                        ("Logs", SettingsNavigation.Help, "LogCard"),
+                        ("General", SettingsNavigation.Game, "GameAdvancedExpander"),
+                    })
+                    {
+                        w.SelectTabByTag(SettingsNavigation.Home);
+                        var part = Find<System.Windows.Controls.Expander>(w, section);
+                        part.IsExpanded = false;
+                        w.SelectTabByTag(id);
+                        DoEvents();
+                        Assert.AreEqual(page, ((System.Windows.Controls.TabItem)tabs.SelectedItem).Tag, id);
+                        Assert.IsTrue(part.IsExpanded, $"{id}: {section} stayed closed");
+                    }
+
+                    var chat = new PlayerChatView();
+                    w.TavernHost.Child = chat;
+                    w.SelectTabByTag("Chat");
+                    DoEvents();
+                    Assert.AreEqual(SettingsNavigation.Tavern, ((TabItem)tabs.SelectedItem).Tag);
+                    Assert.IsTrue(chat.CloseMenu(), "The saved Chat link must open Tavern settings.");
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        // Read the screen only when no UID is saved. Forgetting it must leave other settings intact.
         [TestMethod]
         public void Settings_BuildCardTile_OpensTheMaker_AndForgetUidClearsWhatItKept()
         {
@@ -340,7 +363,7 @@ namespace GI_Test
                     int reads = 0;
                     w.OpenUrl = opened.Add;
                     w.ReadUidFromScreen = g => { reads++; return BuildCardTests.OnScreen(onScreen); };
-                    var tile = Find<Button>(w, "BuildCardTile");
+                    var tile = Find<StartShortcuts>(w, "GameShortcuts").BuildCard;
                     var note = Find<TextBlock>(w, "BuildCardNote");
                     var forget = Find<Button>(w, "BuildCardForgetButton");
                     void Click(Button b)
@@ -350,14 +373,12 @@ namespace GI_Test
                     }
                     Assert.IsFalse(forget.IsEnabled, "nothing to forget yet");
 
-                    // Nothing on screen: the page without a UID, and one line under the tile instead of a message box.
                     Click(tile);
                     Assert.AreEqual("https://kaption.one/pl/moj-build/?game=genshin", opened.Last());
                     Assert.AreEqual(System.Windows.Visibility.Visible, note.Visibility);
                     Assert.IsFalse(string.IsNullOrWhiteSpace(note.Text));
                     Assert.IsFalse(AppConfig.Has("BuildCard.Uid.Genshin"));
 
-                    // The UID on screen: read, opened with it, kept; the line names it.
                     onScreen = "735366201";
                     Click(tile);
                     Assert.AreEqual("https://kaption.one/pl/moj-build/?game=genshin&uid=735366201", opened.Last());
@@ -365,7 +386,6 @@ namespace GI_Test
                     Assert.AreEqual("735366201", AppConfig.Get<string>("BuildCard.Uid.Genshin", null));
                     Assert.AreEqual(2, reads);
 
-                    // The next click opens with it straight away; English opens the English page.
                     AppConfig.Set("UILang", "en-US");
                     Click(tile);
                     Assert.AreEqual("https://kaption.one/my-build/?game=genshin&uid=735366201", opened.Last());
@@ -373,7 +393,6 @@ namespace GI_Test
                     Assert.IsTrue(forget.IsEnabled);
                     StringAssert.Contains(Find<TextBlock>(w, "BuildCardMemoryText").Text, "735366201");
 
-                    // Zapomnij UID: the key goes, nothing else changes, and the next click reads the screen again.
                     var before = Saved();
                     Click(forget);
                     before.Remove("BuildCard.Uid.Genshin");
@@ -392,11 +411,7 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// The app's own read under the tile, with the screen access replaced by a recorder: it blacks out the subtitle
-        /// panel and the Ctrl+Q popup that MainWindow reports, gets 3 s while translating and 1.5 s otherwise, and the
-        /// line under the tile says what happened: the reader still loading, or for Star Rail where the game shows the UID.
-        /// </summary>
+        // Mask the subtitle panel and Ctrl+Q popup. Allow 3 s while translating and 1.5 s otherwise.
         [TestMethod]
         public void Settings_BuildCardRead_MasksTheOverlay_WaitsLongerWhileTranslating_AndSaysWhy()
         {
@@ -426,7 +441,7 @@ namespace GI_Test
                         lock (asked) asked.Add((g, exclude, budget));
                         return answer;
                     };
-                    var tile = Find<Button>(w, "BuildCardTile");
+                    var tile = Find<StartShortcuts>(w, "GameShortcuts").BuildCard;
                     var note = Find<TextBlock>(w, "BuildCardNote");
                     void Click()
                     {
@@ -435,13 +450,11 @@ namespace GI_Test
                         CharacterOverviewRenderTests.Pump(() => opened.Count > before);
                         Assert.AreEqual(before + 1, opened.Count, "the page opened");
                     }
-                    // The line the app picks, through the window's own string lookup (this harness has no app dictionaries,
-                    // so the code's English wording; BuildCardTests check the words in each language).
+                    // This host lacks application dictionaries, so lookup returns the English fallback.
                     string Line(GI_Subtitles.Services.Cards.UidReadOutcome outcome, string gameId) => SettingsWindow.BuildCardLine(
                         new GI_Subtitles.Services.Cards.BuildCardTarget("", null, GI_Subtitles.Services.Cards.UidSource.None, outcome),
                         gameId, false, (k, f) => System.Windows.Application.Current?.TryFindResource(k) as string ?? f);
 
-                    // Translating: the longer budget, and the overlay's two areas blacked out with this window.
                     Click();
                     Assert.AreEqual(1, asked.Count);
                     Assert.AreEqual("Genshin", asked[0].Game);
@@ -450,12 +463,10 @@ namespace GI_Test
                     CollectionAssert.Contains(asked[0].Exclude.ToList(), popup, "the Ctrl+Q popup too");
                     Assert.AreEqual(Line(GI_Subtitles.Services.Cards.UidReadOutcome.NotFound, "Genshin"), note.Text, "Genshin: the plain line");
 
-                    // Not translating: the budget stays 1.5 s.
                     translating = false;
                     Click();
                     Assert.AreEqual(System.TimeSpan.FromSeconds(1.5), asked[1].Budget, "1.5 s when idle");
 
-                    // The reader is still loading in this window (no engine was started): its own line.
                     answer = answer with { Outcome = GI_Subtitles.Services.Cards.UidReadOutcome.NoReader };
                     Click();
                     Assert.AreEqual(SettingsWindow.EngineStatus.Loading, w.Engine);
@@ -471,7 +482,6 @@ namespace GI_Test
                     string plain = Line(GI_Subtitles.Services.Cards.UidReadOutcome.NotFound, "Genshin");
                     Assert.IsTrue(note.Text.StartsWith(plain) && note.Text.Length > plain.Length, "the plain line and where the menu shows the UID");
 
-                    // A UID on screen: opened with it, and the line names it.
                     answer = new GI_Subtitles.Services.Cards.UidReadResult("809162009", GI_Subtitles.Services.Cards.UidReadOutcome.Read,
                         GI_Subtitles.Services.Cards.UidCorner.BottomLeft, System.TimeSpan.FromMilliseconds(30));
                     Click();
@@ -484,6 +494,49 @@ namespace GI_Test
                     GI_Subtitles.Services.Cards.BuildCardMemory.ForgetAll();
                     if (game == null) AppConfig.Remove("Game"); else AppConfig.Set("Game", game);
                     if (lang == null) AppConfig.Remove("UILang"); else AppConfig.Set("UILang", lang);
+                }
+            });
+        }
+
+        // Large Windows text halves the available width. Stack buttons below the reason translation cannot start.
+        [TestMethod]
+        public void Settings_NarrowCard_OldGameName_AndUnreadMessages_StayReadable()
+        {
+            RunSta(() =>
+            {
+                string game = AppConfig.Get<string>("Game", null);
+                AppConfig.Set("Game", "Zenless");
+                using var license = TestProtection.UseFakeLicense();
+                var w = new SettingsWindow("2.9.3", null, 1.0);
+                try
+                {
+                    w.SyncTranslationPickerState();
+                    var tiles = Find<Panel>(w, "StartGameTiles").Children.OfType<Button>();
+                    Assert.AreEqual("ZZZ", tiles.Single(Tile.GetIsChosen).Tag);
+
+                    w.ShowTavernUnread(3);
+                    Assert.AreEqual("3", NavRail.GetBadge(Find<TabItem>(w, "MoreTab")));
+                    Assert.AreEqual(Visibility.Visible, Find<Border>(w, "BarChatUnread").Visibility);
+                    w.ShowTavernUnread(0);
+                    Assert.IsNull(NavRail.GetBadge(Find<TabItem>(w, "MoreTab")));
+
+                    var content = (FrameworkElement)w.Content;
+                    var actions = Find<StackPanel>(w, "StateCardActions");
+                    var words = Find<StackPanel>(w, "StateCardText");
+                    Find<TextBlock>(w, "StateCardDetail").Text = string.Join(" ", Enumerable.Repeat("Windows blokuje część Kaption.", 12));
+                    Find<TextBlock>(w, "StateCardDetail").Visibility = Visibility.Visible;
+                    Layout(content, 1180, 900);
+                    Assert.AreEqual(0, Grid.GetRow(actions));
+                    Layout(content, 640, 700);
+                    Assert.AreEqual(1, Grid.GetRow(actions));
+                    var card = Find<Border>(w, "StateCard");
+                    Assert.IsTrue(words.ActualWidth > card.ActualWidth * 0.7, $"room for the words: {words.ActualWidth} of {card.ActualWidth}");
+                    Assert.IsTrue(card.ActualHeight >= words.ActualHeight + actions.ActualHeight, "the card grows with them");
+                }
+                finally
+                {
+                    w.Close();
+                    if (game == null) AppConfig.Remove("Game"); else AppConfig.Set("Game", game);
                 }
             });
         }

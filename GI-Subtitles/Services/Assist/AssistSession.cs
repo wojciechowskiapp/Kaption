@@ -8,10 +8,9 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>Builds the reader a manifest entry asks for, or null when this build has none for it.</summary>
     public delegate IAssistReader AssistReaderFactory(GameManifest game, string readerId, GameAssistReader spec);
 
-    /// <summary>The readers this build has. A kind or a way of locating it does not know is skipped, never approximated.</summary>
+    // Skip unsupported reader kinds and location rules instead of guessing.
     public static class AssistReaders
     {
         public static IAssistReader Create(GameManifest game, string readerId, GameAssistReader spec)
@@ -26,10 +25,7 @@ namespace GI_Subtitles.Services.Assist
         }
     }
 
-    /// <summary>
-    /// One game's share of the watch, put together off the capture tick: the readers the player switched on, the
-    /// screens those readers need with their templates decoded, and when each is next due.
-    /// </summary>
+    // Decode templates for enabled readers off the capture tick.
     internal sealed class AssistSession : IDisposable
     {
         internal sealed class Anchor
@@ -43,12 +39,11 @@ namespace GI_Subtitles.Services.Assist
             public string Id;
             public Anchor[] Anchors;
             public long Next;
-            /// <summary>The frame this screen was last probed on (<see cref="IAssistHost.FrameSerial"/>), once it was.</summary>
             public bool Probed;
             public long ProbedSerial;
-            /// <summary>What the last real probe saw (one probe, not the two that make a screen count).</summary>
+            // Result of a single probe, before the two-probe presence check.
             public bool LastSeen;
-            /// <summary>Tick only: this look knows about the screen (it probes it, or the frame is the one last probed).</summary>
+            // Valid for this tick only when the probe covers the current frame.
             public bool Told;
         }
 
@@ -68,7 +63,6 @@ namespace GI_Subtitles.Services.Assist
         public ScreenPresence Presence { get; private set; } = new ScreenPresence(0);
         public ScreenProbe Probe { get; } = new ScreenProbe();
 
-        /// <param name="loadTemplate">Game id and template name to the picture; the embedded ones when null.</param>
         public static AssistSession Build(GameManifest game, AssistReaderFactory create, Func<string, bool> isOn,
             Func<string, string, AssistTemplate> loadTemplate = null)
         {
@@ -114,7 +108,7 @@ namespace GI_Subtitles.Services.Assist
             }
             catch
             {
-                // A reader that failed to build takes nothing with it: the ones built before it are let go.
+                // Release earlier readers if a later one fails to initialize.
                 foreach (Slot built in slots) built.Reader.Dispose();
                 throw;
             }
@@ -124,7 +118,7 @@ namespace GI_Subtitles.Services.Assist
             return session;
         }
 
-        /// <summary>A screen with every template present, or null: a screen that cannot be told is not half-told.</summary>
+        // A missing template invalidates the entire screen.
         private static Screen BuildScreen(GameManifest game, GameAssist assist, string id, Func<string, string, AssistTemplate> loadTemplate)
         {
             if (assist.Canvas == null || assist.Screens == null || !assist.Screens.TryGetValue(id, out GameAssistScreen spec)) return null;

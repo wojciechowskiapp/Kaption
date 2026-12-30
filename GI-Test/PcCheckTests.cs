@@ -1,6 +1,4 @@
-// The PC check tells a player when this PC cannot keep up with the game's dialogue, and only then: a slow PC gets the
-// Start line and one tray notice, a fast PC and a burst of slow reads while the game loads get nothing, a fast session
-// drops the hint a small PC gets from its specs, and the read path writes a number without allocating.
+// Sustained slow reads justify a warning. A fast session overrides an estimate based on hardware alone.
 
 using System;
 using System.Collections.Generic;
@@ -41,7 +39,6 @@ namespace GI_Test
             return check;
         }
 
-        /// <summary>Plays reads; true when the tray was told at any point (and it showed, as in MainWindow).</summary>
         private bool Play(PcCheck check, int reads, double ms, bool line = true)
         {
             bool told = false;
@@ -143,7 +140,6 @@ namespace GI_Test
             check.EndSession("stopped");
             Assert.IsNotNull(check.StartVerdict(BigPc));
 
-            // The player closed the browser and started again, as the line says.
             check.SessionStarted();
             Play(check, 30, 45);
             check.EndSession("stopped");
@@ -302,10 +298,24 @@ namespace GI_Test
             Assert.IsFalse(consent.QuestionOwed, "asked once");
 
             consent.Answer(true, "test");
-            Assert.AreEqual(CrashReportLevel.WithPcFacts, consent.Level);
+            Assert.AreEqual(CrashReportLevel.WithRunReports, consent.Level);
             consent.Answer(false, "test");
             Assert.AreEqual(CrashReportLevel.Off, consent.Level);
             Assert.AreEqual(CrashReportLevel.Off, new CrashConsent(new MemorySettingsStore()).Level, "a new profile sends nothing");
+        }
+
+        [TestMethod]
+        public void AYesToTheSecondText_KeepsItsOwnReports_AndIsAskedOnceAboutTheRunReports()
+        {
+            // Consent saved by versions 2.8–2.9.1.
+            var store = new MemorySettingsStore().With(CrashConsent.EnabledKey, true).With(CrashConsent.PcFactsKey, true)
+                .With(CrashConsent.TextVersionKey, 2).With(CrashConsent.PromptShownKey, true).With(CrashConsent.QuestionVersionKey, 2);
+            var consent = new CrashConsent(store);
+            Assert.AreEqual(CrashReportLevel.WithPcFacts, consent.Level, "no report per run on the old text");
+            Assert.IsTrue(consent.QuestionOwed);
+            consent.QuestionClosed();
+            Assert.IsFalse(consent.QuestionOwed);
+            Assert.AreEqual(CrashReportLevel.WithPcFacts, consent.Level);
         }
 
         [TestMethod]
@@ -314,7 +324,7 @@ namespace GI_Test
             var store = new MemorySettingsStore();
             var consent = new CrashConsent(store);
             consent.Answer(false, "test");
-            store.Set(CrashConsent.EnabledKey, true); // 2.7.0's box after a rollback writes only this key
+            store.Set(CrashConsent.EnabledKey, true); // Rolling back to 2.7.0 writes only the enabled key.
             Assert.AreEqual(CrashReportLevel.ErrorsOnly, consent.Level, "a yes to the old text only: no PC facts");
         }
 

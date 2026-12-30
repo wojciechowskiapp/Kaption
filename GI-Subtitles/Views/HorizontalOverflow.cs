@@ -6,14 +6,9 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// A horizontal row that can be wider than its space (the character page's section tabs). Attached to its
-    /// ScrollViewer it reports which sides can scroll (for the chevrons), fades only those edges, turns the wheel
-    /// sideways and pans on drag or touch.
-    /// </summary>
+    // Scroll overflowing tabs sideways and fade only the edges with more content.
     public static class HorizontalOverflow
     {
-        /// <summary>Width of the edge fade on a side that can scroll.</summary>
         public const double FadeWidth = 16;
         private const double DragThreshold = 6;
 
@@ -61,13 +56,12 @@ namespace GI_Subtitles.Views
             sv.PreviewMouseMove += OnMove;
             sv.PreviewMouseLeftButtonUp += OnUp;
             sv.LostMouseCapture += OnLostCapture;
-            sv.PanningMode = PanningMode.HorizontalOnly; // touch
+            sv.PanningMode = PanningMode.HorizontalOnly;
         }
 
         private static void OnScrollChanged(object sender, ScrollChangedEventArgs e) => Refresh((ScrollViewer)sender);
         private static void OnSizeChanged(object sender, SizeChangedEventArgs e) => Refresh((ScrollViewer)sender);
 
-        /// <summary>Recomputes which sides can scroll and the edge fades. Layout calls it; tests may too.</summary>
         public static void Refresh(ScrollViewer sv)
         {
             if (sv == null) return;
@@ -78,7 +72,6 @@ namespace GI_Subtitles.Views
             sv.OpacityMask = left || right ? EdgeFade(sv.ActualWidth, left, right) : null;
         }
 
-        // An alpha mask, not a colour: opaque in the middle, fading out over FadeWidth on each side that scrolls.
         private static Brush EdgeFade(double width, bool left, bool right)
         {
             if (width <= FadeWidth * 2) return null;
@@ -92,7 +85,6 @@ namespace GI_Subtitles.Views
             return brush;
         }
 
-        /// <summary>Scrolls the row so <paramref name="item"/> shows whole, clear of the edge fades.</summary>
         public static void ScrollIntoView(ScrollViewer sv, FrameworkElement item)
         {
             if (sv == null || item == null || !sv.IsAncestorOf(item) || sv.ScrollableWidth <= 0) return;
@@ -106,14 +98,13 @@ namespace GI_Subtitles.Views
             else if (overRight > 0) sv.ScrollToHorizontalOffset(sv.HorizontalOffset + overRight);
         }
 
-        /// <summary>One chevron press: most of a viewport towards <paramref name="direction"/> (-1 or +1).</summary>
         public static void Page(ScrollViewer sv, int direction)
         {
             if (sv == null) return;
             sv.ScrollToHorizontalOffset(sv.HorizontalOffset + Math.Sign(direction) * Math.Max(48, sv.ViewportWidth * 0.7));
         }
 
-        // A row that overflows takes the wheel sideways; one that fits lets the page scroll.
+        // Use the wheel for horizontal overflow only when the row cannot fit.
         private static void OnWheel(object sender, MouseWheelEventArgs e)
         {
             var sv = (ScrollViewer)sender;
@@ -155,7 +146,8 @@ namespace GI_Subtitles.Views
             e.Handled = true;
         }
 
-        // Only the row's own capture ends a drag; the tab losing its capture to the row (it bubbles here) does not.
+        // A tab losing capture to its row also bubbles this event.
+        // Only the row losing capture ends a drag.
         private static void OnLostCapture(object sender, MouseEventArgs e)
         {
             var sv = (ScrollViewer)sender;

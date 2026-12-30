@@ -9,9 +9,6 @@ using GI_Subtitles.Models;
 
 namespace GI_Subtitles.Core.Input
 {
-    /// <summary>
-    /// Hotkey settings configuration
-    /// </summary>
     [XmlRoot("HotkeySettings")]
     public class HotkeySettings
     {
@@ -42,9 +39,6 @@ namespace GI_Subtitles.Core.Input
         }
     }
 
-    /// <summary>
-    /// Hotkey settings manager
-    /// </summary>
     public static class HotkeySettingsManager
     {
         private static string _settingsPath = Path.Combine(
@@ -54,7 +48,6 @@ namespace GI_Subtitles.Core.Input
         {
             if (!File.Exists(_settingsPath))
             {
-                // Return default settings
                 return GetDefaultSettings();
             }
 
@@ -68,30 +61,24 @@ namespace GI_Subtitles.Core.Input
             }
             catch
             {
-                // Return default settings when reading fails
                 return GetDefaultSettings();
             }
         }
 
-        /// <summary>
-        /// A file saved by an older build lacks hotkeys added since. Append those defaults,
-        /// unless the user already put another action on the same combination.
-        /// </summary>
+        // A missing action gets its default, or no keys while the player uses that combination elsewhere:
+        // its row stays, so they can give it another one.
         public static HotkeySettings MergeMissingDefaults(HotkeySettings loaded, HotkeySettings defaults)
         {
             if (loaded?.Hotkeys == null) return defaults;
             if (defaults?.Hotkeys == null) return loaded;
 
             var merged = new HotkeySettings { Hotkeys = new List<HotkeyData>(loaded.Hotkeys) };
+            merged.Hotkeys.RemoveAll(h => h.SelectedKey == '\0' || !HotkeyScope.Allowed(h.Id, h.SelectedKey, h.IsCtrl, h.IsShift, h.IsAlt));
             foreach (var d in defaults.Hotkeys)
             {
                 if (merged.Hotkeys.Exists(h => h.Id == d.Id)) continue;
-                if (merged.Hotkeys.Exists(h => SameCombination(h, d)))
-                {
-                    Logger.Log.Info($"Hotkey {d.Id} not added: its default combination is already in use.");
-                    continue;
-                }
-                merged.Hotkeys.Add(d);
+                bool taken = merged.Hotkeys.Exists(h => SameCombination(h, d));
+                merged.Hotkeys.Add(taken ? new HotkeyData { Id = d.Id, Description = d.Description } : d);
             }
             return merged;
         }
@@ -113,7 +100,7 @@ namespace GI_Subtitles.Core.Input
             catch (Exception ex) { Logger.Log.Error($"Failed to save hotkey settings: {ex.Message}"); }
         }
 
-        /// <summary>"Resetuj skrĂłty": the defaults replace the saved file, so they hold after a restart too.</summary>
+        // Persist reset defaults so they survive a restart.
         public static HotkeySettings ResetToDefaults()
         {
             var defaults = GetDefaultSettings();
@@ -137,7 +124,6 @@ namespace GI_Subtitles.Core.Input
             }
             catch
             {
-                // ignore and fallback
             }
             return fallback;
         }
@@ -170,12 +156,8 @@ namespace GI_Subtitles.Core.Input
                     },
                     new HotkeyData
                     {
-                        // Force-OCR hotkey default changed from bare backtick to
-                        // Ctrl+1 — a lot of keyboards put backtick
-                        // in an awkward spot (top-left above Tab) and some
-                        // non-US layouts put it behind a dead-key chord, making
-                        // the "hit it fast during typewriter animation" workflow
-                        // painful. Ctrl+1 is reachable from the WASD home row.
+                        // Ctrl+1 is near WASD and avoids dead keys on layouts
+                        // where backtick is hard to type.
                         Id = 9004, IsCtrl = true, IsShift = false, SelectedKey = '1',
                         Description = GetLocalizedString("Hotkey_9004_Description", "立即识别翻译")
                     },
@@ -203,11 +185,9 @@ namespace GI_Subtitles.Core.Input
             };
         }
 
-        /// <summary>"Fix this line": opens the fix window for the last subtitle shown.</summary>
         public const int FixLineHotkeyId = 9007;
         public const int PlayerChatHotkeyId = 9008;
 
-        /// <summary>Keys a hotkey can use in Settings: A-Z, 0-9 and the backtick.</summary>
         public static List<char> AvailableKeys()
         {
             var keys = new List<char>(37);
@@ -230,11 +210,7 @@ namespace GI_Subtitles.Core.Input
             }
         }
 
-        /// <summary>
-        /// "Ctrl+Shift+E" for the binding with <paramref name="id"/> in the saved settings; null when it is not bound
-        /// (the merge leaves a default out when the user already uses its combination for something else) or when
-        /// Windows refused to register it.
-        /// </summary>
+        // A binding can be absent after a conflict or unavailable because Windows refused it.
         public static string DescribeBinding(int id)
         {
             if (!HotkeyScope.IsWanted(id, GI_Subtitles.Services.Chat.PlayerChatClient.SwitchedOn)) return null;
@@ -260,14 +236,11 @@ namespace GI_Subtitles.Core.Input
             if (hotkey.IsCtrl) parts.Add("Ctrl");
             if (hotkey.IsShift) parts.Add("Shift");
             if (hotkey.IsAlt) parts.Add("Alt");
-            if (hotkey.SelectedKey != '\0') parts.Add(char.ToUpperInvariant(hotkey.SelectedKey).ToString());
+            if (hotkey.SelectedKey != '\0') parts.Add(HotkeyScope.KeyName(hotkey.SelectedKey));
             return string.Join("+", parts);
         }
     }
 
-    /// <summary>
-    /// Hotkey view model for UI binding
-    /// </summary>
     public class HotkeyViewModel : INotifyPropertyChanged
     {
         private int _id;
@@ -301,11 +274,6 @@ namespace GI_Subtitles.Core.Input
             }
         }
 
-        /// <summary>
-        /// Longer "when is this useful?" copy shown in the info-icon tooltip
-        /// next to each hotkey row. Set from localized resources by the
-        /// SettingsWindow loader.
-        /// </summary>
         private string _infoText;
         public string InfoText
         {
@@ -313,13 +281,7 @@ namespace GI_Subtitles.Core.Input
             set { _infoText = value; OnPropertyChanged(nameof(InfoText)); }
         }
 
-        /// <summary>
-        /// Splits the hotkey list into primary vs. advanced shortcuts. The
-        /// XAML binds a CollectionViewSource to this property so both groups
-        /// render in a single ListView with distinct headers. Power-user
-        /// shortcuts (e.g. force re-translate, hide subtitles) live in the
-        /// Advanced group so the default surface stays short.
-        /// </summary>
+        // XAML uses this flag to group advanced shortcuts in the same list.
         private bool _isAdvanced;
         public bool IsAdvanced
         {
@@ -387,11 +349,6 @@ namespace GI_Subtitles.Core.Input
             }
         }
 
-        /// <summary>
-        /// User-facing label shown on the hotkey chip button. Flips to a
-        /// "Press a shortcut…" prompt while we're in recording mode so the
-        /// end user knows the chip is live-listening.
-        /// </summary>
         public string DisplayText
         {
             get
@@ -404,14 +361,16 @@ namespace GI_Subtitles.Core.Input
                             .TryFindResource("Hotkey_Recording_Prompt") as string;
                         if (!string.IsNullOrEmpty(prompt)) return prompt;
                     }
-                    catch { /* fallback below */ }
+                    catch { }
                     return "Press a shortcut…";
                 }
+                if (SelectedKey == '\0')
+                    return System.Windows.Application.Current?.TryFindResource("Hotkey_Unset") as string ?? "Set a shortcut";
                 var parts = new List<string>();
                 if (IsCtrl) parts.Add("Ctrl");
                 if (IsShift) parts.Add("Shift");
                 if (IsAlt) parts.Add("Alt");
-                if (SelectedKey != '\0') parts.Add(SelectedKey.ToString());
+                parts.Add(HotkeyScope.KeyName(SelectedKey));
                 return string.Join(" + ", parts);
             }
         }
@@ -428,21 +387,14 @@ namespace GI_Subtitles.Core.Input
 
         public string ButtonText => IsEditing ? "Cancel" : "Edit";
 
-        public ICommand ToggleEditCommand => field ??= new RelayCommand(ToggleEdit);
-
         public string GetHotkeyText()
         {
             var parts = new List<string>();
             if (IsCtrl) parts.Add("Ctrl");
             if (IsShift) parts.Add("Shift");
             if (IsAlt) parts.Add("Alt");
-            parts.Add(SelectedKey.ToString());
+            parts.Add(HotkeyScope.KeyName(SelectedKey));
             return string.Join("+", parts);
-        }
-
-        private void ToggleEdit()
-        {
-            IsEditing = !IsEditing;
         }
 
         protected virtual void OnPropertyChanged(string propertyName)

@@ -10,10 +10,6 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// "Moje poprawki" on Gra i napisy: the player's own fixes for the game and language picked on the page, newest
-    /// first, each removable.
-    /// </summary>
     public partial class SettingsWindow
     {
         private TranslationLayers _myFixesLayers;
@@ -35,24 +31,18 @@ namespace GI_Subtitles.Views
 
         private static string OneLine(string s) => (s ?? "").Replace("\r\n", " ").Replace('\n', ' ');
 
-        // The card is on a tab: it loads each time the page is shown, so the list is fresh there.
         private void MyFixesCard_Loaded(object sender, RoutedEventArgs e)
         {
-            // Read once per showing of the page (the Hotkeys page can change it), not on every refresh.
+            // Refresh the shortcut once per visit because it can change on another page.
             _myFixesComboStale = true;
             BindMyFixes(refresh: true);
         }
 
-        /// <summary>
-        /// The game or the output language changed while the card is on screen: list that pair's fixes. Off screen
-        /// it does nothing; the card binds when it loads.
-        /// </summary>
         private void RebindMyFixes()
         {
             if (_myFixesLayers != null) BindMyFixes(refresh: false);
         }
 
-        // The game and language picked on this page, as the rest of it shows them.
         private void BindMyFixes(bool refresh)
         {
             try
@@ -86,11 +76,11 @@ namespace GI_Subtitles.Views
             _myFixesLayers = null;
         }
 
-        // Raised from the saving thread; BeginInvoke does not throw once the dispatcher is shutting down.
+        // Saves can finish on a worker. BeginInvoke tolerates dispatcher shutdown.
         private void OnMyFixesChanged(object sender, EventArgs e) =>
             Dispatcher.BeginInvoke(new Action(RefreshMyFixes));
 
-        // The queue and hotkey files are read on a pool thread; only the newest refresh is shown.
+        // Read queue and shortcut files on a worker and publish only the newest refresh.
         private async void RefreshMyFixes()
         {
             var layers = _myFixesLayers;
@@ -106,7 +96,7 @@ namespace GI_Subtitles.Views
                 {
                     layers.EnsureLoaded(); // Settings can open before the overlay ever read the fixes
                     return (MyFixRows(layers.UserFixes),
-                        SuggestionSubmitter.Shared.Queue.CountFor(layers.WireGame, layers.Lang),
+                        SuggestionSubmitter.Shared.Queue.CountFor(layers.WireGame, layers.Lang, SuggestionSubmitter.Shared.Author),
                         readCombo ? HotkeySettingsManager.DescribeBinding(HotkeySettingsManager.FixLineHotkeyId) : null);
                 });
             }
@@ -143,11 +133,7 @@ namespace GI_Subtitles.Views
             button.IsEnabled = false;
             try
             {
-                await Task.Run(() =>
-                {
-                    layers.RemoveUserFix(key);
-                    SuggestionSubmitter.Shared.Withdraw(layers.WireGame, layers.Lang, key);
-                });
+                await Task.Run(() => SuggestionSubmitter.RemoveFix(layers, SuggestionSubmitter.Shared, key));
             }
             catch (Exception ex)
             {

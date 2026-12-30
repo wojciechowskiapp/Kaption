@@ -6,18 +6,16 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using GI_Subtitles.Services.Community;
+using GI_Subtitles.Core.Monitors;
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// "Fix this line": the last subtitle's English, the Polish in use and the speaker, with a box for a better version.
-    /// Saving applies it on this PC at once (<see cref="TranslationLayers"/>) and queues it for community review
-    /// (<see cref="SuggestionSubmitter"/>); the network never holds the window. Focus goes back to the game on close.
-    /// </summary>
+    // Apply fixes locally at once and queue eligible suggestions
+    // without waiting for the network.
     public partial class SuggestFixWindow : Window
     {
-        /// <summary>The server's own cap; the per-line limit (3 × English + 40) is a message, not a hard stop.</summary>
+        // The server cap is binding. Three times the English length plus 40 is only a warning.
         public const int MaxFixLength = SuggestionRules.MaxLength;
         public const int MaxNoteLength = 300;
 
@@ -26,9 +24,8 @@ namespace GI_Subtitles.Views
 
         internal enum FixDecision
         {
-            /// <summary>Empty, or the text already shown: nothing to save.</summary>
             Unchanged,
-            /// <summary>Back to what everyone gets: the player's own fix is removed, nothing is sent.</summary>
+            // Removing a personal fix sends nothing to the server.
             Revert,
             Save,
         }
@@ -37,6 +34,7 @@ namespace GI_Subtitles.Views
         private int _index;
         private readonly TranslationLayers _layers;
         private readonly SuggestionSubmitter _submitter;
+        private readonly string _accountId;
         private readonly IntPtr _returnFocusTo;
         private string _shown;
         private string _shared;
@@ -44,7 +42,7 @@ namespace GI_Subtitles.Views
         private bool _keepFocus;
         private double _openingHeight = double.PositiveInfinity;
 
-        /// <param name="returnFocusTo">The game window the hotkey came from; it gets focus back on close.</param>
+        // Return focus to the game that received the hotkey.
         public SuggestFixWindow(ShownLine line, TranslationLayers layers, SuggestionSubmitter submitter, IntPtr returnFocusTo)
             : this([line], layers, submitter, returnFocusTo) { }
 
@@ -54,6 +52,7 @@ namespace GI_Subtitles.Views
             _lines = lines;
             _layers = layers ?? throw new ArgumentNullException(nameof(layers));
             _submitter = submitter;
+            _accountId = submitter?.Author ?? "";
             _returnFocusTo = returnFocusTo;
             FixBox.MaxLength = MaxFixLength;
             NoteBox.MaxLength = MaxNoteLength;
@@ -71,10 +70,12 @@ namespace GI_Subtitles.Views
             };
             Loaded += (s, e) =>
             {
-                // A longer line must not grow the centered window past the bottom of the display.
+                // A longer line must not grow the centered
+                // window past the bottom of the display.
                 _openingHeight = ActualHeight;
                 FitEditor();
-                // A short line can bring a partly off-screen editor back into view without a move.
+                // A short line can bring a partly off-screen
+                // editor back into view without a move.
                 SizeChanged += (_, change) =>
                 {
                     if (change.NewSize.Height < change.PreviousSize.Height) FitEditor();
@@ -91,16 +92,18 @@ namespace GI_Subtitles.Views
         {
             var handle = new WindowInteropHelper(this).Handle;
             if (handle == IntPtr.Zero) return;
-            var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            var area = Screen.FromHandle(handle).WorkingArea;
             double dpi = scale ?? System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleY;
-            // Before Loaded, WPF has yet to center the editor. Afterwards both positions are screen pixels.
+            // Before Loaded, WPF has yet to center the editor.
+            // Afterwards both positions are screen pixels.
             double top = IsLoaded ? PointToScreen(new Point()).Y : area.Top;
             MaxHeight = HeightLimit(area, top, dpi, ActualHeight, _openingHeight);
         }
 
         internal static double HeightLimit(System.Drawing.Rectangle area, double top, double dpi, double current, double opening)
         {
-            // Limit growth without shrinking under the pointer if the player drags part of the window off screen.
+            // Limit growth without shrinking under the pointer
+            // if the player drags part of the window off screen.
             double room = Math.Max(current, (area.Bottom - top) / dpi);
             return Math.Min(opening, Math.Min(room, area.Height / dpi));
         }
@@ -151,10 +154,8 @@ namespace GI_Subtitles.Views
             NextLine.IsEnabled = IsUntouched && _index < _lines.Length - 1;
         }
 
-        /// <summary>
-        /// The line under the boxes: the fix goes to review, or it stays on this PC (the server reviews Polish only, or
-        /// takes no suggestions for this line).
-        /// </summary>
+        // Only eligible Polish lines go to community review.
+        // Tell the player when a fix stays local.
         internal static string HintKey(string wireGame, string lang, string en) =>
             !SuggestionRules.TakesLanguage(lang) ? "fix_Hint_OtherLanguage"
             : SuggestionRules.CanSuggest(wireGame, lang, en) ? "fix_Hint"
@@ -164,7 +165,7 @@ namespace GI_Subtitles.Views
         internal static string Clean(string text) =>
             (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
 
-        /// <summary>Compared the way the server compares proposals: all three cleaned alike, spacing ignored.</summary>
+        // Normalize all three texts and ignore spacing to match server comparisons.
         internal static FixDecision Decide(string en, string typed, string shown, string shared)
         {
             string text = SuggestionRules.Clean(en, typed);
@@ -172,7 +173,6 @@ namespace GI_Subtitles.Views
             return SuggestionRules.SameProposal(text, SuggestionRules.Clean(en, shared)) ? FixDecision.Revert : FixDecision.Save;
         }
 
-        /// <summary>Why the server would refuse the fix, in the player's words; null when it is fine.</summary>
         internal static string Problem(string en, string typed)
         {
             switch (SuggestionRules.Check(en, typed, out string detail))
@@ -190,29 +190,28 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Saves (or reverts) the fix, then queues the suggestion; true when one was queued. Disk work only; call off
-        /// the UI thread.
-        /// </summary>
+        // Run file writes and queue updates off the UI thread.
         internal static bool Apply(FixDecision decision, ShownLine line, TranslationLayers layers, SuggestionSubmitter submitter,
-                                   string typed, string note, string shared, DateTimeOffset now)
+                                   string typed, string note, string shared, DateTimeOffset now, string accountId = "")
         {
             if (decision == FixDecision.Unchanged) return false;
             if (decision == FixDecision.Revert)
             {
-                layers.RemoveUserFix(line.EnKey);
-                submitter?.Withdraw(layers.WireGame, layers.Lang, line.EnKey);
+                SuggestionSubmitter.RemoveFix(layers, submitter, line.EnKey);
                 return false;
             }
             // Stored as the server will store it, so this PC shows what reviewers see.
             string text = SuggestionRules.Clean(line.EnKey, typed);
             string cleanNote = Clean(note);
             string speaker = (line.Speaker ?? "").Trim();
-            layers.SaveUserFix(new UserFix(line.EnKey, text, shared, speaker, cleanNote, now));
-            // Not for review: a language or game the server does not take, or an English line it refuses.
-            if (submitter == null || !SuggestionRules.CanSuggest(layers.WireGame, layers.Lang, line.EnKey)) return false;
+            bool suggest = submitter != null && SuggestionRules.CanSuggest(layers.WireGame, layers.Lang, line.EnKey);
+            string id = suggest ? Guid.NewGuid().ToString("N") : "";
+            layers.SaveUserFix(new UserFix(line.EnKey, text, shared, speaker, cleanNote, now, id));
+            if (!suggest) return false;
             submitter.Submit(new PendingSuggestion
             {
+                Id = id,
+                AccountId = accountId,
                 Game = layers.WireGame,
                 Lang = layers.Lang,
                 EnText = line.EnKey ?? "",
@@ -243,7 +242,6 @@ namespace GI_Subtitles.Views
             ErrorText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        /// <summary>A localised "{0}" template filled in; a translation with a broken placeholder still reads.</summary>
         internal static string FormatOr(string template, string arg)
         {
             try { return string.Format(template ?? "", arg); }
@@ -254,7 +252,7 @@ namespace GI_Subtitles.Views
         internal bool IsUntouched =>
             !_saving && FixBox.Text == _shown && NoteBox.Text.Length == 0;
 
-        /// <summary>Closes for a window with a newer line, which takes the focus instead of the game.</summary>
+        // Pass focus to the replacement editor instead of returning to the game.
         internal void CloseForNewerLine()
         {
             _keepFocus = true;
@@ -296,7 +294,7 @@ namespace GI_Subtitles.Views
             bool queued;
             try
             {
-                queued = await Task.Run(() => Apply(decision, line, _layers, _submitter, typed, note, _shared, DateTimeOffset.UtcNow));
+                queued = await Task.Run(() => Apply(decision, line, _layers, _submitter, typed, note, _shared, DateTimeOffset.UtcNow, _accountId));
             }
             catch (Exception ex)
             {
@@ -328,7 +326,7 @@ namespace GI_Subtitles.Views
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            // The save finishes in a moment; closing now would hide its error.
+            // Wait for the save so a failure remains visible.
             if (_saving) e.Cancel = true;
             base.OnClosing(e);
         }

@@ -58,7 +58,6 @@ namespace GI_Subtitles.Services.Characters
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 10, RespectRequiredConstructorParameters = true,
         };
 
-        /// <summary>The game's feed (its manifest id) with guide links under its site hub; see GameRegistry.EndgameTeamsGame.</summary>
         internal static async Task<EndgameMode[]> FetchAsync(GameManifest game, CancellationToken token)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);

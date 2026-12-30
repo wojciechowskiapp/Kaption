@@ -1,8 +1,5 @@
-// "Start with Windows" has five doors (2026-12-05: on by default, and easy to switch off): setup's last step, the
-// switch in Settings, the "New in Kaption" card's button, the list's switch, and the tray icon's menu. All of them go
-// through StartWithWindowsSwitch, so what one stores is what every other reads. GI-Test never touches the real
-// profile or this PC's start-up list: the switch here has a memory store and a fake Run-key writer, or the test
-// run's temporary Config with a fake writer.
+// Setup, Settings, news and the tray share one preference.
+// A fake Run-key writer keeps tests out of Windows startup.
 
 using System;
 using System.Collections.Generic;
@@ -69,7 +66,6 @@ namespace GI_Test
 
             sw.Set(false, "the tray");
 
-            // The Settings checkbox always wrote one bool under "AutoStart" and applied it at once: the same here.
             CollectionAssert.AreEqual(new (string, object)[] { (Key, false) }, store.Writes);
             CollectionAssert.AreEqual(new[] { false }, runKey);
             Assert.IsFalse(sw.IsOn);
@@ -83,8 +79,8 @@ namespace GI_Test
         [TestMethod]
         public void AnOffThatAlreadyHolds_IsStillAChoiceTheProfileKeeps()
         {
-            // Never chosen reads as off in code; clicking off must still leave the key behind, or the next
-            // migration would see a profile that never chose.
+            // Persist an explicit false even if the default reads as off.
+            // A missing key lets migration enable startup again.
             var (sw, store, _) = Fake();
             Assert.IsFalse(sw.IsOn);
 
@@ -125,7 +121,6 @@ namespace GI_Test
         public void OffFromTheCardOrTheTray_StaysOff_AfterTheMigrationAndLaterStarts()
         {
             var runKey = new List<bool>();
-            // Real Config (the test run's temporary profile), the fake Run-key writer.
             var sw = new StartWithWindowsSwitch(ConfigSettingsStore.Instance, runKey.Add);
             foreach (bool fromTheTray in new[] { false, true })
             {
@@ -133,15 +128,12 @@ namespace GI_Test
                 AppConfig.Remove(AnswersKey);
                 AppConfig.Set(VersionKey, 5);
 
-                // The update installs and the migration switches it on, once.
                 ConfigMigrations.RunAll();
                 Assert.IsTrue(AppConfig.Get(Key, false), "never chosen: on after the update");
 
-                // One click, from the card or from the tray.
                 sw.Set(false, fromTheTray ? "the tray" : "the news card");
                 Assert.IsFalse(AppConfig.Get(Key, true));
 
-                // Later starts, and the same migration run from the old level again: still off.
                 ConfigMigrations.RunAll();
                 AppConfig.Set(VersionKey, 5);
                 ConfigMigrations.RunAll();
@@ -151,58 +143,70 @@ namespace GI_Test
             }
         }
 
-        // ── The tray's item ──────────────────────────────────────────────
+        // WPF toggles the check mark before raising Click.
+        private static void Click(MenuItem item)
+        {
+            item.IsChecked = !item.IsChecked;
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
 
         [TestMethod]
         public void TheTrayItem_ShowsTheSetting_AndAClickStoresLikeSettings()
         {
-            var (sw, store, runKey) = Fake(stored: true);
-            using var tray = new StartWithWindowsTrayItem(sw, () => "Start with Windows");
+            RunSta(() =>
+            {
+                var (sw, store, runKey) = Fake(stored: true);
+                using var tray = new StartWithWindowsTrayItem(sw, () => "Start with Windows");
 
-            Assert.AreEqual("Start with Windows", tray.Item.Text);
-            Assert.IsTrue(tray.Item.Checked, "ticked while it is on");
+                Assert.AreEqual("Start with Windows", tray.Item.Header);
+                Assert.IsTrue(tray.Item.IsChecked, "ticked while it is on");
 
-            tray.Item.PerformClick();
-            Assert.IsFalse(tray.Item.Checked);
-            CollectionAssert.AreEqual(new (string, object)[] { (Key, false) }, store.Writes, "the same bool under the same key");
-            CollectionAssert.AreEqual(new[] { false }, runKey);
+                Click(tray.Item);
+                Assert.IsFalse(tray.Item.IsChecked);
+                CollectionAssert.AreEqual(new (string, object)[] { (Key, false) }, store.Writes, "the same bool under the same key");
+                CollectionAssert.AreEqual(new[] { false }, runKey);
 
-            tray.Item.PerformClick();
-            Assert.IsTrue(tray.Item.Checked);
-            CollectionAssert.AreEqual(new (string, object)[] { (Key, false), (Key, true) }, store.Writes);
+                Click(tray.Item);
+                Assert.IsTrue(tray.Item.IsChecked);
+                CollectionAssert.AreEqual(new (string, object)[] { (Key, false), (Key, true) }, store.Writes);
+            });
         }
 
         [TestMethod]
         public void TheTrayItem_FollowsTheOtherDoors_AndTheMenuOpening()
         {
-            var (sw, store, _) = Fake(stored: false);
-            using var tray = new StartWithWindowsTrayItem(sw, () => "Uruchamiaj z systemem Windows");
-            Assert.IsFalse(tray.Item.Checked);
+            RunSta(() =>
+            {
+                var (sw, store, _) = Fake(stored: false);
+                using var tray = new StartWithWindowsTrayItem(sw, () => "Uruchamiaj z systemem Windows");
+                Assert.IsFalse(tray.Item.IsChecked);
 
-            sw.Set(true, "Settings");
-            Assert.IsTrue(tray.Item.Checked, "switched on in Settings: the tick follows");
-            sw.Set(false, "the news card");
-            Assert.IsFalse(tray.Item.Checked, "switched off on the card: the tick follows");
+                sw.Set(true, "Settings");
+                Assert.IsTrue(tray.Item.IsChecked, "switched on in Settings: the tick follows");
+                sw.Set(false, "the news card");
+                Assert.IsFalse(tray.Item.IsChecked, "switched off on the card: the tick follows");
 
-            // A value changed without the switch (Config.json edited by hand, a sync): the menu reads it as it opens.
-            store.Values[Key] = true;
-            tray.Refresh();
-            Assert.IsTrue(tray.Item.Checked);
+                // A value changed without the switch (Config.json edited by hand, a sync): the menu reads it as it opens.
+                store.Values[Key] = true;
+                tray.Refresh();
+                Assert.IsTrue(tray.Item.IsChecked);
+            });
         }
 
         [TestMethod]
         public void ATrayItemThatIsGone_NoLongerListens()
         {
-            var (sw, _, _) = Fake(stored: true);
-            var tray = new StartWithWindowsTrayItem(sw, () => "Start with Windows");
-            tray.Dispose();
+            RunSta(() =>
+            {
+                var (sw, _, _) = Fake(stored: true);
+                var tray = new StartWithWindowsTrayItem(sw, () => "Start with Windows");
+                tray.Dispose();
 
-            sw.Set(false, "Settings");
+                sw.Set(false, "Settings");
 
-            Assert.IsTrue(tray.Item.Checked, "a disposed item is left as it was");
+                Assert.IsTrue(tray.Item.IsChecked, "a disposed item is left as it was");
+            });
         }
-
-        // ── The card's button, the Settings switch and the list, in the real window ──
 
         private static WhatsNewRow ShippedRow(bool polish, bool on = true)
         {
@@ -219,7 +223,7 @@ namespace GI_Test
                 Assert.AreEqual(WhatsNewActions.StartWithWindowsOff, row.Entry.Action);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(row.ActionLabel), "the button has a label");
                 Assert.IsFalse(string.IsNullOrWhiteSpace(row.Done), "the card says it is off afterwards");
-                // The body names both ways out, in the player's words: the button and the tray icon.
+                // Players must be able to find both opt-outs on the card and in the tray.
                 StringAssert.Contains(row.Body, polish ? "zegar" : "clock");
                 StringAssert.Contains(row.Done, polish ? "zegar" : "clock");
             }
@@ -245,7 +249,6 @@ namespace GI_Test
                     check.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(Key, false));
 
-                    // One click on the card's own button.
                     Button off = Descendants<Button>(card).Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "WhatsNewSwitchOff");
                     Assert.AreEqual(row.ActionLabel, off.Content);
                     off.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
@@ -257,8 +260,7 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Collapsed, card.Shown[0].OffVisibility, "the button is spent");
                     Assert.AreEqual(Visibility.Collapsed, card.Shown[0].BodyVisibility, "the card no longer claims it starts with Windows");
 
-                    // The card drawn again (another language, back from the list) while it is off: it still says so,
-                    // as ShowWhatsNewRows builds the rows (what is true now), not as they were at the start.
+                    // Redrawing after a language change must reflect the current setting rather than the value at startup.
                     card.Apply(new[] { ShippedRow(polish: true, on: false) }, list: false, L);
                     Layout(card, 960);
                     Assert.AreEqual(Visibility.Visible, card.Shown[0].DoneVisibility, "redrawn: still says it is off");
@@ -267,14 +269,12 @@ namespace GI_Test
                     card.Apply(new[] { row }, list: false, L);
                     card.SyncDoneRows(_ => false);
 
-                    // The Settings switch back on: the card gives the button back, the tray's switch reads on.
                     check.IsChecked = true;
                     Assert.IsTrue(AppConfig.Get(Key, false));
                     Assert.AreEqual(Visibility.Visible, card.Shown[0].OffVisibility);
                     Assert.AreEqual(Visibility.Collapsed, card.Shown[0].DoneVisibility);
                     Assert.IsTrue(StartWithWindowsSwitch.Default.IsOn);
 
-                    // And off from Settings: the card follows without a click on it.
                     check.IsChecked = false;
                     Assert.IsFalse(AppConfig.Get(Key, true));
                     Assert.AreEqual(Visibility.Visible, card.Shown[0].DoneVisibility);
@@ -315,30 +315,23 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// The tray icon cannot be built in a test, so its wiring is pinned in the source: the menu gets the item made
-        /// from the one switch, with the label that Settings uses, and refreshes it as the menu opens.
-        /// </summary>
         [TestMethod]
-        public void TheProductionTrayMenu_HoldsTheItemOfTheOneSwitch()
+        public void TheTrayMenu_HoldsTheItemOfTheOneSwitch()
         {
-            string root = RepoRoot() ?? throw new AssertInconclusiveException("Repository root not found.");
-            string source = File.ReadAllText(Path.Combine(root, "GI-Subtitles", "Core", "UI", "INotifyIcon.cs"));
-            StringAssert.Contains(source, "new StartWithWindowsTrayItem(Services.Startup.StartWithWindowsSwitch.Default");
-            StringAssert.Contains(source, "GetLocalizedString(\"Config_AutoStart\"");
-            StringAssert.Contains(source, "contextMenuStrip.Items.Add(startWithWindowsItem.Item)");
-            // Read again each time the menu opens (the setting may have changed with no event, e.g. an edited Config.json).
-            Assert.IsTrue(Regex.IsMatch(source, @"ContextMenuStrip_Opening\([^)]*\)\s*\{[^}]*startWithWindowsItem\?\.Refresh\(\)"), "refreshed as the menu opens");
-            foreach (string lang in new[] { "en-US", "pl-PL" })
-                StringAssert.Contains(File.ReadAllText(Path.Combine(root, "GI-Subtitles", "Resources", $"Strings.{lang}.xaml")), "x:Key=\"Config_AutoStart\"");
+            RunSta(() =>
+            {
+                AppConfig.Set(Key, false);
+                var tray = new INotifyIcon();
+                MenuItem item = tray.BuildMenu().Items.OfType<MenuItem>().Single(m => m.IsCheckable);
+                Assert.IsFalse(item.IsChecked);
+
+                AppConfig.Set(Key, true); // written by someone else, with no event
+                tray.RefreshMenuTexts();
+                Assert.IsTrue(item.IsChecked);
+            });
         }
 
-        // ── One door, by construction ──────────────────────────────────────
-
-        /// <summary>
-        /// The doors cannot drift apart if none of them writes the setting itself: the key is stored and applied only
-        /// in StartWithWindowsSwitch. A new place that sets "AutoStart" on its own fails here.
-        /// </summary>
+        // Route writes through StartWithWindowsSwitch so all controls stay synchronized.
         [TestMethod]
         public void OnlyTheSwitchWritesTheSetting()
         {
@@ -352,11 +345,10 @@ namespace GI_Test
                 string rel = Path.GetRelativePath(app, file).Replace('\\', '/');
                 if (rel.StartsWith("obj/") || rel.StartsWith("bin/")) continue;
                 seen++;
-                // The switch itself, the file that defines ApplySetting, and the launch repair in the tray (it applies, never chooses).
                 if (rel is "Services/Startup/StartWithWindowsSwitch.cs" or "Services/Startup/WindowsStartup.cs") continue;
                 foreach (Match m in write.Matches(File.ReadAllText(file)))
                 {
-                    // The launch repair in the tray applies what is stored; it is the one allowed caller of ApplySetting.
+                    // Tray startup repair may apply the saved choice directly but must never choose a new value.
                     if (rel == "Core/UI/INotifyIcon.cs" && m.Value.Contains("ApplySetting")) continue;
                     offenders.Add(rel + ": " + m.Value);
                 }

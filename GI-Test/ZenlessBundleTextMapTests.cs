@@ -1,23 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  ZenlessBundleTextMapTests.cs
-//  ---------------------------------------------------------------------------
-//  Regression cover for the bug that shipped with ZZZ support: the gamedata
-//  bundle defines dialogue ids that exist in no upstream file, so a bundle
-//  delivered WITHOUT its matching numeric-keyed EN TextMap installs perfectly,
-//  resolves zero lines, and logs nothing. The fix ships that TextMap as the
-//  bundle's optional `textmap_en` section.
-//
-//  These tests drive the real GamedataSyncService split
-//  (InstallBundleFromFile) against hand-built bundles, then load the result
-//  through the real NormalizedDialogueContext. The round-trip test is the one
-//  that matters: FindNodeByText only answers if LoadCore resolved the node's
-//  `h` against whatever ended up at TextMapEN.json, which is exactly the join
-//  that was broken.
-//
-//  Note on paths: GameDataPaths.Root is the test run's temporary folder
-//  (TestEnvironment), shared by every test, so these tests use a GUID-suffixed
-//  game name and delete the folder in cleanup. Nothing touches the real profile.
-// ─────────────────────────────────────────────────────────────────────────────
+// ZZZ dialogue hashes exist only in the bundle's numeric textmap_en section. Installation can succeed
+// without it while every dialogue lookup silently fails.
 
 using System;
 using System.Collections.Generic;
@@ -34,9 +16,7 @@ namespace GI_Test
     [TestClass]
     public class ZenlessBundleTextMapTests
     {
-        // Two content hashes and the lines they stand for. Values are large
-        // enough to prove we're not accidentally reading array indexes, and
-        // small enough to stay well inside the builder's 2^53 id ceiling.
+        // Synthetic hashes exceed plausible array indices but stay below the builder's 2^53 ceiling.
         private const ulong Hash1 = 4242424242UL;
         private const ulong Hash2 = 7373737373UL;
         private const long Node1 = 6001;
@@ -63,18 +43,11 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (File.Exists(_bundlePath)) File.Delete(_bundlePath); } catch { /* best-effort */ }
-            try { if (Directory.Exists(_gameDir)) Directory.Delete(_gameDir, true); } catch { /* best-effort */ }
+            try { if (File.Exists(_bundlePath)) File.Delete(_bundlePath); } catch { }
+            try { if (Directory.Exists(_gameDir)) Directory.Delete(_gameDir, true); } catch { }
         }
 
-        // ── fixtures ─────────────────────────────────────────────────────
-
-        /// <summary>
-        /// A two-node ZZZ bundle shaped exactly like the ZZZ gamedata builder's
-        /// output: node ids and content hashes are synthetic numbers, and the
-        /// only thing that can turn a hash back into English is the
-        /// <c>textmap_en</c> section carried alongside them.
-        /// </summary>
+        // The two-node fixture follows the ZZZ builder's layout. Only textmap_en maps its synthetic hashes to English.
         private static JsonObject BuildBundle(string game, bool withTextMapEn)
         {
             var bundle = new JsonObject
@@ -116,9 +89,7 @@ namespace GI_Test
                 };
             }
 
-            // extension is written LAST on purpose — it mirrors the builder's
-            // key order, so a bundle that must be rejected on game identity is
-            // rejected only after textmap_en has already streamed past.
+            // The builder writes extension last, so the game identity is unknown while textmap_en streams past.
             bundle["extension"] = new JsonObject
             {
                 ["game"] = game,
@@ -134,15 +105,6 @@ namespace GI_Test
 
         private string TextMapEnPath => GameDataPaths.TextMapJson(_game, "EN");
 
-        // ── the regression ───────────────────────────────────────────────
-
-        /// <summary>
-        /// THE test. A ZZZ bundle installs, and a line the user could OCR
-        /// resolves back to the node that carries it. Before the fix the
-        /// bundle installed exactly as cleanly, TextMapEN.json was never
-        /// written by anyone, and this lookup returned -1 with no error
-        /// anywhere in the log.
-        /// </summary>
         [TestMethod]
         public void BundleWithTextMapEn_ResolvesDialogueLineEndToEnd()
         {
@@ -160,14 +122,11 @@ namespace GI_Test
             engine.Load(_gameDir, TextMapEnPath, progress: null, protectionHelper: _protector);
             Assert.IsTrue(engine.IsLoaded, "engine refused to prepare — check BundleMeta");
 
-            // The round trip: OCR text → node id. Only possible if LoadCore
-            // joined dialog_graph.h against the TextMap we just installed.
+            // Reverse lookup proves that dialog_graph.h joined to the installed TextMapEN.json.
             Assert.AreEqual(Node1, engine.FindNodeByText(Line1),
                 "dialog_graph.h did not resolve through the bundle-supplied TextMapEN");
             Assert.AreEqual(Node2, engine.FindNodeByText(Line2));
 
-            // And the chain edge still carries the resolved text forward, which
-            // is what actually puts a subtitle on screen.
             var dict = new Dictionary<string, string> { { Line1, "PL 1" }, { Line2, "PL 2" } };
             engine.OnTextMatched(Line1, detectedNpcName: null, translationDict: dict);
 
@@ -179,12 +138,7 @@ namespace GI_Test
             Assert.AreEqual("PL 2", pred.Value.Translation);
         }
 
-        /// <summary>
-        /// The negative control for the test above: the SAME bundle without
-        /// the section installs just as successfully and resolves nothing.
-        /// This is the exact failure the delivery bug produced, pinned so
-        /// nobody mistakes "install succeeded" for "it works".
-        /// </summary>
+        // Omitting textmap_en isolates a successful install with no usable dialogue.
         [TestMethod]
         public void BundleWithoutTextMapEn_InstallsButResolvesNothing()
         {
@@ -207,11 +161,7 @@ namespace GI_Test
                 "the id space stopped being synthetic and this whole design needs revisiting");
         }
 
-        /// <summary>
-        /// Genshin / HSR / v1 no-regression: a bundle with no
-        /// <c>textmap_en</c> must not disturb the TextMapEN.json that
-        /// GameDataUpdateService fetched from the public mirror.
-        /// </summary>
+        // Genshin and Star Rail bundles without this section must preserve the mirrored TextMapEN.json.
         [TestMethod]
         public void BundleWithoutTextMapEn_LeavesMirrorSourcedTextMapAlone()
         {
@@ -230,11 +180,7 @@ namespace GI_Test
                 "the conditional-GET sidecar belongs to the mirror path and must survive");
         }
 
-        /// <summary>
-        /// When the bundle DOES carry the section it replaces the file and
-        /// drops the ETag sidecar — leaving a sidecar that describes different
-        /// bytes would let a later conditional GET believe it is current.
-        /// </summary>
+        // A stale ETag could make a conditional GET accept bytes from a different file.
         [TestMethod]
         public void BundleWithTextMapEn_ReplacesFileAndClearsStaleSidecar()
         {
@@ -255,13 +201,7 @@ namespace GI_Test
                 "stale ETag sidecar must go with the file it described");
         }
 
-        /// <summary>
-        /// The section is written as PLAINTEXT, not a machine-bound .gisub.
-        /// DialogueContextBase.LoadCore reads textMapEnPath with File.OpenRead
-        /// and never consults FileProtectionHelper, so an encrypted write here
-        /// would be invisible — and invisible in the silent way: the engine
-        /// loads, and every hash misses.
-        /// </summary>
+        // LoadCore opens TextMapEN.json directly. Encrypting it would silently break every hash lookup.
         [TestMethod]
         public void BundleTextMapEn_IsWrittenAsPlaintextNotGisub()
         {
@@ -277,12 +217,7 @@ namespace GI_Test
             StringAssert.Contains(raw, Line1);
         }
 
-        /// <summary>
-        /// A bundle for a different game must leave the folder untouched —
-        /// including TextMapEN, which streams past BEFORE the
-        /// <c>extension.game</c> gate is even readable. That ordering is why
-        /// the section is staged to a temp file and committed last.
-        /// </summary>
+        // Stage the file until extension.game is known so a rejected bundle cannot overwrite another game's map.
         [TestMethod]
         public void BundleForWrongGame_IsRejectedWithoutWritingTextMapEn()
         {
@@ -300,12 +235,7 @@ namespace GI_Test
                 "no section may be written for a rejected bundle");
         }
 
-        /// <summary>
-        /// Dialogue text is arbitrary game copy and some of it looks like a
-        /// date. A reader that parses dates (Newtonsoft's default did) would rewrite
-        /// "2024-01-02" into a normalised DateTime on the way through the
-        /// reader, changing the very string the matcher keys on.
-        /// </summary>
+        // Date-like dialogue such as “2024-01-02” is a literal match key. Date conversion changes it.
         [TestMethod]
         public void BundleTextMapEn_PreservesDateLikeStringsVerbatim()
         {
@@ -322,18 +252,8 @@ namespace GI_Test
                 "date-shaped dialogue must survive the split byte-for-byte");
         }
 
-        // ── the routing predicate that keeps the writer single ───────────
-
-        /// <summary>
-        /// ZZZ must report no upstream mirror for ANY language. Three things
-        /// hang off this: ResolveUpstream returns null so nothing fetches a
-        /// string-keyed TextMap into the ZZZ folder, GameDataBootstrapService
-        /// defers its input-TextMap check until after the bundle sync, and
-        /// GamedataSyncService stays the only writer of TextMapEN.json.
-        ///
-        /// ZenlessData genuinely does mirror 13 languages, so re-adding an arm
-        /// here looks like a fix. It isn't — see IsUpstreamMirrored's remarks.
-        /// </summary>
+        // ZenlessData mirrors 13 languages using incompatible string keys. Only bundle sync may write ZZZ's TextMapEN.json.
+        // Defer the bootstrap check until that sync finishes.
         [TestMethod]
         [DataRow("EN")]
         [DataRow("CHS")]
@@ -353,10 +273,6 @@ namespace GI_Test
             Assert.IsNull(source);
         }
 
-        /// <summary>
-        /// The counterweight: Genshin and Star Rail still route through their
-        /// mirrors, so the change above can't be read as "mirroring is off".
-        /// </summary>
         [TestMethod]
         public void IsUpstreamMirrored_StillTrueForGenshinAndStarRail()
         {

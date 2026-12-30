@@ -1,17 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DiagnosticBundleTests.cs
-//  ---------------------------------------------------------------------------
-//  End-to-end cover for the support log bundle. The redaction rules themselves
-//  are tested in LogRedactorTests; what matters here is that the whole path
-//  produces a readable zip. The failure modes that bite in practice are
-//  structural — a log file locked by our own writer, a missing directory, one
-//  collector throwing and taking the bundle down with it — not algorithmic.
-//
-//  Every test runs against a temp directory it creates and deletes, via
-//  DiagnosticBundle.RootOverride. Nothing here reads or writes the real
-//  %APPDATA%\Kaption, so the results do not depend on whether Kaption has ever
-//  run on this machine and are identical on a clean CI runner.
-// ─────────────────────────────────────────────────────────────────────────────
+// RootOverride isolates log collection from the player's profile.
 
 using System;
 using System.IO;
@@ -44,7 +31,7 @@ namespace GI_Test
         {
             DiagnosticBundle.RootOverride = null;
             try { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
-            catch { /* a leftover temp dir is not worth failing the run */ }
+            catch { }
         }
 
         private void WriteLog(string name, string content) =>
@@ -64,8 +51,6 @@ namespace GI_Test
             Assert.IsNotNull(entry, $"Bundle has no '{name}'.");
             using (var reader = new StreamReader(entry.Open())) return reader.ReadToEnd();
         }
-
-        // ── structure ──────────────────────────────────────────────────────
 
         [TestMethod]
         public async Task Create_ProducesReadableZipWithCoreArtifacts()
@@ -88,8 +73,7 @@ namespace GI_Test
         {
             var result = await DiagnosticBundle.CreateAsync(null);
 
-            // The ID is what joins a zip in a bucket to a message in Discord,
-            // so its shape is load-bearing rather than cosmetic.
+            // The ID links the uploaded ZIP to its Discord message.
             StringAssert.Matches(result.SupportId,
                 new System.Text.RegularExpressions.Regex(@"^KAP-[0-9A-F]{4}-[0-9A-F]{4}$"));
 
@@ -109,7 +93,25 @@ namespace GI_Test
                 "Two reports sharing an ID would be indistinguishable in a support thread.");
         }
 
-        // ── log collection ─────────────────────────────────────────────────
+        [TestMethod]
+        public async Task OldArchives_AreCleared_ButNotTheOnesAPlayerNamed()
+        {
+            string folder = Directory.CreateDirectory(DiagnosticBundle.OutputDirectory).FullName;
+            string own = Path.Combine(folder, "Kaption-diagnostics-before-reinstall.zip");
+            string[] old = [.. Enumerable.Range(1, 6).Select(i => Path.Combine(folder, $"Kaption-diagnostics-2026010{i}-1200-KAP-0000-000{i}.zip"))];
+            foreach (string file in old.Append(own))
+            {
+                File.WriteAllText(file, "");
+                File.SetLastWriteTimeUtc(file, new DateTime(2026, 1, 1).AddHours(Array.IndexOf(old, file)));
+            }
+            try
+            {
+                await DiagnosticBundle.CreateAsync(null);
+                Assert.IsTrue(File.Exists(own));
+                CollectionAssert.AreEqual(new[] { false, false, true, true, true, true }, old.Select(File.Exists).ToArray());
+            }
+            finally { foreach (string file in old.Append(own)) File.Delete(file); }
+        }
 
         [TestMethod]
         public async Task Create_CollectsTheKnownLogFiles()
@@ -129,10 +131,7 @@ namespace GI_Test
         [TestMethod]
         public async Task Create_ReadsALogThatIsStillOpenForWriting()
         {
-            // log4net holds app.log open for the life of the process with
-            // immediateFlush, so the collector has to read through a shared
-            // handle. This is the single most likely way the feature breaks in
-            // the field, and it is why ReadTextShared passes FileShare.ReadWrite.
+            // log4net keeps app.log open for the process lifetime, so the collector needs FileShare.ReadWrite.
             string logPath = Path.Combine(_root, "app.log");
             using (var held = new FileStream(logPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             {
@@ -149,14 +148,13 @@ namespace GI_Test
         [TestMethod]
         public async Task Create_OversizedLog_IsTrimmedAndSaysSo()
         {
-            // Silent truncation reads as "we captured everything" when we did
-            // not, and sends the reader hunting for a gap we created ourselves.
-            WriteLog("screenshot_log.txt", new string('x', 5 * 1024 * 1024));
+            // Mark truncation so missing entries are not mistaken for gaps in logging.
+            WriteLog("crash.log", new string('x', 5 * 1024 * 1024));
 
             var result = await DiagnosticBundle.CreateAsync(null);
             using (var zip = ZipFile.OpenRead(result.FilePath))
             {
-                StringAssert.Contains(ReadEntry(zip, "logs/screenshot_log.txt"), "[trimmed:");
+                StringAssert.Contains(ReadEntry(zip, "logs/crash.log"), "[trimmed:");
             }
             Assert.IsTrue(result.Notes.Any(n => n.Contains("trimmed")),
                 "Trimming happened but was not reported in the bundle notes.");
@@ -165,8 +163,7 @@ namespace GI_Test
         [TestMethod]
         public async Task Create_NoLogsAtAll_StillProducesAUsableBundle()
         {
-            // A fresh install with no logs is itself a finding. Shipping an
-            // empty folder would look like the collector broke.
+            // Distinguish a fresh install with no logs from a failed collector.
             var result = await DiagnosticBundle.CreateAsync(null);
 
             using (var zip = ZipFile.OpenRead(result.FilePath))
@@ -192,8 +189,6 @@ namespace GI_Test
             }
         }
 
-        // ── content ────────────────────────────────────────────────────────
-
         [TestMethod]
         public async Task Create_UserNoteIsPreserved()
         {
@@ -208,9 +203,7 @@ namespace GI_Test
         [TestMethod]
         public async Task Create_RedactsEverythingItWrites()
         {
-            // The note is the one field a user can put anything into, so it is
-            // the honest place to prove redaction covers generated content and
-            // not just the log files.
+            // Free-form notes need the same redaction as logs.
             const string note = "my token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln and I am at C:\\Users\\player\\Desktop";
 
             using (var zip = await BuildAsync(note))
@@ -228,7 +221,7 @@ namespace GI_Test
             WriteLog("Config.json", "{ \"PlayerName\": \"" + player + "\", \"Game\": \"Genshin\" }");
             WriteLog("app.log",
                 "[INFO ] Time：2026-12-22 20:00:00,000 Content：auth ok for player@example.com from C:\\Users\\player\\AppData\n" +
-                // An older version's detailed log: the line, and its second row on a line of its own.
+                // Detailed logs can put the second dialogue row on a separate line.
                 $"[DEBUG] Time：2026-12-22 20:00:01,000 Content：OCR Content: {player}\n{line}\n" +
                 $"[INFO ] Time：2026-12-22 20:00:02,000 Content：hello {player}, engine ready\n");
             Directory.CreateDirectory(Path.Combine(_root, "logs"));
@@ -260,9 +253,20 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public async Task TheReportStaysReadable_WhateverThePlayerIsCalled()
+        {
+            WriteLog("Config.json", "{ \"PlayerName\": \"False\" }");
+            WriteLog("app.log", "[INFO ] Time：2026-12-22 20:00:00,000 Content：hello False\n");
+            using var zip = await BuildAsync();
+            using var report = System.Text.Json.JsonDocument.Parse(ReadEntry(zip, "report.json"));
+            Assert.AreEqual(System.Text.Json.JsonValueKind.Object, report.RootElement.GetProperty("app").ValueKind);
+            Assert.IsFalse(ReadEntry(zip, "logs/app.log").Contains("False"), "elsewhere the name still goes");
+        }
+
+        [TestMethod]
         public void DialogueHistory_ChangesFileAtMidnight()
         {
-            // An evening's play: before, the whole night went into the file of the day Kaption was started on.
+            // A session can cross midnight while still writing to the previous day's log.
             var evening = new DateTime(2026, 12, 31, 23, 59, 58);
             DialogueLog.Write(_root, evening, "Paimon", "Good night");
             DialogueLog.Write(_root, evening.AddSeconds(4), "Paimon", "Good morning");
@@ -273,8 +277,6 @@ namespace GI_Test
             Assert.IsFalse(nextDay.Contains("Good night"));
         }
 
-        // ── resilience ─────────────────────────────────────────────────────
-
         [TestMethod]
         public async Task Create_SurvivesAStateProviderThatThrows()
         {
@@ -283,8 +285,6 @@ namespace GI_Test
 
             using (var zip = await BuildAsync())
             {
-                // The bundle must still exist, and say what went wrong rather
-                // than silently dropping the line.
                 string text = ReadEntry(zip, "state.txt");
                 StringAssert.Contains(text, "ZZ deliberately broken probe");
                 StringAssert.Contains(text, "boom");

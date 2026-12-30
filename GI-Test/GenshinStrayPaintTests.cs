@@ -10,10 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What the Genshin overlay painted with no dialogue on screen. OCR texts are verbatim reads from the
-    /// benchmark scenes genshin-witch-lodge-map, genshin-moonlit-* and the 7.1 patch-test windows.
-    /// </summary>
+    // Verbatim OCR from genshin-witch-lodge-map, genshin-moonlit-* and the 7.1 patch-test windows.
     [TestClass]
     public class GenshinStrayPaintTests
     {
@@ -21,13 +18,11 @@ namespace GI_Test
         private const string VeryWellFull = "Very well. In the interests of progress, it is wise to make the most of what information we have available.";
         private const string Anyway = "Anyway, if you can hear my voice, I assume that means you're currently in Nod-Krai.";
 
-        // ── Matcher: a shorter key the read starts with ──
-
         [TestMethod]
         public void ShorterKey_MidLine_IsNotTheWholeRead()
         {
             var corpus = new Dictionary<string, string> { [VeryWell] = "...Bardzo dobrze." };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             string value = matcher.FindClosestMatch("Very well. In the interests\nS", out string key);
 
@@ -39,7 +34,7 @@ namespace GI_Test
         {
             // The dialogue line above a choice list: the options are extra OCR lines.
             var corpus = new Dictionary<string, string> { [Anyway] = "W każdym razie..." };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             string value = matcher.FindClosestMatch(
                 "Anyway, if you can hear my voice, I assume that means you're currently in\nNod-Krai.\nWhat things, exactly?\nIs it something to do with st",
@@ -53,7 +48,7 @@ namespace GI_Test
         public void ShorterKey_WithTheHeaderSplit_KeepsTheLineBreaks()
         {
             var corpus = new Dictionary<string, string> { ["The Jester"] = "Błazen" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             Assert.AreEqual("", matcher.FindMatchWithHeaderSeparated("The Jester Unless you", out _).Content,
                 "one OCR line: the key ends mid-line");
@@ -72,8 +67,6 @@ namespace GI_Test
             Assert.AreEqual(expected, OptimizedMatcher.EndsAtLineBreak(input, length, isEng: true));
         }
 
-        // ── Resolver: the dialogue data has to vouch for a match ──
-
         [TestMethod]
         [DataRow("Teleport Waypoint")]
         [DataRow("Wing of Keres")]
@@ -81,7 +74,7 @@ namespace GI_Test
         public void UiText_IsNotPainted(string uiKey)
         {
             var corpus = new Dictionary<string, string> { [uiKey] = "PL", [VeryWellFull] = "Bardzo dobrze." };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new GraphContext(VeryWellFull);
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
@@ -96,7 +89,7 @@ namespace GI_Test
         public void GraphLine_IsPainted()
         {
             var corpus = new Dictionary<string, string> { [VeryWellFull] = "Bardzo dobrze." };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
             var shown = resolver.Resolve(VeryWellFull, "", new GraphContext(VeryWellFull), matcher, corpus);
@@ -109,7 +102,7 @@ namespace GI_Test
         {
             const string line = "What? How did you know we were coming?";
             var corpus = new Dictionary<string, string> { [line] = "Co? Skąd wiedziałaś, że idziemy?" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new GraphContext("Something else entirely.") { Speakers = { "Yinger" } };
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
@@ -124,7 +117,7 @@ namespace GI_Test
         {
             // A gold name on a menu screen classifies as the speaker; the label under it is still no line.
             var corpus = new Dictionary<string, string> { [label] = "PL" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new GraphContext("Something else entirely.") { Speakers = { "Furina" } };
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
@@ -138,7 +131,7 @@ namespace GI_Test
         public void SpeakerName_ReadAsTheBody_IsNotPainted()
         {
             var corpus = new Dictionary<string, string> { ["Nicole"] = "Nicole" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new GraphContext("Something else entirely.") { Speakers = { "Nicole" } };
             var resolver = new SubtitleResolver { RequireDialogueEvidence = true };
 
@@ -149,7 +142,7 @@ namespace GI_Test
         public void WithoutAGraph_OrWithTheKnobOff_NothingIsFiltered()
         {
             var corpus = new Dictionary<string, string> { ["Teleport Waypoint"] = "Punkt teleportacji" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
 
             var noGraph = new GraphContext(null);
             Assert.IsTrue(new SubtitleResolver { RequireDialogueEvidence = true }
@@ -176,8 +169,6 @@ namespace GI_Test
         {
             Assert.AreEqual(expected, SubtitleResolver.ReadsAsSpeech(text));
         }
-
-        // ── A line read while its box fades ──
 
         [TestMethod]
         public void FadedRead_IsRecognisedByItsLitPixels()
@@ -220,7 +211,7 @@ namespace GI_Test
             public readonly HashSet<string> Speakers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public readonly List<string> Confirmed = new List<string>();
 
-            /// <param name="graphLine">One line the graph holds; null = graph not loaded.</param>
+            // A null graph line models an unloaded graph.
             public GraphContext(string graphLine) =>
                 _lines = graphLine == null ? null : new HashSet<string> { graphLine };
 
@@ -241,16 +232,14 @@ namespace GI_Test
             public void PreloadForNpc(string npc, Dictionary<string, string> dict) { }
             public void OnTextMatched(string key, string npc, Dictionary<string, string> dict) => Confirmed.Add(key);
             public void Load(string dir, string map, IProgress<(int percent, string message)> progress = null,
-                FileProtectionHelper protectionHelper = null) => throw new NotSupportedException();
+                FileProtectionHelper protectionHelper = null, Dictionary<string, string> pack = null) => throw new NotSupportedException();
             public long FindNodeByText(string text, string npcFilter = null) => 0;
             public void SetCurrentDialog(long id, Dictionary<string, string> dict) { }
             public void Reset() { }
-            public PredictionResult? GetSingleChainPrediction() => null;
-            public List<PredictionResult> GetPredictedAnswers(Dictionary<string, string> dict) => new List<PredictionResult>();
             public List<PredictionResult> GetNpcCachePredictions() => new List<PredictionResult>();
+            public PredictionResult? GetSingleChainPrediction() => null;
             public (string title, string type)? GetCurrentQuestInfo() => null;
             public string GetTranslatedQuestTitle(Dictionary<string, string> dict) => null;
-            public string GetStats() => "";
         }
     }
 }

@@ -1,22 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DialogueContextLazyLoadTests.cs
-//  ---------------------------------------------------------------------------
-//  Unit tests for the lazy-load refactor of DialogueContextBase.
-//
-//  These tests generate a synthetic DialogGraph / TextMapEN on disk in a
-//  throwaway temp directory, so they don't depend on shipped game data and
-//  can run clean on CI. Size of the synthetic graph (~1000 nodes) is small
-//  enough that the test completes in <100 ms when the graph IS materialised,
-//  but large enough that skipping the load measurably reduces GC pressure.
-//
-//  Five areas covered:
-//    1. Load() is non-blocking and does NOT materialise the graph.
-//    2. First hot-path call materialises on demand.
-//    3. Lazy init runs exactly once under concurrent first-access.
-//    4. RAM delta — lazy Load is materially cheaper than forced load.
-//    5. IGameDialogueContext contract is preserved (no regression on the
-//       happy path — a matched line still resolves through OnTextMatched).
-// ─────────────────────────────────────────────────────────────────────────────
+// A synthetic 1,000-node graph makes allocation differences measurable without shipped game data.
 
 using System;
 using System.Collections.Generic;
@@ -42,8 +24,7 @@ namespace GI_Test
                 "DialogueContextLazyLoadTests_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
 
-            // Synthetic graph: 1000 nodes, content hash = dialogId (for easy
-            // round-trip), next-edge from i to i+1 (a straight chain).
+            // The fixture is a straight chain with content hashes equal to dialogue IDs.
             var graphSb = new System.Text.StringBuilder();
             graphSb.Append('{');
             for (int i = 1; i <= 1000; i++)
@@ -56,7 +37,6 @@ namespace GI_Test
             graphSb.Append('}');
             File.WriteAllText(Path.Combine(_tempDir, "DialogGraph.json"), graphSb.ToString());
 
-            // Synthetic TextMapEN: hash i -> "Line_i"
             var textMapSb = new System.Text.StringBuilder();
             textMapSb.Append('{');
             for (int i = 1; i <= 1000; i++)
@@ -73,14 +53,10 @@ namespace GI_Test
         public void Cleanup()
         {
             try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); }
-            catch { /* best-effort */ }
+            catch { }
         }
 
-        /// <summary>
-        /// Load() must return promptly without allocating the heavy
-        /// dictionaries. IsLoaded flips true so gate checks pass, but
-        /// IsFullyLoaded stays false until a hot-path call arrives.
-        /// </summary>
+        // Startup gates need IsLoaded before the first lookup materializes the graph.
         [TestMethod]
         public void Load_DoesNotMaterializeGraph()
         {
@@ -90,8 +66,7 @@ namespace GI_Test
             engine.Load(_tempDir, _textMapEnPath);
             sw.Stop();
 
-            // Load should be near-instant — no JSON parse happens here.
-            // Generous budget (200 ms) to stay green on slow CI boxes.
+            // Allow 200 ms for slow CI hosts even though no JSON is parsed.
             Assert.IsTrue(sw.ElapsedMilliseconds < 200,
                 $"Load took {sw.ElapsedMilliseconds} ms — should defer actual parse");
 
@@ -101,9 +76,6 @@ namespace GI_Test
                 "IsFullyLoaded must stay false until first hot-path call");
         }
 
-        /// <summary>
-        /// First TryHotCacheMatch call triggers materialisation transparently.
-        /// </summary>
         [TestMethod]
         public void TryHotCacheMatch_TriggersLazyLoad()
         {
@@ -112,28 +84,19 @@ namespace GI_Test
 
             Assert.IsFalse(engine.IsFullyLoaded);
 
-            // First call: materialises. Returns null because the caches
-            // are empty (nothing has been matched yet) — but the point is
-            // that the load actually ran.
+            // A cold miss still has to trigger initialization.
             engine.TryHotCacheMatch("Line_1", out _, out _);
 
             Assert.IsTrue(engine.IsFullyLoaded,
                 "First TryHotCacheMatch must materialise the graph");
         }
 
-        /// <summary>
-        /// OnTextMatched triggers load and successfully resolves a node in
-        /// the synthetic graph — proving the happy-path wiring still works
-        /// after the lazy refactor.
-        /// </summary>
         [TestMethod]
         public void OnTextMatched_LazyLoadsAndResolvesNode()
         {
             var engine = new NormalizedDialogueContext();
             engine.Load(_tempDir, _textMapEnPath);
 
-            // Minimal translation dict — Line_2 is the predicted next line
-            // from Line_1 via the synthetic chain.
             var dict = new Dictionary<string, string>
             {
                 { "Line_1", "PL_Line_1" },
@@ -153,9 +116,6 @@ namespace GI_Test
             Assert.AreEqual("PL_Line_2", pred.Value.Translation);
         }
 
-        /// <summary>
-        /// FindNodeByText triggers lazy init and returns the correct node id.
-        /// </summary>
         [TestMethod]
         public void FindNodeByText_LazyLoads()
         {
@@ -168,14 +128,7 @@ namespace GI_Test
             Assert.AreEqual(42, id);
         }
 
-        /// <summary>
-        /// Concurrent first-access: two threads race to be the first to
-        /// trigger the lazy init. LazyInitializer must serialise so
-        /// LoadCore runs exactly once, not twice. Easiest way to observe
-        /// this is by count-equality: the dictionary sizes after one load
-        /// == after two races (they'd differ if we got duplicate data
-        /// merged into a fresh-each-time dict).
-        /// </summary>
+        // Concurrent first lookups must share a single initialization.
         [TestMethod]
         public void ConcurrentFirstAccess_RunsLoadExactlyOnce()
         {
@@ -199,27 +152,14 @@ namespace GI_Test
 
             Assert.IsTrue(engine.IsFullyLoaded);
 
-            // If two LoadCore calls had raced and both overwritten the
-            // dictionary fields, the last one would have "won" but still
-            // have correct contents — so size check isn't sufficient.
-            // Instead, verify that FindNodeByText still resolves (proves
-            // indexes are consistent).
+            // Matching dictionary sizes can hide racing writes. Check index consistency too.
             Assert.AreEqual(42, engine.FindNodeByText("Line_42"));
             Assert.AreEqual(1, engine.FindNodeByText("Line_1"));
         }
 
-        /// <summary>
-        /// RAM delta check: measure GetTotalMemory before and after Load()
-        /// (lazy path), then force a full load and re-measure. The full
-        /// load must allocate significantly more than the lazy Load.
-        ///
-        /// Assertion is deliberately loose — GC noise on test agents is
-        /// real, and we're proving a >10x delta, not a precise number.
-        /// </summary>
         [TestMethod]
         public void LazyLoad_SavesRamUntilFirstCall()
         {
-            // Settle GC first so we don't measure stale state.
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
@@ -231,16 +171,11 @@ namespace GI_Test
             long afterPrepare = GC.GetTotalMemory(forceFullCollection: false);
             long preparedCost = afterPrepare - baseline;
 
-            // Force materialisation.
             engine.ForceLoadForTests();
             long afterFullLoad = GC.GetTotalMemory(forceFullCollection: false);
             long fullCost = afterFullLoad - baseline;
 
-            // The lazy prepared state should be much cheaper than the full
-            // loaded state. On the synthetic 1000-node graph the delta is
-            // usually 200-500 KB — assertion checks prepared < 20 KB
-            // (allocations for the sentinel + stamped strings only) and
-            // full cost > 100 KB (actual dict backing stores).
+            // Loading 1,000 synthetic nodes typically adds 200–500 KB. Leave room for GC noise.
             Trace.WriteLine($"[LazyLoad RAM] prepared={preparedCost} bytes, full={fullCost} bytes");
             Assert.IsTrue(preparedCost < 50_000,
                 $"Lazy Load allocated {preparedCost} bytes — expected < 50 KB until first hot-path call");
@@ -248,18 +183,14 @@ namespace GI_Test
                 $"Full load ({fullCost}) should cost substantially more than prepared ({preparedCost})");
         }
 
-        /// <summary>
-        /// Reset() must be safe to call on an unloaded engine (no crash,
-        /// no lazy init triggered). This matches MainWindow's conversation-
-        /// end handler which fires every time dialogue closes.
-        /// </summary>
+        // The window resets on every dialogue close, even before the first lookup.
         [TestMethod]
         public void Reset_IsSafeBeforeAnyHotPathCall()
         {
             var engine = new NormalizedDialogueContext();
             engine.Load(_tempDir, _textMapEnPath);
 
-            engine.Reset(); // must not throw
+            engine.Reset();
 
             Assert.IsFalse(engine.IsFullyLoaded,
                 "Reset must NOT trigger lazy materialisation");
@@ -267,11 +198,7 @@ namespace GI_Test
                 "IsLoaded surface stays on — only Reset'd caches");
         }
 
-        /// <summary>
-        /// GetSingleChainPrediction before any match returns null — must
-        /// not crash on null _dialogGraph and must not trigger lazy load
-        /// (nothing would be in the chain cache anyway).
-        /// </summary>
+        // Before any match the chain cache is empty, so prediction need not load the graph.
         [TestMethod]
         public void GetSingleChainPrediction_BeforeMatch_ReturnsNull()
         {
@@ -283,24 +210,6 @@ namespace GI_Test
             Assert.IsNull(result);
             Assert.IsFalse(engine.IsFullyLoaded,
                 "Read-only predict-before-match must stay lazy");
-        }
-
-        /// <summary>
-        /// GetNpcCachePredictions on an empty engine returns an empty list
-        /// without triggering lazy init (AnswerTranslationService calls
-        /// this every OCR tick — must not burn RAM unnecessarily).
-        /// </summary>
-        [TestMethod]
-        public void GetNpcCachePredictions_BeforeMatch_ReturnsEmpty()
-        {
-            var engine = new NormalizedDialogueContext();
-            engine.Load(_tempDir, _textMapEnPath);
-
-            var preds = engine.GetNpcCachePredictions();
-
-            Assert.IsNotNull(preds);
-            Assert.AreEqual(0, preds.Count);
-            Assert.IsFalse(engine.IsFullyLoaded);
         }
     }
 }

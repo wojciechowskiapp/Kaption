@@ -4,23 +4,14 @@ using System.Text;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// A goal's value exactly as the site writes it (keep the two in step):
-    /// English "2,500–3,000+", "200%+", "100–130%", "≤130%"; Polish "2 500–3 000+" with a narrow no-break space
-    /// between thousands and a decimal comma. Pure; safe on any thread.
-    /// </summary>
     public static class StatGoalFormat
     {
         public const char EnDash = '\u2013';
         public const char NarrowNoBreakSpace = '\u202F';
-        /// <summary>A goal with only an upper bound: "≤130%".</summary>
         public const char AtMost = '\u2264';
 
-        /// <summary>
-        /// Cents rounded half away from zero; the whole part grouped by three from four digits up (EN ",", PL U+202F);
-        /// the fraction as two digits without trailing zeros (EN ".", PL ","). Values are 0 or more.
-        /// </summary>
-        /// <param name="language">The interface language: "pl…" writes Polish numbers, anything else English.</param>
+        // Match the website by rounding halves away from zero to two decimal places, dropping trailing zeros.
+        // Polish groups thousands with U+202F and uses a decimal comma.
         public static string Number(double value, string language)
         {
             if (double.IsNaN(value) || double.IsInfinity(value)) return "";
@@ -47,10 +38,7 @@ namespace GI_Subtitles.Services.Characters
             return sb.ToString();
         }
 
-        /// <summary>
-        /// "min–max" when both are known and differ, else "min", else "≤max"; then the unit once, then "+" when open
-        /// (only with a min). Never words.
-        /// </summary>
+        // Show the unit once per range. Only a lower bound can take a trailing plus sign.
         public static string Value(double? min, double? max, string unit, bool open, string language)
         {
             string value;

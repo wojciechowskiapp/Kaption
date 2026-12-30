@@ -4,58 +4,42 @@ using System.Drawing;
 
 namespace GI_Subtitles.Services.Capture
 {
-    /// <summary>What a read check found out about the subtitle overlay and the frames the app reads.</summary>
     public enum OverlayReadState
     {
         /// <summary>Nothing was proven either way: treat the overlay as readable.</summary>
         Unknown,
-        /// <summary>The reader still sees the overlay.</summary>
         InFrame,
-        /// <summary>The reader does not see the overlay, and the overlay was on screen while it did not.</summary>
         OutOfFrame,
     }
 
     public enum StripSight
     {
-        /// <summary>The reader had no frame to give.</summary>
         NoFrame,
         Seen,
         NotSeen,
     }
 
-    /// <summary>
-    /// One look at the strip's place through the reader, and which picture it was: a number that only grows, and only
-    /// when the reader that made this look took a new picture of the screen.
-    /// </summary>
+    /// <summary>Only a fresh desktop picture advances the counter.</summary>
     public readonly record struct StripLook(StripSight Sight, long Frame);
 
-    /// <summary>What the check asks of the window that owns the overlay and the reader.</summary>
     public interface IOverlayReadHost
     {
         long NowMs { get; }
         void ShowStrip(bool shown);
-        /// <summary>
-        /// Keeps the overlay out of the reader's frames (true), in a way that leaves it in a plain screen copy, or lets
-        /// it into every screen read again (false). False: Windows refused.
-        /// </summary>
+        /// <summary>Exclusion must leave the strip visible in a plain screen copy.</summary>
         bool SetHidden(bool hidden);
         /// <summary>The strip's place in screen pixels now; null while the overlay window is not on screen.</summary>
         Rectangle? StripArea();
         StripLook ReadThroughReader(Rectangle area);
-        /// <summary>The same place through a plain screen copy, which shows what is drawn on the screen.</summary>
         StripSight ReadThroughGdi(Rectangle area);
-        /// <summary>Lets a composition pass.</summary>
         void Wait();
     }
 
     public sealed class OverlayReadLimits
     {
-        /// <summary>How long one switch may take to show in the reader's frames.</summary>
         public int StepMs { get; init; } = 1000;
         public int TotalMs { get; init; } = 3000;
-        /// <summary>New frames in a row that must miss the strip.</summary>
         public int CleanFrames { get; init; } = 3;
-        /// <summary>How often a moved or hidden window may start the check over.</summary>
         public int MaxRestarts { get; init; } = 2;
     }
 
@@ -68,11 +52,7 @@ namespace GI_Subtitles.Services.Capture
         IReadOnlyList<long> VerdictFrames);
 
     /// <summary>
-    /// Proves by reading, never by what an API answered, that the subtitle overlay is not in the frames the app reads:
-    /// a small strip on the overlay is first seen through the reader (so the place, the monitor and the colours are
-    /// right), then the overlay is taken out of the reader's frames and three new frames in a row must miss the strip,
-    /// each of them while a plain screen copy shows the strip, still there. Anything short of that is not "out of the
-    /// frame": a strip that both miss may be faded, covered or not drawn, and "missed" would then prove nothing.
+    /// Verify exclusion in captured pixels. A successful Windows call alone proves nothing.
     /// </summary>
     public static class OverlayReadCheck
     {
@@ -131,7 +111,7 @@ namespace GI_Subtitles.Services.Capture
                 Rectangle area = place.Value;
                 var frames = new List<long>();
 
-                // 1. Shown: the reader must see the strip, or nothing it misses later means anything.
+                // First confirm the reader can see the strip on this monitor.
                 switch (Until(area, wantSeen: true, 1, onScreenToo: false, frames, out _))
                 {
                     case Waited.Reached: break;
@@ -139,16 +119,14 @@ namespace GI_Subtitles.Services.Capture
                     case Waited.OutOfTime: return TookTooLong();
                     case Waited.NoNewFrame: return Verdict.Of(OverlayReadState.Unknown, "the reader gave no new frame");
                     case Waited.StillTheOtherWay:
-                        // Which of the two it is tells whoever reads the log where to look.
                         return Verdict.Of(OverlayReadState.Unknown, _host.ReadThroughGdi(area) == StripSight.Seen
                             ? "the reader never saw the strip although it is on the screen: the overlay is still kept out of the reader's frames"
                             : "the reader never saw the strip and a plain screen copy does not show it either: it is not drawn there, or something covers it");
                     default: return Verdict.Of(OverlayReadState.Unknown, "the reader never saw the strip");
                 }
 
-                // 2. Out, and still there: new frames in a row must miss the strip, each while a plain screen copy shows
-                // it. When that copy misses it too, the overlay is hidden from every capture, faded, covered or not
-                // drawn, and frames without the strip prove nothing about the reader.
+                // Each miss counts only while a plain screen copy still sees the strip.
+                // Otherwise it may just be covered.
                 _host.SetHidden(true);
                 switch (Until(area, wantSeen: false, Limits.CleanFrames, onScreenToo: true, frames, out long switchFrame))
                 {
@@ -166,19 +144,13 @@ namespace GI_Subtitles.Services.Capture
 
             private static Verdict TookTooLong() => Verdict.Of(OverlayReadState.Unknown, "the check took too long");
 
-            /// <summary>
-            /// Reads the strip's place until <paramref name="count"/> new frames in a row show it (or miss it). Only
-            /// frames taken after the switch count: the first read is thrown away, because the frame it gets may have
-            /// been composed before the switch, and a frame already seen is never counted twice. A new picture that
-            /// could not be read starts the row again: nobody knows what it showed. With
-            /// <paramref name="onScreenToo"/> a frame counts only while a plain screen copy shows the strip.
-            /// </summary>
+            // Discard the first frame because composition may predate the switch. Count each new picture once.
+            // An unreadable picture breaks the streak.
             private Waited Until(Rectangle area, bool wantSeen, int count, bool onScreenToo, List<long> frames, out long switchFrame)
             {
                 frames.Clear();
                 switchFrame = _host.ReadThroughReader(area).Frame;
                 long last = switchFrame;
-                // The newest frame that was looked at showed the other thing than the one waited for.
                 bool otherWay = false;
                 long stepStarted = _host.NowMs;
                 while (true)
@@ -186,19 +158,21 @@ namespace GI_Subtitles.Services.Capture
                     _host.Wait();
                     long now = _host.NowMs;
                     if (now - StartedMs > Limits.TotalMs) return Waited.OutOfTime;
-                    // Out of time for this switch. New frames that all agreed, but too few of them, prove as little as none.
                     if (now - stepStarted > Limits.StepMs)
                         return otherWay ? Waited.StillTheOtherWay : Waited.NoNewFrame;
                     if (_host.StripArea() != area) return Waited.Moved;
 
                     StripLook look = _host.ReadThroughReader(area);
-                    if (look.Frame <= last) continue;
-                    last = look.Frame;
+                    // A failed read can carry the number of the picture before it.
                     if (look.Sight == StripSight.NoFrame)
                     {
+                        last = Math.Max(last, look.Frame);
                         frames.Clear();
+                        otherWay = false;
                         continue;
                     }
+                    if (look.Frame <= last) continue;
+                    last = look.Frame;
                     otherWay = (look.Sight == StripSight.Seen) != wantSeen;
                     if (otherWay)
                     {
@@ -214,16 +188,15 @@ namespace GI_Subtitles.Services.Capture
     }
 
     /// <summary>
-    /// The strip the overlay draws for the read check: 16x4 device pixels, the left half magenta and the right half
-    /// cyan. Two colours side by side, so a patch of the game's picture is not taken for it.
+    /// Two adjacent colours in a 16×4 device-pixel strip
+    /// distinguish the marker from game scenery.
     /// </summary>
     public static class StripCode
     {
         public const int Width = 16, Height = 4;
-        /// <summary>How far a channel may be off: layered windows blend exactly, colour filters do not.</summary>
+        // Colour filters can shift channel values.
         private const int Tolerance = 48;
 
-        /// <summary>True when tight BGRA rows of the strip's size show magenta on the left and cyan on the right.</summary>
         public static bool Matches(ReadOnlySpan<byte> bgra, int width, int height)
         {
             if (width != Width || height != Height || bgra.Length < Width * Height * 4) return false;

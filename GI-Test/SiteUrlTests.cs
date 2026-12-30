@@ -72,7 +72,7 @@ namespace GI_Test
                 recent.Record(alias, "pl", "Please follow the map", "private", "private", "NPC", now);
                 Assert.AreEqual("exploration", new LearnPlan("auto", 20, canonical, recent.Snapshot(), now).Topic);
             }
-            // Every scene has a "please" in it: without this a whole evening of trading opens a lesson about small talk.
+            // Every scene includes “please” so frequent trading dialogue cannot trigger a small-talk lesson by mistake.
             string TopicOf(params string[] said)
             {
                 var evening = new LastShownLineTracker();

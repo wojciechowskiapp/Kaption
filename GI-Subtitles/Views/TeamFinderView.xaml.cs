@@ -23,7 +23,8 @@ namespace GI_Subtitles.Views
         private string _writeGame;
         private bool _showAll;
         internal bool IsRefreshing { get; private set; }
-        // Changed is synchronous on the writer thread. Other drawers should reload, the writer already does.
+        // Changed runs synchronously on the writer thread.
+        // Other drawers need to reload, but the writer already does.
         [ThreadStatic] private static TeamFinderView _writer;
         [ThreadStatic] private static int _writerRevision;
 
@@ -50,8 +51,7 @@ namespace GI_Subtitles.Views
         private void Prepare()
         {
             _revision++;
-            // A rebind may briefly clear the context. Keep the chain across all characters,
-            // but do not display a previous game's failed save in the new drawer.
+            // Keep pending saves across rebinds without showing errors from a different game.
             if (Vm?.Game is string game && !string.Equals(_writeGame, game, StringComparison.OrdinalIgnoreCase))
             {
                 _writeGame = game;
@@ -144,12 +144,13 @@ namespace GI_Subtitles.Views
             ConfirmClear(false);
             if (clearing) Expand.Focus();
             _refreshAgain = false;
-            // Keep the focused chip enabled while writing. WPF moves focus if its panel is disabled.
-            // A read-only reload must not clear the last failed write. A new edit can retry.
+            // WPF moves focus if the panel is disabled. Keep the chip enabled while saving.
+            // A read-only refresh must preserve the last write error until another edit retries it.
             bool pending = save == null || IsRefreshing || !PendingWrite.IsCompleted;
             IsRefreshing = true;
             Tools.IsEnabled = false;
-            // Serialize chip changes in click order, even when the previous view unloaded mid-save.
+            // Serialize chip changes in click order,
+            // even when the previous view unloaded mid-save.
             var previous = PendingWrite;
             PendingWrite = Task.Run(async () =>
             {

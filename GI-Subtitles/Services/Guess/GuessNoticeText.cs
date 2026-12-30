@@ -6,16 +6,10 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Guess
 {
-    /// <summary>A ranking notice ready to show: the balloon's title and body (the Start strip shows the body).</summary>
     public sealed record GuessNotice(string Title, string Body, string Board);
 
-    /// <summary>
-    /// The words of a ranking notice and the site links (R4 section 2.5). Pure: the strings come in through
-    /// <c>L(key, fallback)</c>, so tests run both dictionaries without a window.
-    /// </summary>
     public static class GuessNoticeText
     {
-        /// <summary>The game's guess name ("Gendle"), then its short name; null for an unknown board.</summary>
         public static string GuessNameOf(string board)
         {
             var m = GameRegistry.Current.FindByWireId(board);
@@ -24,14 +18,10 @@ namespace GI_Subtitles.Services.Guess
                 : !string.IsNullOrWhiteSpace(m.ShortName) ? m.ShortName : m.Name;
         }
 
-        /// <summary>
-        /// The guess names of the listed games that have a daily puzzle, in UI order, for the Help card ("Gendle, Stardle,
-        /// Zendle and Wuwdle"). A game without one (site.guessName: Endfield in beta) is not named there.
-        /// </summary>
+        // List only games with a daily puzzle in the manifest.
         public static IReadOnlyList<string> AllGuessNames() =>
             GameRegistry.Current.Listed.Where(m => !string.IsNullOrWhiteSpace(m.Site?.GuessName)).Select(m => m.Site.GuessName).ToList();
 
-        /// <summary>"A, B, C and D" with the language's "and".</summary>
         public static string JoinNames(IReadOnlyList<string> names, string and)
         {
             if (names == null || names.Count == 0) return string.Empty;
@@ -76,7 +66,6 @@ namespace GI_Subtitles.Services.Guess
         private static string Clip(string s, int max) => s.Length <= max ? s : s.Substring(0, max - 1) + "…";
     }
 
-    /// <summary>The kaption.one pages the app opens for the guess game, by interface language.</summary>
     public static class GuessLinks
     {
         public const string Host = "kaption.one";

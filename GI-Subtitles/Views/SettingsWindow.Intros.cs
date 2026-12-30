@@ -9,11 +9,8 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Views;
 
-/// <summary>
-/// The first-visit cards, each for one visit and never again. A visit ends when the window hides: Kaption lives in the
-/// tray for days, so a run of the app says nothing. A card comes only when its page opens, never when the window is
-/// activated: the player's click back into Kaption would then land on a button that has just moved.
-/// </summary>
+// A visit ends when the window hides.
+// Show tips only on page entry so returning focus cannot move a button under a click.
 public partial class SettingsWindow
 {
     private const int IntroLineLength = 60;
@@ -43,7 +40,6 @@ public partial class SettingsWindow
         CharactersPage.Intro.Dismiss.Click += (_, _) => EndCharactersIntro("closed");
     }
 
-    /// <summary>A page was opened, or the window was: the only moment a card may come.</summary>
     private void OpenIntros()
     {
         if (LearnTab.IsSelected && Study.HasLesson)
@@ -53,7 +49,7 @@ public partial class SettingsWindow
         }
         if (CharactersTab.IsSelected)
         {
-            // Whoever leaves a running game for this page wants a build, not a tip. Not known yet counts as running.
+            // Suppress tips during play. Treat an unknown game state as running.
             _charactersIntro = IsGameRunning?.Invoke() == false && (_charactersIntro || !IntroMemory.Seen(IntroMemory.Characters));
             CharactersPage.ShowIntro(_charactersIntro ? ((ICharacterPageHost)this).QuickTranslateShortcut : null);
         }
@@ -81,7 +77,6 @@ public partial class SettingsWindow
         RestartIntroClock();
     }
 
-    /// <summary>The × on the card, or a guide opened over the game: nothing left to tell.</summary>
     internal void EndCharactersIntro(string why)
     {
         IntroMemory.Add(IntroMemory.Characters, why);
@@ -89,18 +84,16 @@ public partial class SettingsWindow
         CharactersPage.ShowIntro(null);
     }
 
-    /// <summary>After every look at the game (MainWindow, 1.5 s): a lesson has appeared, or it was another player's.</summary>
     internal void OnLessonWatched()
     {
         if (_learnIntro && !Study.HasLesson) RefreshLastGame();
         if (IsVisible) RefreshLessonBadge();
     }
 
-    /// <summary>The "1" on Learn: during one visit only, ever.</summary>
+    // Show the Learn badge for a single visit.
     internal void RefreshLessonBadge()
     {
         bool ready = Study.HasLesson;
-        // On the page the lesson is in sight: the badge has nothing left to say.
         if (ready && LearnTab.IsSelected) IntroMemory.Add(IntroMemory.LessonBadge, "Learn opened");
         ShowLessonBadge(ready && !LearnTab.IsSelected && (_lessonBadge || !IntroMemory.Seen(IntroMemory.LessonBadge)));
     }
@@ -128,7 +121,8 @@ public partial class SettingsWindow
         if (CharactersTab.IsSelected && CharactersPage.IntroUp) yield return IntroMemory.Characters;
     }
 
-    /// <summary>Three seconds on screen, so a page flicked past keeps its card. What is up stays for this visit.</summary>
+    // Count a visit after three visible seconds
+    // so passing through a page cannot consume its introduction.
     internal void MarkIntrosSeen()
     {
         _introClock.Stop();

@@ -4,11 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Set automatically" and setup's game step save <see cref="AutoRegionService.PlaceBlock"/>. It used to box the
-    /// text one moment showed (a 14% height floor), so a one-line talk saved an area the next long line did not fit.
-    /// Every registered game must get its whole measured block, holding the text the manifest says it draws.
-    /// </summary>
+    // A single short line underestimates the area needed for later dialogue. Save the full measured block.
     [TestClass]
     public class DialogueBlockPlacementTests
     {
@@ -36,11 +32,11 @@ namespace GI_Test
                 {
                     string label = $"{game.GameId} on {client.Width}x{client.Height}";
                     string placed = AutoRegionService.PlaceBlock(game, client, Desktop);
-                    var (block, _) = GameWindowDetector.CalculateFromRatios(game, client.X, client.Y, client.Width, client.Height);
+                    var block = GameWindowDetector.CalculateFromRatios(game, client.X, client.Y, client.Width, client.Height);
                     Assert.AreEqual(block, placed, $"{label}: the saved area is the whole block");
 
                     Rectangle area = Parse(placed);
-                    Rectangle text = Parse(GameWindowDetector.CalculateFromRatios(textOnly, client.X, client.Y, client.Width, client.Height).dialogueRegion);
+                    Rectangle text = Parse(GameWindowDetector.CalculateFromRatios(textOnly, client.X, client.Y, client.Width, client.Height));
                     Assert.IsTrue(area.Contains(text), $"{label}: area {area} does not hold the measured text {text}");
                 }
             }

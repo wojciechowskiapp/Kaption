@@ -1,6 +1,4 @@
-// ConfigMigrations v5 (2026-11-09): only Polish and English dictionaries ship, so a saved zh-CN or ja-JP UILang is
-// rewritten to en-US once. The app's Config is static and lives in the test run's temporary profile
-// (TestEnvironment); each test starts at migration level 4 and restores what it found.
+// Only Polish and English ship, so migrate saved Chinese and Japanese UI choices to English.
 
 using System.Linq;
 using AppConfig = GI_Subtitles.Core.Config.Config;
@@ -19,9 +17,8 @@ namespace GI_Test
         private const string LangKey = "UILang";
         private const string VersionKey = "ConfigMigrationVersion";
         private const string V5LogPrefix = "ConfigMigrations v5:";
-        /// <summary>The newest migration: a run from level 4 goes through v5 and everything after it.</summary>
         private const int Tip = 6;
-        /// <summary>v6 writes this key on a profile that never chose; kept out of the other tests' way.</summary>
+        // Restore the startup key too because later migrations write to the same static test Config.
         private const string AutoStartKey = "AutoStart";
         private bool _hadAutoStart;
         private bool _autoStart;
@@ -114,13 +111,11 @@ namespace GI_Test
             ConfigMigrations.RunAll();
             Assert.AreEqual("en-US", AppConfig.Get<string>(LangKey, null));
 
-            // The version gate: at the tip nothing runs again, even on a value v5 would rewrite.
             AppConfig.Set(LangKey, "ja-JP");
             ConfigMigrations.RunAll();
             Assert.AreEqual("ja-JP", AppConfig.Get<string>(LangKey, null));
             Assert.AreEqual(1, V5Lines().Length);
 
-            // The case itself is idempotent: re-running v5 on its own output changes nothing.
             AppConfig.Set(LangKey, "en-US");
             AppConfig.Set(VersionKey, 4);
             ConfigMigrations.RunAll();

@@ -6,14 +6,11 @@ using System.Text;
 namespace GI_Subtitles.Services.Detection
 {
     /// <summary>
-    /// Whether a process is the selected game. The process name decides, except for a profile with
-    /// <see cref="GameRegionProfile.RequiresWindowTitle"/> (Wuthering Waves runs as Unreal's generic
-    /// Client-Win64-Shipping): then one of the process's visible windows must also carry one of the game's titles.
-    /// Every detection path (start gate, auto-start, foreground, window finder, running-game hint) asks here.
+    /// Wuthering Waves uses Unreal's generic Client-Win64-Shipping
+    /// executable, so require a visible game title too.
     /// </summary>
     public static class GameProcessMatch
     {
-        /// <summary>A visible top-level window: its owning process and its title.</summary>
         public readonly record struct TopWindow(uint ProcessId, string Title);
 
         public static bool NameMatches(GameRegionProfile profile, string processName)
@@ -26,7 +23,6 @@ namespace GI_Subtitles.Services.Detection
             return false;
         }
 
-        /// <summary>The title contains one of <paramref name="titles"/> (case-insensitive).</summary>
         public static bool TitleMatches(IReadOnlyCollection<string> titles, string windowTitle)
         {
             if (titles == null || string.IsNullOrWhiteSpace(windowTitle)) return false;
@@ -36,14 +32,12 @@ namespace GI_Subtitles.Services.Detection
             return false;
         }
 
-        /// <summary>The name matches and, when the profile requires it, so does the title of the window in question.</summary>
         public static bool Matches(GameRegionProfile profile, string processName, string windowTitle) =>
             NameMatches(profile, processName) && (!profile.RequiresWindowTitle || TitleMatches(profile.WindowTitles, windowTitle));
 
         /// <summary>
-        /// The ids in <paramref name="pids"/> that own a visible top-level window whose title contains one of
-        /// <paramref name="titles"/>. <paramref name="windows"/> is for tests; by default the desktop's windows are
-        /// enumerated once, with no process handles, so an elevated game is found too.
+        /// Enumerate windows without opening process handles
+        /// so elevated games remain detectable.
         /// </summary>
         public static HashSet<uint> WithTitledWindow(IReadOnlyCollection<string> titles, IReadOnlyCollection<uint> pids,
                                                      IEnumerable<TopWindow> windows = null)
@@ -71,7 +65,6 @@ namespace GI_Subtitles.Services.Detection
             return found;
         }
 
-        /// <summary>The ids from a by-name listing that really are the game: all of them unless a title is required.</summary>
         public static HashSet<uint> GameProcesses(GameRegionProfile profile, IReadOnlyCollection<uint> byName,
                                                   IEnumerable<TopWindow> windows = null)
         {

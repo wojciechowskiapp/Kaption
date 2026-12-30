@@ -4,11 +4,7 @@ using System.Windows.Controls;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Two children: the first keeps its own width, the second sits beside it when at least <see cref="SideMinWidth"/>
-    /// fits, otherwise under it at full width (Wygląd napisów: the preview with the looks beside it on a wide window,
-    /// the looks in a row under it on a narrow one).
-    /// </summary>
+    // Move the second child below the first when the available width falls below SideMinWidth.
     public sealed class SideOrBelowPanel : Panel
     {
         public static readonly DependencyProperty SideMinWidthProperty = DependencyProperty.Register(nameof(SideMinWidth), typeof(double),
@@ -19,7 +15,6 @@ namespace GI_Subtitles.Views.Shell
         public double SideMinWidth { get => (double)GetValue(SideMinWidthProperty); set => SetValue(SideMinWidthProperty, value); }
         public double Gap { get => (double)GetValue(GapProperty); set => SetValue(GapProperty, value); }
 
-        /// <summary>True when the second child sits beside the first.</summary>
         public bool IsSideBySide { get; private set; }
 
         private UIElement Main => InternalChildren.Count > 0 ? InternalChildren[0] : null;

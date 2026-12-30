@@ -3,38 +3,35 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using GI_Subtitles.Core.Monitors;
 
 namespace Screenshot
 {
     public partial class RegionSelectionWindow
     {
         private Point? _selectionStartPos;
+        private readonly DesktopCover _cover;
 
         public RegionSelectionWindow()
         {
             InitializeComponent();
+            _cover = new DesktopCover(this);
+            _cover.Placed += () =>
+            {
+                BackgroundImage.Width = _cover.Desktop.Width / _cover.Scale;
+                BackgroundImage.Height = _cover.Desktop.Height / _cover.Scale;
+                SelectionLog.Write($"Mask window: {_cover.Desktop}, scale {_cover.Scale:F2}");
+            };
 
             Loaded += (s, e) => Activate();
         }
 
+        /// <summary>In physical screen pixels, like every rectangle this window hands out.</summary>
         public Rect? SelectedRegion { get; private set; }
 
-        /// <summary>
-        /// Fires on every mouse-move tick during an active drag, carrying the
-        /// live selection rectangle in WINDOW-LOCAL WPF coordinates. The
-        /// consumer is expected to convert to screen / physical pixels and
-        /// decide whether the rectangle creates an overlap problem — then
-        /// optionally call <see cref="SetBorderBrush"/> to swap the selection
-        /// outline colour. Not raised after the mouse button goes up.
-        /// </summary>
         public event Action<Rect> SelectionChanged;
 
-        /// <summary>
-        /// Paint the selection outline a different colour mid-drag. Used by
-        /// the overlap-validation wiring so users see a RED rectangle the
-        /// moment they start drawing a region that will trap the subtitle
-        /// overlay inside it.
-        /// </summary>
+        // A red border warns that the subtitle overlay would obscure OCR input.
         public void SetBorderBrush(Brush brush)
         {
             if (brush == null) return;
@@ -45,7 +42,7 @@ namespace Screenshot
         {
             base.OnKeyDown(e);
 
-            // Only Esc: any key used to close this, the held keys of the shortcut that opened it included.
+            // Only Esc cancels because the shortcut that opened the picker may still be held.
             if (e.Key == Key.Escape) Close();
         }
 
@@ -75,7 +72,7 @@ namespace Screenshot
                 return;
             }
 
-            SelectedRegion = new Rect(_selectionStartPos.Value, e.GetPosition(this));
+            SelectedRegion = _cover.ToPixels(new Rect(_selectionStartPos.Value, e.GetPosition(this)));
 
             _selectionStartPos = null;
 
@@ -106,13 +103,10 @@ namespace Screenshot
             SelectionBorder.Width = Math.Abs(position.X - _selectionStartPos.Value.X);
             SelectionBorder.Height = Math.Abs(position.Y - _selectionStartPos.Value.Y);
 
-            // Emit the live rect so overlap-validation consumers can swap
-            // the border brush on the fly. Local Window coords — caller
-            // handles any conversion to screen / physical pixels. Wrapped in
-            // a try so a misbehaving subscriber cannot break region drag.
+            // A failing overlap callback must never interrupt the drag.
             try
             {
-                SelectionChanged?.Invoke(new Rect(left, top, SelectionBorder.Width, SelectionBorder.Height));
+                SelectionChanged?.Invoke(_cover.ToPixels(new Rect(left, top, SelectionBorder.Width, SelectionBorder.Height)));
             }
             catch { }
         }

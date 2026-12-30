@@ -7,14 +7,8 @@ using GI_Subtitles.Common;
 
 namespace GI_Subtitles.Services.Detection
 {
-    /// <summary>
-    /// Finds a running game window by process name or title using Win32 APIs,
-    /// and provides ratio-based fallback region calculation with aspect-ratio correction.
-    /// </summary>
     public static class GameWindowDetector
     {
-        // ── Win32 P/Invoke ──
-
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
         [DllImport("user32.dll")]
@@ -54,37 +48,22 @@ namespace GI_Subtitles.Services.Detection
             public int Y;
         }
 
-        /// <summary>
-        /// Information about a detected game window: its handle, screen-space client
-        /// area coordinates, and window title.
-        /// </summary>
+        /// <summary>Client bounds are in screen pixels.</summary>
         public struct WindowInfo
         {
-            /// <summary>Win32 window handle.</summary>
             public IntPtr Handle;
-            /// <summary>Client area left edge in screen coordinates.</summary>
             public int GameX;
-            /// <summary>Client area top edge in screen coordinates.</summary>
             public int GameY;
-            /// <summary>Client area width in pixels.</summary>
             public int GameW;
-            /// <summary>Client area height in pixels.</summary>
             public int GameH;
-            /// <summary>Window title text at the time of detection.</summary>
             public string Title;
         }
 
-        /// <summary>
-        /// Attempt to find a running game window that matches the given profile.
-        /// Tries process name matching first (more reliable), then falls back to
-        /// window title substring matching. Returns null if no matching window is found.
-        /// </summary>
         public static WindowInfo? FindGameWindow(GameRegionProfile profile)
         {
             if (profile == null)
                 throw new ArgumentNullException(nameof(profile));
 
-            // Build a set of target process IDs from profile's process names
             var targetPids = new HashSet<uint>();
             if (profile.ProcessNames != null && profile.ProcessNames.Length > 0)
             {
@@ -115,10 +94,9 @@ namespace GI_Subtitles.Services.Detection
                 }
             }
 
-            // A generic executable (RequiresWindowTitle): only the window carrying the game's title is the game.
+            // For generic executables only the window carrying the game's title qualifies.
             string[] requiredTitles = profile.RequiresWindowTitle ? profile.WindowTitles ?? Array.Empty<string>() : null;
 
-            // Strategy 1: match by process ID (reliable)
             if (targetPids.Count > 0)
             {
                 var result = FindWindowByPids(targetPids, requiredTitles);
@@ -134,8 +112,8 @@ namespace GI_Subtitles.Services.Detection
                 }
             }
 
-            // Strategy 2: match by window title substring (fallback). Not for a generic executable: a title alone
-            // would accept any window naming the game (a browser tab), and strategy 1 already looked for the titled one.
+            // A title alone can match a browser tab.
+            // Never use this fallback for generic executables.
             if (requiredTitles == null && profile.WindowTitles != null && profile.WindowTitles.Length > 0)
             {
                 var result = FindWindowByTitles(profile.WindowTitles);
@@ -156,10 +134,8 @@ namespace GI_Subtitles.Services.Detection
         }
 
         /// <summary>
-        /// The game's own window for placing the dialogue area: a window of the game's process (with the game's title
-        /// for a generic executable), never a window that only names the game (a browser tab, a video). Tells a
-        /// minimised game apart from a closed one. A game without process names (not registered) falls back to its
-        /// titles, as the foreground check does. Lists processes: off the UI thread, or on a click.
+        /// Placement needs the game's own process unless the profile lacks process names.
+        /// Enumerate processes off the UI thread or on an explicit click.
         /// </summary>
         public static (GameWindowState State, WindowInfo? Window) FindGameClient(GameRegionProfile profile)
         {
@@ -227,20 +203,15 @@ namespace GI_Subtitles.Services.Detection
             return small != null ? (GameWindowState.Found, small) : (GameWindowState.NotFound, null);
         }
 
-        /// <summary>
-        /// Calculate dialogue and answer regions from the profile's ratio data,
-        /// applying aspect-ratio correction for non-16:9 displays (ultrawide, 16:10).
-        /// Returns formatted "x,y,w,h" strings in screen-absolute coordinates.
-        /// </summary>
-        public static (string dialogueRegion, string answerRegion) CalculateFromRatios(
+        /// <summary>Returns x,y,w,h in absolute screen pixels.</summary>
+        public static string CalculateFromRatios(
             GameRegionProfile profile, int gameX, int gameY, int gameW, int gameH)
         {
             if (profile == null)
                 throw new ArgumentNullException(nameof(profile));
 
-            // Calculate 16:9 reference area within the actual game window.
-            // This handles ultrawide (21:9, 32:9) and taller (16:10, 4:3) aspect ratios
-            // by finding the largest 16:9 rect centered in the window.
+            // Use the largest centred 16:9 rectangle to handle side bars on
+            // ultrawide and top or bottom bars on taller displays.
             double aspect = (double)gameW / gameH;
             const double target = 16.0 / 9.0;
 
@@ -248,47 +219,31 @@ namespace GI_Subtitles.Services.Detection
 
             if (aspect > target + 0.01)
             {
-                // Ultrawide: pillarbox — game renders 16:9 in center, black bars on sides
                 refW = (int)(gameH * target);
                 refX = (gameW - refW) / 2;
             }
             else if (aspect < target - 0.01)
             {
-                // Taller (16:10, 4:3): letterbox — black bars top/bottom
                 refH = (int)(gameW / target);
                 refY = (gameH - refH) / 2;
             }
 
-            // Apply ratios to the 16:9 reference area, then offset to screen coords
             int dX = gameX + refX + (int)(profile.DialogueXPct * refW);
             int dY = gameY + refY + (int)(profile.DialogueYPct * refH);
             int dW = (int)(profile.DialogueWPct * refW);
             int dH = (int)(profile.DialogueHPct * refH);
 
-            int aX = gameX + refX + (int)(profile.AnswerXPct * refW);
-            int aY = gameY + refY + (int)(profile.AnswerYPct * refH);
-            int aW = (int)(profile.AnswerWPct * refW);
-            int aH = (int)(profile.AnswerHPct * refH);
-
             string dialogueRegion = $"{dX},{dY},{dW},{dH}";
-            string answerRegion = $"{aX},{aY},{aW},{aH}";
 
             if (Logger.IsDebugEnabled)
             {
                 Logger.Log.Debug($"Ratio-based regions (ref {refW}x{refH} at +{refX},+{refY}): " +
-                                 $"dialogue={dialogueRegion}, answer={answerRegion}");
+                                 $"dialogue={dialogueRegion}");
             }
 
-            return (dialogueRegion, answerRegion);
+            return dialogueRegion;
         }
 
-        // ── Private helpers ──
-
-        /// <summary>
-        /// Enumerate all visible top-level windows and return the first one whose
-        /// owning process ID is in the target set and, when <paramref name="requiredTitles"/>
-        /// is given, whose title contains one of them.
-        /// </summary>
         private static WindowInfo? FindWindowByPids(HashSet<uint> targetPids, string[] requiredTitles)
         {
             WindowInfo? found = null;
@@ -297,11 +252,11 @@ namespace GI_Subtitles.Services.Detection
             EnumWindows((hWnd, _) =>
             {
                 if (!IsWindowVisible(hWnd))
-                    return true; // continue
+                    return true;
 
                 GetWindowThreadProcessId(hWnd, out uint pid);
                 if (!targetPids.Contains(pid))
-                    return true; // continue
+                    return true;
 
                 if (title != null)
                 {
@@ -315,7 +270,7 @@ namespace GI_Subtitles.Services.Detection
                 if (info != null && info.Value.GameW > 100 && info.Value.GameH > 100)
                 {
                     found = info;
-                    return false; // stop enumeration
+                    return false;
                 }
                 return true;
             }, IntPtr.Zero);
@@ -323,10 +278,6 @@ namespace GI_Subtitles.Services.Detection
             return found;
         }
 
-        /// <summary>
-        /// Enumerate all visible top-level windows and return the first one whose
-        /// title contains any of the target substrings (case-insensitive).
-        /// </summary>
         private static WindowInfo? FindWindowByTitles(string[] titles)
         {
             WindowInfo? found = null;
@@ -351,7 +302,7 @@ namespace GI_Subtitles.Services.Detection
                         if (info != null && info.Value.GameW > 100 && info.Value.GameH > 100)
                         {
                             found = info;
-                            return false; // stop
+                            return false;
                         }
                     }
                 }
@@ -362,12 +313,8 @@ namespace GI_Subtitles.Services.Detection
         }
 
         /// <summary>
-        /// Get the client area of a window in screen coordinates.
-        /// Returns null if the client area is degenerate (0 width/height).
-        /// </summary>
-        /// <summary>
-        /// The window's client area in screen pixels; false for a window without one (minimised, gone). No title is
-        /// read and nothing is allocated, so the capture loop can ask on a tick.
+        /// Return client bounds in screen pixels without allocating
+        /// or reading titles on the capture tick.
         /// </summary>
         public static bool TryGetClientArea(IntPtr hWnd, out System.Drawing.Rectangle area)
         {
@@ -390,12 +337,10 @@ namespace GI_Subtitles.Services.Detection
             if (w <= 0 || h <= 0)
                 return null;
 
-            // Convert client (0,0) to screen coordinates
             var pt = new POINT { X = 0, Y = 0 };
             if (!ClientToScreen(hWnd, ref pt))
                 return null;
 
-            // Get window title for logging
             var sb = new StringBuilder(256);
             GetWindowText(hWnd, sb, sb.Capacity);
 

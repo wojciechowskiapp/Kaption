@@ -4,18 +4,13 @@ namespace GI_Subtitles.Services.Detection
 {
     public enum FollowStep
     {
-        /// <summary>The area belongs to this window: read as usual.</summary>
         Read,
-        /// <summary>The window is moving or changing size: skip the read, place nothing yet.</summary>
         Hold,
-        /// <summary>The window has been still long enough: place the block again.</summary>
         Place,
     }
 
     /// <summary>
-    /// While translating in automatic mode: the capture tick hands over the game's client area (two Win32 calls, no
-    /// allocation) and this says whether to read. A drag places nothing until the window has been still for
-    /// <see cref="StillTicks"/> ticks, so the reader's shape changes once and not on every step. UI thread only.
+    /// UI thread only. Wait for a drag to settle so the OCR input shape changes just once.
     /// </summary>
     public sealed class DialogueAreaFollow
     {
@@ -27,8 +22,7 @@ namespace GI_Subtitles.Services.Detection
 
         public bool IsPlacedFor(Rectangle client) => _placedFor == client;
 
-        /// <param name="areaFitsClient">The saved area is the block on <paramref name="client"/> already (asked only
-        /// when the client is not the one last placed for): last session's area on the same window, adopted as it is.</param>
+        /// <summary>Reuse a previous session's area if it already fits this window.</summary>
         public FollowStep Observe(Rectangle client, bool areaFitsClient)
         {
             if (_placedFor == client || areaFitsClient)
@@ -45,7 +39,6 @@ namespace GI_Subtitles.Services.Detection
             return _still >= StillTicks ? FollowStep.Place : FollowStep.Hold;
         }
 
-        /// <summary>The area now belongs to <paramref name="client"/> (placed, or left as it was because it could not be).</summary>
         public void MarkPlaced(Rectangle client)
         {
             _placedFor = client;
@@ -53,7 +46,6 @@ namespace GI_Subtitles.Services.Detection
             _still = 0;
         }
 
-        /// <summary>The area was changed some other way (drawn, typed, a new game): the next tick looks again.</summary>
         public void Reset()
         {
             _placedFor = null;

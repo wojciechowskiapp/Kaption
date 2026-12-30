@@ -6,11 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Classification and evidence behind the engine-init "runtime unavailable"
-    /// path (GlitchTip 8439591/8439592: onnxruntime.dll failed to initialise with
-    /// 0x8007045A, and the cached type-initializer failure made every retry futile).
-    /// </summary>
+    // A cached type initializer failure makes retries futile after onnxruntime.dll fails with 0x8007045A.
     [TestClass]
     public class OcrRuntimeDiagnosticsTests
     {
@@ -46,9 +42,8 @@ namespace GI_Test
         [TestMethod]
         public void IsRuntimeUnavailable_MissingEntryPoint_FallsBackToTheManagedHResult()
         {
-            // The shape Windows 10 produces when Kaption's own onnxruntime.dll is
-            // gone: the loader binds System32's Windows ML stub, which has no
-            // OrtGetApiBase, and the message carries no Win32 code.
+            // When the app DLL is missing, Windows 10 can load the System32 stub. It lacks OrtGetApiBase
+            // and reports no Win32 code.
             var error = new TypeInitializationException(
                 OnnxNativeMethods,
                 new EntryPointNotFoundException(
@@ -99,8 +94,7 @@ namespace GI_Test
         [TestMethod]
         public void IsRuntimeUnavailable_BadModelFile_ReturnsFalse()
         {
-            // A real OnnxRuntimeException: the runtime loaded and rejected the model,
-            // which a retry with another model can still fix.
+            // Rejection by a loaded runtime can still be resolved by trying another model.
             Exception error = null;
             try
             {
@@ -157,8 +151,7 @@ namespace GI_Test
         [TestMethod]
         public void RuntimeUnavailableException_FirstLineIsStableAndDiagnosticsFollow()
         {
-            // GlitchTip titles an issue "{type}: {first line of value}" and groups on
-            // it, so the machine-specific probe must stay below a stable first line.
+            // GlitchTip groups by exception type and first line. Keep machine-specific evidence below it.
             var inner = new TypeInitializationException(
                 OnnxNativeMethods, new DllNotFoundException(FieldDllInitFailure));
             var error = new OcrRuntimeUnavailableException(

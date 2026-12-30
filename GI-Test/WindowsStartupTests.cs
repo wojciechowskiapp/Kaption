@@ -6,17 +6,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Start with Windows": the command that is written, which stale entries are repaired or removed, and what a tray
-    /// start is. The Run key itself sits behind <see cref="IRunKeyStore"/>, so nothing here touches the real registry.
-    /// </summary>
+    // Use an in-memory Run key to keep the real registry untouched.
     [TestClass]
     public class WindowsStartupTests
     {
         private const string Installed = @"C:\Users\Ola Nowak\AppData\Local\Kaption\current\Kaption.exe";
         private static readonly string Wanted = "\"" + Installed + "\" --tray";
 
-        /// <summary>An in-memory Run key that records every write.</summary>
         private sealed class FakeRunKey : IRunKeyStore
         {
             public readonly Dictionary<string, string> Values = new(StringComparer.OrdinalIgnoreCase);
@@ -28,8 +24,6 @@ namespace GI_Test
 
         private static Dictionary<string, string> Key(params (string Name, string Command)[] values) =>
             values.ToDictionary(v => v.Name, v => v.Command, StringComparer.OrdinalIgnoreCase);
-
-        // ── The command ─────────────────────────────────────────────────────
 
         [TestMethod]
         public void Command_IsTheQuotedExecutable_WithTheTraySwitch()
@@ -59,8 +53,6 @@ namespace GI_Test
         [TestMethod]
         public void TrayStart_NoArgs_IsNotOne() => Assert.IsFalse(StartupArguments.IsTrayStart(null));
 
-        // ── Which executable ────────────────────────────────────────────────
-
         [TestMethod]
         public void Executable_IsTheProcessItself_WhenItIsKaption()
         {
@@ -88,8 +80,6 @@ namespace GI_Test
             Assert.IsNull(WindowsStartup.ResolveExecutable(null, null, _ => true));
         }
 
-        // ── Reading an existing entry ───────────────────────────────────────
-
         [TestMethod]
         [DataRow("\"C:\\A B\\Kaption.exe\" --tray", @"C:\A B\Kaption.exe")]
         [DataRow(@"C:\A B\Kaption.dll", @"C:\A B\Kaption.dll")]
@@ -116,8 +106,6 @@ namespace GI_Test
             Assert.AreEqual(expected, WindowsStartup.IsOurs(name, command));
         }
 
-        // ── The plan ────────────────────────────────────────────────────────
-
         [TestMethod]
         public void On_EmptyKey_WritesTheCommand()
         {
@@ -136,7 +124,7 @@ namespace GI_Test
         [TestMethod]
         public void On_OldDllEntry_IsRepaired()
         {
-            // What 2.5 wrote: the assembly, unquoted, which Windows cannot start.
+            // Version 2.5 wrote an unquoted assembly path that Windows could not launch.
             var plan = WindowsStartup.Plan(true, Installed, Key(("Kaption", @"C:\Users\Ola Nowak\AppData\Local\Kaption\current\Kaption.dll")));
             Assert.AreEqual(0, plan.Delete.Count, "the value keeps its name, only its command changes");
             Assert.AreEqual(Wanted, plan.SetCommand);
@@ -201,8 +189,6 @@ namespace GI_Test
             Assert.IsTrue(WindowsStartup.Plan(false, Installed, Key(("OneDrive", @"C:\Apps\OneDrive.exe /background"))).IsNoOp);
             Assert.IsTrue(WindowsStartup.Plan(false, null, null).IsNoOp);
         }
-
-        // ── Carrying it out ─────────────────────────────────────────────────
 
         [TestMethod]
         public void Apply_On_ThenAgain_WritesOnce()

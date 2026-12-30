@@ -5,11 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Where the app looks for Wuthering Waves' dialogue choices, from the manifest as shipped, against where the
-    /// footage shows them. The rectangles are the measured ink of the option text
-    /// and of the "F" prompt beside the selected option, in window pixels; the box itself is never pinned.
-    /// </summary>
+    // WuWa footage gives the bounds of the option text and F prompt in window pixels.
     [TestClass]
     public class AnswerGeometryTests
     {
@@ -38,7 +34,6 @@ namespace GI_Test
             Holds(box, Rectangle.FromLTRB(1439, 563, 1727, 740), "a letterboxed scene's options (the menu drawn at 0.75)");
             LeavesOut(box, Rectangle.FromLTRB(1146, 522, 1200, 562));
 
-            // The same game window on a second monitor: the box moves with it.
             Rectangle moved = Place(new Rectangle(1920, 40, 1920, 1080));
             Assert.AreEqual(new Rectangle(box.X + 1920, box.Y + 40, box.Width, box.Height), moved);
         }
@@ -77,7 +72,7 @@ namespace GI_Test
             Assert.AreEqual(AnswerAvailability.NotForGame, AnswerGeometry.Availability(null, client.Size));
             Assert.IsFalse(AnswerGeometry.TryPlace(null, client, out _, out _));
 
-            // A box that leaves its canvas is a broken block: answers stay off for the game, nothing is guessed.
+            // Invalid geometry or missing text criteria must disable answers for the game.
             GameAnswers wuwa = WuWa;
             var broken = new GameAnswers
             {
@@ -87,7 +82,6 @@ namespace GI_Test
             Assert.AreEqual(AnswerAvailability.NotForGame, AnswerGeometry.Availability(broken, client.Size));
             Assert.IsFalse(AnswerGeometry.TryPlace(broken, client, out _, out _));
 
-            // So is a block whose box is fine but which cannot say what option text looks like.
             foreach (GameAnswersInk ink in new[] { null, new GameAnswersInk { Level = 0, LineHeight = 26 }, new GameAnswersInk { Level = 200, LineHeight = 0 } })
             {
                 var inkless = new GameAnswers { Canvas = wuwa.Canvas, Checked = wuwa.Checked, Box = wuwa.Box, PillPad = wuwa.PillPad, Ink = ink };

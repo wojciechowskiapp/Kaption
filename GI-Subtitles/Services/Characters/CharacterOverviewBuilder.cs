@@ -10,17 +10,14 @@ namespace GI_Subtitles.Services.Characters
     {
         public string KindKey { get; set; } = "";
         public string Kind { get; set; } = "";
-        /// <summary>Translated name when the pack has one, else English.</summary>
         public string Name { get; set; } = "";
         /// <summary>The name the game shows (English): the reference players look for.</summary>
         public string EnglishName { get; set; } = "";
-        /// <summary>The game's shorthand written after the name outside its card: "(E)", "(Q)", "(C3)"; "" for none.</summary>
         public string Marker { get; set; } = "";
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
         public string Short { get; set; } = "";
         public string Description { get; set; } = "";
-        /// <summary>One AI-written line, empty when there is none.</summary>
         public string AiSummary { get; set; } = "";
         /// <summary>A pack is loaded but has no translation of the description: it shows in English.</summary>
         public bool DescriptionInEnglish { get; set; }
@@ -34,36 +31,34 @@ namespace GI_Subtitles.Services.Characters
 
     public sealed class OverviewSet
     {
-        /// <summary>Translated name when the pack has one, else English.</summary>
+        public string Id { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>The name the game shows; "" in hand-built models, where <see cref="Name"/> stands in.</summary>
         public string EnglishName { get; set; } = "";
         public string IconUrl { get; set; }
-        /// <summary>Local file, set from the image cache; null until downloaded.</summary>
         public string IconPath { get; set; }
-        /// <summary>"N: text" lines for plain text; <see cref="BonusItems"/> is the structured form.</summary>
+        // Plain text uses "N: text" for each bonus.
         public IReadOnlyList<string> Bonuses { get; set; } = Array.Empty<string>();
         public IReadOnlyList<OverviewSetBonus> BonusItems { get; set; } = Array.Empty<OverviewSetBonus>();
     }
 
-    /// <summary>One line of the Tips checklist: what to pick first, and where it came from.</summary>
     public sealed class OverviewHighlight
     {
         public string LabelKey { get; set; } = "";
-        /// <summary>Game terms as the game shows them (English), skill names with their type marker.</summary>
         public string Text { get; set; } = "";
         /// <summary>The same terms in the pack's language, shown smaller; "" when they read the same.</summary>
         public string Gloss { get; set; } = "";
         public bool IsAi { get; set; }
+        /// <summary>The set or weapon this line names, the first one of a combination; "" for any other line.</summary>
+        public string ItemId { get; set; } = "";
+        /// <summary>Two and two pieces of two sets.</summary>
+        public bool IsCombination { get; set; }
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
     }
 
     public sealed class OverviewMaterial
     {
-        /// <summary>Translated name when the pack has one, else English.</summary>
         public string Name { get; set; } = "";
-        /// <summary>The name the game shows; "" in hand-built models, where <see cref="Name"/> stands in.</summary>
         public string EnglishName { get; set; } = "";
         public int Count { get; set; }
         public string IconUrl { get; set; }
@@ -75,7 +70,7 @@ namespace GI_Subtitles.Services.Characters
         public string Site { get; set; } = "";
         public string Label { get; set; } = "";
         public string Url { get; set; } = "";
-        /// <summary>The site's mark, drawn by the app (<see cref="LinkHosts"/>); nothing is fetched from the site.</summary>
+        // Draw site marks locally without contacting the site.
         public string IconKey { get; set; } = LinkHosts.Generic;
         public string Monogram { get; set; } = "";
     }
@@ -84,6 +79,8 @@ namespace GI_Subtitles.Services.Characters
     {
         public string Heading { get; set; } = "";
         public string Body { get; set; } = "";
+        /// <summary>The parts the long build guide can replace: "build", "ranks"; "" for any other.</summary>
+        public string Topic { get; set; } = "";
     }
 
     public sealed class OverviewTeammate
@@ -97,38 +94,33 @@ namespace GI_Subtitles.Services.Characters
     public sealed class OverviewTeamMember
     {
         public string Id { get; set; } = "";
-        /// <summary>English, like every character name.</summary>
         public string Name { get; set; } = "";
         public string Role { get; set; } = "";
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
-        /// <summary>The constellation / eidolon / mindscape the team assumes for this member (0..6), null when it does not matter.</summary>
+        // Use rank 0–6 for a required constellation, eidolon or mindscape. Null means any rank.
         public int? Rank { get; set; }
-        /// <summary><see cref="Rank"/> with the game's letter ("C1", "E0", "M2"); "" when there is none.</summary>
         public string RankLabel { get; set; } = "";
     }
 
-    /// <summary>A team comp; <see cref="Source"/> is "official", "ai" or another provider's label.</summary>
     public sealed class OverviewTeam
     {
         /// <summary>A truncated team is useful to read, but cannot count as a roster match.</summary>
         public bool MissingFromCatalog { get; set; }
         public string Name { get; set; } = "";
         public string Source { get; set; } = "";
+        public string Slot { get; set; } = "";
         public string Why { get; set; } = "";
         public IReadOnlyList<OverviewTeamMember> Members { get; set; } = Array.Empty<OverviewTeamMember>();
-        /// <summary>The rotations a guide states for the team, shown under the why; empty when none does.</summary>
         public IReadOnlyList<OverviewRotation> Rotations { get; set; } = Array.Empty<OverviewRotation>();
     }
 
-    /// <summary>A rotation on a team card: the members' turns in order and the named combos spelled out.</summary>
     public sealed class OverviewRotation
     {
-        /// <summary>Composed from the members' kits ("model"), not transcribed from a guide: headed "Suggested rotation".</summary>
+        // Label rotations composed from character kits as suggestions.
         public bool IsSuggested { get; set; }
-        /// <summary>The guide page (https), "" for none; on a suggested rotation, the guide it was adapted from. Shown by its site's name only.</summary>
+        // A suggested rotation can link to the guide it was adapted from.
         public string SourceUrl { get; set; } = "";
-        /// <summary>The English name of the member this rotation is for ("Prune"), "" when the page offers no alternative.</summary>
         public string Variant { get; set; } = "";
         public IReadOnlyList<OverviewRotationStep> Steps { get; set; } = Array.Empty<OverviewRotationStep>();
         /// <summary>One footnote per member whose combo the strip shows, in step order.</summary>
@@ -138,11 +130,8 @@ namespace GI_Subtitles.Services.Characters
     public sealed class OverviewRotationStep
     {
         public string MemberId { get; set; } = "";
-        /// <summary>English, like every character name.</summary>
         public string MemberName { get; set; } = "";
-        /// <summary>The page's own character: its face in the strip is ringed in the element colour.</summary>
         public bool IsSelf { get; set; }
-        /// <summary>The member's portrait, the same image as on the card above.</summary>
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
         public IReadOnlyList<OverviewRotationAction> Actions { get; set; } = Array.Empty<OverviewRotationAction>();
@@ -152,76 +141,60 @@ namespace GI_Subtitles.Services.Characters
 
     public sealed class OverviewRotationAction
     {
-        /// <summary>"E", "Q", "N", "CA", "P", "D" or "combo" (<see cref="RotationNotation"/>).</summary>
         public string Action { get; set; } = "";
         public int Count { get; set; } = 1;
-        /// <summary>The member's skill this input stands for (E, Q, N), as the game names it; "" for none.</summary>
         public string SkillName { get; set; } = "";
         /// <summary>That skill's icon; null when the bundle names none (every ZZZ skill) or for any other input.</summary>
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
-        /// <summary>"*", "**": the footnote that spells out this combo; "" for none.</summary>
         public string Marker { get; set; } = "";
-        /// <summary>The input's English name ("Elemental Skill: Passion Overload", "Charged Attack").</summary>
         public string Name { get; set; } = "";
         /// <summary>A held skill: an "H" tag on an icon chip, "hold" after a text chip's text.</summary>
         public bool Hold { get; set; }
         /// <summary>The page marks the input optional: a dashed outline.</summary>
         public bool Optional { get; set; }
-        /// <summary>A choice's other input ("E / Q"), its skill, name and icon as for the first; "" when there is no choice.</summary>
         public string Alt { get; set; } = "";
         public string AltSkillName { get; set; } = "";
         public string AltName { get; set; } = "";
         public string AltIconUrl { get; set; }
         public string AltIconPath { get; set; }
-        /// <summary>The tooltip and accessible name in English, as the site's ("Elemental Skill: Passion Overload ×2 (hold)").</summary>
+        // The English tooltip doubles as the accessible name.
         public string Description { get; set; } = "";
     }
 
     public sealed class OverviewRotationCombo
     {
-        /// <summary>"*" for the first member's combo, "**" for a second one, in step order.</summary>
         public string Marker { get; set; } = "*";
         public string MemberName { get; set; } = "";
         public string Text { get; set; } = "";
     }
 
-    /// <summary>Another character's team that includes this one: the host, the team's name and this character's role.</summary>
     public sealed class OverviewTeamHost
     {
         public string HostId { get; set; } = "";
-        /// <summary>English, like every character name.</summary>
         public string HostName { get; set; } = "";
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
         public string TeamName { get; set; } = "";
-        /// <summary>This character's role in the host's team, "" when the data names none.</summary>
         public string Role { get; set; } = "";
         /// <summary>The rank the host's team assumes for this character (0..6), null when it does not matter.</summary>
         public int? Rank { get; set; }
-        /// <summary><see cref="Rank"/> with the game's letter ("C1"); "" when there is none.</summary>
         public string RankLabel { get; set; } = "";
     }
 
     /// <summary>A stat value to aim for. The numbers stay raw: the view writes them in the interface's language.</summary>
     public sealed class OverviewStatGoal
     {
-        /// <summary>The stat as the game names it (English), the percent stats by their short names ("ATK%").</summary>
         public string Stat { get; set; } = "";
         public double? Min { get; set; }
         public double? Max { get; set; }
-        /// <summary>"%" or "".</summary>
         public string Unit { get; set; } = "";
-        /// <summary>More is fine: the value ends in "+".</summary>
         public bool Open { get; set; }
-        /// <summary>A short line under the value in both languages, either may be empty.</summary>
         public AiLocalized Note { get; set; } = AiLocalized.Empty;
 
-        /// <summary>"2,500–3,000+" in English, "2 500–3 000+" in Polish (<see cref="StatGoalFormat"/>).</summary>
         public string ValueFor(string language) => StatGoalFormat.Value(Min, Max, Unit, Open, language);
     }
 
-    /// <summary>One recommended slot of N pieces with its alternatives, e.g. 4 pieces: A or B.</summary>
     public sealed class OverviewSetGroup
     {
         public int Pieces { get; set; }
@@ -235,16 +208,14 @@ namespace GI_Subtitles.Services.Characters
     {
         public string SlotKey { get; set; } = "";
         public string Slot { get; set; } = "";
-        /// <summary>Translated stat names; <see cref="EnglishStats"/> holds what the game shows.</summary>
         public IReadOnlyList<string> Stats { get; set; } = Array.Empty<string>();
         public IReadOnlyList<string> EnglishStats { get; set; } = Array.Empty<string>();
     }
 
     public sealed class OverviewWeapon
     {
-        /// <summary>Translated name when the pack has one, else English.</summary>
+        public string Id { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>The name the game shows; "" in hand-built models, where <see cref="Name"/> stands in.</summary>
         public string EnglishName { get; set; } = "";
         public string EnglishPassiveName { get; set; } = "";
         public string IconUrl { get; set; }
@@ -255,37 +226,30 @@ namespace GI_Subtitles.Services.Characters
         public string Passive { get; set; } = "";
     }
 
-    /// <summary>Everything the overview view shows, already translated. No WPF types.</summary>
     public sealed class CharacterOverviewModel
     {
         internal (string Url, string Path)[] UnreadablePortraits { get; set; } = [];
         public string CharacterId { get; set; } = "";
         /// <summary>Wire id of the game the catalog came from ("genshin", "starrail", "zzz").</summary>
         public string Game { get; set; } = "";
-        /// <summary>The kit shown ("enhanced", "potential", "original"), or "" when the record has one kit.</summary>
         public string Variant { get; set; } = "";
-        /// <summary>Kits the player can switch between; empty for a plain record.</summary>
         public IReadOnlyList<string> Variants { get; set; } = Array.Empty<string>();
         /// <summary>English proper name; packs carry machine translations of names, never shown.</summary>
         public string Name { get; set; } = "";
         public string EnglishName { get; set; } = "";
-        /// <summary>The subtitles' Polish word for the protagonist title ("Podróżnik"), else "".</summary>
         public string NameGloss { get; set; } = "";
         /// <summary>English element label from the data ("Hydro", "Quantum"), for colours and filters.</summary>
         public string ElementKey { get; set; } = "";
         public string IconUrl { get; set; }
         public string IconPath { get; set; }
-        /// <summary>Full-body art; null when the game has no verified source.</summary>
         public string SplashUrl { get; set; }
         public string SplashPath { get; set; }
-        /// <summary>The updater's ambience image (AI, no likeness); null when there is none.</summary>
         public string AmbienceUrl { get; set; }
         public string AmbiencePath { get; set; }
         public string AmbienceAlt { get; set; } = "";
         /// <summary>Width / height of the ambience image, 0 when unknown.</summary>
         public double AmbienceAspect { get; set; }
-        /// <summary>Where the header's crop of the ambience image is centred (0 to 1 each way); the data's focal point
-        /// when it has one, else a little above the middle, where these scenes keep their subject.</summary>
+        // Crop coordinates range from 0 to 1. Subjects usually sit just above the middle.
         public double AmbienceFocalX { get; set; } = 0.5;
         public double AmbienceFocalY { get; set; } = DefaultFocalY;
         public const double DefaultFocalY = 0.42;
@@ -299,34 +263,31 @@ namespace GI_Subtitles.Services.Characters
         public IReadOnlyList<OverviewSetGroup> SetGroups { get; set; } = Array.Empty<OverviewSetGroup>();
         public IReadOnlyList<OverviewMainStat> MainStats { get; set; } = Array.Empty<OverviewMainStat>();
         public IReadOnlyList<string> SubStats { get; set; } = Array.Empty<string>();
-        /// <summary><see cref="SubStats"/> as the game names them.</summary>
         public IReadOnlyList<string> SubStatsEnglish { get; set; } = Array.Empty<string>();
         public IReadOnlyList<OverviewWeapon> Weapons { get; set; } = Array.Empty<OverviewWeapon>();
         public IReadOnlyList<string> Teammates { get; set; } = Array.Empty<string>();
         public IReadOnlyList<OverviewTeammate> TeammateCards { get; set; } = Array.Empty<OverviewTeammate>();
         /// <summary>Team comps, official first, then AI, then other sources.</summary>
         public IReadOnlyList<OverviewTeam> Teams { get; set; } = Array.Empty<OverviewTeam>();
-        /// <summary>Stat values to aim for, in the data's order; shown in the build section, empty when the data has none.</summary>
         public IReadOnlyList<OverviewStatGoal> StatGoals { get; set; } = Array.Empty<OverviewStatGoal>();
         public bool HasStatGoals => StatGoals.Count > 0;
-        /// <summary>Other characters' teams with a place for this one ("Gra też w drużynach"), the newest host first.</summary>
         public IReadOnlyList<OverviewTeamHost> TeamHosts { get; set; } = Array.Empty<OverviewTeamHost>();
         /// <summary>Skills to level first, English names in order; the game's order, else the AI's.</summary>
         public IReadOnlyList<string> Leveling { get; set; } = Array.Empty<string>();
         public bool LevelingIsAi { get; set; }
 
-        // Tips tab (Phase C3)
         public IReadOnlyList<OverviewHighlight> Highlights { get; set; } = Array.Empty<OverviewHighlight>();
         public IReadOnlyList<OverviewMaterial> MaterialsAscension { get; set; } = Array.Empty<OverviewMaterial>();
         public IReadOnlyList<OverviewMaterial> MaterialsSkills { get; set; } = Array.Empty<OverviewMaterial>();
         public IReadOnlyList<OverviewLink> Links { get; set; } = Array.Empty<OverviewLink>();
         public IReadOnlyList<OverviewGuideSection> Guide { get; set; } = Array.Empty<OverviewGuideSection>();
-        /// <summary>The character's own page on kaption.one for a Polish interface (<see cref="CharacterPageLink"/>).</summary>
+        /// <summary>The site's long build guide, null until it is read and for a character without one.</summary>
+        public OverviewBuildGuide BuildGuide { get; set; }
+        /// <summary>The file <see cref="BuildGuide"/> was made from, to tell a new one.</summary>
+        internal string BuildGuideBody { get; set; }
         public string PageUrlPl { get; set; } = "";
-        /// <summary>The same page for any other interface language (the site's English page).</summary>
         public string PageUrlEn { get; set; } = "";
 
-        /// <summary>The page for <paramref name="uiLanguage"/>, else the other language's, else "".</summary>
         public string PageUrlFor(string uiLanguage)
         {
             string preferred = CharacterPageLink.IsPolish(uiLanguage) ? PageUrlPl : PageUrlEn;
@@ -335,7 +296,6 @@ namespace GI_Subtitles.Services.Characters
         public bool HasTips => Highlights.Count > 0 || Links.Count > 0 || Guide.Count > 0 ||
                                MaterialsAscension.Count > 0 || MaterialsSkills.Count > 0;
         public bool HasOfficialBuild { get; set; }
-        /// <summary>A build is shown: the official one, or else an AI suggestion.</summary>
         public bool HasBuild { get; set; }
         public bool BuildIsAi { get; set; }
         public string BuildNote { get; set; } = "";
@@ -395,7 +355,7 @@ namespace GI_Subtitles.Services.Characters
             return new string('★', Math.Min(rarity, 6));
         }
 
-        /// <param name="variant">Kit to show; null = the game's default for that record.</param>
+        // A null variant selects the default kit.
         public static CharacterOverviewModel Build(CharacterRecord record, CharacterCatalog catalog, ITranslationLookup lookup,
                                                    string variant = null)
         {
@@ -429,7 +389,6 @@ namespace GI_Subtitles.Services.Characters
                 return GameTextFormatter.StripMarkup(GameTextFormatter.FillFromParams(g.Template, translated, g.Params));
             }
 
-            // The pack had nothing for this text (the English stays on screen).
             bool Untranslated(GameText g) =>
                 g != null && !string.IsNullOrWhiteSpace(g.Template) && Exact(g.Template) == null;
 
@@ -438,7 +397,6 @@ namespace GI_Subtitles.Services.Characters
             string StatEnglish(string key) =>
                 catalog.Stats.TryGetValue(key ?? "", out string label) && !string.IsNullOrEmpty(label) ? label : key ?? "";
 
-            // Skill names in any text get the game's type marker after them: "Fluttering Hasode (E)".
             string[] markers = SkillMarkers.ForRecord(catalog.Game, record.Skills, chosen);
             var references = new List<SkillReference>();
             for (int i = 0; i < markers.Length; i++)
@@ -527,14 +485,15 @@ namespace GI_Subtitles.Services.Characters
                     Combine = choice.Combine,
                     Options = choice.Ids
                         .Where(id => catalog.Sets.ContainsKey(id))
-                        .Select(id => catalog.Sets[id])
-                        .Select(set => new OverviewSet
+                        .Select(id => (id, set: catalog.Sets[id]))
+                        .Select(x => new OverviewSet
                         {
-                            Name = T(set.Name),
-                            EnglishName = set.Name,
-                            IconUrl = catalog.IconUrl(IconKind.Set, set.Icon),
-                            Bonuses = set.Bonuses.Select(b => $"{b.Pieces}: {F(b.Text)}").ToList(),
-                            BonusItems = set.Bonuses.Select(b => new OverviewSetBonus { Pieces = b.Pieces, Text = F(b.Text) }).ToList(),
+                            Id = x.id,
+                            Name = T(x.set.Name),
+                            EnglishName = x.set.Name,
+                            IconUrl = catalog.IconUrl(IconKind.Set, x.set.Icon),
+                            Bonuses = x.set.Bonuses.Select(b => $"{b.Pieces}: {F(b.Text)}").ToList(),
+                            BonusItems = x.set.Bonuses.Select(b => new OverviewSetBonus { Pieces = b.Pieces, Text = F(b.Text) }).ToList(),
                         }).ToList(),
                 })
                 .Where(g => g.Options.Count > 0).ToList();
@@ -552,17 +511,18 @@ namespace GI_Subtitles.Services.Characters
 
             model.Weapons = build.Weapons
                 .Where(id => catalog.Weapons.ContainsKey(id))
-                .Select(id => catalog.Weapons[id])
-                .Select(w => new OverviewWeapon
+                .Select(id => (id, w: catalog.Weapons[id]))
+                .Select(x => new OverviewWeapon
                 {
-                    Name = T(w.Name),
-                    EnglishName = w.Name,
-                    EnglishPassiveName = w.PassiveName,
-                    IconUrl = catalog.IconUrl(IconKind.Weapon, w.Icon),
-                    Rarity = w.Rarity,
-                    RarityText = RarityText(catalog.Game, w.Rarity),
-                    PassiveName = T(w.PassiveName),
-                    Passive = F(w.Passive),
+                    Id = x.id,
+                    Name = T(x.w.Name),
+                    EnglishName = x.w.Name,
+                    EnglishPassiveName = x.w.PassiveName,
+                    IconUrl = catalog.IconUrl(IconKind.Weapon, x.w.Icon),
+                    Rarity = x.w.Rarity,
+                    RarityText = RarityText(catalog.Game, x.w.Rarity),
+                    PassiveName = T(x.w.PassiveName),
+                    Passive = F(x.w.Passive),
                 }).ToList();
 
             var mates = build.Teammates.Select(catalog.Find).Where(c => c != null).ToList();
@@ -582,8 +542,8 @@ namespace GI_Subtitles.Services.Characters
             return model;
         }
 
-        // Every name a player has to find in the game's UI reads as the game shows it (English), the translation
-        // below it as a gloss; skill names carry their type marker. Explanations stay translated.
+        // Use in-game English names with skill markers so players can locate them.
+        // Translate the explanations.
         private static void FillTips(CharacterOverviewModel model, CharacterRecord record, CharacterCatalog catalog,
                                      Func<string, string> T, Func<int, string> skillRef, Func<string, int, string> annotate)
         {
@@ -603,10 +563,12 @@ namespace GI_Subtitles.Services.Characters
                         Text = string.Join(" + ", shown.Select(o => EnglishOr(o.EnglishName, o.Name))),
                         Gloss = Gloss(shown.Select(o => (EnglishOr(o.EnglishName, o.Name), o.Name)), " + "),
                         IconUrl = g.Options[0].IconUrl,
+                        ItemId = g.Options[0].Id,
+                        IsCombination = g.Combine,
                         IsAi = model.BuildIsAi,
                     });
                 }
-                // Percent stats read as the game's short names ("ATK%"), which need no gloss (lead's rule).
+                // Short percentage labels like ATK% need no gloss.
                 var primaries = model.MainStats.Where(m => m.Stats.Count > 0)
                     .Select(m => (English: GI_Subtitles.Views.CharacterOverviewViewModel.ShortStatName(m.EnglishStats.Count > 0 ? m.EnglishStats[0] : m.Stats[0]),
                                   Translated: m.Stats[0]))
@@ -629,25 +591,28 @@ namespace GI_Subtitles.Services.Characters
                         Text = EnglishOr(w.EnglishName, w.Name),
                         Gloss = Gloss(new[] { (EnglishOr(w.EnglishName, w.Name), w.Name) }, ""),
                         IconUrl = w.IconUrl,
+                        ItemId = w.Id,
                         IsAi = model.BuildIsAi,
                     });
                 }
             }
             else if (priority != null)
             {
-                var set = priority.Sets.Where(catalog.Sets.ContainsKey).Select(id => catalog.Sets[id]).FirstOrDefault();
+                string setId = priority.Sets.FirstOrDefault(catalog.Sets.ContainsKey);
+                var set = setId == null ? null : catalog.Sets[setId];
                 if (set != null)
                     tips.Add(new OverviewHighlight
                     {
                         LabelKey = "Char_Tip_Set", Text = set.Name, Gloss = Gloss(new[] { (set.Name, T(set.Name)) }, ""),
-                        IconUrl = catalog.IconUrl(IconKind.Set, set.Icon), IsAi = true,
+                        IconUrl = catalog.IconUrl(IconKind.Set, set.Icon), ItemId = setId, IsAi = true,
                     });
-                var weapon = priority.Weapons.Where(catalog.Weapons.ContainsKey).Select(id => catalog.Weapons[id]).FirstOrDefault();
+                string weaponId = priority.Weapons.FirstOrDefault(catalog.Weapons.ContainsKey);
+                var weapon = weaponId == null ? null : catalog.Weapons[weaponId];
                 if (weapon != null)
                     tips.Add(new OverviewHighlight
                     {
                         LabelKey = "Char_Tip_Weapon", Text = weapon.Name, Gloss = Gloss(new[] { (weapon.Name, T(weapon.Name)) }, ""),
-                        IconUrl = catalog.IconUrl(IconKind.Weapon, weapon.Icon), IsAi = true,
+                        IconUrl = catalog.IconUrl(IconKind.Weapon, weapon.Icon), ItemId = weaponId, IsAi = true,
                     });
             }
 
@@ -689,14 +654,119 @@ namespace GI_Subtitles.Services.Characters
             }).ToList();
 
             var guide = PickAiText(record.Ai, t => t.Guide.Count > 0)?.Guide ?? Array.Empty<GuideSection>();
+            // "Build and why" speaks of its own first picks. Where the build table leads with others, the page would name two
+            // bests, so the part goes, as on the site (older-guide.ts).
+            bool Another(string tip, IReadOnlyList<string> picks) =>
+                tips.FirstOrDefault(t => t.LabelKey == tip)?.ItemId is { Length: > 0 } best && picks?.Count > 0 && picks[0] != best;
+            bool otherBest = priority != null && (Another("Char_Tip_Set", priority.Sets) || Another("Char_Tip_Weapon", priority.Weapons));
             model.Guide = guide.Select(s => new OverviewGuideSection
             {
                 Heading = GameTextFormatter.StripMarkup(s.Heading),
                 Body = annotate(GameTextFormatter.StripMarkup(s.Body), -1),
-            }).ToList();
+                Topic = TopicOf(s.Heading),
+            }).Where(s => !(otherBest && s.Topic == "build")).ToList();
 
             model.PageUrlPl = CharacterPageLink.For(record, catalog, "pl-PL");
             model.PageUrlEn = CharacterPageLink.For(record, catalog, "en-US");
+        }
+
+        // The guide's parts have the same headings on every page; the ranks part is named by the game's word for them
+        // (guide-topics.ts on the site).
+        private static string TopicOf(string heading)
+        {
+            string h = (heading ?? "").Trim().ToLowerInvariant();
+            if (h is "build and why" or "build i dlaczego taki") return "build";
+            return RankWords.Any(h.Contains) ? "ranks" : "";
+        }
+
+        private static readonly string[] RankWords = { "constellation", "konstelac", "eidolon", "mindscape", "resonance chain" };
+
+        /// <summary>
+        /// Joins the site's long build guide to the page (null takes it away). The build table decides what is best: the guide's
+        /// reasons for a set or a weapon are kept only when its first pick is the one the page already leads with, because the table
+        /// comes with the game's newest data and the guide can be a version behind. A way to play goes to the team with its members.
+        /// </summary>
+        internal static void AddGuide(CharacterOverviewModel model, BuildGuide guide, CharacterRecord record, CharacterCatalog catalog)
+        {
+            if (model == null) return;
+            model.BuildGuideBody = guide?.Body;
+            if (guide == null || record == null || catalog == null)
+            {
+                model.BuildGuide = null;
+                return;
+            }
+
+            string[] markers = SkillMarkers.ForRecord(catalog.Game, record.Skills, model.Variant);
+            var references = markers.Select((m, i) => new SkillReference(record.Skills[i].Name, m, i)).Where(r => r.Marker.Length > 0).ToList();
+            string Clean(string text) => SkillMarkers.Annotate(GameTextFormatter.StripMarkup(text ?? "").Trim(), references);
+            AiLocalized Both(AiLocalized v) => new AiLocalized { En = Clean(v?.En), Pl = Clean(v?.Pl) } is { IsEmpty: false } text ? text : AiLocalized.Empty;
+            List<AiLocalized> Lines(BuildGuide.Lines v)
+            {
+                string At(string[] list, int i) => i < list?.Length ? list[i] : "";
+                return Enumerable.Range(0, Math.Max(v?.En?.Length ?? 0, v?.Pl?.Length ?? 0))
+                    .Select(i => Both(new AiLocalized { En = At(v.En, i), Pl = At(v.Pl, i) })).Where(t => !t.IsEmpty).ToList();
+            }
+
+            OverviewGuidePick Weapon(string id, BuildGuide.Pick words = null) => id != null && catalog.Weapons.TryGetValue(id, out var w)
+                ? new OverviewGuidePick { Name = w.Name, IconUrl = catalog.IconUrl(IconKind.Weapon, w.Icon), Tag = Both(words?.Tag), When = Both(words?.Who) } : null;
+            OverviewGuidePick Set(string id, BuildGuide.Pick words = null) => id != null && catalog.Sets.TryGetValue(id, out var s)
+                ? new OverviewGuidePick { Name = s.Name, IconUrl = catalog.IconUrl(IconKind.Set, s.Icon), Tag = Both(words?.Tag), When = Both(words?.Who) } : null;
+
+            // A reason for four pieces of a set is not a reason for two of it beside two of another, so a combination has no "best" here.
+            string Best(string tip) => model.Highlights.FirstOrDefault(h => h.LabelKey == tip) is { IsCombination: false } h ? h.ItemId : "";
+            string bestSet = Best("Char_Tip_Set"), bestWeapon = Best("Char_Tip_Weapon");
+            (AiLocalized Why, List<OverviewGuidePick> Others) Compared(BuildGuide.Pick[] picks, string best, Func<string, BuildGuide.Pick, OverviewGuidePick> item)
+            {
+                // The first entry as the guide has it: in a damaged one the second must not pass for the best.
+                return best.Length == 0 || picks?.FirstOrDefault() is not { } first || first.Id != best ? (AiLocalized.Empty, [])
+                    : (Both(first.Text), picks.Skip(1).Where(p => p != null).Select(p => item(p.Id, p)).Where(p => p is { When.IsEmpty: false }).ToList());
+            }
+            var sets = Compared(guide.Sets, bestSet, Set);
+            var weapons = Compared(guide.Weapons, bestWeapon, Weapon);
+
+            int TeamOf(string[] members) => members == null ? -1
+                : model.Teams.ToList().FindIndex(t => !t.MissingFromCatalog && t.Members.Count == members.Length && t.Members.All(m => members.Contains(m.Id)));
+
+            var ways = new Dictionary<int, OverviewGuideWay>();
+            foreach (var w in guide.Variants ?? [])
+            {
+                if (w == null || TeamOf(w.Team) is not (>= 0 and var team) || Both(w.When).IsEmpty) continue;
+                var swaps = new List<OverviewGuidePick>();
+                if (!w.Main && w.Weapon != null && w.Weapon.Id != bestWeapon) swaps.Add(Weapon(w.Weapon.Id));
+                if (!w.Main && w.Set != bestSet) swaps.Add(Set(w.Set));
+                ways.TryAdd(team, new OverviewGuideWay
+                {
+                    When = Both(w.When), How = Both(w.How), Watch = Both(w.Watch), Swaps = swaps.Where(p => p != null).ToList(),
+                    Stats = w.Main ? [] : new[] { Both(w.MainStats), Both(w.Goals) }.Where(t => !t.IsEmpty).ToList(),
+                });
+            }
+
+            // Only the upgrades this character has: words about another would take the page's own advice away and put nothing there.
+            var ranks = model.Skills.Where(s => SkillMarkers.IsRankKind(s.Kind)).Select((s, i) => SkillMarkers.RankLetterOfKind(s.Kind) + (i + 1)).ToHashSet();
+            var budget = guide.F2p == null ? null : new OverviewGuideBudget
+            {
+                Weapon = Weapon(guide.F2p.Weapon), Set = Set(guide.F2p.Set), TeamIndex = TeamOf(guide.F2p.Team),
+                Text = Both(guide.F2p.Text), Skip = Lines(guide.F2p.Skip),
+            };
+            model.BuildGuide = new OverviewBuildGuide
+            {
+                Lead = Both(guide.Take?.Lead), Strengths = Lines(guide.Take?.Strengths), Weak = Lines(guide.Take?.Weak),
+                BuildIf = Both(guide.Take?.BuildIf), SkipIf = Both(guide.Take?.SkipIf),
+                SetWhy = sets.Why, OtherSets = sets.Others, WeaponWhy = weapons.Why, OtherWeapons = weapons.Others,
+                StatsLead = Both(guide.Stats?.Lead),
+                StatFacts = (guide.Stats?.Facts ?? []).Where(f => f != null).Select(f => new OverviewGuideFact { Label = Both(f.K), Text = Both(f.V) })
+                    .Where(f => !f.Text.IsEmpty).ToList(),
+                Leveling = Both(guide.Skills?.Text),
+                Buttons = Both(guide.Buttons),
+                // Its text speaks of the weapon and the set by name: with one this PC's data does not know, the whole part waits for the data.
+                Budget = budget is null or { Weapon: null, Set: null } || (guide.F2p.Weapon != null && budget.Weapon == null)
+                    || (guide.F2p.Set != null && budget.Set == null) ? null : budget,
+                RanksLead = Both(guide.Upgrades?.Lead),
+                Ranks = (guide.Upgrades?.Items ?? []).Where(r => r is { N: not null, Verdict: "pick" or "nice" or "skip" } && ranks.Contains(r.N) && !Both(r.Text).IsEmpty)
+                    .GroupBy(r => r.N, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => new OverviewGuideRank { Verdict = g.First().Verdict, Text = Both(g.First().Text) }, StringComparer.Ordinal),
+                Ways = ways,
+            };
         }
 
         private static string EnglishOr(string english, string translated) =>
@@ -713,8 +783,8 @@ namespace GI_Subtitles.Services.Characters
                 : "";
         }
 
-        // Members missing from the roster are dropped; a team needs two left to be worth showing. The order is the one the
-        // reverse index uses, so "the host's first team" is the first card on the host's page.
+        // Show teams with at least two known members.
+        // Keep card order consistent with the reverse index.
         private static IReadOnlyList<OverviewTeam> Teams(CharacterAi ai, CharacterCatalog catalog, Func<string, int, string> annotate,
                                                          string selfId) =>
             CharacterTeamIndex.ShownTeams(ai, catalog)
@@ -723,6 +793,7 @@ namespace GI_Subtitles.Services.Characters
                     MissingFromCatalog = t.Members.Any(id => catalog.Find(id) == null),
                     Name = GameTextFormatter.StripMarkup(t.Name.Pick()),
                     Source = t.Source,
+                    Slot = Array.IndexOf(SlotOrder, t.Slot) >= 0 ? t.Slot : "",
                     Why = annotate(GameTextFormatter.StripMarkup(t.Why.Pick()), -1),
                     Members = t.Members.Select(catalog.Find).Where(c => c != null).Select(c => new OverviewTeamMember
                     {
@@ -737,8 +808,7 @@ namespace GI_Subtitles.Services.Characters
                 })
                 .ToList();
 
-        // Every step's member must be on the roster, or the rotation is left out (never shown in part). A combo the page
-        // spells out gets a footnote marker per member, "*" then "**", in step order (as on the site).
+        // Omit the whole rotation if any member is missing. Number combo footnotes in turn order.
         private static IReadOnlyList<OverviewRotation> Rotations(AiTeam team, CharacterCatalog catalog, string selfId)
         {
             if (team.Rotations.Count == 0) return Array.Empty<OverviewRotation>();
@@ -819,10 +889,8 @@ namespace GI_Subtitles.Services.Characters
         private static readonly System.Text.RegularExpressions.Regex UltimateName =
             new System.Text.RegularExpressions.Regex(@"^Ultimate\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-        /// <summary>
-        /// The member's skill an input stands for, as on the site: E the first "skill", Q the first "ultimate", N the first
-        /// "basic" of its default kit; ZZZ files them as "special" and "chain", its Q being the chain named "Ultimate: …".
-        /// </summary>
+        // E, Q and N map to the first skill, ultimate and basic attack in the default kit.
+        // ZZZ uses special for E and the chain named “Ultimate: …” for Q.
         internal static CharacterSkill RotationSkill(string game, CharacterRecord member, string action)
         {
             if (member == null) return null;
@@ -849,9 +917,7 @@ namespace GI_Subtitles.Services.Characters
         private static string RankLabelOf(AiTeam team, string id, string game) =>
             RankOf(team, id) is int rank ? SkillMarkers.RankLabel(game, rank) : "";
 
-        // A goal's stat is a key of the section's catalog, like a build's main stats: shown as the game's short name of a
-        // percent stat ("ATK%") when the section has one, else as its label, exactly as the site does. A key the
-        // catalog lacks is skipped.
+        // Match the site with short percentage labels and skip unknown stat keys.
         private static IReadOnlyList<OverviewStatGoal> StatGoals(CharacterAi ai, CharacterCatalog catalog, Func<string, int, string> annotate)
         {
             if (ai == null || ai.StatGoals.Count == 0) return Array.Empty<OverviewStatGoal>();
@@ -873,7 +939,6 @@ namespace GI_Subtitles.Services.Characters
             return goals;
         }
 
-        // The reverse index, one row per host: who, which team, and this character's role in it.
         private static IReadOnlyList<OverviewTeamHost> TeamHosts(CharacterRecord record, CharacterCatalog catalog, Func<string, int, string> annotate) =>
             CharacterTeamIndex.HostsOf(catalog, record.Id)
                 .Select(h => new OverviewTeamHost
@@ -890,8 +955,7 @@ namespace GI_Subtitles.Services.Characters
 
         private static readonly string[] SlotOrder = { "best", "budget", "alternative", "upcoming", "earlier" };
 
-        // Genshin and Star Rail have no role text: the character's role in its best team stands in (slot order, then data
-        // order), as on the site.
+        // For Genshin and Star Rail use the role from the best team, ranked by slot then data order.
         private static string TeamRole(CharacterRecord record, CharacterCatalog catalog)
         {
             if (record.Ai == null) return "";
@@ -903,7 +967,6 @@ namespace GI_Subtitles.Services.Characters
             return team == null ? "" : GameTextFormatter.StripMarkup(team.Roles[record.Id].Pick());
         }
 
-        // Polish first (the only target language today), English as the fallback.
         private static AiText PickAiText(CharacterAi ai, Func<AiText, bool> has) =>
             ai == null ? null : ai.Pl != null && has(ai.Pl) ? ai.Pl : ai.En != null && has(ai.En) ? ai.En : null;
 

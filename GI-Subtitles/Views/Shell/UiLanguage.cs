@@ -7,22 +7,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// The interface language, Polish or English. The zh-CN and ja-JP dictionaries were removed on 2026-11-09; a
-    /// config that still names one reads as English (ConfigMigrations v5 rewrites it once).
-    /// Applies live: the string dictionaries are swapped at app level, so every DynamicResource follows.
-    /// </summary>
+    // Unsupported saved locales, including zh-CN and ja-JP, fall back to English.
     public static class UiLanguage
     {
         public const string Polish = "pl-PL", English = "en-US";
 
         public static event EventHandler Changed;
 
-        /// <summary>Polish when Windows speaks Polish, English otherwise.</summary>
         public static string FromWindows(string windowsDisplayLanguage) =>
             windowsDisplayLanguage != null && windowsDisplayLanguage.StartsWith("pl", StringComparison.OrdinalIgnoreCase) ? Polish : English;
 
-        /// <summary>pl-PL for Polish, en-US for anything else (null, an old zh-CN or ja-JP value, a typo).</summary>
         public static string Normalize(string culture) =>
             string.Equals(culture, Polish, StringComparison.OrdinalIgnoreCase) ? Polish : English;
 

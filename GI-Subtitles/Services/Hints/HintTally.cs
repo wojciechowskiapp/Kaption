@@ -4,11 +4,7 @@ using System.Linq;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>
-    /// What the hint card did in one run of translation, for one INFO line when the run stops.
-    /// Counts only: no text the player read, no
-    /// coordinates, and nothing leaves this PC.
-    /// </summary>
+    // Keep only local counts. Never log text or coordinates.
     public sealed class HintTally
     {
         /// <summary>A second press of the hide shortcut this soon after the echo undoes an accident.</summary>

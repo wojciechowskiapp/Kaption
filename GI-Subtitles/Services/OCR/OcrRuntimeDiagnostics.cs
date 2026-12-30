@@ -8,11 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.OCR
 {
-    /// <summary>
-    /// Recognises an ONNX Runtime native-load failure and gathers the evidence
-    /// needed to diagnose one. The runtime caches a failed type initializer for
-    /// the life of the process, so such a failure cannot be retried in-process.
-    /// </summary>
+    // .NET caches a failed ONNX Runtime type initializer for the rest of the process.
     internal static class OcrRuntimeDiagnostics
     {
         private const int MaxChainDepth = 32;
@@ -27,9 +23,7 @@ namespace GI_Subtitles.Services.OCR
             "0x8007[0-9A-F]{4}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>
-        /// True when <paramref name="error"/> or one of its inner exceptions is a
-        /// native-load failure of ONNX Runtime. <paramref name="detail"/> gets the
-        /// load error code ("0x8007045A"), or the managed HResult when the message has none.
+        /// Use the managed HResult when the loader message omits its error code.
         /// </summary>
         public static bool IsRuntimeUnavailable(Exception error, out string detail)
         {
@@ -60,10 +54,8 @@ namespace GI_Subtitles.Services.OCR
         }
 
         /// <summary>
-        /// Multi-line report on the runtime files, the libraries they need and the OS.
-        /// Cheap (no engine construction), never throws, and strips the user-profile
-        /// part of every path so it can travel in a crash event. No PC facts: it goes
-        /// out on the first consent text too (PcSnapshot has the graphics card).
+        /// Even the earliest consent permits this report.
+        /// Omit PC details and redact profile paths.
         /// </summary>
         public static string Probe()
         {
@@ -95,8 +87,6 @@ namespace GI_Subtitles.Services.OCR
             return report.ToString().TrimEnd();
         }
 
-        /// <summary>Text with every path under the user's profile rewritten to start
-        /// with a token, so no Windows user name leaves the machine.</summary>
         public static string SanitizePath(string text) => SanitizePath(
             text,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -138,8 +128,7 @@ namespace GI_Subtitles.Services.OCR
             return tryLoad ? description + "; " + DescribeLoad(path, reportModule: false) : description;
         }
 
-        // NativeLibrary.Load rather than TryLoad: its exception message carries
-        // the loader's reason and HRESULT, which TryLoad discards.
+        // TryLoad discards the loader's reason and HRESULT.
         private static string DescribeLoad(string library, bool reportModule)
         {
             IntPtr handle = IntPtr.Zero;

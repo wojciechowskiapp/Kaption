@@ -6,21 +6,13 @@ using GI_Subtitles.Services.Stamina;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The Start page's stamina card. It only draws a <see cref="StaminaCardView"/>; the reading comes from the capture
-    /// loop (MainWindow.Stamina.cs) through Config. The host handles the link (<see cref="OpenUrl"/>) and the two
-    /// switches: <see cref="ReadChanged"/> is the player's consent to read the number off the game screen.
-    /// </summary>
     public partial class StaminaCard : UserControl
     {
         private bool _applying;
         private string _timerUrl;
 
-        /// <summary>The timer link was clicked.</summary>
         public event Action<string> OpenUrl;
-        /// <summary>The player switched reading on (true) or off.</summary>
         public event Action<bool> ReadChanged;
-        /// <summary>The player switched the "almost full" notice on or off.</summary>
         public event Action<bool> NoticeChanged;
 
         public StaminaCard()
@@ -30,7 +22,6 @@ namespace GI_Subtitles.Views
 
         public StaminaCardView Current { get; private set; }
 
-        /// <summary>Shows <paramref name="view"/>, or hides the card for a game the app cannot read.</summary>
         public void Apply(StaminaCardView view)
         {
             Current = view;

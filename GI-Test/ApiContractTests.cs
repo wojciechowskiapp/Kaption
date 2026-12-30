@@ -1,5 +1,4 @@
-// The app's fixtures of the Worker API against contracts/api/*.schema.json, the schemas the Worker's own answers are
-// checked against in the private repository: a sample that drifts from the real answer fails here, not in production.
+// App fixtures must match the JSON schemas used to check Worker responses.
 
 using System;
 using System.Collections.Concurrent;
@@ -23,11 +22,11 @@ namespace GI_Test
         private const string LicenseFiles = "license-files.schema.json";
         private const string HeartbeatRequest = "license-heartbeat-request.schema.json";
 
-        // One build per schema: every schema registers its $id, and a second build of the same id is not needed.
+        // Building a schema registers its $id, so build it only once.
         private static readonly ConcurrentDictionary<string, JsonSchema> Schemas = new();
 
-        // The public source mirror carries no contracts/ (it also holds private files), so there these checks skip. Here,
-        // not in Root() or ContractsDir(): TheCheckBites and ABadTimestampAloneFails would catch it as the wrong exception.
+        // Public checkouts omit contracts. Skip here so a negative test cannot mistake the skip
+        // for a validation error.
         [TestInitialize]
         public void TheContractsAreInThisCheckout()
         {
@@ -47,7 +46,6 @@ namespace GI_Test
         private static JsonSchema Schema(string file) =>
             Schemas.GetOrAdd(file, f => JsonSchema.FromText(File.ReadAllText(Path.Combine(ContractsDir(), f))));
 
-        /// <summary>Fails with every error of the body, each with its place in the body, so one run shows the whole drift.</summary>
         private static void AssertMatches(string schemaFile, string json, string label)
         {
             using var doc = JsonDocument.Parse(json);
@@ -113,13 +111,11 @@ namespace GI_Test
         [TestMethod]
         public void HeartbeatRequests_MatchTheContract()
         {
-            // What the app sends today, and the sample of an opt-in usage batch (the Worker drops what breaks it).
             var today = new GI_Subtitles.Services.Network.HeartbeatRequest(600);
             AssertMatches(HeartbeatRequest, JsonSerializer.Serialize(today, today.GetType(), JsonDefaults.IgnoreNulls), "HeartbeatRequest(600)");
             AssertMatches(HeartbeatRequest, Fixture("license-heartbeat-request.sample.json"), "Fixtures/api/license-heartbeat-request.sample.json");
 
-            // Everything this app can count, in every game and from two days: one bad item and the server drops it, one
-            // bad batch and it drops them all.
+            // The Worker drops invalid items individually but rejects a malformed batch in full.
             var folder = Directory.CreateTempSubdirectory("kaption-usage-contract-");
             try
             {
@@ -130,7 +126,7 @@ namespace GI_Test
                 int expected = 0;
                 for (int day = 0; day < 2; day++, now = now.AddDays(1))
                 {
-                    counts.AddDaily(items.First(i => i.Event == "app_day")); // starts the new day
+                    counts.AddDaily(items.First(i => i.Event == "app_day"));
                     foreach (string game in games)
                     {
                         counts.SetGame(game);
@@ -139,6 +135,7 @@ namespace GI_Test
                     expected += items.Sum(i => i.Game == GI_Subtitles.Services.Usage.UsageGame.None ? 1 : games.Count);
                 }
                 int sent = 0;
+                GI_Subtitles.Services.Network.UsagePayload fullestUsage = null;
                 while (counts.Take() is { } batch)
                 {
                     var request = new GI_Subtitles.Services.Network.HeartbeatRequest(600, batch.Payload);
@@ -146,8 +143,28 @@ namespace GI_Test
                     AssertMatches(HeartbeatRequest, json, "a usage batch");
                     Assert.IsLessThan(16 * 1024, json.Length, "the server does not read a larger body");
                     sent += batch.Payload.Events.Count;
+                    if (JsonSerializer.Serialize(batch.Payload).Length > JsonSerializer.Serialize(fullestUsage).Length) fullestUsage = batch.Payload;
                 }
                 Assert.AreEqual(expected, sent);
+
+                // A day of play past every bound: the server drops a row that breaks one.
+                var date = new DateOnly(2026, 12, 23);
+                var days = new GI_Subtitles.Services.Usage.AccountDays(folder.FullName, () => true);
+                days.Answered("player", null, on: true, stored: false);
+                for (int hour = 0; hour < 24; hour++) days.Played("player", "endfield", date, hour, 7300);
+                for (int line = 0; line < 50_100; line++) days.Line("player", "endfield", date, line < 60 ? $"chr_{line:0000}_xy" : "chr_0004_pelica");
+                for (int quick = 0; quick < 10_100; quick++) days.QuickTranslation("player", "endfield", date);
+                var play = new GI_Subtitles.Services.Network.HeartbeatRequest(600, days: days.Take("player", "pc", date).Days);
+                AssertMatches(HeartbeatRequest, JsonSerializer.Serialize(play, play.GetType(), JsonDefaults.IgnoreNulls), "a day of play");
+
+                // The longest call: 40 days, each at every bound, beside a full batch of usage counts.
+                var fullest = new GI_Subtitles.Services.Network.PlayDay("2026-12-23", "endfield", 86_400, 50_000, 10_000,
+                    Enumerable.Repeat(120, 24).ToArray(), Enumerable.Range(1000, 30).ToDictionary(i => $"chr_{i}_{new string('x', 16)}", _ => 50_000));
+                var longest = new GI_Subtitles.Services.Network.HeartbeatRequest(3600, fullestUsage,
+                    Enumerable.Repeat(fullest, GI_Subtitles.Services.Usage.AccountDays.MaxRows).ToArray());
+                string call = JsonSerializer.Serialize(longest, longest.GetType(), JsonDefaults.IgnoreNulls);
+                AssertMatches(HeartbeatRequest, call, "the longest call");
+                Assert.IsLessThan(64 * 1024, call.Length, "the server does not read a larger body");
             }
             finally { folder.Delete(true); }
         }
@@ -164,7 +181,7 @@ namespace GI_Test
         [TestMethod]
         public void ABadTimestampAloneFails()
         {
-            // Times are patterns in the contracts (enforced); format validation is on too, should one use "format".
+            // Timestamp patterns are enforced even without a format keyword.
             const string badTime = """{"game":"genshin","checkedAt":"yesterday","active":[],"expired":[],"program":null}""";
             var e = Assert.ThrowsExactly<AssertFailedException>(() => AssertMatches(Codes, badTime, "bad time"));
             StringAssert.Contains(e.Message, "/checkedAt");

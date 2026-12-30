@@ -24,12 +24,11 @@ namespace GI_Subtitles.Services.Characters
         internal static bool OnOneMonitor(Rectangle client) =>
             DialogueAreaPlacement.MonitorBounds().Any(m => m.Contains(client));
 
-        /// <summary>The game's window by its process; the tests count the calls through it.</summary>
         internal static Func<GameRegionProfile, (GameWindowState State, GameWindowDetector.WindowInfo? Window)> FindClient { get; set; } =
             GameWindowDetector.FindGameClient;
 
-        // Never accept the title fallback. FindGameClient verifies the process, and for shared launchers the title too.
-        // The scan is an experiment: while its switch is off no game is looked for, whoever asks.
+        // Require the game process and check titles for shared launchers.
+        // Never locate a game with scanning disabled.
         internal static (GameWindowState State, IntPtr Handle) FindGame(string game)
         {
             if (!ExperimentSwitches.ScreenScanOn) return (GameWindowState.NotFound, IntPtr.Zero);

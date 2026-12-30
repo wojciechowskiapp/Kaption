@@ -15,7 +15,6 @@ namespace GI_Subtitles.Views
             AddOptions(Frames, PlayerAvatar.FrameKeys);
         }
 
-        // Use the very same catalog and renderer as the transcript. Accessory previews follow the chosen face.
         private void AddOptions(ListBox list, IReadOnlyList<string> keys)
         {
             for (int i = 0; i < keys.Count; ++i)

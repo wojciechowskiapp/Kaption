@@ -26,10 +26,7 @@ namespace GI_Subtitles.Services.Characters
             };
         }
 
-        /// <summary>
-        /// The guide lineups that fit, fewest missing first. With nothing saved yet every fitting lineup comes back in
-        /// the guides' own order, none owned, so a new player sees the season's teams before picking characters.
-        /// </summary>
+        // With no saved roster, show all eligible teams in guide order without assuming ownership.
         internal static IReadOnlyList<EndgameTeam> Find(EndgameMode mode, EndgameBoss boss, CharacterCatalog catalog,
             IReadOnlyCollection<string> owned, string language)
         {

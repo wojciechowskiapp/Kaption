@@ -11,13 +11,10 @@ using GI_Subtitles.Services.Community;
 
 namespace GI_Subtitles.Core.Config
 {
-    /// <summary>
-    /// Configuration management class
-    /// </summary>
     public static class Config
     {
-        // KAPTION_CONFIG_DIR is for tests: they point the settings at a temporary folder, never a real profile.
-        // The E2E mode's folder wins over it, so an inherited override cannot pull the suite's app elsewhere.
+        // E2E isolation takes precedence over an inherited test directory
+        // to protect the player's profile.
         private static readonly string SettingsFolder =
             GI_Subtitles.Common.E2EMode.IsActive ? Services.Data.GameDataPaths.Root
             : Environment.GetEnvironmentVariable("KAPTION_CONFIG_DIR") is string dir && dir.Length > 0
@@ -25,17 +22,13 @@ namespace GI_Subtitles.Core.Config
                 : Services.Data.GameDataPaths.Root;
         private static readonly string SettingsFile = Path.Combine(SettingsFolder, "Config.json");
 
-        /// <summary>The settings file this process reads and writes (tests check what lands there).</summary>
         internal static string SettingsFilePath => SettingsFile;
         // Declared after SettingsFile: static initializers run in order.
         private static readonly SettingsStore Store = new SettingsStore(SettingsFile);
         private static readonly Dictionary<string, JsonNode> _settings = Store.Values;
         private static readonly object _settingsLock = Store.Gate;
 
-        /// <summary>
-        /// True when Config.json is there but could not be read at this start (something held it): the run uses defaults
-        /// and saves nothing, so the player's file is read again at the next start.
-        /// </summary>
+        // Never save defaults over settings that could not be read at startup.
         public static bool SettingsUnreadable => Store.WritesHeld;
 
         internal static readonly JsonDocumentOptions ParseOptions = new JsonDocumentOptions
@@ -44,11 +37,7 @@ namespace GI_Subtitles.Core.Config
             AllowTrailingCommas = true,
         };
 
-        /// <summary>
-        /// Config.json is hand-editable, so a numeric setting may legitimately
-        /// arrive quoted; <see cref="JsonNumberHandling.AllowReadingFromString"/>
-        /// keeps those files loading.
-        /// </summary>
+        // Hand-edited settings can contain quoted numbers.
         private static readonly JsonSerializerOptions ReadOptions = new JsonSerializerOptions(JsonDefaults.Options)
         {
             NumberHandling = JsonNumberHandling.AllowReadingFromString,
@@ -67,7 +56,6 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        /// <summary>What <see cref="ReadSettings"/> did with a settings file.</summary>
         internal enum LoadOutcome
         {
             Loaded,
@@ -75,26 +63,19 @@ namespace GI_Subtitles.Core.Config
             Empty,
             SetAside,
             Broken,
-            /// <summary>Config.json is missing and the save that should be in its place could not be read: kept, nothing saved this run.</summary>
+            // An interrupted save could not be restored.
             Unrestored,
-            /// <summary>Config.json is there but could not be opened or read after a few tries: nothing saved this run.</summary>
+            // The existing file could not be read after retries.
             Unreadable,
-            /// <summary>Config.json does not parse and could be neither moved nor copied aside: nothing saved this run.</summary>
+            // The malformed file could not be backed up.
             NotKept,
         }
 
         private const int ReadAttempts = 5;           // about a second in all: 100 + 200 + 300 + 400 ms between tries
         private const int ReadRetryStepMs = 100;
 
-        /// <summary>
-        /// Reads <paramref name="file"/> into <paramref name="into"/>. For the settings file, never destroys the last
-        /// copy of the player's settings: a save that did not finish is restored first, the newest one that parses (one
-        /// that cannot be read is <see cref="LoadOutcome.Unrestored"/>: settings start from defaults, that file is kept and
-        /// this run saves nothing, see <see cref="AtomicFile.RestoreInterruptedSave"/>); a file that cannot be opened is
-        /// <see cref="LoadOutcome.Unreadable"/>, left as it is; and a file that opens but does not parse is set aside as
-        /// <c>Config.json.bad</c> before anything writes a new one (<see cref="LoadOutcome.NotKept"/> when no copy could be
-        /// kept).
-        /// </summary>
+        // Recover the newest valid interrupted save before creating a file.
+        // Preserve the last copy on any failure.
         internal static LoadOutcome ReadSettings(string file, bool isSettingsFile, Dictionary<string, JsonNode> into, object gate)
         {
             // The read itself decides "missing": File.Exists says false for a file it is denied, too.
@@ -106,12 +87,11 @@ namespace GI_Subtitles.Core.Config
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 if (!isSettingsFile) return LoadOutcome.Missing;
-                // A save whose swap failed leaves its new copy in a temp file and no Config.json: take that copy back.
+                // A failed swap can leave the temporary file as the only copy.
                 switch (AtomicFile.RestoreInterruptedSave(file, IsSettingsDocument))
                 {
                     case AtomicFile.RestoreResult.Unreadable: return LoadOutcome.Unrestored;
                     case AtomicFile.RestoreResult.NothingToRestore: return LoadOutcome.Missing;
-                    // Restored, or AlreadyThere (another start put it back first): read what is in place now.
                 }
                 try
                 {
@@ -125,7 +105,7 @@ namespace GI_Subtitles.Core.Config
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Expected and self-healing (something holds the file): a warning, never an error report.
+                // Temporary locks should not trigger crash reports.
                 Logger.Log.Warn($"{Path.GetFileName(file)} could not be read ({ex.Message}); it is left as it is.");
                 return LoadOutcome.Unreadable;
             }
@@ -148,8 +128,7 @@ namespace GI_Subtitles.Core.Config
             catch (Exception ex)
             {
                 Logger.Log.Error(ex);
-                // A partial file still holds most settings: keep it for the player (or support) instead of letting the
-                // next save write over it. An empty one holds nothing worth keeping.
+                // Preserve partial settings for recovery. Empty files have nothing to recover.
                 if (isSettingsFile && !string.IsNullOrWhiteSpace(json))
                 {
                     if (AtomicFile.SetAside(file))
@@ -157,8 +136,7 @@ namespace GI_Subtitles.Core.Config
                         Logger.Log.Warn($"{Path.GetFileName(file)} did not read and was kept as {Path.GetFileName(file)}.bad; settings start from defaults.");
                         return LoadOutcome.SetAside;
                     }
-                    // Held so it cannot be moved: keep what was read instead. Nothing is saved over it at load (the swap
-                    // would fail while it is held); a later save may replace it, the copy stays.
+                    // If the file cannot be moved, back up the bytes already read.
                     if (AtomicFile.KeepCopyAside(file, json) is string copy)
                     {
                         Logger.Log.Warn($"{Path.GetFileName(file)} did not read and a copy was kept as {Path.GetFileName(copy)}; settings start from defaults.");
@@ -172,8 +150,7 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        // A sharing violation, a denied open or a transient I/O error clears within moments when a scanner or a backup
-        // holds the file; anything still failing after the last try is the caller's to report.
+        // Scanners and backup tools can briefly deny access.
         private static string ReadWithRetries(string file)
         {
             for (int attempt = 1; ; attempt++)
@@ -191,7 +168,7 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        /// <summary>True when <paramref name="utf8"/> is what <see cref="ReadSettings"/> would load: one JSON object.</summary>
+        // Settings must be a single JSON object.
         internal static bool IsSettingsDocument(byte[] utf8)
         {
             try
@@ -206,7 +183,6 @@ namespace GI_Subtitles.Core.Config
 
         public static void Save() => Store.Save();
 
-        /// <summary>The text <see cref="Save"/> writes for these settings (the player-file tests pin it).</summary>
         internal static string ToText(IEnumerable<KeyValuePair<string, JsonNode>> settings)
         {
             var jo = new JsonObject();
@@ -221,18 +197,47 @@ namespace GI_Subtitles.Core.Config
         {
             lock (_settingsLock)
             {
-                return _settings.TryGetValue(key, out var token) ? ValueOf(token, key, defaultValue) : defaultValue;
+                if (!_settings.TryGetValue(key, out var token) || token == null) return defaultValue;
+                if (!Parsed<T>.Kept) return ValueOf(token, key, defaultValue);
+                if (Parsed<T>.Values.TryGetValue(key, out var kept) && ReferenceEquals(kept.Token, token)) return kept.Value;
+                if (!TryParse(token, key, out T value)) return defaultValue;
+                Parsed<T>.Values[key] = (token, value);
+                return value;
             }
         }
 
-        /// <summary>One stored value as <see cref="Get{T}"/> reads it (the player-file tests read samples through it).</summary>
+        // The reading loop asks for its pacing many times a second: a value is parsed once, and again only after it changed.
+        private static class Parsed<T>
+        {
+            public static readonly bool Kept = typeof(T).IsPrimitive || typeof(T) == typeof(string);
+            public static readonly Dictionary<string, (JsonNode Token, T Value)> Values = [];
+        }
+
         internal static T ValueOf<T>(JsonNode token, string key, T defaultValue)
         {
-            if (token == null) return defaultValue;
-            try { return token.Deserialize<T>(ReadOptions); }
-            catch (Exception ex) { Logger.Log.Error($"Config.Get<{typeof(T).Name}>(\"{key}\") failed: {ex.Message}"); }
-            return defaultValue;
+            return token != null && TryParse(token, key, out T value) ? value : defaultValue;
         }
+
+        private static bool TryParse<T>(JsonNode token, string key, out T value)
+        {
+            try
+            {
+                value = token.Deserialize<T>(ReadOptions);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Error($"Config.Get<{typeof(T).Name}>(\"{key}\") failed: {ex.Message}");
+                value = default;
+                return false;
+            }
+        }
+
+        internal static void SetDeferred<T>(string key, T value) =>
+            Store.SetDeferred(key, JsonSerializer.SerializeToNode(value, JsonDefaults.Options));
+
+        /// <summary>True when everything set so far is on the disk.</summary>
+        internal static bool FlushPending() => Store.FlushPending();
 
         public static void Set<T>(string key, T value)
         {
@@ -243,10 +248,7 @@ namespace GI_Subtitles.Core.Config
             Save();
         }
 
-        /// <summary>
-        /// Sets several keys and writes the file once, so values that belong together (a reading and what is owed
-        /// for it) are never on disk one without the other. A null value removes its key.
-        /// </summary>
+        // Save related values atomically. Null removes a key.
         public static void SetMany(IEnumerable<KeyValuePair<string, object>> values)
         {
             if (values == null) return;
@@ -261,12 +263,7 @@ namespace GI_Subtitles.Core.Config
             Save();
         }
 
-        /// <summary>
-        /// True when <paramref name="key"/> is explicitly present in Config.json.
-        /// Use this to distinguish "user has not touched this setting" (fall back
-        /// to per-game profile defaults) from "user has explicitly pinned a
-        /// value" (honour it regardless of profile recommendation).
-        /// </summary>
+        // An explicit value overrides the profile default for every game.
         public static bool Has(string key)
         {
             lock (_settingsLock)
@@ -275,11 +272,6 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        /// <summary>
-        /// Remove a key from Config. Used by one-shot migrations that want to
-        /// revert an install to the "never touched this setting" state so the
-        /// game-profile default can take over. No-op when the key is absent.
-        /// </summary>
         public static void Remove(string key)
         {
             bool removed;

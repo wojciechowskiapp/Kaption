@@ -6,10 +6,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views.Shell;
 
-/// <summary>
-/// The first-visit cards this player is done with. No key means Kaption was set up before the cards existed: that
-/// player knows Characters already and can still get the one about lessons.
-/// </summary>
+// Missing state means an existing player who already knows Characters
+// but can still receive the lesson introduction.
 internal static class IntroMemory
 {
     public const string Key = "Ui.IntrosSeen";
@@ -26,7 +24,7 @@ internal static class IntroMemory
         Logger.Log.Info($"Intro {id}: {why}.");
     }
 
-    /// <summary>A first setup has just finished. A list from an earlier one stays: a card that was closed never comes back.</summary>
+    // Repeating setup must not restore dismissed introductions.
     public static void NewPlayer()
     {
         if (!Config.Has(Key)) Config.Set(Key, Array.Empty<string>());

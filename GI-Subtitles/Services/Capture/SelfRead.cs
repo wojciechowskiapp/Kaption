@@ -4,24 +4,19 @@ using GI_Subtitles.Services.Translation;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// Did the app just read its own subtitle? With the panel over the game's text that must never happen, and the read
-    /// check (<see cref="OverlayReadCheck"/>) proves it at a start; this is the watch between checks. The text just read
-    /// is compared with the line on screen: the app's own line read back was 0.97 to 1.00 like the line shown, the
-    /// game's English at most 0.26 like any Polish line (eight lines measured),
-    /// so 0.8 leaves room on both sides. Nothing here allocates: it runs once per read.
+    /// On eight lines, self-reads scored 0.97–1.00 and English against Polish at most 0.26.
+    /// A threshold of 0.8 allows OCR errors. Keep this per-read check allocation-free.
     /// </summary>
     public static class SelfRead
     {
-        /// <summary>A line shorter than this, in letters and digits, matches too much by chance to be evidence.</summary>
+        /// <summary>Short lines match too often by chance.</summary>
         public const int MinLetters = 12;
-        /// <summary>One minus the edit distance over the line's length.</summary>
         public const double MinSimilarity = 0.8;
         private const int MaxLetters = 512;
 
         /// <summary>
-        /// True when <paramref name="read"/> is the line on screen (<paramref name="shown"/>) read back. A line that is
-        /// like the read it came from (<paramref name="source"/>: a name, a line the pack left in English) is never
-        /// evidence, because reading the game gives the same text; neither is a line with no such read (a prediction).
+        /// Predictions lack a source. Names and untranslated lines can match
+        /// the game itself, so neither proves a self-read.
         /// </summary>
         public static bool Looks(ReadOnlySpan<char> read, ReadOnlySpan<char> shown, ReadOnlySpan<char> source)
         {
@@ -31,10 +26,7 @@ namespace GI_Subtitles.Services.Capture
             return !Holds(origin, line) && Holds(text, line);
         }
 
-        /// <summary>
-        /// Whether <paramref name="text"/> is <paramref name="line"/> or has it inside, give or take the edits a read
-        /// makes. A read is often longer than the line: the speaker's name is read before it, or more text after it.
-        /// </summary>
+        // Allow surrounding text such as a speaker name.
         private static bool Holds(ReadOnlySpan<char> text, ReadOnlySpan<char> line)
         {
             float allowed = (float)((1 - MinSimilarity) * line.Length);
@@ -44,7 +36,6 @@ namespace GI_Subtitles.Services.Capture
             return false;
         }
 
-        /// <summary>Letters and digits in lower case, as many as fit.</summary>
         private static ReadOnlySpan<char> Letters(ReadOnlySpan<char> text, Span<char> into)
         {
             int n = 0;
@@ -58,22 +49,14 @@ namespace GI_Subtitles.Services.Capture
         }
     }
 
-    /// <summary>
-    /// Counts own lines read in a row: one can be a coincidence, two are the app reading itself. It keeps the read the
-    /// line on screen came from, because that is what tells an own line from a line the game shows in the same words.
-    /// </summary>
+    /// <summary>Remembers what the line on screen was translated from, to tell the app's own line from the game's.</summary>
     public sealed class SelfReadTripwire
     {
-        public const int HitsInARow = 2;
-        private int _inARow;
         private string _source;
 
         /// <summary>
-        /// The subtitle tick decided what is on screen. A new line: the read that gave it is its source, and a line
-        /// nothing was read for (a prediction) has none. The same line as before keeps the source it has, whatever is
-        /// read after it: were the app's own line read back and matched to the same line again, taking that read as
-        /// the source would make the line "like its source" and nothing would ever count. Only a line without a
-        /// source takes the first read that gives it (a predicted line that the game's text then confirms).
+        /// Keep the original source for an unchanged subtitle. Replacing it with a self-read would hide the loop.
+        /// A prediction takes its first confirming read as the source.
         /// </summary>
         public void LineDecided(string read, bool readGaveTheLine, bool lineChanged)
         {
@@ -81,20 +64,6 @@ namespace GI_Subtitles.Services.Capture
             else if (readGaveTheLine && _source == null) _source = read;
         }
 
-        /// <summary>Takes one read. True when it is the second own line in a row (or a later one, until <see cref="Reset"/>).</summary>
-        public bool Observe(ReadOnlySpan<char> read, ReadOnlySpan<char> shown)
-        {
-            // Nothing read counts neither way: a quiet moment between two own lines does not clear the first.
-            if (read.IsWhiteSpace()) return false;
-            if (!SelfRead.Looks(read, shown, _source))
-            {
-                _inARow = 0;
-                return false;
-            }
-            return ++_inARow >= HitsInARow;
-        }
-
-        /// <summary>A new count; the source of the line on screen stays, as the line does.</summary>
-        public void Reset() => _inARow = 0;
+        public bool IsOwnLine(ReadOnlySpan<char> read, ReadOnlySpan<char> shown) => SelfRead.Looks(read, shown, _source);
     }
 }

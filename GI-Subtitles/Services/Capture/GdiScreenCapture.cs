@@ -7,17 +7,12 @@ using GI_Subtitles.Core.Pooling;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// GDI-based screen capture using Graphics.CopyFromScreen (BitBlt).
-    /// Fast and reliable, but does NOT respect WDA_EXCLUDEFROMCAPTURE —
-    /// overlay windows will appear in captured frames.
+    /// GDI ignores WDA_EXCLUDEFROMCAPTURE, so captured frames can include the overlay.
     /// </summary>
     public sealed class GdiScreenCapture : IScreenCapture
     {
-        // Static, not per-instance: MainWindow builds a fresh GdiScreenCapture
-        // when DXGI dies, and the static CaptureRegion helper builds one per
-        // call, so an instance-scoped throttle would reset itself constantly.
-        // CopyFromScreen fails on every tick while the secure desktop is up
-        // (Ctrl+Alt+Del, UAC, lock screen) — one line a minute is plenty.
+        // CopyFromScreen fails every tick on the secure desktop.
+        // Share the log throttle across short-lived readers.
         private static readonly ThrottledLogger CaptureErrorLog =
             new ThrottledLogger(TimeSpan.FromSeconds(60));
 
@@ -25,10 +20,6 @@ namespace GI_Subtitles.Services.Capture
 
         public bool HoldsFrame => false;
 
-        /// <summary>
-        /// Allocates a fresh Bitmap and captures into it. Convenience overload — the OCR
-        /// hot path should call <see cref="CaptureRegionInto"/> with a pool-rented Bitmap.
-        /// </summary>
         public Bitmap CaptureRegion(int x, int y, int width, int height)
         {
             if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
@@ -47,12 +38,6 @@ namespace GI_Subtitles.Services.Capture
             }
         }
 
-        /// <summary>
-        /// Copies the screen region into <paramref name="destination"/>. CopyFromScreen
-        /// writes in the destination Bitmap's native pixel format — we require
-        /// <see cref="PixelFormat.Format32bppArgb"/> or <see cref="PixelFormat.Format32bppRgb"/>
-        /// so the byte layout matches the pool's default.
-        /// </summary>
         public Bitmap CaptureRegionInto(int x, int y, int width, int height, Bitmap destination)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -64,8 +49,7 @@ namespace GI_Subtitles.Services.Capture
                     $"Destination Bitmap too small: got {destination.Width}x{destination.Height}, need >= {width}x{height}",
                     nameof(destination));
 
-            // CopyFromScreen is tolerant of most 32bpp formats, but the pool's default is
-            // Format32bppArgb (BGRA byte order). Anything else is a caller bug.
+            // Keep the byte layout compatible with the bitmap pool.
             if (destination.PixelFormat != PixelFormat.Format32bppArgb
                 && destination.PixelFormat != PixelFormat.Format32bppRgb
                 && destination.PixelFormat != PixelFormat.Format32bppPArgb)
@@ -96,9 +80,8 @@ namespace GI_Subtitles.Services.Capture
         }
 
         /// <summary>
-        /// GDI holds no frame, so "the last frame" is the screen now: one screen copy per rectangle
-        /// (<see cref="IScreenCapture.TryCopyFromLastFrame"/>). A screen that cannot be copied (the secure desktop,
-        /// a locked PC) answers <see cref="FrameCopy.NoFrame"/> and logs nothing: the dialogue capture reports it.
+        /// GDI retains no frame and copies the screen once per rectangle.
+        /// Dialogue capture already logs failures.
         /// </summary>
         public FrameCopy TryCopyFromLastFrame(ReadOnlySpan<Rectangle> regions, Span<byte> destination)
         {

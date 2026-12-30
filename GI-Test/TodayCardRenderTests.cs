@@ -15,11 +15,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Renders the Today card of each game over a game-like backdrop, and the block on Start, in Polish and English,
-    /// dark and light. Output: %TEMP%\kaption-render\today-card-*.png and today-block-*.png. The data is made up to
-    /// look like a real evening: a stamina reading, the manifest's resets, two periods from the week file.
-    /// </summary>
+    // Combine a synthetic stamina reading with manifest resets and two periods from the week file.
     [TestClass]
     public class TodayCardRenderTests
     {
@@ -93,8 +89,7 @@ namespace GI_Test
             return (backdrop, view);
         }
 
-        // Laid out for real: the element and everything above it is visible (the test host has no window, so
-        // IsVisible says nothing here).
+        // The windowless host makes IsVisible unreliable. Check visibility along the ancestor chain.
         private static bool Shown(DependencyObject element, DependencyObject root)
         {
             for (var e = element; e != null && !ReferenceEquals(e, root); e = VisualTreeHelper.GetParent(e))
@@ -102,7 +97,6 @@ namespace GI_Test
             return true;
         }
 
-        // Nothing clipped: every text inside the card's width, the card at its fixed width.
         private static void AssertFits(FrameworkElement view, double width, string name)
         {
             Assert.AreEqual(width, view.ActualWidth, 0.5, name);
@@ -167,36 +161,6 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// What one showing costs, for the owner (no analytics): building the model and its texts, and the card's first
-        /// layout. All of it happens on the card's own timer and UI work, never on the capture tick. Printed, not asserted.
-        /// </summary>
-        [TestMethod]
-        public void OneShowing_PrintsWhatItCosts()
-        {
-            RunSta(() =>
-            {
-                foreach (string game in new[] { "genshin", "starrail" })
-                {
-                    Model(game, "pl-PL"); // warm the manifests and the sample data
-                    var build = System.Diagnostics.Stopwatch.StartNew();
-                    const int rounds = 200;
-                    TodayCardModel model = null;
-                    for (int i = 0; i < rounds; i++)
-                    {
-                        model = Model(game, "pl-PL");
-                        _ = new TodayCardViewModel(model, "pl-PL", null);
-                    }
-                    double perBuild = build.Elapsed.TotalMilliseconds / rounds;
-                    var layout = System.Diagnostics.Stopwatch.StartNew();
-                    var (host, view) = CardHost(model, "pl-PL", true);
-                    Layout(host, 404 + 2 * 28);
-                    Console.WriteLine($"Today card, {game}: model and texts {perBuild:0.00} ms, view and first layout {layout.Elapsed.TotalMilliseconds:0} ms, {view.ActualHeight:0} px tall.");
-                    Assert.IsTrue(view.ActualHeight > 0);
-                }
-            });
-        }
-
         [TestMethod]
         public void RendersTheStartBlock()
         {
@@ -219,7 +183,6 @@ namespace GI_Test
                     TodayCardModel model = Model(c.Game, c.Lang);
                     block.Apply(new TodayCardViewModel(model, c.Lang, L), string.Format(L("TodayCard_Eyebrow_Format", "Today in {0}"), model.GameName));
                     Assert.AreEqual(Visibility.Visible, block.Visibility, c.Game);
-                    // The reset times are the server's: the choice sits with them, named in the interface language.
                     var servers = TodayCardSettings.Servers(Game(c.Game), L);
                     block.SetServers(servers, "europe");
                     var box = (ComboBox)block.FindName("ServerBox");
@@ -229,14 +192,13 @@ namespace GI_Test
                     Layout(host, 912 + 48);
                     AssertFits(block, 912, $"block-{c.Game}-{c.Lang}");
                     written.Add(Save(Snapshot(host), $"today-block-{c.Game}-{c.Lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
-                    // A saved choice is the one selected; an id the game does not have falls back to its first server.
+                    // Unknown server IDs fall back to the game's first server.
                     block.SetServers(servers, "america");
                     Assert.AreEqual("america", ((TodayServerChoice)box.SelectedItem).Id);
                     block.SetServers(servers, "mars");
                     Assert.AreEqual("europe", ((TodayServerChoice)box.SelectedItem).Id);
                 }
 
-                // Nothing to say: no block.
                 var empty = new TodayBlock();
                 empty.Apply(new TodayCardViewModel(TodayCardBuilder.Build(new TodayInputs(Game("wuwa"), Now, "europe", true, null, null, null, null, null, "en-US")), "en-US", null), "x");
                 Assert.AreEqual(Visibility.Collapsed, empty.Visibility);

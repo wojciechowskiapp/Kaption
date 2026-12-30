@@ -9,11 +9,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>
-    /// What a line reads as on this PC: the pack, then accepted community fixes, then the player's own fixes.
-    /// Lookups are exact-key and allocation-free against an immutable snapshot, so the subtitle tick and the
-    /// Ctrl+Q worker can read from any thread; writes are serialised and reach disk before they are published.
-    /// </summary>
+    // Exact lookups use immutable snapshots on any thread. Player fixes override community fixes, then pack text.
+    // Serialize writes and persist each change before publishing it.
     public sealed class TranslationLayers
     {
         private sealed class Snapshot
@@ -49,9 +46,7 @@ namespace GI_Subtitles.Services.Community
         private long _overlayNextTicks;
         private int _overlayFailures;
 
-        /// <param name="game">Desktop game id, the <c>%APPDATA%\Kaption\&lt;Game&gt;</c> folder name.</param>
-        /// <param name="wireGame">Lower-case wire id sent to the server.</param>
-        /// <param name="lang">Lower-case target language.</param>
+        // Game names the desktop folder. The server uses lower-case game and language IDs.
         public TranslationLayers(string game, string wireGame, string lang, string userFile, string communityFile)
         {
             Game = game ?? "";
@@ -73,14 +68,10 @@ namespace GI_Subtitles.Services.Community
         public int UserFixCount => _snapshot.User.Count;
         public int CommunityCount => _snapshot.Community.Count;
 
-        /// <summary>Both files have been read (lock-free check; <see cref="EnsureLoaded"/> does the reading).</summary>
         public bool IsLoaded => _userLoaded && _communityLoaded;
 
-        /// <summary>
-        /// Claims the overlay fetch for this game and language: never while one runs, and, unless
-        /// <paramref name="force"/>, not before the time the last one set. A next time further ahead than
-        /// <paramref name="longestWait"/> means the clock went back and is ignored.
-        /// </summary>
+        // Force bypasses the delay but never an active fetch.
+        // Ignore impossible waits after a clock rollback.
         internal bool TryBeginOverlayFetch(DateTime nowUtc, bool force, TimeSpan longestWait)
         {
             if (Interlocked.CompareExchange(ref _overlayInFlight, 1, 0) != 0) return false;
@@ -91,7 +82,6 @@ namespace GI_Subtitles.Services.Community
             return false;
         }
 
-        /// <summary>Ends a claimed fetch; returns how many failures in a row this game and language has had.</summary>
         internal int EndOverlayFetch(DateTime nowUtc, bool failed, TimeSpan untilNext)
         {
             int failures = 0;
@@ -102,15 +92,11 @@ namespace GI_Subtitles.Services.Community
             return failures;
         }
 
-        /// <summary>The newest <c>acceptedAt</c> held, sent as <c>since</c> on the next overlay fetch.</summary>
         public string CommunitySince
         {
             get { lock (_gate) return _since; }
         }
 
-        // ── reads (any thread, no allocation) ────────────────────────────
-
-        /// <summary>Pack, then community, then the player's own fix.</summary>
         public string Resolve(string enKey, string packValue)
         {
             var s = _snapshot;
@@ -119,7 +105,7 @@ namespace GI_Subtitles.Services.Community
             return TryCommunity(s, enKey, out var target) ? target : packValue;
         }
 
-        /// <summary>What every player gets for the line: the pack, then community. Ignores the player's own fix.</summary>
+        // Exclude private fixes when computing the shared translation.
         public string ResolveShared(string enKey, string packValue)
         {
             var s = _snapshot;
@@ -127,30 +113,21 @@ namespace GI_Subtitles.Services.Community
             return TryCommunity(s, enKey, out var target) ? target : packValue;
         }
 
-        public bool TryGetUserFix(string enKey, out UserFix fix)
-        {
-            fix = null;
-            return !string.IsNullOrEmpty(enKey) && TryUser(_snapshot, enKey, out fix);
-        }
-
-        /// <summary>The player's fixes, newest first.</summary>
         public IReadOnlyList<UserFix> UserFixes =>
             _snapshot.User.Values.OrderByDescending(f => f.SavedAt).ThenBy(f => f.En, StringComparer.Ordinal).ToList();
 
-        /// <summary>
-        /// Ctrl+Q: the same layers inside the segmenter's probe, so a fix gets the cleanup and number filling the pack's
-        /// text gets there. Thread-safe; the probe runs on the Ctrl+Q worker.
-        /// </summary>
-        public Func<string, MatchProbe> Over(Func<string, MatchProbe> probe)
+        // Apply fixes inside the Ctrl+Q worker's probe so cleanup
+        // and number substitution also apply to them.
+        public TranslationProbe Over(TranslationProbe probe)
         {
             if (probe == null) return null;
-            return text =>
+            return new TranslationProbe(text =>
             {
-                var p = probe(text);
+                var p = probe.Match(text);
                 if (string.IsNullOrEmpty(p.Key) || string.IsNullOrEmpty(p.Value)) return p;
                 string value = Resolve(p.Key, p.Value);
                 return ReferenceEquals(value, p.Value) ? p : new MatchProbe(value, p.Key, p.Ambiguous);
-            };
+            }, probe.Normalize);
         }
 
         // Stored keys are trimmed; a key with edge whitespace is retried trimmed, as a span.
@@ -171,8 +148,6 @@ namespace GI_Subtitles.Services.Community
         private static bool HasEdgeWhitespace(string key) =>
             key.Length > 0 && (char.IsWhiteSpace(key[0]) || char.IsWhiteSpace(key[key.Length - 1]));
 
-        // ── loading ──────────────────────────────────────────────────────
-
         /// <summary>Reads both files once (a file that could not be read is retried on the next call).</summary>
         public void EnsureLoaded()
         {
@@ -185,7 +160,6 @@ namespace GI_Subtitles.Services.Community
             if (changed) RaiseChanged();
         }
 
-        // True when something new was read into memory.
         private bool LoadUserLocked()
         {
             if (_userLoaded) return false;
@@ -220,9 +194,6 @@ namespace GI_Subtitles.Services.Community
             catch (Exception ex) { Logger.Log.Warn($"Translation layers: a Changed listener threw: {ex.Message}"); }
         }
 
-        // ── writes (serialised; disk first, then the snapshot) ───────────
-
-        /// <summary>Saves the player's fix for a line and applies it. Throws <see cref="IOException"/> when it cannot be saved.</summary>
         public void SaveUserFix(UserFix fix)
         {
             if (fix == null || fix.En.Length == 0 || fix.Text.Length == 0)
@@ -238,7 +209,6 @@ namespace GI_Subtitles.Services.Community
             RaiseChanged();
         }
 
-        /// <summary>Removes the player's fix; false when the line had none.</summary>
         public bool RemoveUserFix(string enKey)
         {
             string key = (enKey ?? "").Trim();
@@ -257,16 +227,11 @@ namespace GI_Subtitles.Services.Community
             return true;
         }
 
-        /// <summary>Folds entries in as a delta (no server cursor); see <see cref="ApplyOverlay"/>.</summary>
         internal int MergeCommunity(IEnumerable<CommunityEntry> entries) =>
             entries == null ? 0 : ApplyOverlay(new CommunityOverlayPage(entries.ToList(), null, false));
 
-        /// <summary>
-        /// Folds a fetched overlay page into the cache, oldest first: a newer entry replaces the line, an empty target
-        /// removes it, and a full page replaces the whole cache. The next <c>since</c> is the server's <c>until</c>
-        /// (else the newest timestamp seen). Returns how many lines changed. A cache file that cannot be read now is
-        /// left alone.
-        /// </summary>
+        // Empty targets remove entries. A full response replaces the cache. Never overwrite an unreadable cache.
+        // Send the server's until value as the next since, falling back to the newest accepted timestamp.
         public int ApplyOverlay(CommunityOverlayPage page)
         {
             if (page == null) return 0;
@@ -304,7 +269,6 @@ namespace GI_Subtitles.Services.Community
             return changed;
         }
 
-        // Lines added, removed or given another text.
         private static int CountChanges(Dictionary<string, CommunityEntry> before, Dictionary<string, CommunityEntry> after)
         {
             int changes = 0;

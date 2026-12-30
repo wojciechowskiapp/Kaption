@@ -2,10 +2,7 @@ using System;
 
 namespace GI_Subtitles.Services.QuickTranslate
 {
-    /// <summary>
-    /// Countdown state for one popup. The window feeds it elapsed time; it decides when to close.
-    /// Hover pauses, any interaction pins, and a null duration (Manual mode) starts pinned.
-    /// </summary>
+    // Hover pauses the countdown. Interaction pins the popup and manual mode starts pinned.
     public sealed class QuickTranslateDismissal
     {
         public static readonly TimeSpan MinAfterResume = TimeSpan.FromSeconds(1.5);
@@ -44,7 +41,6 @@ namespace GI_Subtitles.Services.QuickTranslate
 
         public void Pin() => IsPinned = true;
 
-        /// <returns>True when the popup should close now.</returns>
         public bool Tick(TimeSpan elapsed)
         {
             if (IsPinned || _paused) return false;

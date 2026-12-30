@@ -1,6 +1,3 @@
-// Fixes from a code review: a refresh asked for during a read (S1), the body cap before buffering (S2),
-// and the card's own clock for expiry and staleness (S3).
-
 using System;
 using System.Collections.Concurrent;
 using System.IO;
@@ -18,8 +15,7 @@ namespace GI_Test
     [TestClass]
     public class CodesPollerRefreshTests
     {
-        // S1: a game switch while a read was in flight used to be dropped (the busy tick returned Skipped and rearmed the
-        // normal interval), leaving the new game's card empty for up to 30 minutes.
+        // A dropped refresh during a game switch can leave the new card empty for 30 minutes.
         [TestMethod]
         public async Task ARefreshAskedForDuringAReadRunsRightAfterItForTheNewestGame()
         {
@@ -85,7 +81,7 @@ namespace GI_Test
     [TestClass]
     public class CodesBodyLimitTests
     {
-        /// <summary>A body with no Content-Length that never ends: what a misbehaving endpoint could send chunked.</summary>
+        // A chunked response can omit Content-Length and keep streaming indefinitely.
         private sealed class EndlessStream : Stream
         {
             public long Served;
@@ -106,7 +102,7 @@ namespace GI_Test
             public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
-        // S2: the cap used to be checked after ReadAsStringAsync had buffered and decoded the whole body.
+        // Enforce the cap before buffering or decoding the body.
         [TestMethod]
         public async Task AnOversizedBodyWithoutALengthIsRefusedBeforeItIsBuffered()
         {
@@ -136,7 +132,7 @@ namespace GI_Test
         }
     }
 
-    // S3: the card used to change only on a read; with a 6 h Retry-After a stale list or an expired code stayed up.
+    // A six-hour Retry-After must not keep expired codes visible.
     [TestClass]
     public class CodesCardDeadlineTests
     {
@@ -168,8 +164,6 @@ namespace GI_Test
                 new RedeemCode("SOONGONE", Array.Empty<CodeReward>(), readAt, expires),
                 new RedeemCode("ALREADYGONE", Array.Empty<CodeReward>(), readAt, CodesSamples.Now.AddMinutes(-1)),
             });
-            // The code ends soon, so its "Ends in 10 min" mark counts down: the card redraws each minute until the expiry
-            // itself, which comes before the stale deadline.
             DateTimeOffset at = CodesSamples.Now;
             for (int minute = 1; minute <= 10; minute++)
             {

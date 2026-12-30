@@ -14,10 +14,9 @@ namespace GI_Subtitles.Services.Assist.Table
         Refused,
     }
 
-    /// <summary>One row of a page: its time, the id of its rank and its name's ink as a grid, or why it was refused.</summary>
     public readonly record struct TableRow(TableRowState State, DateTime Time, string Rank, byte[] Signature, AssistRefusal Refusal);
 
-    /// <summary>One look at a page. <see cref="Number"/> is 0 when the page number was not read.</summary>
+    // Page zero means the number could not be read.
     public sealed class TablePage
     {
         public AssistOutcome Outcome { get; init; }
@@ -28,22 +27,14 @@ namespace GI_Subtitles.Services.Assist.Table
         /// <summary>The number of pages the game prints beside the page number; 0 when the format has none.</summary>
         public int Total { get; init; }
         public TableRow[] Rows { get; init; } = Array.Empty<TableRow>();
-        /// <summary>The filter's ink as a grid; null when the manifest names no filter.</summary>
         public byte[] Filter { get; init; }
     }
 
-    /// <summary>
-    /// The pixels of a table's box to rows: the kind's own code, with every place, colour and format from the
-    /// manifest. A row's rank is the colour most of its name's ink has; its time is recognised from two cuts that
-    /// must agree, digit for digit against the declared format; the name is never read, only kept as a small grid
-    /// of where its ink is. Anything that does not fit is a refusal: an undeclared colour, ink that touches the
-    /// row's edge (a list that is shifted), a name taller than one line, a time that is not the format. Recognition
-    /// only, through the watch's zero-wait reader; never text detection.
-    /// </summary>
+    // Infer rank from ink colour and keep names only as ink grids.
+    // Use nonblocking line recognition without text detection and refuse uncertain rows.
     public sealed class TablePageReader
     {
         public const int SignatureColumns = 24, SignatureRows = 4;
-        /// <summary>The score a recognised time or page number needs when the manifest names none.</summary>
         public const double DefaultMinScore = 0.6;
 
         private readonly GameAssistBox _box;
@@ -52,8 +43,7 @@ namespace GI_Subtitles.Services.Assist.Table
         private readonly string _timeFormat;
         private readonly double _minScore;
 
-        // What was recognised on the page whose fingerprint this is, so a look the engine was too busy to finish
-        // does not start over.
+        // Cache partial results for this page so a busy engine need not start over.
         private ulong _cacheFor;
         private readonly Dictionary<int, (string Text, float Score)> _cache = new Dictionary<int, (string, float)>();
         private readonly int[] _histogram = new int[256 * 3];
@@ -75,7 +65,6 @@ namespace GI_Subtitles.Services.Assist.Table
             _minScore = table.MinScore > 0 ? table.MinScore : DefaultMinScore;
         }
 
-        /// <summary>Whether the block holds everything the reader needs; the validator asks the same of a manifest.</summary>
         public static bool Usable(GameAssistBox box, GameAssistTable t)
         {
             if (box == null || t == null || box.W <= 0 || box.H <= 0) return false;
@@ -101,7 +90,7 @@ namespace GI_Subtitles.Services.Assist.Table
 
         public int PerPage => _table.Rows.PerPage;
 
-        /// <summary>A number that is the same for two pictures of the same page: every cell the reader looks at, and nothing between them.</summary>
+        // Ignore pixels between cells when checking whether a page changed.
         public ulong Fingerprint(AssistPixels pixels)
         {
             ulong hash = 14695981039346656037UL;
@@ -126,8 +115,6 @@ namespace GI_Subtitles.Services.Assist.Table
             return hash;
         }
 
-        /// <param name="fingerprint">This picture's <see cref="Fingerprint"/>.</param>
-        /// <param name="read">The watch's line reader; null while there is no text engine.</param>
         public TablePage Read(AssistPixels pixels, ulong fingerprint, AssistLineReader read)
         {
             if (read == null) return new TablePage { Outcome = AssistOutcome.Busy };
@@ -227,10 +214,8 @@ namespace GI_Subtitles.Services.Assist.Table
             Unsure,
         }
 
-        /// <summary>
-        /// The text of a cell from two cuts around its ink, a tight one and a wide one at twice the size. Both must
-        /// be sure and say the same characters; one read that happens to be wrong is then not enough to be believed.
-        /// </summary>
+        // Require the tight crop and a wider double-size crop
+        // to agree exactly to reject isolated OCR errors.
         private Twice ReadTwice(Mat picture, Rect cell, InkStats ink, int key, AssistLineReader read, out string text)
         {
             text = null;
@@ -267,11 +252,8 @@ namespace GI_Subtitles.Services.Assist.Table
 
         private readonly record struct InkStats(bool Any, int Left, int Top, int Right, int Bottom, bool TouchesEdge);
 
-        /// <summary>
-        /// The ink of a cell: the pixels far enough from the cell's own background (the median colour, so it works on
-        /// a light list and on a dark one). Fills the signature grid, and with <paramref name="ranks"/> says which
-        /// rank's colour holds the declared share of the ink (-1: none does).
-        /// </summary>
+        // Median background colour works on both dark and light lists.
+        // A rank needs the configured share of ink.
         private InkStats Ink(ReadOnlySpan<byte> all, int stride, Rect cell, bool ranks, out int rank)
         {
             rank = -1;
@@ -361,7 +343,7 @@ namespace GI_Subtitles.Services.Assist.Table
             return -1;
         }
 
-        /// <summary>The grid the last <see cref="Ink"/> filled, as shares of each cell (0 to 255): the same at every window size.</summary>
+        // Store coverage per cell from 0 to 255 so signatures compare across window sizes.
         private byte[] Signature(Rect cell)
         {
             var signature = new byte[_grid.Length];
@@ -389,13 +371,10 @@ namespace GI_Subtitles.Services.Assist.Table
         }
     }
 
-    /// <summary>
-    /// The two texts a table reader takes from recognition, checked character for character. No letter is ever
-    /// taken for a digit: a read that is not exactly the declared shape is no read.
-    /// </summary>
+    // Never substitute letters for digits. Require the exact declared format.
     public static class TableText
     {
-        /// <summary>The text without its spaces, with full-width forms folded: recognition adds and drops spaces freely.</summary>
+        // OCR spacing varies. Ignore spaces and normalize full-width characters.
         public static string Squeeze(string text)
         {
             if (string.IsNullOrEmpty(text)) return "";
@@ -408,7 +387,7 @@ namespace GI_Subtitles.Services.Assist.Table
             return kept.ToString();
         }
 
-        /// <param name="format">The declared format without spaces: y, M, d, H, m and s are one digit each, anything else is itself.</param>
+        // Each y, M, d, H, m or s matches one digit. Other characters are literal.
         public static bool TryTime(string text, string format, out DateTime time)
         {
             time = default;
@@ -443,7 +422,7 @@ namespace GI_Subtitles.Services.Assist.Table
             return true;
         }
 
-        /// <summary>"3" for the format "n"; "3/12" for "n/m", where the page may not be past the total.</summary>
+        // The game shows either n or n/m, where n cannot exceed m.
         public static bool TryPageNumber(string text, string format, out int number, out int total)
         {
             number = total = 0;

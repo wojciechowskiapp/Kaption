@@ -14,7 +14,7 @@ namespace GI_Subtitles.Services.Characters
         Weapon,
         Set,
         Material,
-        /// <summary>Full-body art (Phase D); absent for a game without a verified source.</summary>
+        // Omit full-body art without a verified source.
         Splash,
         Skill,
     }
@@ -49,10 +49,8 @@ namespace GI_Subtitles.Services.Characters
         public string Pl { get; set; } = "";
         public bool IsEmpty => En.Length == 0 && Pl.Length == 0;
 
-        /// <summary>Polish first (the shipped target language), English as the fallback.</summary>
         public string Pick() => Pl.Length > 0 ? Pl : En;
 
-        /// <summary>The interface's language first ("pl" picks Polish, anything else English), the other as the fallback.</summary>
         public string PickFor(string language) =>
             CharacterPageLink.IsPolish(language) ? Pick() : En.Length > 0 ? En : Pl;
     }
@@ -69,7 +67,7 @@ namespace GI_Subtitles.Services.Characters
         public double? FocalY { get; set; }
     }
 
-    /// <summary>A team comp. <see cref="Source"/> is an open label: official, ai, or a future provider.</summary>
+    // Source is an open provider label.
     public sealed class AiTeam
     {
         public AiLocalized Name { get; set; } = AiLocalized.Empty;
@@ -77,16 +75,13 @@ namespace GI_Subtitles.Services.Characters
         /// <summary>"best", "budget", "alternative", "upcoming" or "earlier" when the updater says; empty otherwise.</summary>
         public string Slot { get; set; } = "";
         public IReadOnlyList<string> Members { get; set; } = Array.Empty<string>();
-        /// <summary>Role per member id.</summary>
         public IReadOnlyDictionary<string, AiLocalized> Roles { get; set; } = new Dictionary<string, AiLocalized>();
         public AiLocalized Why { get; set; } = AiLocalized.Empty;
         /// <summary>Member id → the constellation / eidolon / mindscape (0..6) the team assumes; only members it matters for.</summary>
         public IReadOnlyDictionary<string, int> Ranks { get; set; } = new Dictionary<string, int>();
-        /// <summary>The team's rotations (one or two), from a guide or suggested from the kits, in the data's order; empty when none.</summary>
         public IReadOnlyList<TeamRotation> Rotations { get; set; } = Array.Empty<TeamRotation>();
     }
 
-    /// <summary>One action of a rotation step (<see cref="RotationNotation"/>), done <see cref="Count"/> times.</summary>
     public sealed class RotationAction
     {
         /// <summary>"E", "Q", "N", "CA", "P", "D" or "combo".</summary>
@@ -97,46 +92,34 @@ namespace GI_Subtitles.Services.Characters
         public bool Hold { get; set; }
         /// <summary>The page marks the action optional (KQM's "(Q)").</summary>
         public bool Optional { get; set; }
-        /// <summary>The other input of a choice: KQM's "E/Q" is Action "E", Alt "Q"; "" when there is no choice.</summary>
+        // In KQM notation E/Q means either action, with Q stored as the alternative.
         public string Alt { get; set; } = "";
     }
 
-    /// <summary>One member's turn in a rotation.</summary>
     public sealed class RotationStep
     {
-        /// <summary>A member id of the team.</summary>
         public string Member { get; set; } = "";
         public IReadOnlyList<RotationAction> Actions { get; set; } = Array.Empty<RotationAction>();
         /// <summary>The page's condition on this turn, English ("Omit if C6"); "" for none.</summary>
         public string Note { get; set; } = "";
     }
 
-    /// <summary>A rotation for the team: as a guide page states it, or composed from the members' kits (<see cref="Origin"/>).</summary>
     public sealed class TeamRotation
     {
-        /// <summary><see cref="RotationNotation.OriginGuide"/> (also when the data says nothing) or <see cref="RotationNotation.OriginModel"/>.</summary>
         public string Origin { get; set; } = RotationNotation.OriginGuide;
-        /// <summary>The English name of the member this rotation is for when the page offers alternatives ("Prune"), else "".</summary>
         public string Variant { get; set; } = "";
         public IReadOnlyList<RotationStep> Steps { get; set; } = Array.Empty<RotationStep>();
-        /// <summary>Member id → that member's named combo as the page spells it (English).</summary>
         public IReadOnlyDictionary<string, string> Combo { get; set; } = new Dictionary<string, string>();
         /// <summary>Every member has a turn (true) or someone sits out (false); null when the data does not say. Not shown.</summary>
         public bool? Covers { get; set; }
-        /// <summary>The guide page's https URL (<see cref="RotationSource"/>); "" when the data has none or a bad one. A suggested
-        /// rotation carries one when it was adapted from that guide's rotation for a similar team.</summary>
+        // A suggested rotation may link to the guide it was adapted from.
         public string Source { get; set; } = "";
-        /// <summary>A suggested rotation adapted from a guide's rotation for a near-identical team; null when the data does not say. Not shown.</summary>
         public bool? Adapted { get; set; }
     }
 
-    /// <summary>
-    /// A stat value to aim for ("CRIT Rate 60–70%", "Energy Recharge 200%+"). At least one bound is set, and
-    /// min ≤ max when both are.
-    /// </summary>
+    // Require a lower or upper bound, ordered when both are present.
     public sealed class StatGoal
     {
-        /// <summary>A key of the section's stat catalog (<see cref="CharacterCatalog.Stats"/>), like a build's main stats.</summary>
         public string Stat { get; set; } = "";
         public double? Min { get; set; }
         public double? Max { get; set; }
@@ -180,7 +163,6 @@ namespace GI_Subtitles.Services.Characters
     {
         public string Kind { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>In-game icon name for <see cref="IconKind.Skill"/>, "" when the tables name none.</summary>
         public string Icon { get; set; } = "";
         /// <summary>"" = both kits; "original" / "enhanced" (HSR) / "potential" (ZZZ) = one switchable kit.</summary>
         public string Variant { get; set; } = "";
@@ -217,7 +199,6 @@ namespace GI_Subtitles.Services.Characters
         public IReadOnlyDictionary<int, string> Skills { get; set; } = new Dictionary<int, string>();
         public IReadOnlyList<string> Playstyle { get; set; } = Array.Empty<string>();
         public string BuildNote { get; set; } = "";
-        /// <summary>The long article, in order; empty when the guide pass has not run.</summary>
         public IReadOnlyList<GuideSection> Guide { get; set; } = Array.Empty<GuideSection>();
         public bool IsEmpty => Skills.Count == 0 && Playstyle.Count == 0 && BuildNote.Length == 0 && Guide.Count == 0;
     }
@@ -233,7 +214,6 @@ namespace GI_Subtitles.Services.Characters
         public AiPriority Priority { get; set; }
         public AiImage Image { get; set; }
         public IReadOnlyList<AiTeam> Teams { get; set; } = Array.Empty<AiTeam>();
-        /// <summary>Stat values to aim for, in the data's order; empty in bundles from before stat_goals.</summary>
         public IReadOnlyList<StatGoal> StatGoals { get; set; } = Array.Empty<StatGoal>();
     }
 
@@ -242,7 +222,6 @@ namespace GI_Subtitles.Services.Characters
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public string Icon { get; set; } = "";
-        /// <summary>Full-body art name for <see cref="IconKind.Splash"/>, "" when there is none.</summary>
         public string Splash { get; set; } = "";
         public int Rarity { get; set; }
         public string Element { get; set; } = "";
@@ -251,23 +230,18 @@ namespace GI_Subtitles.Services.Characters
         public IReadOnlyList<CharacterSkill> Skills { get; set; } = Array.Empty<CharacterSkill>();
         public CharacterBuild Build { get; set; }
         public CharacterAi Ai { get; set; }
-        /// <summary>The kit the game shows by default when the record has variants, else "".</summary>
         public string DefaultVariant { get; set; } = "";
         public CharacterMaterials Materials { get; set; }
         /// <summary>Official skill-upgrade priority as indices into Skills; empty when the game has none.</summary>
         public IReadOnlyList<int> Leveling { get; set; } = Array.Empty<int>();
         public IReadOnlyList<ExternalLink> Links { get; set; } = Array.Empty<ExternalLink>();
-        /// <summary>The site's slug when the bundle carries one ("slug"), else "": then the app derives it.</summary>
         public string Slug { get; set; } = "";
-        /// <summary>The character's kaption.one page when the bundle carries one ("page_url"), else "".</summary>
         public string PageUrl { get; set; } = "";
         /// <summary>Release day ("release_date", yyyy-MM-dd) when the bundle carries it, else "".</summary>
         public string ReleaseDate { get; set; } = "";
-        /// <summary>The game version the character arrived in ("release_version", "5.4"), else "".</summary>
         public string ReleaseVersion { get; set; } = "";
-        /// <summary>The bundle says "not out yet" ("release_status"); with a <see cref="ReleaseDate"/> the day decides.</summary>
+        // A release date takes precedence over release_status.
         public bool Upcoming { get; set; }
-        /// <summary>Distinct kit variants in order of appearance; empty for a plain record.</summary>
         public IReadOnlyList<string> Variants =>
             Skills.Select(s => s.Variant).Where(v => !string.IsNullOrEmpty(v)).Distinct().ToList();
     }
@@ -296,21 +270,17 @@ namespace GI_Subtitles.Services.Characters
         public GameText Passive { get; set; }
     }
 
-    /// <summary>
-    /// Official per-character data from the gamedata bundle's `characters` section (schema 1),
-    /// English only. Loading never throws: a bad record is skipped, a bad file yields Empty.
-    /// </summary>
+    // Read schema 1 of the characters section. Skip malformed records
+    // and use an empty catalog for a broken file.
     public sealed class CharacterCatalog
     {
         public const int SupportedSchema = 1;
         public const long MaxBytes = 64L * 1024 * 1024;
         /// <summary>The updater writes 2 to 6 goals; entries past this are ignored.</summary>
         public const int MaxStatGoals = 6;
-        /// <summary>The highest constellation / eidolon / mindscape.</summary>
         public const int MaxRank = 6;
         /// <summary>The updater writes one or two rotations per team; entries past this are ignored.</summary>
         public const int MaxRotations = 2;
-        // Sanity caps on one rotation: past them the rotation is skipped, never cut short.
         public const int MaxRotationSteps = 24;
         public const int MaxStepActions = 12;
         public const int MaxActionCount = 20;
@@ -334,7 +304,6 @@ namespace GI_Subtitles.Services.Characters
         public IReadOnlyDictionary<string, GearSet> Sets { get; }
         public IReadOnlyDictionary<string, GameWeapon> Weapons { get; }
         public IReadOnlyDictionary<string, string> Stats { get; }
-        /// <summary>The game's short name of a percent stat by key ("ATK%"), from the section's stats_short; may be empty.</summary>
         public IReadOnlyDictionary<string, string> StatsShort { get; private set; } = new Dictionary<string, string>();
         public bool IsEmpty => Characters.Count == 0;
 
@@ -356,15 +325,14 @@ namespace GI_Subtitles.Services.Characters
         public CharacterRecord Find(string id) =>
             id != null && _byId.TryGetValue(id, out var c) ? c : null;
 
-        /// <summary>Public image URL for an icon name, or null (no source, unsafe name, no icon).</summary>
         public string IconUrl(IconKind kind, string icon)
         {
             if (string.IsNullOrEmpty(icon) || icon.Contains("..") || !SafeIcon.IsMatch(icon)) return null;
             return _icons.TryGetValue(kind, out var src) ? src.Base + icon + src.Ext : null;
         }
 
-        /// <param name="expectedGame">Profile or wire id ("StarRail" / "starrail"); null skips the check.</param>
-        public static CharacterCatalog Load(Stream stream, string expectedGame)
+        // Accept profile or wire IDs. A portrait list needs only names, images and release dates.
+        public static CharacterCatalog Load(Stream stream, string expectedGame, bool namesOnly = false)
         {
             if (stream == null) return Empty;
             try
@@ -375,7 +343,7 @@ namespace GI_Subtitles.Services.Characters
                     return Empty;
                 }
                 using (var doc = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 64 }))
-                    return FromRoot(doc.RootElement, expectedGame);
+                    return FromRoot(doc.RootElement, expectedGame, namesOnly);
             }
             catch (Exception ex) when (ex is JsonException || ex is IOException || ex is InvalidOperationException ||
                                        ex is ArgumentException || ex is NotSupportedException)
@@ -385,7 +353,7 @@ namespace GI_Subtitles.Services.Characters
             }
         }
 
-        private static CharacterCatalog FromRoot(JsonElement root, string expectedGame)
+        private static CharacterCatalog FromRoot(JsonElement root, string expectedGame, bool namesOnly)
         {
             if (root.ValueKind != JsonValueKind.Object) return Empty;
             if (Int(root, "schema") != SupportedSchema) return Empty;
@@ -397,18 +365,18 @@ namespace GI_Subtitles.Services.Characters
             }
 
             var stats = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var p in Members(root, "stats"))
+            foreach (var p in namesOnly ? [] : Members(root, "stats"))
                 if (p.Value.ValueKind == JsonValueKind.String) stats[p.Name] = p.Value.GetString();
 
             var sets = new Dictionary<string, GearSet>(StringComparer.Ordinal);
-            foreach (var p in Members(root, "sets"))
+            foreach (var p in namesOnly ? [] : Members(root, "sets"))
             {
                 var set = Safe(() => ReadSet(p.Value));
                 if (set != null) sets[p.Name] = set;
             }
 
             var weapons = new Dictionary<string, GameWeapon>(StringComparer.Ordinal);
-            foreach (var p in Members(root, "weapons"))
+            foreach (var p in namesOnly ? [] : Members(root, "weapons"))
             {
                 var w = Safe(() => ReadWeapon(p.Value));
                 if (w != null) weapons[p.Name] = w;
@@ -418,7 +386,7 @@ namespace GI_Subtitles.Services.Characters
             int skipped = 0;
             foreach (var e in Items(root, "characters"))
             {
-                var c = Safe(() => ReadCharacter(e));
+                var c = Safe(() => namesOnly ? ReadName(e) : ReadCharacter(e));
                 if (c != null) characters.Add(c);
                 else skipped++;
             }
@@ -465,13 +433,31 @@ namespace GI_Subtitles.Services.Characters
             return map;
         }
 
-        private static CharacterRecord ReadCharacter(JsonElement e)
+        private static CharacterRecord ReadName(JsonElement e)
         {
             string id = Str(e, "id");
             if (id.Length == 0 && e.TryGetProperty("id", out var rawId) && rawId.ValueKind == JsonValueKind.Number)
                 id = rawId.GetRawText(); // contract says string; tolerate a numeric id
             string name = Str(e, "name");
             if (id.Length == 0 || name.Length == 0) return null;
+            return new CharacterRecord
+            {
+                Id = id,
+                Name = name,
+                Icon = Str(e, "icon"),
+                Rarity = Int(e, "rarity"),
+                Element = Str(e, "element"),
+                ReleaseDate = ReleaseDay(Str(e, "release_date")),
+                ReleaseVersion = System.Text.RegularExpressions.Regex.IsMatch(Str(e, "release_version"), @"^\d{1,2}(\.\d{1,2}){0,2}$")
+                    ? Str(e, "release_version") : "",
+                Upcoming = Str(e, "release_status") == "upcoming",
+            };
+        }
+
+        private static CharacterRecord ReadCharacter(JsonElement e)
+        {
+            var c = ReadName(e);
+            if (c == null) return null;
 
             var skills = new List<CharacterSkill>();
             foreach (var s in Items(e, "skills"))
@@ -489,31 +475,19 @@ namespace GI_Subtitles.Services.Characters
                 });
             }
 
-            return new CharacterRecord
-            {
-                Id = id,
-                Name = name,
-                Icon = Str(e, "icon"),
-                Splash = Str(e, "splash"),
-                Rarity = Int(e, "rarity"),
-                Element = Str(e, "element"),
-                WeaponType = Str(e, "weapon_type"),
-                Role = Text(e, "role"),
-                Skills = skills,
-                Build = ReadBuild(e),
-                Ai = Safe(() => ReadAi(e)),
-                DefaultVariant = Str(e, "default_variant"),
-                Materials = Safe(() => ReadMaterials(e)),
-                Leveling = Ints(e, "leveling"),
-                Links = ReadLinks(e),
-                // Optional and tolerant: kept only when the site itself would accept them.
-                Slug = CharacterPageLink.IsValidSlug(Str(e, "slug")) ? Str(e, "slug") : "",
-                PageUrl = new[] { Str(e, "page_url"), Str(e, "pageUrl") }.FirstOrDefault(CharacterPageLink.IsSitePage) ?? "",
-                ReleaseDate = ReleaseDay(Str(e, "release_date")),
-                ReleaseVersion = System.Text.RegularExpressions.Regex.IsMatch(Str(e, "release_version"), @"^\d{1,2}(\.\d{1,2}){0,2}$")
-                    ? Str(e, "release_version") : "",
-                Upcoming = Str(e, "release_status") == "upcoming",
-            };
+            c.Splash = Str(e, "splash");
+            c.WeaponType = Str(e, "weapon_type");
+            c.Role = Text(e, "role");
+            c.Skills = skills;
+            c.Build = ReadBuild(e);
+            c.Ai = Safe(() => ReadAi(e));
+            c.DefaultVariant = Str(e, "default_variant");
+            c.Materials = Safe(() => ReadMaterials(e));
+            c.Leveling = Ints(e, "leveling");
+            c.Links = ReadLinks(e);
+            c.Slug = CharacterPageLink.IsValidSlug(Str(e, "slug")) ? Str(e, "slug") : "";
+            c.PageUrl = new[] { Str(e, "page_url"), Str(e, "pageUrl") }.FirstOrDefault(CharacterPageLink.IsSitePage) ?? "";
+            return c;
         }
 
         private static CharacterAi ReadAi(JsonElement e)
@@ -577,7 +551,6 @@ namespace GI_Subtitles.Services.Characters
             return true;
         }
 
-        // Members only, whole numbers 0..6 only; anything else drops that one pair.
         private static IReadOnlyDictionary<string, int> ReadRanks(JsonElement t, IReadOnlyCollection<string> members)
         {
             var ranks = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -588,7 +561,7 @@ namespace GI_Subtitles.Services.Characters
             return ranks;
         }
 
-        // The first MaxRotations good rotations; any defect skips that rotation whole: shown as the page wrote it, or not at all.
+        // Reject a malformed rotation in full so players never see incomplete instructions.
         private static IReadOnlyList<TeamRotation> ReadRotations(JsonElement t, IReadOnlyCollection<string> members)
         {
             var rotations = new List<TeamRotation>();
@@ -662,8 +635,7 @@ namespace GI_Subtitles.Services.Characters
             return new RotationStep { Member = member, Actions = actions, Note = note };
         }
 
-        // A token of the grammar exactly as written; n absent or null is 1, else a whole number 1..MaxActionCount. hold and opt
-        // are true, false or null; alt is another token. Any other value skips the rotation: a hold shown as a tap would mislead.
+        // Require exact tokens and flags. Treating an invalid hold as a tap would change the rotation.
         private static RotationAction ReadRotationAction(JsonElement x)
         {
             if (x.ValueKind != JsonValueKind.Object) return null;
@@ -683,7 +655,6 @@ namespace GI_Subtitles.Services.Characters
             return new RotationAction { Action = token, Count = count, Hold = hold == true, Optional = optional == true, Alt = alt };
         }
 
-        // true, false, null or absent (null: not set); any other value spoils the rotation.
         private static bool Flag(JsonElement e, string name, out bool? value)
         {
             value = null;
@@ -693,8 +664,8 @@ namespace GI_Subtitles.Services.Characters
             return true;
         }
 
-        // One line of English, blank being none. Not a string, or past MaxStepNoteLength, spoils the rotation: dropping a
-        // condition alone would misstate the turn.
+        // Reject the rotation if a condition cannot be shown.
+        // Dropping the condition would misstate the turn.
         private static bool ReadNote(JsonElement e, out string note)
         {
             note = "";
@@ -713,7 +684,7 @@ namespace GI_Subtitles.Services.Characters
             string url = Str(i, "url");
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return null;
             var image = new AiImage { Url = uri.AbsoluteUri, Width = Math.Max(0, Int(i, "w")), Height = Math.Max(0, Int(i, "h")), Alt = Localized(i, "alt") };
-            // The focal point counts only whole and in range; anything else leaves the crop centred.
+            // Center the crop unless both focal coordinates are in range.
             if (i.TryGetProperty("focal", out var f) && f.ValueKind == JsonValueKind.Object &&
                 Unit(f, "x") is double x && Unit(f, "y") is double y)
             {
@@ -885,8 +856,6 @@ namespace GI_Subtitles.Services.Characters
                 Passive = Text(e, "passive"),
             };
         }
-
-        // ── tolerant readers: a wrong type yields a default, never an exception ──
 
         private static T Safe<T>(Func<T> read) where T : class
         {

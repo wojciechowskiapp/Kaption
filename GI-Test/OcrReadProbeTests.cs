@@ -11,11 +11,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The startup read check: a GPU engine must read a known word, not just run fast. Field report KAP-EF8C-C5CF:
-    /// DirectML on an Intel UHD found every dialogue box and the recognizer accepted none, which the speed-only
-    /// gates passed.
-    /// </summary>
+    // An Intel UHD running DirectML found every dialogue box but recognized no text.
+    // Speed alone cannot establish that the GPU works.
     [TestClass]
     [DoNotParallelize]
     public class OcrReadProbeTests
@@ -26,8 +23,6 @@ namespace GI_Test
             new(960, 224), new(1313, 291), new(1369, 306), new(1920, 150),
             new(3840, 850), new(1920, 1080), new(400, 60),
         };
-
-        // ── Decision ────────────────────────────────────────────────────────
 
         [TestMethod]
         public void Decide_OnlyAGpuMissThatTheProcessorReadsMovesToTheProcessor()
@@ -95,8 +90,6 @@ namespace GI_Test
             Assert.AreEqual(new Size(960, 224), OcrReadProbe.CanvasFor(null));
         }
 
-        // ── Real models ─────────────────────────────────────────────────────
-
         [TestMethod]
         [DataRow(OcrModelProfiles.RecommendedId)]
         [DataRow(OcrModelProfiles.CompatibilityId)]
@@ -150,8 +143,6 @@ namespace GI_Test
             }
         }
 
-        // ── LoadEngine, end to end on this machine's GPU ────────────────────
-
         [TestMethod]
         [TestCategory("DirectML")]
         public void DirectML_WindowsBlockDuringReaderCheckDoesNotTryAnotherModel()
@@ -172,15 +163,13 @@ namespace GI_Test
         {
             if (!DirectMLTestSupport.TryEnable(out string why)) Assert.Inconclusive(why);
 
-            // The real check on a healthy GPU.
             Scenario(null, engine =>
             {
                 Assert.IsTrue(engine.IsUsingGpu, "healthy GPU");
                 Assert.IsFalse(Quarantined(), OcrGpuQuarantine.Reason);
             });
 
-            // The GPU reads nothing and the processor reads the word: a warm processor engine for this launch (a
-            // strike), and the quarantine only when the next launch misses too.
+            // A CPU-only success earns one GPU strike and switches this run to CPU. Quarantine requires another failed launch.
             Func<PaddleOCREngine, Size, bool?> gpuMisses = (candidate, _) => !candidate.IsUsingGpu;
             Scenario(gpuMisses, engine =>
             {
@@ -197,7 +186,7 @@ namespace GI_Test
                 StringAssert.Contains(OcrGpuQuarantine.Reason, "did not read");
             });
 
-            // Nobody reads it, the check cannot run, or it throws: the GPU stays and nothing is recorded.
+            // Without a successful CPU comparison the probe cannot establish GPU failure.
             var keepTheGpu = new Func<PaddleOCREngine, Size, bool?>[]
             {
                 (_, _) => false,
@@ -230,8 +219,6 @@ namespace GI_Test
                 OcrGpuQuarantine.Clear("test");
             }
         }
-
-        // ── helpers ─────────────────────────────────────────────────────────
 
         private static OCRResult Result(string text) =>
             new() { TextBlocks = new List<TextBlock> { new() { Text = text, Score = 0.99f } } };

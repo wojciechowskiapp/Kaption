@@ -1,20 +1,4 @@
-﻿// ─────────────────────────────────────────────────────────────────────────────
-//  DialogueContextStreamingParseTests.cs
-//  ---------------------------------------------------------------------------
-//  Perf + correctness tests for the round-1 streaming TextMapEN parse landed
-//  in DialogueContextBase.LoadCore. The old path round-tripped ~60 MB of JSON
-//  through reader.ReadToEnd() + JsonConvert.DeserializeObject, which peaked
-//  at hundreds of MB of transient heap. The new path streams Utf8JsonReader
-//  straight into a Dictionary<string,string>.
-//
-//  What we assert:
-//    * Correctness: every entry of a synthetic TextMap comes back decoded.
-//    * Engine: DialogueContextBase ends up with the same dialog-graph
-//      population under the streaming parse as before.
-//
-//  These tests use fully synthetic JSON — they don't depend on AppData
-//  state and run clean on CI.
-// ─────────────────────────────────────────────────────────────────────────────
+﻿// Buffering a whole 60 MB TextMap can consume hundreds of MB of temporary heap.
 
 using System;
 using System.Collections.Generic;
@@ -31,12 +15,7 @@ namespace GI_Test
     {
         private const int SyntheticTextMapEntries = 10_000;
 
-        /// <summary>
-        /// Build a synthetic ~10k-entry TextMap JSON payload. Strings are
-        /// plausibly representative of HoYo TextMap content (ascii + a few
-        /// unicode punctuation + escape chars) so the parse cost mirrors
-        /// the real file's shape per-entry.
-        /// </summary>
+        // Unicode punctuation and escapes model HoYo TextMap entries.
         private static byte[] BuildSyntheticTextMap(int entryCount)
         {
             var sb = new StringBuilder(entryCount * 64);
@@ -52,15 +31,10 @@ namespace GI_Test
             return Encoding.UTF8.GetBytes(sb.ToString());
         }
 
-        /// <summary>The value <see cref="BuildSyntheticTextMap"/> writes for entry <paramref name="i"/>, decoded.</summary>
         private static string SyntheticLine(int i) =>
             $"Line_{i} — quoted \"value\" and curly “quote”, length {(i * 7) % 127}";
 
-        /// <summary>
-        /// Every entry of a ~10k-entry TextMap comes back with its escapes decoded. (Until 2026-11-16 this compared
-        /// against a Newtonsoft JObject parse of the same bytes; the last comparison matched entry for entry, and the
-        /// streaming parse allocated 2,620,776 bytes against Newtonsoft's 5,583,416.)
-        /// </summary>
+        // On 10,000 synthetic entries the streaming reader allocated 2,620,776 bytes versus 5,583,416 for JObject.
         [TestMethod]
         public void StreamingParse_ReadsEveryEntryOfASyntheticTextMap()
         {
@@ -81,13 +55,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Integration: a synthetic DialogGraph + TextMapEN fed through
-        /// LoadCore via NormalizedDialogueContext. Confirms the streaming
-        /// parse populates the graph + EnText on nodes the same way the
-        /// pre-round-1 path did (tested indirectly — text-matching lookup
-        /// that relies on inline EnText must succeed).
-        /// </summary>
         [TestMethod]
         public void LoadCore_StreamingParse_PopulatesInlineEnText()
         {
@@ -96,9 +63,7 @@ namespace GI_Test
             Directory.CreateDirectory(tempDir);
             try
             {
-                // 50 synthetic nodes — just enough to exercise every loader
-                // path (graph + npcNames + talkIndex + questInfo absent → fall
-                // through branches).
+                // Omit the optional NPC, talk and quest indexes to exercise the loader's fallbacks.
                 var graph = new StringBuilder();
                 graph.Append('{');
                 for (int i = 1; i <= 50; i++)
@@ -115,7 +80,7 @@ namespace GI_Test
                 for (int i = 1; i <= 50; i++)
                 {
                     if (i > 1) textMap.Append(',');
-                    textMap.Append($"\"{i}\":\"Line_{i}\"");
+                    textMap.Append(i == 17 ? "\"17\":{\"value\":\"Line_17\"}" : $"\"{i}\":\"Line_{i}\""); // a merged map holds both shapes
                 }
                 textMap.Append('}');
                 string textMapPath = Path.Combine(tempDir, "TextMapEN.json");
@@ -128,29 +93,29 @@ namespace GI_Test
                 Assert.IsTrue(engine.IsFullyLoaded,
                     "LoadCore must complete under the streaming TextMapEN path");
 
-                // FindNodeByText round-trips the inline EnText via the
-                // text-to-dialog-id reverse index — verifies both the
-                // TextMap parse and the node-text inlining.
+                // Reverse lookup depends on the parsed text being inlined on each node.
                 long nodeId = engine.FindNodeByText("Line_17");
                 Assert.AreEqual(17L, nodeId,
                     "Streaming parse should inline EnText so FindNodeByText resolves");
+                Assert.IsTrue(engine.CanVouchForLines);
+
+                // Damaged after line 20: a line the graph never read must not be refused as "not dialogue".
+                File.WriteAllText(textMapPath, textMap.ToString().Replace("\"21\":", "\"21\" "));
+                engine = new NormalizedDialogueContext();
+                engine.Load(tempDir, textMapPath);
+                Assert.AreEqual(17L, engine.FindNodeByText("Line_17")); // the lookup builds the graph
+                Assert.IsFalse(engine.CanVouchForLines);
             }
             finally
             {
-                try { Directory.Delete(tempDir, true); } catch { /* best effort */ }
+                try { Directory.Delete(tempDir, true); } catch { }
             }
         }
 
-        /// <summary>
-        /// Malformed-tail tolerance: a truncated TextMapEN file produces
-        /// the entries that parsed before the cut instead of throwing
-        /// (the old Newtonsoft path threw and LoadCore ended with an
-        /// empty dictionary).
-        /// </summary>
+        // A truncated download should retain every complete entry before the cut.
         [TestMethod]
         public void StreamingParse_Tolerates_TruncatedInput()
         {
-            // Valid prefix with 3 entries, then cut mid-value.
             byte[] json = Encoding.UTF8.GetBytes(
                 "{\"1\":\"alpha\",\"2\":\"beta\",\"3\":\"gam");
 
@@ -161,7 +126,6 @@ namespace GI_Test
                     ms, flattenWrappedObjects: false, entryCapacityHint: 0);
             }
 
-            // Exactly the entries that fully finished before the cut.
             Assert.IsTrue(dict.ContainsKey("1"));
             Assert.AreEqual("alpha", dict["1"]);
             Assert.IsTrue(dict.ContainsKey("2"));
@@ -170,11 +134,6 @@ namespace GI_Test
                 "Truncated value must not materialize a partial string");
         }
 
-        /// <summary>
-        /// Unicode + escape coverage. TextMap entries routinely contain
-        /// non-ASCII characters and JSON escape sequences; the streaming
-        /// parse must decode them to the characters they stand for.
-        /// </summary>
         [TestMethod]
         public void StreamingParse_HandlesUnicodeAndEscapes()
         {
@@ -196,11 +155,6 @@ namespace GI_Test
             Assert.AreEqual("kanji-日本語", dict["k5"]);
         }
 
-        /// <summary>
-        /// Empty object: the helper must return an empty dict, not throw.
-        /// Matches the guard in LoadCore when TextMapEN.json is present
-        /// but zero-sized.
-        /// </summary>
         [TestMethod]
         public void StreamingParse_HandlesEmptyObject()
         {

@@ -1,11 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  GamedataRecoveryTests.cs
-//  ---------------------------------------------------------------------------
-//  The pieces SettingsWindow combines to recover a gamedata bundle that fails
-//  HMAC on this device (GlitchTip 7884595): the once-per-game gate, and marking
-//  the manifest row so the next sync downloads the bundle even though its
-//  published sha has not changed. The manifest is a temporary file.
-// ─────────────────────────────────────────────────────────────────────────────
+// Local authentication can fail without a change to the published SHA. Allow one fresh download per game.
 
 using System;
 using System.Collections.Generic;
@@ -43,10 +36,8 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (Directory.Exists(_scratch)) Directory.Delete(_scratch, true); } catch { /* best-effort */ }
+            try { if (Directory.Exists(_scratch)) Directory.Delete(_scratch, true); } catch { }
         }
-
-        // ── once-per-game gate ───────────────────────────────────────────
 
         [TestMethod]
         public void Gate_StaleBundle_AllowsOneAttemptPerGame()
@@ -93,8 +84,6 @@ namespace GI_Test
             Assert.IsFalse(gate.TryBegin("  ", DialoguePrepareFailure.StaleMachineBoundFile));
         }
 
-        // ── asking for the installed bundle again ────────────────────────
-
         [TestMethod]
         public void MarkForRepair_AsksForThatGamesBundleAgain_AndKeepsItsRow()
         {
@@ -108,12 +97,7 @@ namespace GI_Test
             Assert.IsFalse(rows["gamedata/zzz"].Refetch);
         }
 
-        // ── two callers at a start ───────────────────────────────────────
-
-        /// <summary>
-        /// The start's subtitle check and the load ask for the same bundle at once. It is fetched one time and both can
-        /// go on, also when the first caller runs out of its own time.
-        /// </summary>
+        // Startup checks and loading share a download even if the first caller times out.
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
@@ -162,8 +146,6 @@ namespace GI_Test
                 if (Directory.Exists(GameDataPaths.GameDir(game))) Directory.Delete(GameDataPaths.GameDir(game), true);
             }
         }
-
-        // ── fixtures ─────────────────────────────────────────────────────
 
         private void WriteManifest(params (string key, string version)[] rows)
         {

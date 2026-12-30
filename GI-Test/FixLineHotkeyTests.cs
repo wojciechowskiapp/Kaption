@@ -6,7 +6,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>Hotkey 9007 (fix the last subtitle): a free default, pickable in Settings, merged into older files.</summary>
     [TestClass]
     public class FixLineHotkeyTests
     {
@@ -95,7 +94,7 @@ namespace GI_Test
                 Hotkeys = new List<HotkeyData> { Key(9000, true, true, 'S'), Key(9001, true, true, 'e') },
             };
             var merged = HotkeySettingsManager.MergeMissingDefaults(saved, HotkeySettingsManager.GetDefaultSettings());
-            Assert.IsFalse(merged.Hotkeys.Any(h => h.Id == 9007), "the user's own binding wins; 9007 stays unbound");
+            Assert.AreEqual('\0', merged.Hotkeys.Single(h => h.Id == 9007).SelectedKey, "the user's own binding wins; 9007 stays unbound");
             Assert.AreEqual('e', merged.Hotkeys.Single(h => h.Id == 9001).SelectedKey);
             Assert.IsTrue(merged.Hotkeys.Any(h => h.Id == 9006), "other new defaults still arrive");
         }

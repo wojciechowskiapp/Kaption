@@ -4,20 +4,19 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The test run's own settings and data folders. Config is static and saves on every Set, and a bundle install
-    /// writes under the data root, so without this a test (or a window built with its code-behind) would read and
-    /// rewrite a real Kaption profile, even one in use.
-    /// </summary>
+    // Config saves on every Set, including during window construction. Redirect settings and bundle installs
+    // before any test can overwrite a real profile.
     [TestClass]
     public class TestEnvironment
     {
         public static string ConfigDir { get; } = Path.Combine(Path.GetTempPath(), "kaption-tests", "config-" + Environment.ProcessId);
 
-        /// <summary>GameDataPaths.Root in this run: game folders, the gamedata manifest and the fix-this-line files.</summary>
         public static string DataDir { get; } = Path.Combine(ConfigDir, "data");
 
         private static IDisposable _shipped;
+
+        /// <summary>No test asks the real API: a closed port on this PC until a test names a server of its own.</summary>
+        public static void NoServer() => GI_Subtitles.Core.Config.Config.Set("ApiUrl", "http://127.0.0.1:9");
 
         [AssemblyInitialize]
         public static void UseATemporaryProfile(TestContext _)
@@ -25,13 +24,13 @@ namespace GI_Test
             if (Directory.Exists(ConfigDir)) Directory.Delete(ConfigDir, recursive: true);
             Directory.CreateDirectory(ConfigDir);
             Environment.SetEnvironmentVariable("KAPTION_CONFIG_DIR", ConfigDir);
-            // Whatever the app keeps under its data root (game folders, the gamedata manifest) goes there as well.
+            NoServer();
             GI_Subtitles.Services.Data.GameDataPaths.TestRoot = DataDir;
-            // Fix-this-line files (overrides, community cache, send queue) go to the same temporary profile.
+            // Keep overrides, cached community fixes and queued submissions in the same temporary profile.
             GI_Subtitles.Services.Community.TranslationLayerRegistry.TestRoot = DataDir;
             // Renders capture a frame, not a timeline: the shell's micro-motion stays off unless a test turns it on.
             GI_Subtitles.Views.Shell.Motion.Override = false;
-            // Every shipped game, a withdrawn one included (ShippedGames): the run never disposes it.
+            // Keep withdrawn games in the test registry for the entire run.
             _shipped = ShippedGames.Use();
         }
     }

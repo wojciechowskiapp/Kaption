@@ -13,31 +13,8 @@ using GI_Subtitles.Common;
 namespace GI_Subtitles.Services.Security
 {
     /// <summary>
-    /// One-shot loopback HTTP listener used by the desktop OAuth flow.
-    ///
-    /// Lifecycle:
-    ///   1. <see cref="BuildActivationUrl(string, string)"/> picks a free ephemeral
-    ///      port on 127.0.0.1, generates a cryptographic state nonce, and returns
-    ///      the URL the user should open in their browser.
-    ///   2. <see cref="WaitForTokenAsync"/> starts the listener and blocks (async)
-    ///      until the browser posts back to /callback with a token, or the timeout
-    ///      elapses, or the caller cancels.
-    ///   3. The instance is disposable — calling Dispose stops the listener and
-    ///      releases the bound port.
-    ///
-    /// Security:
-    ///   * The listener binds to 127.0.0.1 only, never to 0.0.0.0. No LAN exposure.
-    ///   * A 256-bit random state nonce is generated and checked on the callback —
-    ///     prevents a malicious local process from impersonating the OAuth return.
-    ///   * Non-matching paths, methods, and state values get a 404/400 and do NOT
-    ///     complete the wait — so a drive-by browser probe can't spoof a token, nor
-    ///     end the sign-in with an error: the state is checked before anything else.
-    ///   * Nothing from the address reaches the page or the log (<see cref="SignInPage"/>).
-    ///   * Localhost HttpListener prefixes do NOT require administrator on Windows.
-    ///
-    /// Why not use IAsyncResult/GetContextAsync's full surface? Because we want
-    /// strict control over which request completes the wait (correct path, correct
-    /// state); everything else is rejected and the listener keeps waiting.
+    /// Bind only to loopback to avoid LAN access and administrator rights. Never echo callback data to a page or log.
+    /// Only a matching path, method and random state can end the wait, so unrelated probes cannot interrupt sign-in.
     /// </summary>
     public sealed class LoopbackAuthListener : IDisposable
     {
@@ -46,26 +23,19 @@ namespace GI_Subtitles.Services.Security
         private readonly int _port;
         private readonly string _state;
         private readonly HttpListener _listener;
-        // Built with the listener, on the caller's (UI) thread: the requests arrive on others.
+        // Prepare on the UI thread because callbacks arrive on other threads.
         private readonly string _donePage = SignInPage.Done();
         private readonly string _failedPage = SignInPage.Failed();
         private bool _disposed;
         private int _wrongCalls;
 
-        /// <summary>How long a caller may take to read its answer. The refused are answered beside the loop, so none holds up the browser's call.</summary>
+        // Answer rejected requests separately so a slow reader cannot block the browser.
         private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(5);
 
-        /// <summary>Port the listener is (or will be) bound to. Read-only after construction.</summary>
         public int Port => _port;
 
-        /// <summary>The random state nonce that must appear in the browser callback.</summary>
         public string State => _state;
 
-        /// <summary>
-        /// Construct the listener. Reserves a free ephemeral port on 127.0.0.1
-        /// but does NOT yet start receiving requests — call
-        /// <see cref="WaitForTokenAsync"/> for that.
-        /// </summary>
         public LoopbackAuthListener()
         {
             _state = GenerateStateNonce();
@@ -75,13 +45,7 @@ namespace GI_Subtitles.Services.Security
             _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
         }
 
-        /// <summary>
-        /// Build the activation URL the user should open in their browser.
-        /// Points at the Kaption web activate page, which handles provider
-        /// selection and the OAuth dance, then redirects back to our loopback.
-        /// </summary>
-        /// <param name="appUrl">Base URL of the Kaption web frontend (e.g. https://kaption.one).</param>
-        /// <param name="deviceName">Human-readable device identifier (hostname).</param>
+        /// <summary>The web app handles OAuth and redirects to this listener.</summary>
         public string BuildActivationUrl(string appUrl, string deviceName)
         {
             if (string.IsNullOrWhiteSpace(appUrl))
@@ -95,15 +59,7 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Start the listener and wait for a successful callback. Returns the
-        /// received token (the <c>device_activation_jwt</c> the Worker minted
-        /// for this activation).
-        ///
-        /// Throws:
-        ///   * <see cref="TimeoutException"/> — no request arrived within <paramref name="timeout"/>.
-        ///   * <see cref="OperationCanceledException"/> — external cancellation.
-        ///   * <see cref="LoopbackAuthException"/> — the callback carried this sign-in's state
-        ///     but an error or no token. A wrong state never throws, it keeps waiting.
+        /// Only an error or missing token carrying this sign-in's state can fail the flow.
         /// </summary>
         public async Task<string> WaitForTokenAsync(TimeSpan timeout, CancellationToken ct)
         {
@@ -124,20 +80,17 @@ namespace GI_Subtitles.Services.Security
                 if (timeout > TimeSpan.Zero && timeout < TimeSpan.MaxValue)
                     timeoutCts.CancelAfter(timeout);
 
-                // Loop: accept requests, reject non-matching ones with 404/400,
-                // only return once we see the right path + right state.
                 while (true)
                 {
                     HttpListenerContext ctx;
                     try
                     {
-                        // Inside the try: a limit that runs out while a call is answered is "took too long" as well.
+                        // Include response time in the sign-in deadline.
                         timeoutCts.Token.ThrowIfCancellationRequested();
                         ctx = await GetContextWithCancellationAsync(timeoutCts.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
-                        // Distinguish timeout from external cancellation.
                         if (ct.IsCancellationRequested)
                             throw;
                         throw new TimeoutException(
@@ -153,7 +106,6 @@ namespace GI_Subtitles.Services.Security
                                 throw new LoopbackAuthException(result.ErrorMessage);
                             return result.Token;
                         }
-                        // Otherwise keep looping — we wrote a response already inside HandleRequest.
                     }
                     catch (LoopbackAuthException)
                     {
@@ -161,16 +113,12 @@ namespace GI_Subtitles.Services.Security
                     }
                     catch (Exception ex)
                     {
-                        // Never crash the listener on a malformed request — log and continue.
+                        // Malformed requests must not stop the listener.
                         Logger.Log.Warn($"Loopback listener ignored a malformed request: {ex.Message}");
                     }
                 }
             }
         }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  Request handling
-        // ───────────────────────────────────────────────────────────────────
 
         private readonly struct HandleResult
         {
@@ -206,7 +154,6 @@ namespace GI_Subtitles.Services.Security
             string path = req.Url?.AbsolutePath ?? "/";
             if (!string.Equals(path, CallbackPath, StringComparison.OrdinalIgnoreCase))
             {
-                // Unrelated request (favicon probe, etc.) — 404 and keep waiting.
                 _ = WriteTextResponseAsync(resp, 404, "Not found.");
                 return HandleResult.Continue();
             }
@@ -218,15 +165,14 @@ namespace GI_Subtitles.Services.Security
 
             if (!string.Equals(receivedState, _state, StringComparison.Ordinal))
             {
-                // State mismatch — could be CSRF / stale callback. Reject and keep listening
-                // in case the right callback arrives shortly after (unlikely but harmless).
+                // A stale or forged callback must leave the valid sign-in pending.
                 _ = WriteHtmlResponseAsync(resp, 400, _failedPage);
-                // The first at once, the rest as a count: a page calling in a loop would roll the whole log over.
+                // Aggregate repeats so a looping page cannot roll over the log.
                 if (++_wrongCalls == 1) Logger.Log.Warn("Loopback listener rejected callback with state mismatch.");
                 return HandleResult.Continue();
             }
 
-            // Our server sends its failures to the site's login page, so one general page is enough here.
+            // The login site already displays server errors.
             if (!string.IsNullOrEmpty(error))
             {
                 await WriteHtmlResponseAsync(resp, 400, _failedPage).ConfigureAwait(false);
@@ -242,10 +188,6 @@ namespace GI_Subtitles.Services.Security
             await WriteHtmlResponseAsync(resp, 200, _donePage).ConfigureAwait(false);
             return HandleResult.Success(token);
         }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  HTTP I/O
-        // ───────────────────────────────────────────────────────────────────
 
         private static Task WriteTextResponseAsync(HttpListenerResponse resp, int statusCode, string body) =>
             WriteResponseAsync(resp, statusCode, "text/plain; charset=utf-8", body);
@@ -277,9 +219,6 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        // Replacement for HttpUtility.ParseQueryString — the System.Web dependency
-        // was dropped in the net48 → net8 migration to avoid a NuGet-shim package.
-        // Handles `?a=1&b=2&c=` and URL-decoding via System.Net.WebUtility.
         private static NameValueCollection ParseQueryString(string query)
         {
             var result = new NameValueCollection();
@@ -305,16 +244,8 @@ namespace GI_Subtitles.Services.Security
             return result;
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Infrastructure
-        // ───────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Wrap <see cref="HttpListener.GetContextAsync"/> so it actually respects
-        /// cancellation. The built-in method ignores tokens; we close the listener
-        /// on cancel which makes GetContextAsync throw, and we convert that into
-        /// <see cref="OperationCanceledException"/>.
-        /// </summary>
+        // GetContextAsync ignores cancellation tokens.
+        // Closing the listener interrupts the wait.
         private async Task<HttpListenerContext> GetContextWithCancellationAsync(CancellationToken ct)
         {
             var getContext = _listener.GetContextAsync();
@@ -337,10 +268,8 @@ namespace GI_Subtitles.Services.Security
 
         internal static int PickFreeLoopbackPort()
         {
-            // Bind a TcpListener to port 0, let the OS pick, read the port, release.
-            // There's a tiny race window between release and HttpListener.Start() but
-            // on a loopback ephemeral port it is effectively impossible for another
-            // local process to grab that specific port in the gap.
+            // The ephemeral port is briefly unreserved between
+            // releasing the probe and starting HttpListener.
             var tcp = new TcpListener(IPAddress.Loopback, 0);
             tcp.Start();
             try
@@ -355,10 +284,7 @@ namespace GI_Subtitles.Services.Security
 
         internal static string GenerateStateNonce()
         {
-            // 32 bytes = 256 bits of entropy, rendered as 64 hex chars.
-            // Net8: RandomNumberGenerator.Fill replaces the obsolete
-            // RNGCryptoServiceProvider (SYSLIB0023). Convert.ToHexString is
-            // net5+, zero-alloc vs the manual StringBuilder loop.
+            // Encode 256 random bits as 64 hex characters.
             Span<byte> buf = stackalloc byte[32];
             RandomNumberGenerator.Fill(buf);
             return Convert.ToHexString(buf).ToLowerInvariant();
@@ -388,10 +314,6 @@ namespace GI_Subtitles.Services.Security
         }
     }
 
-    /// <summary>
-    /// Thrown when the loopback flow fails in a way the user can understand
-    /// (provider error, state mismatch with no recovery, etc.).
-    /// </summary>
     public sealed class LoopbackAuthException : Exception
     {
         public LoopbackAuthException(string message) : base(message) { }

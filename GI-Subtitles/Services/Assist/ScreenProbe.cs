@@ -6,10 +6,7 @@ using OpenCvSharp;
 
 namespace GI_Subtitles.Services.Assist
 {
-    /// <summary>
-    /// A small picture that is on one screen and nowhere else, ready to be compared: three colour planes, each with
-    /// its mean taken off, and their length. At most <see cref="MaxSide"/> pixels a side, drawn as the canvas shows it.
-    /// </summary>
+    // Store a unique screen anchor as three mean-centered colour planes at canvas scale.
     public sealed class AssistTemplate
     {
         public const int MaxSide = 64;
@@ -58,7 +55,6 @@ namespace GI_Subtitles.Services.Assist
             return new AssistTemplate(name, width, height, planes, Math.Sqrt(squares));
         }
 
-        /// <summary>The embedded template of a game (wire id), or null when the build carries none by that name.</summary>
         public static AssistTemplate Load(string gameId, string name)
         {
             if (string.IsNullOrEmpty(gameId) || string.IsNullOrEmpty(name)) return null;
@@ -74,12 +70,7 @@ namespace GI_Subtitles.Services.Assist
         }
     }
 
-    /// <summary>
-    /// "Is this picture at its declared place?" The caller copies the place plus <see cref="Slack"/> canvas pixels
-    /// on every side; the probe brings that patch to canvas size and takes the best normalised correlation over the
-    /// few shifts the slack allows. It never searches the frame: a place is declared, or there is no answer. No
-    /// allocation after the first call of a size; not thread-safe (one look at a time uses it).
-    /// </summary>
+    // Compare only near the declared anchor. Reused buffers require serial calls.
     public sealed class ScreenProbe
     {
         /// <summary>Canvas pixels around the declared place: rounding of the scale, a HUD that sits a pixel off.</summary>
@@ -92,16 +83,12 @@ namespace GI_Subtitles.Services.Assist
         // Per plane, the running sums of the patch and of its squares, so a window's sum is four look-ups.
         private double[] _sums = Array.Empty<double>(), _squares = Array.Empty<double>();
 
-        /// <summary>
-        /// The best match of <paramref name="template"/> in a patch of tight BGRA rows, 0 to 1 (0 for a flat or
-        /// too-small patch).
-        /// </summary>
+        // Tight BGRA rows score from 0 to 1. Flat or undersized patches score zero.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public unsafe double Match(AssistTemplate template, ReadOnlySpan<byte> bgra, int width, int height)
         {
             if (template == null || width <= 0 || height <= 0 || bgra.Length < width * height * 4) return 0;
             int gw = template.Width + Slack * 2, gh = template.Height + Slack * 2;
-            // A patch much smaller than the picture it should hold cannot show it.
             if (width * 2 < gw || height * 2 < gh) return 0;
             int cells = gw * gh, iw = gw + 1, table = iw * (gh + 1);
             if (_planes.Length < cells * 3) _planes = new float[cells * 3];
@@ -141,7 +128,6 @@ namespace GI_Subtitles.Services.Assist
                 {
                     for (int dx = 0; dx <= Slack * 2; dx++)
                     {
-                        // The patch's own spread first: a flat window (a fade, a loading screen) is no match at all.
                         double spread = 0;
                         for (int c = 0; c < 3; c++)
                         {
@@ -167,7 +153,6 @@ namespace GI_Subtitles.Services.Assist
         private static unsafe double Window(double* table, int stride, int x, int y, int w, int h) =>
             table[(y + h) * stride + x + w] - table[y * stride + x + w] - table[(y + h) * stride + x] + table[y * stride + x];
 
-        /// <summary>One row of the patch times one row of the template.</summary>
         [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
         private static unsafe float Dot(float* row, float* other, int count)
         {
@@ -185,10 +170,7 @@ namespace GI_Subtitles.Services.Assist
             return dot;
         }
 
-        /// <summary>
-        /// BGRA rows to three planes of <paramref name="gw"/> x <paramref name="gh"/>: each cell is the average of
-        /// the source pixels it covers (weighted at the edges), which is also right when nothing is scaled.
-        /// </summary>
+        // Weight edge pixels by area when averaging BGRA samples into the three planes.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void Resample(ReadOnlySpan<byte> bgra, int width, int height, float[] planes, int gw, int gh)
         {
@@ -236,10 +218,7 @@ namespace GI_Subtitles.Services.Assist
         }
     }
 
-    /// <summary>
-    /// Which screens are showing. One probe is a glimpse; a screen counts, or stops counting, after
-    /// <see cref="ProbesToAgree"/> probes in a row say the same (a fade, a frame between two menus).
-    /// </summary>
+    // Require consecutive agreement so fades and menu transitions do not change screen state.
     public sealed class ScreenPresence
     {
         public const int ProbesToAgree = 2;
@@ -256,14 +235,12 @@ namespace GI_Subtitles.Services.Assist
 
         public int Count => _present.Length;
 
-        /// <summary>Whether any probe was counted yet: without one there is nothing to repeat.</summary>
         public bool HasObservation { get; private set; }
 
         public bool IsPresent(int screen) => (uint)screen < (uint)_present.Length && Volatile(screen);
 
         private bool Volatile(int screen) => System.Threading.Volatile.Read(ref _present[screen]);
 
-        /// <summary>Counts one probe of one screen; returns whether the screen counts as showing after it.</summary>
         public bool Observe(int screen, bool seen)
         {
             HasObservation = true;
@@ -273,7 +250,7 @@ namespace GI_Subtitles.Services.Assist
             return _present[screen];
         }
 
-        /// <summary>A frame that did not change shows what the last probe of this screen saw: counts that probe again, without pixels.</summary>
+        // An unchanged frame counts as another observation of the previous result.
         public void Repeat(int screen)
         {
             if ((uint)screen < (uint)_present.Length && _run[screen] > 0) Observe(screen, _last[screen]);

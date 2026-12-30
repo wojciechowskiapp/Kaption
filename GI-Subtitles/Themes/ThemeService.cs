@@ -11,11 +11,8 @@ namespace GI_Subtitles.Themes
 
     public enum AppTheme { Dark, Light, HighContrast }
 
-    /// <summary>
-    /// Owns the app-level semantic palette: Palette.Dark.xaml or Palette.Light.xaml sits right after Tokens.xaml in
-    /// Application.Resources and is swapped in place, so every DynamicResource follows without a restart. Auto follows
-    /// Windows' app theme live; Windows high-contrast mode wins over everything and maps the keys to system colours.
-    /// </summary>
+    // Swap the palette after Tokens.xaml so dynamic resources update live.
+    // Windows high contrast overrides all preferences.
     public static class ThemeService
     {
         public const string ConfigKey = "Appearance.Theme";
@@ -34,7 +31,6 @@ namespace GI_Subtitles.Themes
         public static void Initialize()
         {
             Preference = Parse(Config.Get<string>(ConfigKey, null));
-            // Colour keys for listed games that Tokens.xaml doesn't define (a game added by manifest only).
             if (Application.Current != null) GameLook.AddMissingTokens(Application.Current.Resources);
             Refresh();
             if (_listening) return;
@@ -56,7 +52,7 @@ namespace GI_Subtitles.Themes
         public static ThemePreference Parse(string value) =>
             Enum.TryParse(value, true, out ThemePreference p) && Enum.IsDefined(p) ? p : ThemePreference.Auto;
 
-        /// <summary>Windows without an app-theme value (pre-1809, some editions) gets Kaption's own look: dark.</summary>
+        // Some Windows editions lack an app theme setting. Default to dark.
         public static AppTheme Resolve(ThemePreference preference, bool? windowsAppsUseLight, bool highContrast)
         {
             if (highContrast) return AppTheme.HighContrast;
@@ -82,7 +78,6 @@ namespace GI_Subtitles.Themes
             }
         }
 
-        /// <summary>A palette with the rail indicator of every listed game, the manifest-only ones included.</summary>
         public static ResourceDictionary LoadPalette(bool dark) =>
             GameLook.AddMissingPaletteKeys(new ResourceDictionary { Source = PaletteUri(dark) }, dark);
 
@@ -93,7 +88,6 @@ namespace GI_Subtitles.Themes
             d?.Source?.OriginalString.Contains("Themes/Palette.", StringComparison.OrdinalIgnoreCase) == true
             || (d != null && d.Contains(HighContrastMarker));
 
-        /// <summary>Puts <paramref name="palette"/> in the palette slot (replacing the old one, else after Tokens).</summary>
         public static void ApplyTo(ResourceDictionary resources, ResourceDictionary palette)
         {
             Collection<ResourceDictionary> merged = resources.MergedDictionaries;
@@ -109,7 +103,6 @@ namespace GI_Subtitles.Themes
             merged.Insert(at, palette);
         }
 
-        /// <summary>Re-resolves the theme from the preference, Windows and high contrast, and applies it.</summary>
         public static void Refresh()
         {
             var app = Application.Current;
@@ -149,11 +142,8 @@ namespace GI_Subtitles.Themes
         private static ResourceDictionary _highContrast;
         private static string _highContrastColours;
 
-        /// <summary>
-        /// The high-contrast palette, built again only when the system colours it maps to change. Windows raises a
-        /// preference change for many reasons; re-applying an identical new palette each time made every DynamicResource
-        /// in every open window re-resolve (the "palette churn" seen in high contrast).
-        /// </summary>
+        // Windows raises unrelated preference changes.
+        // Rebuilding an unchanged palette would invalidate every dynamic resource.
         public static ResourceDictionary HighContrastPalette(ResourceDictionary template)
         {
             string colours = string.Join(",", SystemColors.WindowColor, SystemColors.WindowTextColor, SystemColors.HighlightColor,
@@ -166,10 +156,6 @@ namespace GI_Subtitles.Themes
             return _highContrast;
         }
 
-        /// <summary>
-        /// Every key of the light palette re-pointed at the matching Windows system colour, so high-contrast themes
-        /// (black, white or custom) carry through. Tints and hairlines become the system window/text colours.
-        /// </summary>
         public static ResourceDictionary BuildHighContrastPalette(ResourceDictionary template)
         {
             var hc = new ResourceDictionary { [HighContrastMarker] = true };
@@ -205,7 +191,7 @@ namespace GI_Subtitles.Themes
 
         private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            // General carries the app-theme flip; Color/Accessibility carry high-contrast toggles.
+            // General signals theme changes. Color and Accessibility signal high contrast.
             if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.Accessibility)
                 Refresh();
         }

@@ -4,19 +4,16 @@ using System.Linq;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>A talent domain of the day's schedule (today.json): its name, region, open weekdays and its books.</summary>
     public sealed record TalentDomain(string Name, int City, IReadOnlyList<int> Days, IReadOnlyList<DomainItem> Items, string Since = null);
 
-    /// <summary>One book of a domain: the game's item id, its English name and rarity (2 Teachings, 3 Guide, 4 Philosophies).</summary>
+    // Book rarity is 2 for Teachings, 3 for Guide and 4 for Philosophies.
     public sealed record DomainItem(int Id, string Name, int Rarity);
 
-    /// <summary>A material a character's talents take, by English name and stored icon (CharacterCatalog Materials.Skills).</summary>
     public sealed record MaterialRef(string Name, string Image);
 
-    /// <summary>A released character the planner knows: leveled talents in priority order and its book domains.</summary>
     public sealed record TalentEntry(string Id, string Name, string Icon, IReadOnlyList<string> Order, IReadOnlyList<string> Books);
 
-    /// <summary>A talent as the showcase gives it: <c>Level</c> is the base level, <c>Bonus</c> the constellation extra.</summary>
+    // The showcase reports base level and constellation bonus separately.
     public sealed record KeptTalent(string Kind, string Short, int Level, int Bonus);
 
     public sealed record KeptCharacter(string Id, int Level, IReadOnlyList<KeptTalent> Talents);
@@ -27,18 +24,13 @@ namespace GI_Subtitles.Services.Characters
 
     public sealed record TalentRow(string Id, string Name, string Icon, int Level, IReadOnlyList<TalentStep> Steps, int? Best);
 
-    /// <summary>
-    /// "Talents worth levelling today" (Genshin), the C# twin of the site's rule. Pure. Both run
-    /// the same shared cases (TalentFarmPlannerTests), so change the rule there first.
-    /// </summary>
+    // Keep the Genshin planner aligned with the site's shared TalentFarmPlannerTests cases.
     public static class TalentFarmPlanner
     {
         public const int TalentMax = 10;
 
-        /// <summary>The leveled talents in the game's kit order.</summary>
         public static readonly IReadOnlyList<string> TalentKinds = new[] { "basic", "skill", "ultimate" };
 
-        /// <summary>What raising a talent to a level takes: book tier, how many, and a Crown at 10.</summary>
         public static readonly IReadOnlyDictionary<int, (int Tier, int Count, bool Crown)> Steps = new Dictionary<int, (int, int, bool)>
         {
             [2] = (0, 3, false), [3] = (1, 2, false), [4] = (1, 4, false), [5] = (1, 6, false), [6] = (1, 9, false),
@@ -52,10 +44,7 @@ namespace GI_Subtitles.Services.Characters
             return days.Count == 0 ? 7 : days.Min();
         }
 
-        /// <summary>
-        /// The domains whose books a character's talents take, in rotation order. Books from two regions (Traveler
-        /// (Geo)) have no single rotation: none, rather than a guess.
-        /// </summary>
+        // Books from multiple regions, as for Traveler (Geo), have no reliable rotation.
         public static IReadOnlyList<TalentDomain> BookDomains(IReadOnlyList<MaterialRef> materials, IReadOnlyList<TalentDomain> domains)
         {
             materials ??= Array.Empty<MaterialRef>();
@@ -69,7 +58,6 @@ namespace GI_Subtitles.Services.Characters
             return found.OrderBy(Rotation).ToList();
         }
 
-        /// <summary>A character's priority order as talent kinds, from leveling positions into its skills.</summary>
         public static IReadOnlyList<string> PriorityKinds(IReadOnlyList<string> skillKinds, IReadOnlyList<int> positions)
         {
             var output = new List<string>();
@@ -83,7 +71,6 @@ namespace GI_Subtitles.Services.Characters
             return output;
         }
 
-        /// <summary>The domain whose books raise a talent to <paramref name="target"/>: the one, or the rotation's turn.</summary>
         public static string BookFor(IReadOnlyList<string> books, int target)
         {
             if (books == null || books.Count == 0) return null;
@@ -92,11 +79,8 @@ namespace GI_Subtitles.Services.Characters
             return books[(((target - 2) % n) + n) % n];
         }
 
-        /// <summary>
-        /// The rows for one player and one day: every known character with a talent under 10 whose next level's books
-        /// drop in an <paramref name="open"/> domain. Steps run in priority order (kit order without one); rows rank by
-        /// their most important step, then the higher character level, then the showcase's own order.
-        /// </summary>
+        // Only show next levels farmable today. Rank by talent priority, then character level and showcase order.
+        // Use kit order when no priority is available.
         public static IReadOnlyList<TalentRow> Plan(IReadOnlyList<KeptCharacter> characters, IReadOnlyList<TalentEntry> catalog,
                                                     IReadOnlySet<string> open)
         {
@@ -126,10 +110,8 @@ namespace GI_Subtitles.Services.Characters
                        .Select(r => r.Row).ToList();
         }
 
-        /// <summary>
-        /// The planner's catalog from the character data: released characters with their book domains and order
-        /// (official leveling, else the guide's priority). <paramref name="isReleased"/> decides what counts as out.
-        /// </summary>
+        // Use released characters only. Official leveling order
+        // takes precedence over guide suggestions.
         public static IReadOnlyList<TalentEntry> Catalog(IEnumerable<CharacterRecord> characters, IReadOnlyList<TalentDomain> domains,
                                                          Func<CharacterRecord, bool> isReleased, Func<CharacterRecord, string> icon = null)
         {

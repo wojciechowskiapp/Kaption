@@ -4,7 +4,6 @@ using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>A Genshin server of the farm card (Config FarmCardRegion); its offset is the manifest's.</summary>
     public enum FarmServer
     {
         Europe,
@@ -12,14 +11,9 @@ namespace GI_Subtitles.Services.Today
         Asia,
     }
 
-    /// <summary>
-    /// A game server's day: it turns over at the daily reset, in server time. The C# twin of serverDay in
-    /// the site's today page; both run the same shared day cases. The servers'
-    /// offsets, the reset hour and the weekly day are data: the game manifest's <c>resets</c> block.
-    /// </summary>
+    // Match the site's game day using the manifest's fixed UTC offset and server reset hour.
     public readonly record struct ServerDay(DayOfWeek Weekday, DateTimeOffset Start, DateTimeOffset Reset)
     {
-        /// <summary>Genshin's rules, for the farm card's <see cref="FarmServer"/> calls.</summary>
         private static GameResets Farm => GameRegistry.Current.Find(FarmCardSettings.GameId)?.Resets;
 
         /// <summary>The hour of Genshin's daily reset, server time.</summary>
@@ -47,7 +41,6 @@ namespace GI_Subtitles.Services.Today
 
         public static ServerDay At(DateTimeOffset now, int offsetHours) => At(now, offsetHours, ResetHour);
 
-        /// <summary>The game day at <paramref name="now"/> on a server <paramref name="offsetHours"/> from UTC that resets at <paramref name="resetHour"/>.</summary>
         public static ServerDay At(DateTimeOffset now, int offsetHours, int resetHour)
         {
             DateTime shifted = now.UtcDateTime.AddHours(offsetHours - resetHour);
@@ -55,14 +48,10 @@ namespace GI_Subtitles.Services.Today
             return new ServerDay(shifted.DayOfWeek, start, start.AddDays(1));
         }
 
-        /// <summary>The game day on a manifest's server.</summary>
         public static ServerDay At(DateTimeOffset now, GameResets resets, GameResetServer server) =>
             At(now, server?.UtcOffset ?? 0, resets?.DailyHour ?? 0);
 
-        /// <summary>
-        /// The next weekly reset after <paramref name="now"/>: the start of the next game day whose weekday is
-        /// <paramref name="weeklyDay"/> (0 Sunday). On that day before the reset hour it is today's reset.
-        /// </summary>
+        // Sunday is zero. Before the weekly reset hour on reset day, today's reset is still ahead.
         public static DateTimeOffset NextWeekly(DateTimeOffset now, int offsetHours, int resetHour, int weeklyDay)
         {
             ServerDay day = At(now, offsetHours, resetHour);

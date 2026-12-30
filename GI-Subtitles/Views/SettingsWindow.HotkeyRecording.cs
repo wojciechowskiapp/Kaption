@@ -8,12 +8,8 @@ using GI_Subtitles.Core.Input;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// While a shortcut is being recorded Kaption holds no global shortcut at all, so the keys reach the recording chip:
-    /// Windows gives a registered combination to its owner first, and pressing Ctrl+Shift+S there used to start
-    /// translating instead. The shortcuts come back once the recorded keys are up again: a key still held repeats, and
-    /// would fire the shortcut it was just given, or the one it was refused for.
-    /// </summary>
+    // Windows routes registered shortcuts before key events. Release all bindings during recording and restore them
+    // only after key-up so auto-repeat cannot trigger the newly assigned action.
     public partial class SettingsWindow
     {
         [DllImport("user32.dll")]
@@ -22,7 +18,6 @@ namespace GI_Subtitles.Views
         private bool _recordingShortcut;
         private DispatcherTimer _recordedKeysUp;
 
-        /// <summary>Every way a recording starts or ends goes through <see cref="HotkeyViewModel.IsEditing"/>.</summary>
         private void FollowShortcutRecording(IEnumerable<HotkeyViewModel> rows)
         {
             foreach (var row in rows)
@@ -48,7 +43,8 @@ namespace GI_Subtitles.Views
 
         private void EndRecordingOnceKeysAreUp()
         {
-            if (HotkeySettingsManager.AvailableKeys().Any(c => GetAsyncKeyState((int)GetVirtualKeyFromChar(c)) < 0)) return;
+            var keys = HotkeySettingsManager.AvailableKeys().Concat(_hotkeys?.Select(h => h.SelectedKey) ?? []); // F1 to F24 are only in the second
+            if (keys.Any(c => GetAsyncKeyState((int)GetVirtualKeyFromChar(c)) < 0)) return;
             _recordedKeysUp.Stop();
             SetShortcutRecording(false);
         }

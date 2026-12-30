@@ -20,26 +20,21 @@ namespace GI_Subtitles.Services.OCR
         Inconclusive,
     }
 
-    /// <summary>
-    /// Checks that a GPU engine reads text, not only that it runs fast. The warm-up gates time DirectML and nothing else,
-    /// so a driver that returns wrong recognition output passed them (KAP-EF8C-C5CF: on an Intel UHD the detector found
-    /// every dialogue box and the recognizer accepted none). One known word goes on a canvas of the warmed detector size,
-    /// so the check reuses compiled shapes; a word this short crops into the 320 recognition bucket warm-up compiled.
-    /// </summary>
+    // An Intel UHD detected every box but recognized no text despite fast warm-up.
+    // Use the warmed detector size and 320-wide recognition bucket to avoid compiling new shapes.
     internal static class OcrReadProbe
     {
         internal const string Word = "Traveler";
 
         // Font size in detector pixels, i.e. after the long edge is scaled down to 960.
         private const double DetectorFontPx = 36;
-        // Below this the word is too small to tell a bad GPU from a borderline read (a 3440x80 strip gives ~13 px).
+        // A 3440×80 strip yields about 13 px. Smaller words can make a healthy GPU look faulty.
         private const double MinLegibleDetectorFontPx = 20;
         private const int DetectorLongEdge = 960;
         private const double MinSimilarity = 0.75;
 
         internal static CvSize CanvasFor(CvSize? captureRegion) => PaddleOCREngine.WarmUpDetectorSize(captureRegion);
 
-        /// <summary>False for canvases too thin to draw the word at a safely readable size; the check is skipped there.</summary>
         internal static bool IsLegible(CvSize canvas)
         {
             (float fontPx, double detectorScale) = FontFor(canvas);
@@ -54,7 +49,6 @@ namespace GI_Subtitles.Services.OCR
             return ((float)Math.Clamp(DetectorFontPx / detectorScale, 16, height * 0.6), detectorScale);
         }
 
-        /// <summary>White bold text on near-black, centred, sized to read the same at any canvas size.</summary>
         internal static Mat Render(CvSize canvas)
         {
             int width = Math.Max(32, canvas.Width);
@@ -84,7 +78,7 @@ namespace GI_Subtitles.Services.OCR
             return bitmap.ToMat();
         }
 
-        /// <summary>True when one block reads as the word, allowing about one misread letter.</summary>
+        // Allow about one misread letter.
         internal static bool Reads(OCRResult result)
         {
             if (result?.TextBlocks == null) return false;
@@ -92,7 +86,7 @@ namespace GI_Subtitles.Services.OCR
             return result.TextBlocks.Any(block => Similarity(Letters(block?.Text), expected) >= MinSimilarity);
         }
 
-        /// <summary>Null when the check could not run (threw, timed out): that must never count against the GPU.</summary>
+        // A timeout or failed probe gives no evidence against the GPU.
         internal static bool? TryRead(PaddleOCREngine engine, CvSize canvas, TimeSpan timeout)
         {
             if (engine == null) return null;
@@ -119,10 +113,7 @@ namespace GI_Subtitles.Services.OCR
             }
         }
 
-        /// <summary>
-        /// Only a GPU miss that the processor reads moves OCR to the processor. Same model, same input: a healthy GPU
-        /// cannot fail where the processor passes, and a check nobody passes says nothing about the GPU.
-        /// </summary>
+        // Only blame the GPU when the CPU reads the same input with the same model.
         internal static OcrReadProbeVerdict Decide(bool? gpuReads, bool? cpuReads) => gpuReads switch
         {
             true => OcrReadProbeVerdict.GpuReads,

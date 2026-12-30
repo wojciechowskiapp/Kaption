@@ -14,13 +14,8 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The stamina reader on real game frames, which are not in the repository (footage is for internal testing only).
-    /// Set KAPTION_STAMINA_FOOTAGE to a folder with <c>truth.json</c>: a list of
-    /// <c>{ "file", "game", "value" (a number, null for "nothing to read", absent for "just report"), "max" (an old
-    /// version's cap), "client": [x, y, w, h] (the game picture inside a letterboxed frame) }</c>. Every frame goes
-    /// through the shipping path: the manifest's spec, the embedded icon, the real recognizer on the processor.
-    /// </summary>
+    // Real footage is for internal testing only and stays outside the repository. KAPTION_STAMINA_FOOTAGE points to truth.json.
+    // Each row names file and game. Optional max overrides the cap and client [x,y,w,h] locates the game in letterboxed frames.
     [TestClass]
     public class StaminaFootageTests
     {
@@ -28,7 +23,7 @@ namespace GI_Test
         {
             public string File { get; set; }
             public string Game { get; set; }
-            // Undefined when the row has no "value" (just report), Null for "nothing to read", else the number.
+            // An absent value means report only, null expects no reading and a number sets the expected result.
             public JsonElement Value { get; set; }
             public int? Max { get; set; }
             public int[] Client { get; set; }
@@ -61,7 +56,7 @@ namespace GI_Test
                 };
                 foreach (Case c in group)
                 {
-                    // A fresh reader per frame: frames are unrelated, and the "same picture" shortcut must not carry over.
+                    // Reset the reader between unrelated frames so it cannot reuse a previous result.
                     using var reader = new StaminaScreenReader(stamina, game.Desktop.StaminaScreen, StaminaLocator.ForSpec(game.Desktop.StaminaScreen));
                     using Mat frame = Cv2.ImRead(Path.Combine(root, c.File));
                     Assert.IsFalse(frame.Empty(), $"cannot read {c.File}");
@@ -100,7 +95,7 @@ namespace GI_Test
             Assert.AreEqual(0, wrong.Count, string.Join(Environment.NewLine, wrong));
         }
 
-        /// <summary>"?" for a row without a value (reported, not judged), "-" for null (nothing to read), else the number.</summary>
+        // Reports use ? for unscored frames and - for expected misses.
         internal static string Wanted(JsonElement value) => value.ValueKind switch
         {
             JsonValueKind.Undefined => "?",
@@ -125,7 +120,7 @@ namespace GI_Test
         }
     }
 
-    /// <summary>What the stamina tests share: the app's recommended recognizer on the processor.</summary>
+    // Use the app's recommended CPU recognizer for both real and synthetic frames.
     internal static class StaminaTestKit
     {
         public static PaddleOCREngine ProcessorEngine()

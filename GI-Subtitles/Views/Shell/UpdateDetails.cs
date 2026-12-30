@@ -3,10 +3,9 @@ using System.Collections.Generic;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>Reads what the start's sync replaced: one "game/language" per line.</summary>
+    // The startup sync summary contains one game/language pair per line.
     internal static class UpdateDetails
     {
-        /// <summary>Reads the start's summary: one "game/language" per line.</summary>
         public static IEnumerable<(string Game, string Language)> ParseSummary(string summary)
         {
             if (string.IsNullOrWhiteSpace(summary)) yield break;

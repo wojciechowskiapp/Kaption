@@ -4,48 +4,34 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>What is on the card.</summary>
     public enum HintShowing
     {
         None,
         Echo,
         Tip,
-        /// <summary>The sheet Kaption shows on its own on an install's first days.</summary>
         WelcomeSheet,
-        /// <summary>The sheet the player asked for (the dialogue-frame shortcut, "Show it now").</summary>
         AskedSheet,
-        /// <summary>The sheet the player pinned.</summary>
         PinnedSheet,
     }
 
-    /// <summary>What the player has just done that the card answers at once.</summary>
     public enum HintRequest
     {
         None,
-        /// <summary>The hide shortcut hid the subtitles.</summary>
         SubtitlesHidden,
-        /// <summary>The hide shortcut brought them back.</summary>
         SubtitlesBack,
-        /// <summary>The start/stop shortcut stopped translation.</summary>
         TranslationStopped,
-        /// <summary>"Don't show again" on the card.</summary>
         HintsSwitchedOff,
-        /// <summary>The player asked for the sheet.</summary>
         Sheet,
     }
 
     public enum HintAction
     {
-        /// <summary>Leave the card as it is (also: nothing is up and nothing is due).</summary>
         Keep,
         Show,
         Hide,
     }
 
-    /// <summary>
-    /// What the card does next. <see cref="Entry"/> is the echo or the tip; a sheet has none. <see cref="Seconds"/>
-    /// is 0 for a pinned sheet (it stays) and for a tip (<see cref="HintCatalog.TipSeconds"/> of its text).
-    /// </summary>
+    // Zero duration means a pinned sheet stays up or a tip uses its text's reading time.
     public readonly record struct HintDecision(HintAction Action, HintShowing What = HintShowing.None, HintEntry Entry = null, double Seconds = 0)
     {
         public static HintDecision Keep => default;
@@ -54,81 +40,61 @@ namespace GI_Subtitles.Services.Hints
         public static HintDecision Show(HintShowing what, HintEntry entry) => new(HintAction.Show, what, entry, entry.Seconds);
     }
 
-    /// <summary>What the card answers when the Start card's check asks to be said in the game rather than in a tray balloon.</summary>
     public enum HintCheckAnswer
     {
-        /// <summary>The card will not say it: the balloon goes out as it did before there was a card.</summary>
         Cannot,
-        /// <summary>
-        /// The card says it at its next free moment, or it is up and nobody has had the time to read it yet: the
-        /// balloon waits.
-        /// </summary>
+        // Delay the balloon while the card can still show the message or the player is reading it.
         Later,
         /// <summary>The card said it in this run, long enough to be read: no balloon.</summary>
         Shown,
     }
 
-    /// <summary>What the app knows at one moment; read once a second, and once more when a key is pressed.</summary>
     public readonly record struct HintSignals
     {
-        /// <summary><see cref="HintSettings.Enabled"/>.</summary>
         public bool Enabled { get; init; }
-        /// <summary><see cref="HintSettings.Pinned"/>.</summary>
         public bool Pinned { get; init; }
-        /// <summary>The end-to-end test mode without its switch: nothing shows at all.</summary>
+        // E2E runs hide hints unless explicitly enabled.
         public bool Blocked { get; init; }
         public bool Translating { get; init; }
-        /// <summary>The game is the window in front.</summary>
         public bool GameInFront { get; init; }
-        /// <summary>The answers card, the Ctrl+Q popup, the area picker, the fix window, the overlap alert or a dialog of Kaption's is up.</summary>
+        // Only the answers card, quick translation, picker, fix window,
+        // overlap warning and dialogs count as blocking windows.
         public bool OwnWindowUp { get; init; }
         public HintShowing Showing { get; init; }
-        /// <summary>The echo or the tip that is up; null for a sheet and when nothing is.</summary>
         public HintEntry ShowingEntry { get; init; }
-        /// <summary>
-        /// The tip whose card is fading out: no longer <see cref="Showing"/>, but on screen for a moment more. Only
-        /// the Start card's check is told: its balloon must not go out beside it.
-        /// </summary>
+        // Wait for the tip to finish fading before allowing its tray balloon.
         public HintEntry LeavingEntry { get; init; }
         public HintRequest Request { get; init; }
-        /// <summary>
-        /// A translated line is up right now: painted, or it would be if the subtitles were not hidden. Someone is
-        /// talking. The panel's "ready" line is not one.
-        /// </summary>
+        // Hidden translated lines still mean someone is speaking. A ready message does not.
         public bool LineUp { get; init; }
         /// <summary>Seconds since the last such line left; null when there was none in this run.</summary>
         public double? SecondsSinceLine { get; init; }
-        /// <summary>How long the subtitles have been hidden with the shortcut; null when they show, or were hidden in Kaption's own window.</summary>
+        // Only a shortcut starts this timer. Hiding subtitles in the app leaves it unset.
         public double? HiddenByKeySeconds { get; init; }
         /// <summary>Seconds since a line was last matched in this run; null when none was.</summary>
         public double? SecondsSinceLineMatched { get; init; }
-        /// <summary>Lines painted in this run.</summary>
         public int LinesShown { get; init; }
-        /// <summary>
-        /// Why no line shows: full screen as the session check has it (nothing can be drawn there), the other two
-        /// only while the Start card says them, so the game and Kaption's window never say two different things.
-        /// </summary>
+        // Use the Start card's visible checks so advice agrees.
+        // Exclusive full screen independently prevents drawing.
         public SessionCheckKind Check { get; init; }
         /// <summary>Reads wait because the game's window cannot carry the dialogue frame (too small, off the screen).</summary>
         public Services.Detection.AreaHold AreaHold { get; init; }
-        /// <summary>The window feeds the teaching tips' moments (<see cref="LinesShown"/>, <see cref="SecondsSinceLine"/>); without them none is due.</summary>
         public bool TeachingOn { get; init; }
         public HintBindings Bindings { get; init; }
     }
 
-    /// <summary>What the card remembers about one run of translation (from a start to the next start). A value.</summary>
     public sealed record HintRun(DateTimeOffset StartedAt)
     {
         public bool WelcomeShown { get; init; }
         public bool NoDialogueShown { get; init; }
         public bool NoMatchShown { get; init; }
-        /// <summary>Held-read sentences said in this run (bit per <see cref="Services.Detection.AreaHold"/>).</summary>
+        // One bit per held-read reason already explained this run.
         public int AreaHeldSaid { get; init; }
         public int SubtitlesHiddenTips { get; init; }
         public DateTimeOffset? SubtitlesHiddenTipAt { get; init; }
-        /// <summary>Teaching tips that appeared in this run, read or not (<see cref="HintPlanner.TeachingTriesPerRun"/>).</summary>
+        // Even unread attempts count toward the per-run limit.
         public int TeachingTries { get; init; }
-        /// <summary>Session checks the card gave up on and left to the tray balloon (bit per kind): it does not say them after all.</summary>
+        // Once the tray takes a check, suppress the same advice on the card for this run.
         public int ChecksLeftToTray { get; init; }
 
         public bool LeftToTray(SessionCheckKind kind) => (ChecksLeftToTray & (1 << (int)kind)) != 0;
@@ -136,38 +102,19 @@ namespace GI_Subtitles.Services.Hints
         public static HintRun Start(DateTimeOffset now) => new(now);
     }
 
-    /// <summary>
-    /// Decides which hint shows and when. Pure: the window
-    /// asks <see cref="Next"/> once a second and on a key press, does what it says, calls <see cref="Shown"/> only
-    /// when the card really appeared (a card with no free place is not shown), and <see cref="Stayed"/> once it has
-    /// been up long enough to be read: only then is it counted.
-    ///
-    /// <para>The order when two want to show: the answer to a key, then why no line shows, then the welcome sheet,
-    /// then a teaching tip, then the pinned sheet. One thing at a time; only the answer to a key replaces what is
-    /// up. What Kaption shows on its own waits for a moment when nobody is talking and goes when a line arrives; a
-    /// sheet the player asked for or pinned does neither, because the card is placed off the dialogue and the
-    /// subtitle either way. In exclusive full
-    /// screen nothing of Kaption's can be drawn over the game, so nothing unasked is shown or kept there: it would
-    /// spend its budget unseen.</para>
-    /// </summary>
+    // Prioritize key feedback, missing-line explanations, welcome, teaching tips and finally the pinned sheet.
+    // Only direct feedback interrupts a message. Never spend the automatic allowance unseen in exclusive full screen.
     public static class HintPlanner
     {
         public const double WelcomeSeconds = 12, FirstWelcomeSeconds = 20, AskedSeconds = 10;
-        /// <summary>The welcome sheet waits this long for the game to be in front with no line on screen; then it is dropped and the day is not counted.</summary>
+        // A welcome sheet that times out waiting for a quiet foreground game costs no day.
         public const double WelcomeWaitSeconds = 60;
-        /// <summary>
-        /// The welcome sheet, a teaching tip and a "why no line" sentence count once they have been up this long
-        /// (<see cref="Stayed"/>): one that was taken down sooner was read by nobody and comes again.
-        /// </summary>
+        // Count only after the player has had time to read the card.
         public const double CountsAfterSeconds = 3;
-        /// <summary>
-        /// How long the tray balloon waits for the card to say why no line shows. Longer than anything the card can
-        /// have up in the way (the first welcome sheet, twenty seconds); after it the balloon goes out as before.
-        /// </summary>
+        // Wait longer than the longest competing card, the 20-second welcome sheet.
         public const double CheckWaitSeconds = 30;
-        /// <summary>Nothing shows on its own until the last line has been gone this long.</summary>
         public const double QuietSeconds = 2;
-        /// <summary>"Someone is talking": a line was matched within this.</summary>
+        // A recent match counts as speech even when subtitles are hidden.
         public const double JustMatchedSeconds = 3;
         public const double HiddenBeforeTipSeconds = 60, HiddenTipGapSeconds = 600;
         public const int HiddenTipsPerRun = 2;
@@ -175,14 +122,10 @@ namespace GI_Subtitles.Services.Hints
         public const int FixLineAfterLines = 30;
         public const double FixLineFromSeconds = 3, FixLineToSeconds = 10;
         public const int TeachingShowsEver = 2;
-        /// <summary>
-        /// Teaching tips that may appear in one run. One that a line keeps taking down before anyone read it is not
-        /// counted, so without this it would flash at every pause of a long conversation.
-        /// </summary>
+        // Limit attempts too, or interrupted tips could flash at every pause in dialogue.
         public const int TeachingTriesPerRun = 2;
         public static readonly TimeSpan TeachingGap = TimeSpan.FromDays(1);
 
-        /// <param name="run">This run of translation; null when translation has not started since the app did.</param>
         public static HintDecision Next(in HintSignals s, HintState state, HintRun run, DateTimeOffset now)
         {
             ArgumentNullException.ThrowIfNull(state);
@@ -201,15 +144,15 @@ namespace GI_Subtitles.Services.Hints
                     return s.OwnWindowUp ? HintDecision.Hide : HintDecision.Keep;
                 case HintShowing.WelcomeSheet:
                 case HintShowing.Tip:
-                    // A new line takes down what Kaption put up unasked: the subtitle would push the card to its other
-                    // place while the player reads. The tip about hidden subtitles is about that very line and stays.
+                    // Hide automatic cards when speech resumes to avoid moving them mid-read.
+                    // The hidden-subtitles tip stays relevant.
                     bool aboutThisLine = ReferenceEquals(s.ShowingEntry, HintCatalog.TipSubtitlesHidden);
                     return s.Enabled && s.GameInFront && !s.OwnWindowUp && !unseen && (!s.LineUp || aboutThisLine)
                         ? HintDecision.Keep
                         : HintDecision.Hide;
             }
 
-            // Nothing is up, or the pinned sheet, which gives way to a tip and comes back after it.
+            // A pinned sheet returns after a tip.
             if (!s.Enabled || !s.GameInFront || s.OwnWindowUp || !s.Translating || run == null || unseen)
                 return up ? HintDecision.Hide : HintDecision.Keep;
 
@@ -219,7 +162,6 @@ namespace GI_Subtitles.Services.Hints
             return up ? HintDecision.Hide : HintDecision.Keep;
         }
 
-        /// <summary>The answer to what the player has just done, when it can be given.</summary>
         private static HintDecision? Reply(in HintSignals s)
         {
             switch (s.Request)
@@ -240,10 +182,8 @@ namespace GI_Subtitles.Services.Hints
         private static HintDecision? Echo(in HintSignals s, HintEntry echo) =>
             s.Enabled && s.GameInFront && s.Bindings.Allows(echo) ? HintDecision.Show(HintShowing.Echo, echo) : null;
 
-        /// <summary>What Kaption says unasked, while translating in the game with none of its windows up.</summary>
         private static HintDecision? OnItsOwn(in HintSignals s, HintState state, HintRun run, DateTimeOffset now)
         {
-            // The one thing said because someone is talking; everything else waits until nobody is.
             if (s.HiddenByKeySeconds >= HiddenBeforeTipSeconds && s.SecondsSinceLineMatched <= JustMatchedSeconds
                 && s.Bindings.Allows(HintCatalog.TipSubtitlesHidden) && HiddenTipAllowed(s, run, now))
                 return HintDecision.Show(HintShowing.Tip, HintCatalog.TipSubtitlesHidden);
@@ -251,18 +191,17 @@ namespace GI_Subtitles.Services.Hints
             double intoRun = (now - run.StartedAt).TotalSeconds;
             string today = NoticeGate.DayOf(now);
 
-            // Nothing is read while the game's window cannot carry the frame: that is why, before any other "why no line".
+            // Explain a blocked frame first. Advice about dialogue or language
+            // would be misleading until reading resumes.
             if (HeldTip(s, run) is HintEntry heldTip) return HintDecision.Show(HintShowing.Tip, heldTip);
-            // While they wait, "talk to someone" or "is the text English" would be wrong advice.
             if (s.AreaHold == Services.Detection.AreaHold.None && SessionTip(s, run) is HintEntry sessionTip) return HintDecision.Show(HintShowing.Tip, sessionTip);
 
-            // A pinned sheet is the welcome already.
+            // A pinned sheet already serves as the welcome.
             if (!s.Pinned && !run.WelcomeShown && intoRun <= WelcomeWaitSeconds && state.WelcomeDays.Count < state.WelcomeLimit
                 && !state.WelcomeShownOn(today) && HintCatalog.HasRows(s.Bindings))
                 return HintDecision.Show(HintShowing.WelcomeSheet, state.WelcomeDays.Count == 0 ? FirstWelcomeSeconds : WelcomeSeconds);
 
-            // While lines are read and not found the pack does not know this game's text (it is not in English):
-            // the taught shortcuts would not work either, so neither is taught then.
+            // Skip teaching shortcuts that cannot work while the pack fails to match the game's text.
             if (s.TeachingOn && s.Check != SessionCheckKind.NoMatch && !run.WelcomeShown && run.TeachingTries < TeachingTriesPerRun
                 && !TeachingTipShownOn(state, today))
                 foreach (HintEntry tip in HintCatalog.TeachingTips)
@@ -270,7 +209,6 @@ namespace GI_Subtitles.Services.Hints
             return null;
         }
 
-        /// <summary>The sentence for a window that cannot carry the frame; once per run each, and again when nobody had the time to read it.</summary>
         public static HintEntry HeldTip(in HintSignals s, HintRun run)
         {
             if (s.AreaHold == Services.Detection.AreaHold.None || (run.AreaHeldSaid & (1 << (int)s.AreaHold)) != 0) return null;
@@ -278,11 +216,9 @@ namespace GI_Subtitles.Services.Hints
             return s.Bindings.Allows(tip) ? tip : null;
         }
 
-        /// <summary>Why no line shows, in the Start card's own words; once per run each, and again when nobody had the time to read it.</summary>
         private static HintEntry SessionTip(in HintSignals s, HintRun run) =>
             run.LeftToTray(s.Check) || CheckSaid(run, s.Check) ? null : TipFor(s.Check);
 
-        /// <summary>The card's line for a session check; none for full screen, where nothing can be drawn over the game.</summary>
         public static HintEntry TipFor(SessionCheckKind kind) => kind switch
         {
             SessionCheckKind.NoMatch => HintCatalog.TipNoMatch,
@@ -297,30 +233,21 @@ namespace GI_Subtitles.Services.Hints
             _ => false,
         };
 
-        /// <summary>
-        /// The Start card's check asks before its tray balloon goes out: does the card say it in the game? The card
-        /// replaces the balloon, it never doubles it. <paramref name="noPlace"/>: the card tried this line and found
-        /// no free place. <paramref name="waitedSeconds"/>: how long this check has been asking in this run.
-        /// </summary>
+        // A session check goes to the card or the tray, never both.
         public static HintCheckAnswer CheckAnswer(SessionCheckKind kind, in HintSignals s, HintRun run, bool noPlace, double waitedSeconds)
         {
             HintEntry tip = TipFor(kind);
             if (tip == null) return HintCheckAnswer.Cannot;
             // Reads wait for the game's window: the balloon says nothing about the game's text until they run again.
             if (!s.Blocked && s.AreaHold != Services.Detection.AreaHold.None) return HintCheckAnswer.Later;
-            // Said is said, whatever happened to the card since (switched off, failed): asked first, so the balloon
-            // never repeats it.
+            // Never repeat a message the player read, even if the card later failed or was disabled.
             if (run != null && CheckSaid(run, kind)) return HintCheckAnswer.Shown;
-            // Up, and not read yet. Not said: the Start card would keep the balloon silent until Kaption starts
-            // again. Not the balloon's either, however long the check has waited: it would go out beside the card.
-            // It is counted or taken down within CountsAfterSeconds, and the next question gets that answer. Taken
-            // down, it fades for a moment and is still on screen: the same answer until it is gone. A card that
-            // failed counts nothing any more, so what it may have left up does not hold the balloon back.
+            // An unread or fading card delays its balloon without permanently silencing it.
+            // A failed card cannot count a read, so let the tray take over.
             bool onScreen = (s.Showing == HintShowing.Tip && ReferenceEquals(s.ShowingEntry, tip)) || ReferenceEquals(s.LeavingEntry, tip);
             if (!s.Blocked && onScreen) return HintCheckAnswer.Later;
             if (s.Blocked || !s.Enabled || !s.Translating || run == null || run.LeftToTray(kind)) return HintCheckAnswer.Cannot;
-            // Something else is up, a window of Kaption's is open or the game is behind another window: soon, but
-            // not for ever. A player who stays away gets the balloon after all.
+            // Fall back to the tray if the game stays in the background too long.
             return noPlace || waitedSeconds >= CheckWaitSeconds ? HintCheckAnswer.Cannot : HintCheckAnswer.Later;
         }
 
@@ -328,10 +255,7 @@ namespace GI_Subtitles.Services.Hints
         public static HintRun CheckLeftToTray(HintRun run, SessionCheckKind kind) =>
             run == null || TipFor(kind) == null ? run : run with { ChecksLeftToTray = run.ChecksLeftToTray | (1 << (int)kind) };
 
-        /// <summary>
-        /// Once, and a second time only for a player who answered the first: the subtitles were hidden again after
-        /// that tip (so the key was pressed in between), at least ten minutes later.
-        /// </summary>
+        // Repeat only after the player responded and hid subtitles again at least ten minutes later.
         private static bool HiddenTipAllowed(in HintSignals s, HintRun run, DateTimeOffset now)
         {
             if (run.SubtitlesHiddenTips == 0) return true;
@@ -361,10 +285,8 @@ namespace GI_Subtitles.Services.Hints
             return false; // a tip without a moment of its own is never due
         }
 
-        /// <summary>
-        /// The player closed the card with its ×: it was read (<see cref="Stayed"/>), and a teaching tip is over for
-        /// good. The "why no line shows" tips are only said for this run: the next one may need them again.
-        /// </summary>
+        // Closing counts as reading. Dismiss teaching tips permanently
+        // and explanations only for this run.
         public static (HintState State, HintRun Run) Closed(HintShowing what, HintEntry entry, HintState state, HintRun run, DateTimeOffset now)
         {
             ArgumentNullException.ThrowIfNull(state);
@@ -373,18 +295,11 @@ namespace GI_Subtitles.Services.Hints
                 : Stayed(what, entry, state, run, now);
         }
 
-        /// <summary>
-        /// The player hid a sheet, or let go of a pinned one: no welcome sheet follows it in this run. The day is not
-        /// counted, because Kaption did not show that sheet on its own.
-        /// </summary>
+        // Hiding or unpinning a sheet suppresses this run's welcome without spending a welcome day.
         public static HintRun SheetDismissed(HintRun run) => run == null ? null : run with { WelcomeShown = true };
 
-        /// <summary>
-        /// The card appeared: what appearing alone costs. Nothing lasting: a teaching tip uses one of the run's tries
-        /// (<see cref="TeachingTriesPerRun"/>), and the tip about hidden subtitles is counted here, because no line
-        /// takes it down and a player may answer it with its key within a second. Everything else is counted by
-        /// <see cref="Stayed"/>: a new line can take it down before anyone read it.
-        /// </summary>
+        // An appearance uses one teaching attempt. Count the hidden-subtitles tip
+        // immediately because a key can answer it at once.
         public static HintRun Shown(HintDecision decision, HintRun run, DateTimeOffset now)
         {
             if (run == null || decision.Action != HintAction.Show || decision.What != HintShowing.Tip || decision.Entry is not HintEntry tip)
@@ -395,21 +310,13 @@ namespace GI_Subtitles.Services.Hints
             return run;
         }
 
-        /// <summary>
-        /// Whether a sheet or tip that is up and not yet counted counts at this look: the look keeps it, so it is
-        /// still where the player can read it, and it has been up for <see cref="CountsAfterSeconds"/>. A look that
-        /// takes it down or replaces it does not count it, however late that look comes: the player left the game
-        /// or locked Windows some time before it, and nobody knows what they saw.
-        /// </summary>
+        // Never count a card on the tick that removes it.
+        // A late tick may follow a lock or a switch away from the game.
         public static bool CountsNow(in HintDecision decision, double upSeconds) =>
             decision.Action == HintAction.Keep && upSeconds >= CountsAfterSeconds;
 
-        /// <summary>
-        /// What is up has been there for <see cref="CountsAfterSeconds"/>, or the player hid it themselves: it was
-        /// read, and now it counts. The welcome sheet takes its day and no second one comes in this run; a teaching
-        /// tip takes one of its showings; a "why no line" sentence is said for this run. The state comes back as the
-        /// same object when nothing lasting changed, so the caller saves only when it differs.
-        /// </summary>
+        // Reading spends a welcome day or teaching appearance, or marks an explanation as given for this run.
+        // Return the same object when nothing changed so the caller can skip saving.
         public static (HintState State, HintRun Run) Stayed(HintShowing what, HintEntry entry, HintState state, HintRun run, DateTimeOffset now)
         {
             ArgumentNullException.ThrowIfNull(state);

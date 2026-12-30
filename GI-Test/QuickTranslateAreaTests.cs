@@ -76,7 +76,7 @@ namespace GI_Test
         [TestMethod]
         public void FromPicker_ClickJitter_IsRejected()
         {
-            // GlitchTip 8730524: a click without a drag picked 3x0.
+            // A click without dragging can yield a 3×0 selection.
             Assert.IsFalse(QuickTranslateArea.TryFromPicker(new Rect(812, 640, 3, 0), out _));
         }
 
@@ -125,7 +125,7 @@ namespace GI_Test
             Assert.AreEqual(new Rectangle(-1900, -201, 400, 120), selection);
         }
 
-        // WPF Rect throws on a negative width or height; Rect.Empty (-inf sizes) is the only negative case.
+        // WPF rejects negative dimensions except for Rect.Empty, which uses negative infinity.
         [TestMethod]
         [DataRow(double.NaN, 100.0, 300.0, 50.0)]
         [DataRow(100.0, double.NaN, 300.0, 50.0)]

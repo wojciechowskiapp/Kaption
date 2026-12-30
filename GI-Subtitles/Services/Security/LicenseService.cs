@@ -10,19 +10,14 @@ using GI_Subtitles.Services.Usage;
 
 namespace GI_Subtitles.Services.Security
 {
-    /// <summary>
-    /// Why a typed result instead of throw-on-failure: activation is a normal,
-    /// recoverable outcome path with several distinct user-visible failure modes.
-    /// The caller (LoginWindow) needs to route each to a different UI state,
-    /// not a generic error dialog.
-    /// </summary>
+    /// <summary>Each recoverable sign-in failure needs its own UI state.</summary>
     public enum ActivationFailureReason
     {
         None = 0,
         UserCancelled,
         Timeout,
         NetworkError,
-        /// <summary>The server's certificate is not valid on this PC's date: the clock is wrong.</summary>
+        /// <summary>Certificate dates can signal an incorrect PC clock.</summary>
         WrongClock,
         ServerRejected,
         MaxDevicesReached,
@@ -30,11 +25,6 @@ namespace GI_Subtitles.Services.Security
         Unknown,
     }
 
-    /// <summary>
-    /// Outcome of an activation attempt. Exactly one of
-    /// <see cref="Data"/> (on success) or <see cref="FailureReason"/> /
-    /// <see cref="FailureMessage"/> (on failure) is meaningful.
-    /// </summary>
     public sealed class ActivationResult
     {
         public bool Success { get; }
@@ -58,37 +48,17 @@ namespace GI_Subtitles.Services.Security
     }
 
     /// <summary>
-    /// Orchestrates the desktop licensing lifecycle: sign-in via loopback OAuth,
-    /// storage of the device session, periodic heartbeat, hard-expiry detection,
-    /// sign-out.
-    ///
-    /// Thread-safety:
-    ///   * <see cref="_current"/> is guarded by <see cref="_stateLock"/>; reads
-    ///     take the lock too so readers always see a consistent snapshot.
-    ///   * <see cref="ActivationStateChanged"/> is always raised on the WPF
-    ///     dispatcher thread when the app has one, so UI consumers don't need
-    ///     their own marshalling.
-    ///
-    /// Error policy: a licensing-layer failure never crashes the app. Every
-    /// catch logs and either returns a typed failure or silently logs for
-    /// background timers.
+    /// Guard activation reads and writes with _stateLock. Deliver changes on the WPF dispatcher when available.
+    /// Licensing failures must leave the app running.
     /// </summary>
     public sealed class LicenseService : IDisposable
     {
-        // Heartbeat every hour when active. Tweakable via Config key "HeartbeatHours".
-        // Tightened from 6h — 1h bounds the window between a
-        // server-side revocation and the desktop noticing it. Combined with
-        // opportunistic EnsureFreshAsync on OCR-start entry points, effective
-        // noticing time is typically <1 minute of activity.
+        // Hourly checks bound the delay in detecting revocation.
+        // OCR startup also checks stale sessions.
         private static readonly TimeSpan DefaultHeartbeatInterval = TimeSpan.FromHours(1);
 
-        // Activation flow upper bound — if the user doesn't complete sign-in in
-        // this window we give up and show an error. As long as the server keeps a
-        // sign-in open (createOAuthState in backend/src/lib/db.ts).
+        // Match the server's OAuth state lifetime.
         private static readonly TimeSpan ActivationTimeout = TimeSpan.FromMinutes(10);
-
-        // Show the "session expiring soon" banner when less than this remains.
-        private static readonly TimeSpan ExpiryWarningWindow = TimeSpan.FromHours(24);
 
         private readonly object _stateLock = new object();
         private readonly KaptionApiClient _api;
@@ -97,74 +67,40 @@ namespace GI_Subtitles.Services.Security
         private Timer _heartbeatTimer;
         private bool _disposed;
 
-        /// <summary>
-        /// UTC clock of the last successful heartbeat. Used by
-        /// <see cref="EnsureFreshAsync"/> to short-circuit opportunistic
-        /// checks when a recent heartbeat already proved liveness. Not
-        /// persisted — each process starts assuming stale, which is the
-        /// correct default.
-        /// </summary>
+        // Start each process with no evidence of a recent successful heartbeat.
         private DateTime _lastHeartbeatAtUtc = DateTime.MinValue;
 
-        /// <summary>
-        /// Serializes concurrent <see cref="EnsureFreshAsync"/> callers so
-        /// two simultaneous OCR-start presses don't fire duplicate heartbeats.
-        /// </summary>
+        // Serialize simultaneous OCR starts to avoid duplicate heartbeats.
         private readonly SemaphoreSlim _ensureFreshGate = new SemaphoreSlim(1, 1);
 
-        /// <summary>
-        /// Provider for cumulative "active OCR seconds since last heartbeat"
-        /// wired up by <see cref="MainWindow"/>. Called on each heartbeat
-        /// immediately before the POST so the returned number reflects right-
-        /// at-ship time. The provider may block briefly (interlocked read) but
-        /// MUST NOT touch the UI or do IO. Null = don't ship active_seconds —
-        /// the desktop is still compatible with the old body-less heartbeat.
-        ///
-        /// On successful heartbeat the provider is called a second time (via
-        /// <see cref="_onHeartbeatAcknowledged"/>) so the caller can reset its
-        /// accumulator. Two separate callbacks — instead of a ref-returning
-        /// provider — because the reset MUST only happen on success, and the
-        /// happy path in RefreshHeartbeatAsync spans several awaits.
-        /// </summary>
+        // Read active OCR seconds immediately before sending.
+        // The provider must avoid UI work and I/O.
         private Func<int> _activeSecondsProvider;
 
-        /// <summary>
-        /// Paired with <see cref="_activeSecondsProvider"/>: invoked only on
-        /// a successful heartbeat, receiving the value that was shipped. The
-        /// caller uses this to reset its accumulator. Failure paths (network,
-        /// 401, cancellation) skip this so the next heartbeat retries with
-        /// the same pending seconds.
-        /// </summary>
+        // Acknowledge only the seconds actually sent on success. Keep failed attempts pending.
         private Action<int> _onHeartbeatAcknowledged;
 
-        /// <summary>
-        /// Count of consecutive transient heartbeat failures. Drives the
-        /// accelerated retry schedule (5m / 15m / 30m) — after that we give
-        /// up on the fast path and fall back to the normal 1 h cadence so
-        /// we don't hammer a long-offline backend. Reset to 0 on any success.
-        /// </summary>
+        // After retries at 5, 15 and 30 minutes, resume the hourly
+        // interval to limit traffic during long outages.
         private int _consecutiveHeartbeatFailures;
 
         /// <summary>
-        /// By the server's last answer this PC's clock is wrong (a certificate that is not valid on its date, or a renewed
-        /// sign-in that is already over), and "check your internet" would send the player the wrong way.
+        /// Certificate dates or an already expired renewal can indicate clock skew.
+        /// Direct the player to the clock.
         /// </summary>
         public bool ClockLooksWrong { get; private set; }
 
-        /// <summary>Raised (on UI thread) whenever the cached activation state changes.</summary>
         public event EventHandler ActivationStateChanged;
 
         public LicenseService() : this(new KaptionApiClient()) { }
 
-        /// <summary>Test hook: inject a custom API client.</summary>
         public LicenseService(KaptionApiClient api)
         {
             _api = api ?? throw new ArgumentNullException(nameof(api));
 
-            // Load any previously-stored activation so IsActivated is accurate
-            // from the first frame.
             var loaded = ActivationStore.Load();
             lock (_stateLock) { _current = loaded; }
+            LastUserId = loaded?.UserId;
             if (loaded != null)
                 Logger.Log.Info(
                     $"License: loaded cached activation (expires {loaded.ExpiresAtUtc:u}, " +
@@ -173,16 +109,9 @@ namespace GI_Subtitles.Services.Security
                     $"scheme={loaded.DeviceFileProtectionSchemeVersion}).");
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Read-only state
-        // ───────────────────────────────────────────────────────────────────
+        /// <summary>The account of the newest session this run has seen, also after it ended. Never a sign that anybody is signed in.</summary>
+        public string LastUserId { get; private set; }
 
-        /// <summary>
-        /// Cheap: no network, no IO. True when we have a non-null cached activation
-        /// whose server-declared expiry is still in the future AND whose stored_at
-        /// timestamp is not in the future (clock-rollback guard: a user who sets
-        /// their system clock back can't extend offline validity that way).
-        /// </summary>
         public bool IsActivated
         {
             get
@@ -192,12 +121,8 @@ namespace GI_Subtitles.Services.Security
                     if (_current == null) return false;
                     var now = DateTime.UtcNow;
                     if (now >= _current.ExpiresAtUtc) return false;
-                    // Never the token's own exp: the server decides whether a token still works, and only its
-                    // 401 (key fetch or heartbeat) sends the player to the sign-in.
-                    // Clock rollback: if "now" is before the activation was stored
-                    // (minus a small NTP-skew allowance), the user has wound the
-                    // clock back — treat as not activated so a fresh heartbeat has
-                    // to succeed before OCR runs.
+                    // Only a server 401 rejects the token. A clock rollback beyond NTP tolerance requires a fresh heartbeat
+                    // so winding the clock back cannot extend offline use.
                     var rollbackAllowance = TimeSpan.FromMinutes(10);
                     if (now + rollbackAllowance < _current.StoredAtUtc) return false;
                     return true;
@@ -205,33 +130,20 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        /// <summary>No sign-in on this PC, or the server refused it: only signing in helps.</summary>
         public bool IsSignedOut
         {
             get { lock (_stateLock) return string.IsNullOrEmpty(_current?.DeviceSessionJwt); }
         }
 
-        /// <summary>
-        /// Snapshot of the current activation, or null if none. The returned object
-        /// is the same instance held internally — callers MUST NOT mutate it.
-        /// </summary>
+        /// <summary>This is the live activation. Callers must not mutate it.</summary>
         public ActivationData CurrentActivation
         {
             get { lock (_stateLock) return _current; }
         }
 
         /// <summary>
-        /// Persist a server-issued file-protection secret onto the current
-        /// activation (in-memory + disk). Must update the in-memory <c>_current</c>
-        /// directly because the heartbeat path saves <c>_current</c> back to
-        /// disk on every tick — any field the heartbeat doesn't know about is
-        /// wiped. Holding <see cref="_stateLock"/> across mutate + save
-        /// serialises against the heartbeat so the two writers don't lose
-        /// each other's changes.
-        ///
-        /// Returns true if the activation existed and the secret was persisted.
-        /// Returns false when no activation is loaded (bootstrap was racing
-        /// LoginWindow); the caller should log + skip.
+        /// Hold _stateLock through both update and save.
+        /// Heartbeats rewrite the whole activation and could erase the secret.
         /// </summary>
         public bool SetFileProtectionSecret(
             byte[] secret,
@@ -262,55 +174,16 @@ namespace GI_Subtitles.Services.Security
                 {
                     Logger.Log.Warn(
                         $"LicenseService.SetFileProtectionSecret: in-memory updated but disk save failed: {ex.Message}");
-                    // The in-memory copy carries the secret; future operations
-                    // through CurrentActivation will see it. The next heartbeat
-                    // (or any other Save) will write it to disk.
+                    // Keep the in-memory secret available. A later heartbeat can persist it.
                     return true;
                 }
             }
         }
 
         /// <summary>
-        /// Time until the hard expiry fires. Null when there's no activation.
-        /// Negative when already expired. Drives the expiry-warning banner.
+        /// If the browser fails, keep listening while the player copies the link.
+        /// Never log its loopback state.
         /// </summary>
-        public TimeSpan? TimeUntilHardExpiry
-        {
-            get
-            {
-                lock (_stateLock)
-                {
-                    if (_current == null) return null;
-                    return _current.ExpiresAtUtc - DateTime.UtcNow;
-                }
-            }
-        }
-
-        /// <summary>Convenience: true when we should nudge the user to re-confirm their session.</summary>
-        public bool IsNearExpiry
-        {
-            get
-            {
-                var remaining = TimeUntilHardExpiry;
-                return remaining.HasValue && remaining.Value > TimeSpan.Zero && remaining.Value < ExpiryWarningWindow;
-            }
-        }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  Activation flow
-        // ───────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Run the full desktop activation flow: spin up a loopback listener,
-        /// open the user's browser to the Kaption activate page, wait for the
-        /// callback, exchange the returned JWT for a device session.
-        ///
-        /// Returns a typed <see cref="ActivationResult"/>. Never throws for
-        /// expected failures — only for programmer errors (null args, etc.).
-        /// </summary>
-        /// <param name="browserNotOpened">Called with the sign-in link when Windows would not open a browser: the window
-        /// shows it to copy, and this keeps waiting for the callback, so the link works when pasted by hand. Without it, a
-        /// browser that does not open ends the attempt. The link carries the loopback state: never log it.</param>
         public async Task<ActivationResult> ActivateAsync(CancellationToken ct, Action<string> browserNotOpened = null)
         {
             if (_disposed)
@@ -335,8 +208,7 @@ namespace GI_Subtitles.Services.Security
                         "We couldn't start the sign-in flow. Please try again.");
                 }
 
-                // Open the user's default browser. UseShellExecute=true is required on
-                // .NET Framework for ProcessStartInfo to follow HTTP protocol handlers.
+                // Use the Windows shell to follow the registered HTTP handler.
                 try
                 {
                     Process.Start(new ProcessStartInfo
@@ -347,15 +219,14 @@ namespace GI_Subtitles.Services.Security
                 }
                 catch (Exception ex)
                 {
-                    // The player's PC (no default browser, a policy), not ours: a warning, and the link goes to the window.
-                    // Not ex.Message: Process.Start's message quotes the file it tried to open, here the live sign-in link.
+                    // Process.Start errors can quote the live sign-in URL.
+                    // Keep exception text out of logs.
                     Logger.Log.Warn($"License: could not open browser ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
                     if (browserNotOpened == null)
                         return ActivationResult.Fail(ActivationFailureReason.Unknown, "We couldn't open your browser.");
                     browserNotOpened(activationUrl);
                 }
 
-                // Wait for the callback.
                 string deviceActivationJwt;
                 try
                 {
@@ -379,7 +250,6 @@ namespace GI_Subtitles.Services.Security
                     return ActivationResult.Fail(ActivationFailureReason.ProviderError, ex.Message);
                 }
 
-                // Exchange the short-lived token for a device session.
                 return await CompleteActivationAsync(deviceActivationJwt, deviceName, ct).ConfigureAwait(false);
             }
         }
@@ -419,17 +289,12 @@ namespace GI_Subtitles.Services.Security
             }
             catch (ForbiddenException ex)
             {
-                // 403 during activation = server accepted the identity but the
-                // account is blocked (banned, under investigation, admin-IP
-                // mismatch on an admin account). Surface the server's message
-                // verbatim — it already explains the blocker.
+                // A 403 accepts the identity but blocks access. Show the server's explanation.
                 Logger.Log.Warn($"License: activation forbidden by server: {ex.Message}");
                 return ActivationResult.Fail(ActivationFailureReason.ServerRejected, ex.Message);
             }
             catch (ApiValidationException ex) when (
-                // A review fix: the server emits "too_many_activations".
-                // Accept both spellings so a server-side rename doesn't break the UX
-                // branch — the desktop owns the user-facing copy either way.
+                // Accept both server spellings for the activation limit.
                 string.Equals(ex.Error?.Error, "too_many_activations", StringComparison.Ordinal) ||
                 string.Equals(ex.Error?.Error, "max_devices_reached", StringComparison.Ordinal))
             {
@@ -461,9 +326,6 @@ namespace GI_Subtitles.Services.Security
                     "Something went wrong on our end. Please try again in a moment.");
             }
 
-            // A review fix: the response shape is now nested (ActivationBlob + User)
-            // instead of flat. All reads below go through response.User.* /
-            // response.ActivationBlob.* / response.DeviceSessionToken etc.
             if (response == null
                 || string.IsNullOrEmpty(response.DeviceSessionToken)
                 || response.User == null
@@ -474,13 +336,8 @@ namespace GI_Subtitles.Services.Security
                     "Kaption's servers returned an incomplete response. Please try again.");
             }
 
-            // Server-reported effective_tier + paid_until are cached for UI
-            // display only — they are NEVER an authorization basis on the
-            // client. Every sensitive server call re-reads from D1 on the
-            // server side, so a Fiddler-class tampering of these fields can
-            // only make this user's own UI lie to themselves — they still
-            // can't download paid files or invoke paid features without the
-            // server agreeing. See ActivationData docstring for the rule.
+            // Cached tier and expiry are for display only.
+            // The server authorizes each protected request.
             var data = new ActivationData
             {
                 UserId = response.User.Id,
@@ -490,10 +347,7 @@ namespace GI_Subtitles.Services.Security
                 PaidUntilUnix = response.User.PaidUntil,
                 DeviceSessionJwt = response.DeviceSessionToken,
                 UserKeyComponent = response.DecodeUserKeyComponent(),
-                // Stored alongside UserKeyComponent so DistributionCipher can
-                // pick it up on download without reaching back into the API
-                // response. Same value for every user — safe to cache at-rest
-                // (DPAPI-protected via the rest of ActivationData).
+                // Keep the shared download key inside the DPAPI-protected activation.
                 DistributionKey = response.DecodeDistributionKey(),
                 ActivationId = response.ActivationId,
                 // Hard expiry is what gates offline use — soft is just the warn-banner trigger.
@@ -502,7 +356,8 @@ namespace GI_Subtitles.Services.Security
             };
 
             ClockLooksWrong = false;
-            // Saved and set as one step: a 401 for the old sign-in that lands in between would clear this one's file.
+            // Save and publish together so a late 401 for the old
+            // session cannot delete the new activation.
             lock (_stateLock)
             {
                 try
@@ -512,10 +367,11 @@ namespace GI_Subtitles.Services.Security
                 catch (Exception ex)
                 {
                     Logger.Log.Error($"License: could not persist activation: {ex.Message}");
-                    // Continue anyway — the in-memory state is valid for this session.
-                    // On next start the user will be prompted to re-activate.
+                    // The current session remains valid in memory.
+                    // Restarting may require sign-in.
                 }
                 _current = data;
+                LastUserId = data.UserId;
             }
             RaiseStateChanged();
 
@@ -523,15 +379,6 @@ namespace GI_Subtitles.Services.Security
             return ActivationResult.Ok(data);
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Heartbeat
-        // ───────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Start the background heartbeat timer. Safe to call multiple times —
-        /// calling again resets the interval. Does nothing if there's no active
-        /// session.
-        /// </summary>
         public void StartHeartbeatTimer()
         {
             if (_disposed) return;
@@ -547,9 +394,7 @@ namespace GI_Subtitles.Services.Security
                 if (_heartbeatTimer == null)
                 {
                     var interval = GetHeartbeatInterval();
-                    // First tick after 30s gives the UI time to settle before the
-                    // first network call — prevents blocking a laggy startup even
-                    // further if the network is flaky.
+                    // Delay the first network call by 30 seconds to let startup settle.
                     _heartbeatTimer = new Timer(HeartbeatTick, null, TimeSpan.FromSeconds(30), interval);
                     Logger.Log.Info($"License: heartbeat timer started (interval={interval}).");
                 }
@@ -557,17 +402,8 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Register the optional "active seconds since last heartbeat" hooks so
-        /// the referral system can credit the referrer with bonus-days. Safe to
-        /// call at most once per process (typically from MainWindow_Loaded).
-        /// Passing null pair clears the hooks.
-        ///
-        /// <paramref name="provider"/> returns the cumulative active seconds to
-        /// ship on the upcoming heartbeat — called immediately before the POST.
-        /// <paramref name="onAcknowledged"/> is invoked only when the heartbeat
-        /// round-trips successfully, with the exact value that was shipped, so
-        /// the caller can reset its accumulator. A failed heartbeat retries
-        /// with the same pending total next tick.
+        /// Register once per process for referral credit.
+        /// Passing two null callbacks clears the hooks.
         /// </summary>
         public void SetActiveSecondsReporter(Func<int> provider, Action<int> onAcknowledged)
         {
@@ -575,11 +411,6 @@ namespace GI_Subtitles.Services.Security
             _onHeartbeatAcknowledged = onAcknowledged;
         }
 
-        /// <summary>
-        /// One-shot heartbeat. Returns true on success, false on any failure the
-        /// caller should surface (including revocation). Internal retries and
-        /// transient errors resolve to false without propagating exceptions.
-        /// </summary>
         public async Task<bool> RefreshHeartbeatAsync(CancellationToken ct)
         {
             string jwt;
@@ -589,10 +420,7 @@ namespace GI_Subtitles.Services.Security
                 jwt = _current.DeviceSessionJwt;
             }
 
-            // Snapshot the pending active-seconds immediately before the POST so
-            // the caller's reset (fired on success below) matches exactly what
-            // we shipped — no new OCR seconds accumulated after this point can
-            // be silently dropped.
+            // Snapshot before sending so OCR time accrued during the request stays pending.
             int shippedActiveSeconds = 0;
             try
             {
@@ -604,7 +432,7 @@ namespace GI_Subtitles.Services.Security
             }
             catch (Exception ex)
             {
-                // A buggy provider must never block heartbeats — log and ship 0.
+                // A broken activity counter must not prevent session renewal.
                 Logger.Log.Warn($"License: active-seconds provider threw: {ex.Message}");
                 shippedActiveSeconds = 0;
             }
@@ -622,24 +450,18 @@ namespace GI_Subtitles.Services.Security
                 lock (_stateLock)
                 {
                     if (_current?.DeviceSessionJwt != jwt) return false;
-                    // A review fix: the server emits soft_expires_at +
-                    // hard_expires_at. Write the HARD expiry (that's what gates
-                    // offline use). Previously we read a non-existent `expires_at`
-                    // field which left ExpiresAtUnix = 0 after every heartbeat and
-                    // kicked the user out ~30 seconds after sign-in.
+                    // Use hard_expires_at for offline validity.
+                    // The soft deadline only triggers a warning.
                     _current.ExpiresAtUnix = resp.HardExpiresAt;
-                    // Cache fresh effective_tier + paid_until for UI display.
-                    // Not an authorization basis — server re-authorizes on every
-                    // protected request. Empty effective_tier = server too old;
-                    // keep the previous cached value.
+                    // Keep cached display values when an older server omits the tier.
                     if (!string.IsNullOrEmpty(resp.EffectiveTier))
                         _current.EffectiveTier = resp.EffectiveTier;
                     _current.PaidUntilUnix = resp.PaidUntil;
-                    // The server has just answered, so this PC's time is the one to measure a rollback from. Without it a
-                    // sign-in made while the clock ran ahead kept reading closed after the clock was put right.
+                    // Reset the rollback reference on server confirmation so
+                    // correcting a fast clock restores access.
                     _current.StoredAtUtc = DateTime.UtcNow;
                     expires = _current.ExpiresAtUtc;
-                    // Renewed a moment ago and already over: this PC is weeks ahead, though the certificate still passes.
+                    // Immediate expiry after renewal suggests the PC clock is far ahead.
                     ClockLooksWrong = DateTime.UtcNow >= expires;
                     try { ActivationStore.Save(_current); }
                     catch (Exception ex) { Logger.Log.Warn($"License: heartbeat succeeded but save failed: {ex.Message}"); }
@@ -648,10 +470,6 @@ namespace GI_Subtitles.Services.Security
                 _lastHeartbeatAtUtc = DateTime.UtcNow;
                 Logger.Log.Info($"License: heartbeat OK, new expiry {expires:u}.");
 
-                // Signal the caller (MainWindow) that the active-seconds it
-                // provided landed — safe to reset the accumulator now. Any
-                // seconds that accrued between the snapshot above and this
-                // callback stay in the bucket for next heartbeat.
                 if (shippedActiveSeconds > 0)
                 {
                     try { _onHeartbeatAcknowledged?.Invoke(shippedActiveSeconds); }
@@ -669,7 +487,6 @@ namespace GI_Subtitles.Services.Security
             }
             catch (ApiUnavailableException ex)
             {
-                // Transient — keep going, try again next tick.
                 bool clock = IsWrongClock(ex);
                 Logger.Log.Warn($"License: heartbeat network error (will retry){(clock ? ", the date on this PC looks wrong" : "")}: {ex.Message}");
                 if (clock != ClockLooksWrong)
@@ -690,47 +507,73 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        /// <summary>The player's usage counts, sent with the heartbeat; empty while the player has them off.</summary>
+        // Send usage counts only with player consent.
         internal UsageCounters Usage { get; init; } = UsageCounters.Default;
 
-        /// <summary>One heartbeat with the waiting usage counts, which come back only when the server says it stored nothing or was never reached.</summary>
+        /// <summary>The play statistics that wait for the player's account.</summary>
+        internal AccountDays Days { get; init; } = AccountDays.Default;
+
+        // Restore counts only when the server stored nothing or could not have received them.
         private async Task<HeartbeatResponse> SendHeartbeatAsync(string jwt, int activeSeconds, CancellationToken ct)
         {
             // Taking a batch writes a small file, and a start asks from the UI thread.
             UsageBatch batch = null;
             try { if (Usage.On) batch = await Task.Run(Usage.Take, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex) { Logger.Log.Warn($"Usage counts: not sent, the licence call goes on without them ({ex.GetType().Name})."); }
+            var (account, days) = await TakeDaysAsync(jwt).ConfigureAwait(false);
             HeartbeatResponse answer = null;
             bool mayHaveLeft = false;
             try
             {
                 return answer = await _api.HeartbeatAsync(
-                    jwt, ct, activeSeconds > 0 ? activeSeconds : null, batch?.Payload, left => mayHaveLeft = left).ConfigureAwait(false);
+                    jwt, ct, activeSeconds > 0 ? activeSeconds : null, batch?.Payload, left => mayHaveLeft = left,
+                    () => days != null && Days.Allows(account) ? days.Days : null).ConfigureAwait(false);
             }
             finally
             {
                 Usage.Settle(batch, notStored: !mayHaveLeft || answer is { AnsweredFirstAttempt: true, UsageOk: false });
+                SettleDays(account, days, answer);
             }
         }
 
-        /// <summary>
-        /// Opportunistic liveness check. Returns true immediately if a recent
-        /// heartbeat (newer than <paramref name="maxAge"/>) already proved the
-        /// session is live. Otherwise fires a single heartbeat inline — same
-        /// semantics as <see cref="RefreshHeartbeatAsync"/>. Safe to call on
-        /// every user-initiated privileged action; internal semaphore collapses
-        /// concurrent callers onto a single in-flight request.
-        /// </summary>
+        /// <summary>The account this call is for and its waiting days. Whatever goes wrong here, the licence call goes on without them.</summary>
+        private async Task<(string Account, AccountDays.Batch Days)> TakeDaysAsync(string jwt)
+        {
+            string account, device;
+            lock (_stateLock)
+            {
+                if (_current == null || _current.DeviceSessionJwt != jwt) return default;
+                (account, device) = (_current.UserId, _current.ActivationId);
+            }
+            try
+            {
+                var today = DateOnly.FromDateTime(DateTime.Now);
+                return (account, await Task.Run(() => Days.Take(account, device, today), CancellationToken.None).ConfigureAwait(false));
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Warn($"Play statistics: not sent, the licence call goes on without them ({ex.GetType().Name}).");
+                return (account, null);
+            }
+        }
+
+        private void SettleDays(string account, AccountDays.Batch days, HeartbeatResponse answer)
+        {
+            try
+            {
+                if (answer != null) Days.Answered(account, days, answer.PlayStats, answer.DaysOk);
+            }
+            catch (Exception ex) { Logger.Log.Warn($"Play statistics: the answer was not kept ({ex.GetType().Name})."); }
+        }
+
+        /// <summary>Privileged actions may reuse a recent successful heartbeat.</summary>
         public async Task<bool> EnsureFreshAsync(TimeSpan maxAge, CancellationToken ct)
         {
             if (_disposed) return false;
 
-            // Fast path — no lock needed for the initial read. Worst case we
-            // over-fire one heartbeat; harmless and rate-limited server-side.
+            // An unlocked read can at worst cause an extra rate-limited heartbeat.
             if (AnsweredWithin(maxAge)) return true;
 
-            // Serialize the slow path so two OCR-start clicks within a second
-            // don't each trigger a heartbeat.
             try { await _ensureFreshGate.WaitAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return false; }
             try
@@ -747,7 +590,8 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        /// <summary>An answer dated later than now came before the clock was put back: its age is unknown, so it is too old.</summary>
+        // A future timestamp after a clock correction has
+        // unknown age and cannot establish freshness.
         private bool AnsweredWithin(TimeSpan maxAge)
         {
             var age = DateTime.UtcNow - _lastHeartbeatAtUtc;
@@ -755,9 +599,8 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// Asks the server about a stored sign-in this PC counts as over (past its days, or a clock that moved). The
-        /// server renews it, refuses it (<see cref="IsSignedOut"/>) or does not answer within <paramref name="limit"/>,
-        /// and then nothing changes. Returns whether reading may start.
+        /// Let the server decide a locally expired session.
+        /// A timeout leaves the stored sign-in unchanged.
         /// </summary>
         public async Task<bool> ConfirmSessionAsync(TimeSpan limit)
         {
@@ -766,7 +609,7 @@ namespace GI_Subtitles.Services.Security
             return IsActivated;
         }
 
-        /// <summary>A certificate refused for its dates (X509ChainStatusFlags.NotTimeValid, which .NET names in the message).</summary>
+        // .NET reports certificate date problems as NotTimeValid in the exception text.
         internal static bool IsWrongClock(Exception ex)
         {
             for (; ex != null; ex = ex.InnerException)
@@ -776,9 +619,8 @@ namespace GI_Subtitles.Services.Security
 
         private async void HeartbeatTick(object state)
         {
-            // Timer callback runs on a threadpool thread. Use a reasonable per-tick
-            // cancellation so a hung connection doesn't stack up multiple in-flight
-            // heartbeats.
+            // Bound each thread pool callback so a hung request
+            // cannot overlap later heartbeats.
             bool ok = false;
             using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
             {
@@ -788,19 +630,12 @@ namespace GI_Subtitles.Services.Security
                 }
                 catch (Exception ex)
                 {
-                    // RefreshHeartbeatAsync already logs, but swallow anything that escaped
-                    // to guarantee the timer thread survives.
+                    // Keep exceptions from escaping the timer thread.
                     Logger.Log.Warn($"License: heartbeat tick swallowed exception: {ex.Message}");
                 }
             }
 
-            // Accelerated-retry schedule on transient failure. A heartbeat that
-            // cleared the session (UnauthorizedException path) already called
-            // RaiseStateChanged and cleared _current — we detect that by
-            // checking whether there's still a session to retry FOR before
-            // rescheduling. Without this, a network wobble at 09:00 meant the
-            // next heartbeat was at 10:00 even though the session would have
-            // revalidated fine two minutes later.
+            // Retry transient outages promptly while the session still exists.
             if (ok)
             {
                 if (Interlocked.Exchange(ref _consecutiveHeartbeatFailures, 0) > 0)
@@ -808,8 +643,6 @@ namespace GI_Subtitles.Services.Security
                 return;
             }
 
-            // If the session was cleared (revocation), don't reschedule — the
-            // re-login UX already handles it.
             bool hasSession;
             lock (_stateLock) { hasSession = _current != null; }
             if (!hasSession) return;
@@ -821,16 +654,13 @@ namespace GI_Subtitles.Services.Security
                 case 1: retryIn = TimeSpan.FromMinutes(5);  break;
                 case 2: retryIn = TimeSpan.FromMinutes(15); break;
                 case 3: retryIn = TimeSpan.FromMinutes(30); break;
-                // ≥4 → fall through to the normal interval the timer is
-                // already scheduled on; stop logging to avoid log-flood.
+                // Stop logging fast retries once normal scheduling resumes.
             }
             if (retryIn.HasValue)
             {
                 Logger.Log.Warn(
                     $"License: heartbeat transient failure #{failures} — retrying in {retryIn.Value}.");
-                // Change the timer's next due time without touching its period.
-                // period = interval means a successful next tick resumes the
-                // normal cadence automatically.
+                // Preserve the timer period so a successful retry restores the usual interval.
                 var interval = GetHeartbeatInterval();
                 Timer t;
                 lock (_stateLock) { t = _heartbeatTimer; }
@@ -847,15 +677,9 @@ namespace GI_Subtitles.Services.Security
             return TimeSpan.FromHours(hours);
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Sign out
-        // ───────────────────────────────────────────────────────────────────
-
         /// <summary>
-        /// Remove the activation from memory AND disk. Does not call any server
-        /// endpoint (there is no /logout on the contract). The session JWT will
-        /// still be valid server-side until its natural expiry, but no code on
-        /// this device will present it.
+        /// Sign-out is local. The server has no logout endpoint and
+        /// the token remains valid until expiry.
         /// </summary>
         public void SignOut()
         {
@@ -864,7 +688,6 @@ namespace GI_Subtitles.Services.Security
             try { ActivationStore.Clear(); }
             catch (Exception ex) { Logger.Log.Warn($"License: sign-out clear failed: {ex.Message}"); }
 
-            // Stop the heartbeat — no session to refresh.
             StopHeartbeatTimer();
 
             RaiseStateChanged();
@@ -885,10 +708,6 @@ namespace GI_Subtitles.Services.Security
             }
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Helpers
-        // ───────────────────────────────────────────────────────────────────
-
         private static string GetDeviceName()
         {
             try
@@ -906,10 +725,8 @@ namespace GI_Subtitles.Services.Security
         }
 
         /// <summary>
-        /// The server refused <paramref name="refusedJwt"/> (401): forget that sign-in in memory and on disk and raise
-        /// <see cref="ActivationStateChanged"/>. The one way a player is signed out besides <see cref="SignOut"/>. A
-        /// newer sign-in than the refused one stays: a call that was under way during a new sign-in must not end it.
-        /// Returns whether it cleared.
+        /// A delayed 401 may clear only the sign-in that made the request.
+        /// Preserve any newer session.
         /// </summary>
         public bool ReportRemoteRevocation(string reason, string refusedJwt)
         {
@@ -932,7 +749,6 @@ namespace GI_Subtitles.Services.Security
             var handler = ActivationStateChanged;
             if (handler == null) return;
 
-            // Marshal to WPF dispatcher if available so subscribers don't have to.
             var app = Application.Current;
             if (app != null && app.Dispatcher != null && !app.Dispatcher.CheckAccess())
             {

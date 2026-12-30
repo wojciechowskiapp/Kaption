@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using Ellipse = System.Windows.Shapes.Ellipse;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Core.UI;
 using GI_Subtitles.Views;
 using GI_Subtitles.Views.Shell;
@@ -14,10 +16,6 @@ using Media = System.Windows.Media;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// P3: the tray icon's states in the status chip's colours (stopped, translating, waiting or getting ready, needs
-    /// attention), drawn sharp at every small-icon size, and the app icons carrying a frame for every Windows scale.
-    /// </summary>
     [TestClass]
     public class TrayIconTests
     {
@@ -26,7 +24,6 @@ namespace GI_Test
         [TestMethod]
         public void TrayStates_MatchTheStatusChip()
         {
-            // The chip's dot for each Start state, read through the same code the window runs.
             RunSta(() =>
             {
                 foreach (StartCardKind kind in Enum.GetValues(typeof(StartCardKind)))
@@ -45,6 +42,53 @@ namespace GI_Test
                     Assert.AreEqual(chip, TrayIcons.DotFor(tray), $"{kind}: the tray's dot is the chip's ({tray})");
                 }
             });
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+        // Windows distinguishes icon double-clicks from notification clicks. Handle a notice only once.
+        [TestMethod]
+        public void TheIcon_AnswersWhatWindowsSends()
+        {
+            RunSta(() =>
+            {
+                using var icon = new TrayIcon(new System.Windows.Controls.ContextMenu(), null, "Kaption", visible: false);
+                int opened = 0;
+                icon.DoubleClick += () => opened++;
+                void Windows(int what) => SendMessage(icon.Handle, TrayIcon.TrayMessage, new IntPtr(1), new IntPtr(what));
+
+                Windows(0x0203);
+                Assert.AreEqual(1, opened);
+                Assert.IsFalse(icon.ShowNotice("t", "b", () => Assert.Fail("never shown")), "no icon, no notice, and it says so");
+                Windows(0x0405);
+                Assert.AreEqual(1, opened, "a click on a notice is not a double-click on the icon");
+
+                icon.Dispose();
+                icon.Dispose();
+            });
+        }
+
+        [TestMethod]
+        public void Screens_AreTheMonitorsOfTheDesktop()
+        {
+            Screen[] all = Screen.AllScreens;
+            // Without a monitor list Kaption takes the whole desktop for one monitor called DISPLAY, and the checks below would still pass.
+            const int visibleMonitors = 80;
+            if (GetSystemMetrics(visibleMonitors) is > 0 and var count) Assert.AreEqual(count, all.Length);
+            Assert.IsTrue(all.All(s => s.DeviceName != "DISPLAY") || GetSystemMetrics(visibleMonitors) == 0);
+            Assert.AreEqual(1, all.Count(s => s.Primary));
+            Assert.AreEqual(Drawing.Point.Empty, Screen.PrimaryScreen.Bounds.Location, "the main monitor is the origin");
+            foreach (Screen s in all)
+            {
+                Assert.IsTrue(DesktopState.VirtualScreen.Contains(s.Bounds) && s.Bounds.Contains(s.WorkingArea), s.DeviceName);
+                var middle = new Drawing.Point(s.Bounds.X + s.Bounds.Width / 2, s.Bounds.Y + s.Bounds.Height / 2);
+                Assert.AreEqual(s.DeviceName, Screen.FromPoint(middle).DeviceName);
+                Assert.AreEqual(s.DeviceName, Screen.FromRectangle(s.Bounds).DeviceName);
+            }
         }
 
         [TestMethod]

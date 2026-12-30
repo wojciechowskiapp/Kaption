@@ -7,10 +7,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Settings › Subtitle style › the Ctrl+Q popup card, through its view model and no window: what it shows from the
-    /// saved values, what it writes and in which shape. WindowConstructionTests checks the same card in the real window.
-    /// </summary>
     [TestClass]
     public class QuickTranslateCardViewModelTests
     {
@@ -142,8 +138,8 @@ namespace GI_Test
         [TestMethod]
         public void TheRadioGroupUncheckingTheOldChoice_WritesNothingMore()
         {
-            // WPF unchecks the old radio button of the group and its two-way binding writes false back: one change,
-            // one write, whichever order the two arrive in.
+            // WPF writes false back when unchecking the previous radio button.
+            // A mode change must write once regardless of binding order.
             var store = new MemorySettingsStore();
             var vm = Build(store);
 
@@ -167,7 +163,7 @@ namespace GI_Test
 
             vm.Seconds = 45;
             vm.FontSize = 22;
-            vm.FontSize = 22; // the same value again is no change
+            vm.FontSize = 22;
 
             CollectionAssert.AreEqual(
                 new[] { (QuickTranslateSettings.SecondsKey, (object)45), (QuickTranslateSettings.FontSizeKey, (object)22) },

@@ -6,10 +6,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The server ended the sign-in while Kaption runs (the PC was removed on the site): reading stops, Start offers the
-    /// sign-in, and one tray notice says so through the notice gate, so never over a game.
-    /// </summary>
+    // Server revocation stops reading.
+    // Offer sign-in on Start and defer the tray notice during gameplay.
     public partial class MainWindow
     {
         private DispatcherTimer _signedOutNoticeRetry;
@@ -18,14 +16,15 @@ namespace GI_Subtitles.Views
         internal void OnSignedOut()
         {
             ForceStopOcr();
+            ForgetLinesOfTheLastAccount(sessionEnded: true);
             data?.UpdateDashboardStatus();
             _signedOutNoticeOwed = true;
             DeliverSignedOutNotice();
         }
 
-        /// <summary>A sign-in was renewed or a new one was made: Start shows it, and auto-start's own watch goes on from there.</summary>
         internal void OnSessionRefreshed()
         {
+            ForgetLinesOfTheLastAccount(sessionEnded: false);
             if (App.LicenseService?.IsSignedOut == false && _signedOutNoticeOwed)
             {
                 _signedOutNoticeOwed = false;
@@ -37,7 +36,6 @@ namespace GI_Subtitles.Views
 
         private void DeliverSignedOutNotice()
         {
-            // The player is looking at Kaption's own window: Start says it there.
             if (data?.IsActive == true) _signedOutNoticeOwed = false;
             if (!_signedOutNoticeOwed)
             {
@@ -53,7 +51,8 @@ namespace GI_Subtitles.Views
                 AskForSignedOutNoticeAgain(gate.ToString());
                 return;
             }
-            // The refusal can come before this window has loaded and made the tray icon: the notice is still owed then.
+            // The refusal can come before this window has loaded
+            // and made the tray icon: the notice is still owed then.
             if (gate == NoticeGateResult.Show && notify?.ShowBalloonTip(
                 LocalizedString("SignedOut_Notice_Title", "Subtitles are off: you're signed out"),
                 LocalizedString("SignedOut_Notice_Body", "Open Kaption and sign in again. It only takes a moment."),
@@ -62,7 +61,6 @@ namespace GI_Subtitles.Views
                 AskForSignedOutNoticeAgain("no tray icon yet");
                 return;
             }
-            // Shown now, or the player switched these notices off and Start keeps saying it.
             _signedOutNoticeOwed = false;
             _signedOutNoticeRetry?.Stop();
             if (gate != NoticeGateResult.Show) return;
@@ -84,11 +82,8 @@ namespace GI_Subtitles.Views
 
         private bool _sessionQuestionOpen;
 
-        /// <summary>
-        /// The player pressed Start (or Ctrl+Q) with a sign-in this PC counts as over: ask the server once more, and say
-        /// what is wrong only when it does not answer. A refusal ends in <see cref="OnSignedOut"/>.
-        /// </summary>
-        /// <param name="then">What the player asked for: done once the server has renewed the sign-in.</param>
+        // Recheck local expiry with the server
+        // and resume the requested action only after renewal.
         private async void AskServerAboutSession(Action then)
         {
             if (_sessionQuestionOpen) return;
@@ -120,10 +115,7 @@ namespace GI_Subtitles.Views
             if (active && !Dispatcher.HasShutdownStarted) then?.Invoke();
         }
 
-        /// <summary>
-        /// The same key once more. The start key only while nothing reads: auto-start may have been faster, and the key
-        /// would stop it. A player who left the game meanwhile is caught by the check for stale keys.
-        /// </summary>
+        // Auto-start may already have resumed translation. Replaying the toggle would stop it.
         private Action PressAgain(int hotkey) => () =>
         {
             bool handled = false;

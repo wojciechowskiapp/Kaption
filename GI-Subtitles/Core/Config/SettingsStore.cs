@@ -4,46 +4,39 @@ using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using GI_Subtitles.Common;
 using GI_Subtitles.Services.Community;
 
 namespace GI_Subtitles.Core.Config
 {
-    /// <summary>
-    /// The settings file and its values in memory: how they load at a start and when a save may write. <see cref="Config"/>
-    /// keeps one for the player's Config.json; tests make their own on a scratch folder.
-    /// </summary>
     internal sealed class SettingsStore(string file)
     {
         private readonly object _saveLock = new();
         private bool _writesHeld;
         private bool _saveFailing;
-        // The load found no file and could not create one: until a save does, the file is created, never swapped in.
+        // Use create-only writes until the first save succeeds.
         private bool _createPending;
 
         public string FilePath { get; } = Path.GetFullPath(file);
         public Dictionary<string, JsonNode> Values { get; } = new();
-        /// <summary>Guards <see cref="Values"/>.</summary>
+        // Protects Values.
         public object Gate { get; } = new();
 
-        /// <summary>True when the file could not be read at the load: this run saves nothing, so nothing replaces it.</summary>
+        // Never overwrite a file this run could not read.
         public bool WritesHeld
         {
             get { lock (_saveLock) return _writesHeld; }
         }
 
-        /// <summary>
-        /// Reads an older build's <paramref name="legacyFile"/> (values only), then the settings file. Never throws for a
-        /// file or folder that cannot be read or written: the run goes on with what it could read.
-        /// </summary>
+        // Load older values first so the current settings file wins.
         public Config.LoadOutcome Load(string legacyFile = null)
         {
             if (legacyFile != null && !string.Equals(Path.GetFullPath(legacyFile), FilePath, StringComparison.OrdinalIgnoreCase))
                 Config.ReadSettings(legacyFile, isSettingsFile: false, Values, Gate);
 
             var outcome = Config.ReadSettings(FilePath, isSettingsFile: true, Values, Gate);
-            // With no file in place the first one is created, never swapped in: another start may have restored or
-            // written one meanwhile, and then that one is read instead.
+            // Create exclusively. Another instance may have restored the file since we checked.
             if (outcome is Config.LoadOutcome.Missing or Config.LoadOutcome.SetAside && !CreateIfAbsent())
                 outcome = Config.ReadSettings(FilePath, isSettingsFile: true, Values, Gate);
             switch (outcome)
@@ -64,21 +57,43 @@ namespace GI_Subtitles.Core.Config
             return outcome;
         }
 
-        /// <summary>
-        /// Writes the values, whole (see <see cref="AtomicFile"/>). False when nothing was written: the load could not read
-        /// the file, or the folder cannot be written now (said once, and the next save tries again).
-        /// </summary>
-        public bool Save()
+        // A slider sends dozens of values a second: one write follows the last of them.
+        private const int SaveDelayMs = 400;
+        private Timer _timer;
+        private long? _saveAt;
+
+        internal void SetDeferred(string key, JsonNode value)
         {
-            // One save at a time, its snapshot taken inside: the file always ends with the newest settings, and two
-            // threads never fight over the file (in place, the second one threw "being used by another process").
+            lock (Gate)
+            {
+                Values[key] = value;
+                _saveAt = Environment.TickCount64 + SaveDelayMs;
+                _timer ??= new Timer(_ => FlushPending(whenDue: true));
+                _timer.Change(SaveDelayMs, Timeout.Infinite);
+            }
+        }
+
+        internal bool FlushPending(bool whenDue = false) => Save(pendingOnly: true, whenDue);
+
+        public bool Save() => Save(pendingOnly: false, whenDue: false);
+
+        private bool Save(bool pendingOnly, bool whenDue)
+        {
+            // Take the snapshot inside the save lock so an older write cannot finish last.
             lock (_saveLock)
             {
                 if (_writesHeld) return false;
                 string text;
                 lock (Gate)
                 {
+                    if (pendingOnly && _saveAt == null) return true;
+                    if (whenDue && _saveAt - Environment.TickCount64 is > 0 and var remaining)
+                    {
+                        _timer.Change((int)remaining, Timeout.Infinite);
+                        return true;
+                    }
                     text = Config.ToText(Values);
+                    _saveAt = null;
                 }
                 try
                 {
@@ -96,13 +111,13 @@ namespace GI_Subtitles.Core.Config
                     }
                     else
                     {
-                        // Never in place: a save cut by a crash, the updater's forced stop or a power loss leaves the old
-                        // file or the new one, whole (a temp file flushed to disk, then swapped in).
+                        // Atomic replacement keeps one complete file even after power loss.
                         AtomicFile.WriteAllText(FilePath, text);
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
+                    lock (Gate) _saveAt ??= Environment.TickCount64; // still owed: the exit writes it at the latest
                     NoteSaveFailed(ex);
                     return false;
                 }
@@ -115,11 +130,8 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        /// <summary>
-        /// Removes what the player asked to delete: the keys here and in the file, and their values in the copies of it
-        /// kept aside (a damaged file, a save that did not finish), whose other settings stay. False when some of it is
-        /// still on the disk.
-        /// </summary>
+        // Erasure includes backups and interrupted saves.
+        // Return false if any copy still holds the value.
         public bool Erase(params string[] keys)
         {
             var values = new Regex("(\"(?:" + string.Join("|", keys.Select(Regex.Escape)) + ")\"\\s*:\\s*)(?:\"[^\"]*\"?|[^,}\\s]+)");
@@ -160,8 +172,7 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        // True when nothing more is needed (written, or the folder cannot be written now); false when a file is already
-        // there and should be read.
+        // False means another writer created the file and we must read it.
         private bool CreateIfAbsent()
         {
             lock (_saveLock)
@@ -184,7 +195,7 @@ namespace GI_Subtitles.Core.Config
             }
         }
 
-        // A read-only profile, a full disk or a sync tool holding the folder: expected, and it clears. Said once.
+        // Report transient write failures once and retry on the next save.
         private void NoteSaveFailed(Exception ex)
         {
             if (!_saveFailing)

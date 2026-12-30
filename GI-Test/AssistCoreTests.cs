@@ -14,7 +14,6 @@ using Size = System.Drawing.Size;
 
 namespace GI_Test
 {
-    /// <summary>A frame in memory standing in for the capture backend: what the tick "already holds".</summary>
     internal sealed class MemoryCapture : IScreenCapture
     {
         public readonly int Width, Height;
@@ -53,7 +52,7 @@ namespace GI_Test
             return FrameCopy.Copied;
         }
 
-        /// <summary>Paints a BGR picture (tight rows) at a place, scaled to a size.</summary>
+        // The source uses tightly packed BGR rows.
         public void Paint(byte[] bgr, int w, int h, Rectangle at)
         {
             for (int y = 0; y < at.Height; y++)
@@ -70,7 +69,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>A busy scene: soft noise, so nothing in it is flat and nothing is a template.</summary>
+        // Noise keeps the background nonuniform without matching a template.
         public void Scene(int seed)
         {
             var random = new Random(seed);
@@ -94,7 +93,6 @@ namespace GI_Test
     internal sealed class FakeAssistHost : IAssistHost
     {
         public MemoryCapture Frame;
-        /// <summary>True: every tick holds a new frame. False: the frame stays the one it was.</summary>
         public bool NewFrame = true;
         private long _serial;
         public string Game = "TestGame";
@@ -148,7 +146,7 @@ namespace GI_Test
     {
         public static readonly GameAssistCanvas Canvas = new GameAssistCanvas { Width = 1920, Height = 1080, Scale = GameAssistCanvas.ScaleMin };
 
-        /// <summary>A picture of coloured blocks, tight BGR rows: unlike any smooth scene.</summary>
+        // Sharp blocks distinguish the BGR template from the smooth background.
         public static byte[] Blocks(int w, int h, int seed)
         {
             var random = new Random(seed);
@@ -183,11 +181,9 @@ namespace GI_Test
             // 16:9 at the canvas size, with the window somewhere on a second monitor.
             Assert.IsTrue(AssistGeometry.TryPlace(box, AssistTestKit.Canvas, new Rectangle(2000, 100, 1920, 1080), 0, out Rectangle a));
             Assert.AreEqual(new Rectangle(2000 + 1920 - 300, 140, 40, 32), a);
-            // 4K: everything twice as large, still from the right edge.
             Assert.IsTrue(AssistGeometry.TryPlace(box, AssistTestKit.Canvas, new Rectangle(0, 0, 3840, 2160), 0, out Rectangle b));
             Assert.AreEqual(new Rectangle(3840 - 600, 80, 80, 64), b);
-            // 21:9: the interface keeps its 1440-high size and the piece stays at the window's own right edge,
-            // outside the centred 16:9 band (measured on Wuthering Waves).
+            // In 21:9 WuWa footage the UI scales to 1440p and stays at the window edge outside the central 16:9 band.
             Assert.IsTrue(AssistGeometry.TryPlace(box, AssistTestKit.Canvas, new Rectangle(0, 0, 3440, 1440), 0, out Rectangle c));
             Assert.AreEqual(new Rectangle(3440 - 400, 53, 53, 43), c);
             // Slack grows the box on every side, in canvas pixels.
@@ -201,11 +197,9 @@ namespace GI_Test
             var box = new GameAssistBox { Edge = "bottomRight", X = -200, Y = -50, W = 180, H = 30 };
             var client = new Rectangle(0, 0, 1920, 1080);
             Assert.IsTrue(AssistGeometry.TryPlace(box, AssistTestKit.Canvas, client, 0, out _));
-            // A scale rule this build does not know, an edge it does not know, no canvas: no place.
             Assert.IsFalse(AssistGeometry.TryPlace(box, new GameAssistCanvas { Width = 1920, Height = 1080, Scale = "diagonal" }, client, 0, out _));
             Assert.IsFalse(AssistGeometry.TryPlace(new GameAssistBox { Edge = "middle", W = 10, H = 10 }, AssistTestKit.Canvas, client, 0, out _));
             Assert.IsFalse(AssistGeometry.TryPlace(box, null, client, 0, out _));
-            // A box that would leave the window.
             Assert.IsFalse(AssistGeometry.TryPlace(new GameAssistBox { Edge = "topLeft", X = -5, Y = 0, W = 20, H = 20 }, AssistTestKit.Canvas, client, 0, out _));
 
             Assert.IsTrue(AssistGeometry.FitsCanvas(box, AssistTestKit.Canvas));
@@ -232,7 +226,6 @@ namespace GI_Test
     {
         private const int W = 40, H = 32;
 
-        /// <summary>The patch the watch would copy for the template drawn <paramref name="scale"/> times larger, shifted by a few pixels.</summary>
         private static (byte[] bgra, int w, int h) Patch(byte[] template, double scale, int shiftX, int shiftY, int sceneSeed = 1)
         {
             int pw = (int)Math.Round((W + ScreenProbe.Slack * 2) * scale), ph = (int)Math.Round((H + ScreenProbe.Slack * 2) * scale);
@@ -276,9 +269,7 @@ namespace GI_Test
                 var (other, ow, oh) = Patch(AssistTestKit.Blocks(W, H, 100 + seed), 1, 0, 0, seed);
                 Assert.IsTrue(probe.Match(template, other, ow, oh) < 0.7, $"another picture of the same kind, seed {seed}");
             }
-            // A black screen (a fade, a loading screen) is no match, not a weak one.
             Assert.AreEqual(0, probe.Match(template, new byte[(W + 4) * (H + 4) * 4], W + 4, H + 4));
-            // A patch far too small for the picture, or shorter than it says.
             Assert.AreEqual(0, probe.Match(template, new byte[10 * 10 * 4], 10, 10));
             Assert.AreEqual(0, probe.Match(template, new byte[16], W + 4, H + 4));
         }
@@ -304,11 +295,7 @@ namespace GI_Test
             Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before, "bytes allocated by 200 probes");
         }
 
-        /// <summary>
-        /// The probe's answer worked out the plain way, for a patch already at canvas size: every shift the slack
-        /// allows, every pixel of every plane, one multiply at a time. What the probe has to agree with, and the
-        /// yardstick its speed is held to.
-        /// </summary>
+        // The exhaustive sum over all shifts and color planes is the reference for accuracy and timing.
         private sealed class PlainSum
         {
             private readonly double[] _planes; // the picture, each colour plane with its mean taken off
@@ -394,17 +381,13 @@ namespace GI_Test
             }
         }
 
-        /// <summary>The promise for the build that ships: ten anchors in under a millisecond (measured 0.51 ms).</summary>
+        // Ten anchors took 0.51 ms in Release against a 1 ms budget.
         private const double TenAnchorsTargetMs = 1.0;
 
-        /// <summary>
-        /// The same promise for any build on any machine, as a share of the plain sum timed in the same moments. A
-        /// probe costs 0.32 of it (Debug and Release alike; less on a busy core), and where the target was set the
-        /// plain sum takes 1.61 ms, so 1 ms is 0.62 of it.
-        /// </summary>
+        // The plain sum took 1.61 ms, so the 1 ms budget is 0.62 of its time.
+        // The probe took 0.32 of that baseline in Debug and Release.
         private const double MaxShareOfPlainSum = 0.62;
 
-        /// <summary>Whether the app's code under test is the optimised build, the only one a time in milliseconds is promised for.</summary>
         private static bool AppCodeIsOptimised =>
             (Attribute.GetCustomAttribute(typeof(ScreenProbe).Assembly, typeof(DebuggableAttribute)) as DebuggableAttribute)?.IsJITOptimizerDisabled != true;
 
@@ -423,7 +406,7 @@ namespace GI_Test
                 templates[i] = AssistTemplate.FromBgr("t" + i, picture, side, side);
                 plain[i] = new PlainSum(picture, side, side);
                 var frame = new MemoryCapture(side + ScreenProbe.Slack * 2, side + ScreenProbe.Slack * 2);
-                frame.Scene(i); // the usual case: the screen is not showing, so every shift is tried and none matches
+                frame.Scene(i); // A miss forces the probe to try every shift.
                 patches[i] = (frame.Pixels, frame.Width, frame.Height);
             }
             var runs = new double[2000];
@@ -438,8 +421,7 @@ namespace GI_Test
                 long started = Stopwatch.GetTimestamp();
                 for (int i = 0; i < anchors; i++) probe.Match(templates[i], patches[i].bgra, patches[i].w, patches[i].h);
                 long probed = Stopwatch.GetTimestamp();
-                // The yardstick, right after: one anchor the plain way (they all cost the same), so a slow or busy
-                // machine slows both halves of the pair.
+                // Time both methods together so machine load affects them equally.
                 int one = r % anchors;
                 plain[one].Match(patches[one].bgra, patches[one].w, patches[one].h);
                 long summed = Stopwatch.GetTimestamp();
@@ -453,8 +435,7 @@ namespace GI_Test
             Console.WriteLine($"probe of {anchors} anchors of {side}x{side}: p50 {p50:0.000} ms, p99 {p99:0.000} ms; " +
                 $"{share:0.000} of the plain sum (p50 {p50 / share:0.000} ms); {(optimised ? "optimised" : "unoptimised")} build");
             Assert.IsTrue(share < MaxShareOfPlainSum, $"a probe costs {share:0.000} of the plain sum");
-            // Milliseconds are held to the target only on the optimised build. Unoptimised, the same loop took 2.3 ms on
-            // the PC it was written on and 2.8 to 3.4 ms on CI's cloud runner: a bound there measures the machine.
+            // Only Release has a fixed budget. Debug took 2.3 ms locally and 2.8–3.4 ms on CI.
             if (optimised) Assert.IsTrue(p50 < TenAnchorsTargetMs, $"p50 {p50:0.000} ms");
         }
 
@@ -469,13 +450,12 @@ namespace GI_Test
             Assert.IsFalse(presence.Observe(0, false));
             Assert.IsFalse(presence.IsPresent(1));
 
-            // A frame that did not change counts the last probe again.
             presence.Observe(1, true);
             presence.Repeat(1);
             Assert.IsTrue(presence.IsPresent(1));
             presence.Repeat(0);
             Assert.IsFalse(presence.IsPresent(0));
-            new ScreenPresence(1).Repeat(0); // nothing seen yet: nothing to repeat
+            new ScreenPresence(1).Repeat(0);
             Assert.IsFalse(new ScreenPresence(1).HasObservation);
             Assert.IsFalse(presence.IsPresent(5), "an index that is not a screen");
         }
@@ -512,7 +492,7 @@ namespace GI_Test
                 Watch.Read += Read.Add;
             }
 
-            /// <summary>Ticks at 100 ms, as the capture loop does, for a while.</summary>
+            // The capture loop ticks every 100 ms.
             public void Run(int ms)
             {
                 for (int t = 0; t < ms; t += 100)
@@ -531,7 +511,6 @@ namespace GI_Test
 
         private const int TW = 40, TH = 32;
 
-        /// <summary>One screen ("map", an anchor at the top right) and one reader with a box on it.</summary>
         private static Rig WithScreen(out Rectangle anchorAt, bool paint = true)
         {
             var assist = new GameAssist
@@ -578,7 +557,7 @@ namespace GI_Test
             none.Run(10_000);
             Assert.AreEqual(0, none.Host.Frame.Copies);
 
-            // The manifest lists a reader this build has no code for: it stays off, nothing is copied.
+            // Unknown readers must stay off without copying pixels.
             var unknown = new Rig(SearchOnly("a"), "a");
             Assert.IsTrue(unknown.Watch.IsOn);
             unknown.Run(10_000);
@@ -602,12 +581,10 @@ namespace GI_Test
                 },
             };
             rig.Run(10_000);
-            // The first tick prepares the game; then a look at once and one every three seconds.
             Assert.AreEqual(4, rig.Readers["a"].Looks);
             Assert.AreEqual(4, rig.Host.Frame.Copies);
             Assert.AreEqual(4, rig.Read.Count);
             Assert.AreEqual(42, rig.Read[0].Value);
-            // The pixels are the frame's, at the reader's place.
             var expected = new byte[30 * 5 * 4];
             for (int y = 0; y < 5; y++) rig.Host.Frame.Pixels.AsSpan(((70 + y) * 2200 + 110) * 4, 120).CopyTo(expected.AsSpan(y * 120));
             CollectionAssert.AreEqual(expected, seen);
@@ -658,7 +635,7 @@ namespace GI_Test
             Assert.IsTrue(rig.Host.Frame.Copies - before <= 11, "no frame is asked again once a second at most");
 
             rig.Host.Frame.Answer = FrameCopy.Copied;
-            rig.Host.Client = null; // the game window is gone
+            rig.Host.Client = null;
             before = rig.Host.Frame.Copies;
             rig.Run(60_000);
             Assert.AreEqual(before, rig.Host.Frame.Copies);
@@ -679,7 +656,6 @@ namespace GI_Test
             Assert.IsTrue(rig.Host.Frame.Rectangles <= 11, $"{rig.Host.Frame.Rectangles} rectangles in ten seconds");
             Assert.IsTrue(rig.Readers["a"].Looks >= 4 && rig.Readers["b"].Looks >= 4, "each reader gets its turn");
 
-            // The same two readers on a held frame: both every second, in one copy.
             var held = new Rig(SearchOnly("a", "b"), "a", "b");
             held.Readers["a"] = new FakeReader { Id = "a", PeriodSeconds = 1 };
             held.Readers["b"] = new FakeReader { Id = "b", PeriodSeconds = 1 };
@@ -731,12 +707,10 @@ namespace GI_Test
             int looks = rig.Readers["count"].Looks;
             Assert.IsTrue(looks >= 2, $"{looks} looks once the screen counted");
 
-            // The screen closes. The look that first misses the anchor does not hand that frame to the reader, although
-            // the screen still counts until a second probe agrees: a number on the menu that replaced it is not its number.
+            // Stop reading on the first miss. Waiting for the second could attribute a new menu's number to the old one.
             rig.Host.Frame.Scene(2);
             rig.Run(7_000);
             Assert.AreEqual(looks, rig.Readers["count"].Looks);
-            // No declared screen on the frame: the cost is the probe, one small rectangle a second.
             int before = rig.Host.Frame.Rectangles;
             rig.Run(10_000);
             Assert.IsTrue(rig.Host.Frame.Rectangles - before <= 10, $"{rig.Host.Frame.Rectangles - before} rectangles in ten seconds");
@@ -754,13 +728,11 @@ namespace GI_Test
             Assert.AreEqual(0, wide.Readers["count"].Looks);
             Assert.AreEqual(0, wide.Host.Frame.Copies, "nothing is even copied");
 
-            // One of Kaption's own windows over the anchor: no glimpse, so no screen.
             Rig covered = WithScreen(out Rectangle anchorAt);
             covered.Host.Own.Add(new Rectangle(anchorAt.X + 10, anchorAt.Y, 300, 300));
             covered.Run(6_000);
             Assert.AreEqual(0, covered.Readers["count"].Looks);
 
-            // The build carries no such template: the reader stays off.
             Rig missing = WithScreen(out _);
             missing.Templates.Clear();
             missing.Run(6_000);
@@ -772,7 +744,6 @@ namespace GI_Test
         public void OnTheFallbackBackend_FixedScreensAreNotTold()
         {
             Rig rig = WithScreen(out Rectangle anchorAt);
-            // A second anchor, also on the frame.
             var second = new GameAssistAnchor { Template = "pin2", Edge = "topLeft", X = 30, Y = 30, W = TW, H = TH, Threshold = 0.85 };
             GameAssistScreen map = rig.Game.Desktop.Assist.Screens["map"];
             map.Anchors = new[] { map.Anchors[0], second };
@@ -780,20 +751,18 @@ namespace GI_Test
             rig.Templates["pin2"] = AssistTemplate.FromBgr("pin2", blocks, TW, TH);
             rig.Host.Frame.Paint(blocks, TW, TH, new Rectangle(130, 80, TW, TH));
 
-            rig.Host.Frame.Holds = false; // one screen copy per rectangle, one rectangle a second
+            rig.Host.Frame.Holds = false;
             rig.Run(8_000);
             Assert.AreEqual(0, rig.Host.Frame.Rectangles, "two copies on one tick would stall it; the screen is refused instead");
             Assert.AreEqual(0, rig.Readers["count"].Looks);
 
-            // One anchor is no better there: its copy and the reader's would be a second apart, and the reader could
-            // get a menu that replaced the one the anchor vouched for.
+            // Separate captures a second apart can show different menus even with a single anchor.
             Rig single = WithScreen(out _);
             single.Host.Frame.Holds = false;
             single.Run(8_000);
             Assert.AreEqual(0, single.Host.Frame.Rectangles);
             Assert.AreEqual(0, single.Readers["count"].Looks);
 
-            // The same screen on a held frame is told, and its reader looks.
             rig.Host.Frame.Holds = true;
             rig.Run(5_000);
             Assert.IsTrue(rig.Readers["count"].Looks >= 2);
@@ -804,12 +773,10 @@ namespace GI_Test
         {
             Rig rig = WithScreen(out _);
             rig.Readers["count"].PeriodSeconds = 60;
-            rig.Run(300); // prepared, and the first probe
+            rig.Run(300);
             Assert.AreEqual(1, rig.Host.Frame.Copies);
             rig.Host.NewFrame = false;
             rig.Run(5_000);
-            // The screen counts (the unchanged frame repeats the first glimpse) and its reader looked once; no anchor
-            // was copied again.
             Assert.AreEqual(1, rig.Readers["count"].Looks);
             Assert.AreEqual(2, rig.Host.Frame.Copies);
             Assert.AreEqual(2, rig.Host.Frame.Rectangles);
@@ -824,7 +791,7 @@ namespace GI_Test
             rig.Run(20_000);
             Assert.AreEqual(1, rig.Held.Count, "no second look while one is in flight");
             Assert.AreEqual(1, rig.Host.Frame.Copies);
-            rig.Held[0].Execute(); // long after its picture
+            rig.Held[0].Execute();
             Assert.AreEqual(0, rig.Readers["a"].Looks);
             rig.HoldLooks = false;
             rig.Run(4_000);
@@ -854,7 +821,6 @@ namespace GI_Test
             Assert.IsFalse(rig.Watch.IsOn);
             Assert.AreEqual(copies, rig.Host.Frame.Copies);
 
-            // A game the registry does not know.
             rig.On.Add("a");
             rig.Watch.SettingsChanged();
             rig.Host.Game = "Elsewhere";
@@ -976,17 +942,16 @@ namespace GI_Test
             var store = new AssistStore(file, TimeSpan.Zero);
             store.Record("Genshin", null, "stamina", "121/200", "", at);
 
-            // Something holds the file (a backup tool, an editor): the new reading cannot be written now...
+            // A backup tool can lock the file. The next flush must retry the write.
             using (new FileStream(file("Genshin"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 store.Record("Genshin", null, "stamina", "63/200", "", at.AddHours(1));
                 store.Flush();
             }
-            // ...and is written by the next flush instead of being lost at the next restart.
             store.Flush();
             Assert.AreEqual("63/200", new AssistStore(file, TimeSpan.Zero).Readings("Genshin").Single().Value);
 
-            // Delete while the file is held: it says so, shows nothing, and the old readings do not come back.
+            // A failed delete must keep old readings from reappearing.
             bool gone;
             using (new FileStream(file("Genshin"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
@@ -999,7 +964,6 @@ namespace GI_Test
             Assert.IsTrue(store.DeleteGame("Genshin"));
             Assert.IsFalse(File.Exists(file("Genshin")));
 
-            // The same for the sample pictures.
             string pictures = Path.Combine(dir, "pictures");
             Directory.CreateDirectory(pictures);
             string picture = Path.Combine(pictures, "a.png");
@@ -1022,7 +986,6 @@ namespace GI_Test
             before.Record("Genshin", "a-1234567890", "stamina", "200/200", "", at);
             before.SessionStarted("Genshin", new[] { "party" });
 
-            // The app starts while a backup tool holds the file.
             var store = new AssistStore(file, TimeSpan.Zero);
             using (new FileStream(file("Genshin"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
@@ -1031,7 +994,7 @@ namespace GI_Test
                 store.Record("Genshin", null, "stamina", "63/200", "", at.AddHours(1));
                 store.Flush();
             }
-            // Released: the next write reads it first and lays this run's changes over it.
+            // Merge changes with the file once the startup lock clears.
             store.Flush();
             var after = new AssistStore(file, TimeSpan.Zero);
             var readings = after.Readings("Genshin");
@@ -1052,7 +1015,7 @@ namespace GI_Test
             {
                 var run = new AssistStore(file, TimeSpan.Zero);
                 run.SessionStarted("Genshin", new[] { "stamina" });
-                run.SessionStarted("Genshin", new[] { "stamina" }); // once per run of the app
+                run.SessionStarted("Genshin", new[] { "stamina" });
             }
             var store = new AssistStore(file, TimeSpan.Zero);
             Assert.AreEqual(new AssistReaderHealth("stamina", null, 3), store.Health("Genshin").Single());
@@ -1104,14 +1067,13 @@ namespace GI_Test
             var byBytes = new AssistSampleSaver(dir, 100, one * 3 + 10);
             byBytes.Save(picture, "read-121", at.AddMinutes(1));
             Assert.AreEqual(3, Directory.GetFiles(dir).Length);
-            // A picture heavier than the folder may be is not kept, and nothing else is thrown out for it.
             Assert.IsNull(new AssistSampleSaver(dir, 100, one - 1).Save(picture, "read-122", at.AddMinutes(2)));
             Assert.AreEqual(3, Directory.GetFiles(dir).Length);
 
             Assert.IsNull(byCount.Save(new Mat(), "empty", at));
             AssistSampleSaver.DeleteFolder(dir);
             Assert.IsFalse(Directory.Exists(dir));
-            AssistSampleSaver.DeleteFolder(dir); // not there: not an error
+            AssistSampleSaver.DeleteFolder(dir);
         }
     }
 }

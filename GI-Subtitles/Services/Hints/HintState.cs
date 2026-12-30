@@ -7,15 +7,9 @@ using System.Text.Json.Nodes;
 
 namespace GI_Subtitles.Services.Hints
 {
-    /// <summary>How often a teaching tip has shown on this install, and when it last did.</summary>
     public readonly record struct HintTipRecord(int Count, DateTimeOffset? Last);
 
-    /// <summary>
-    /// What the hint card remembers across restarts, one small JSON value in Config (<c>Hints.State</c>): the day it
-    /// was first kept, how many days the welcome sheet may show and on which it did, which shortcuts the player has
-    /// ever used, and each teaching tip's count. A value, never changed in place: every With method gives a new one,
-    /// or the same one when nothing changes, so the caller saves only on a real change.
-    /// </summary>
+    // Store immutable snapshots in Hints.State. Return the same instance when no write is needed.
     public sealed class HintState
     {
         public const int NewInstallWelcomeDays = 3, ExistingInstallWelcomeDays = 1;
@@ -26,9 +20,7 @@ namespace GI_Subtitles.Services.Hints
         public string Since { get; }
         /// <summary>Days the welcome sheet may show in all: three for a new install, one for a player who already had Kaption.</summary>
         public int WelcomeLimit { get; }
-        /// <summary>The local days the welcome sheet showed.</summary>
         public IReadOnlyList<string> WelcomeDays { get; }
-        /// <summary>Hotkey ids the player has pressed at least once.</summary>
         public IReadOnlyCollection<int> KeysUsed => _keysUsed;
         public IReadOnlyDictionary<string, HintTipRecord> Tips { get; }
 
@@ -44,10 +36,7 @@ namespace GI_Subtitles.Services.Hints
             Tips = tips;
         }
 
-        /// <summary>
-        /// The memory of an install that has none yet. <paramref name="keysAlreadyUsed"/> are shortcuts an older
-        /// version left a trace of, so a long-time player is not taught what they already do.
-        /// </summary>
+        // Existing shortcut usage suppresses tips the player already knows.
         public static HintState Create(string day, bool newInstall, IEnumerable<int> keysAlreadyUsed = null) =>
             new(day, newInstall ? NewInstallWelcomeDays : ExistingInstallWelcomeDays, Array.Empty<string>(),
                 new SortedSet<int>(keysAlreadyUsed ?? Enumerable.Empty<int>()), new Dictionary<string, HintTipRecord>());
@@ -111,11 +100,8 @@ namespace GI_Subtitles.Services.Hints
             };
         }
 
-        /// <summary>
-        /// Reads what <see cref="ToJson"/> wrote, forgivingly: a field of the wrong kind is skipped on its own, and a
-        /// value that is not an object or has no birth day is no memory at all (null), so the caller starts a new one.
-        /// Never throws and never logs: a hand-edited Config.json is not an error.
-        /// </summary>
+        // Ignore malformed fields independently. Missing birth dates reset state
+        // without reporting a hand-edited file.
         public static HintState FromJson(JsonNode node)
         {
             if (node is not JsonObject) return null;

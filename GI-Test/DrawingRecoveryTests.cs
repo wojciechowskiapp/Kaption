@@ -8,10 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Windows stops drawing a process's windows for good (KAPTION-DESKTOP-8/9). Kaption may start itself again once: a loop
-    /// would close and open it over the game for as long as the fault lasts.
-    /// </summary>
+    // Limit recovery to one restart so a persistent drawing failure cannot repeatedly interrupt the game.
     [TestClass]
     public class DrawingRecoveryTests
     {
@@ -31,13 +28,11 @@ namespace GI_Test
             Assert.HasCount(1, started);
             Assert.AreEqual(0, told);
 
-            // The copy it started, with exactly the arguments it was given, meets the same fault.
             var second = Copy(started[0].Split(' '));
             for (int i = 0; i < 6; i++) Assert.IsTrue(second.Handle(DrawingStopped()));
             Assert.HasCount(1, started, "never a second time by itself");
             Assert.AreEqual(1, told);
 
-            // Windows would not start the new copy: this one stays and says so.
             var stuck = new DrawingRecovery([], startAgain: (_, _) => false, tellPlayer: _ => told++);
             Assert.IsTrue(stuck.Handle(DrawingStopped()));
             Assert.AreEqual(2, told);
@@ -45,10 +40,7 @@ namespace GI_Test
             Assert.IsFalse(Copy().Handle(new COMException("another fault", unchecked((int)0x80004005))));
         }
 
-        /// <summary>
-        /// WPF says the same thing with two everyday exception types. Missing them leaves the old line on the game; taking
-        /// any other exception of these types for it would restart Kaption over a game that draws perfectly well.
-        /// </summary>
+        // WPF reports the same failure with two common exception types. Restart only for the drawing fault.
         [TestMethod]
         [DataRow(unchecked((int)0x8007000E), typeof(OutOfMemoryException), DisplayName = "out of memory")]
         [DataRow(unchecked((int)0x8876017C), typeof(OutOfMemoryException), DisplayName = "out of graphics memory")]
@@ -72,7 +64,7 @@ namespace GI_Test
             Assert.IsFalse(Handled(Thrown(() => throw (Exception)Activator.CreateInstance(type))));
         }
 
-        /// <summary>The real WPF method: a new WPF that renames it fails here, not on a player's PC.</summary>
+        // Checking the real WPF method catches framework renames.
         private static void WpfSaysDrawingStopped(int reason)
         {
             Type context = typeof(System.Windows.Media.Visual).Assembly.GetType("System.Windows.Media.MediaContext", throwOnError: true);

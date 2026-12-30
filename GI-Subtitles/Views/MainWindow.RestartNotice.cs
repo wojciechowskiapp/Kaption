@@ -6,18 +6,14 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// A restart that is needed while a game is in front opens no dialog (AppRestartPrompt routes it to the Start
-    /// card). This is its one tray notice: through the app's notice gate, so never while subtitles run or a game is in
-    /// front, only when Windows accepts a notification, and within the day's cap for all notices together.
-    /// </summary>
+    // Defer restart dialogs during play.
+    // The single tray reminder shares the daily notice limit.
     public partial class MainWindow
     {
         private DispatcherTimer _restartNoticeRetry;
 
         private void InitRestartNotice()
         {
-            // The pace while the notice waits for the game to leave the front: the ranking notice's own.
             _restartNoticeRetry = new DispatcherTimer(DispatcherPriority.Background) { Interval = GuessNotifySettings.Schedule(null).GateRetry };
             _restartNoticeRetry.Tick += (_, _) => DeliverRestartNotice();
             AppRestartPrompt.Router.Changed += OnRestartRequestRaised;
@@ -29,7 +25,7 @@ namespace GI_Subtitles.Views
             DeliverRestartNotice();
         }
 
-        // Raised on whichever thread asked. BeginInvoke, not Invoke: it does not throw once the dispatcher is shutting down.
+        // Requests can arrive on any thread. BeginInvoke tolerates dispatcher shutdown.
         private void OnRestartRequestRaised()
         {
             if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(DeliverRestartNotice));
@@ -39,7 +35,8 @@ namespace GI_Subtitles.Views
         {
             var router = AppRestartPrompt.Router;
             var request = router.Pending;
-            // Only a request whose dialog is still held back needs a notice: the player has seen any other.
+            // Only a request whose dialog is still held back needs
+            // a notice: the player has seen any other.
             if (request == null || request.NoticeSent || !router.DialogOwed)
             {
                 _restartNoticeRetry.Stop();
@@ -60,7 +57,8 @@ namespace GI_Subtitles.Views
                     }
                     return;
                 }
-                // The day's cap is reached (or the kind is off): Start keeps the request, no notice follows.
+                // The day's cap is reached (or the kind is off): Start
+                // keeps the request, no notice follows.
                 request.NoticeSent = true;
                 _restartNoticeRetry.Stop();
                 return;
@@ -76,7 +74,6 @@ namespace GI_Subtitles.Views
             Logger.Log.Info("Restart notice shown as a tray notice.");
         }
 
-        /// <summary>Opens the app window on Start; false while it does not exist yet.</summary>
         internal bool ShowStartPage()
         {
             if (data == null) return false;

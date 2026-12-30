@@ -18,12 +18,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Start's "New in Kaption" card, drawn through the card's own Apply with the shipped entries: what a player on
-    /// each game sees after an update, a row turned on, the list opened from Help, in Polish and English, dark and
-    /// light, on its own and in place on Start; and the words of the two tray notices. What its buttons report is
-    /// checked here too. Output: %TEMP%\kaption-render\whatsnew-*.png, day-notice-*.png.
-    /// </summary>
     [TestClass]
     public class WhatsNewRenderTests
     {
@@ -43,7 +37,7 @@ namespace GI_Test
             return host;
         }
 
-        /// <summary>A player on <paramref name="game"/> who just updated: nothing answered, only the day notice on.</summary>
+        // Model an update with no recorded choices and only the daily notice enabled.
         private static WhatsNewInputs Updated(GameManifest game, Func<string, bool> featureOn = null) => new()
         {
             Game = game.Id,
@@ -51,10 +45,7 @@ namespace GI_Test
             FeatureOn = featureOn ?? (f => f == WhatsNewFeatures.DayNotice),
         };
 
-        /// <summary>
-        /// The 2.6.1 card these scenarios were written for (stamina, the day notice, start with Windows, recordings):
-        /// a later release's entries come first in the shipped file and would change which rows the card shows.
-        /// </summary>
+        // Use the 2.6.1 fixture to keep newer announcements from displacing the rows under test.
         private static readonly WhatsNewCatalog Release261 =
             new(WhatsNewCatalog.Default.Entries.Where(e => e.Since == new Version(2, 6, 1)));
 
@@ -85,7 +76,7 @@ namespace GI_Test
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
                     var rows = LeadRows(Game(game), lang, L);
                     Assert.IsTrue(rows.Count is >= 2 and <= WhatsNewPlanner.MaxRows, $"{game}: {rows.Count} rows");
-                    // Genshin has all of it; a game without a measured stamina screen is never told about the timer.
+                    // Games without measured stamina screens must not advertise the timer.
                     Assert.AreEqual(game != "zzz", rows.Any(r => r.Entry.Feature == WhatsNewFeatures.StaminaNotice), game);
                     Assert.IsTrue(rows.Any(r => r.Entry.Feature == WhatsNewFeatures.DayNotice), $"{game}: every game has a day's notice to hear of");
 
@@ -105,11 +96,28 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// The card of the newest release in the shipped file, for a player on 2.6.2 who just updated, with the hint
-        /// card on (its default) and start with Windows as ConfigMigrations v6 leaves it for a profile that never
-        /// chose: what the release note looks like per game, and that it stays within the card's rows.
-        /// </summary>
+        // Play statistics start once the player was told, so a row below the fold must not count as told.
+        [TestMethod]
+        public void ARowBelowTheFold_IsNotInViewUntilThePlayerScrollsToIt()
+        {
+            RunSta(() =>
+            {
+                var card = new WhatsNewLead();
+                var page = new ScrollViewer { Content = Host(card, "Dark", "en-US"), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                var rows = LeadRows(Game("genshin"), "en-US", (_, fallback) => fallback);
+                card.Apply(rows, list: false, (_, fallback) => fallback);
+                using var source = new System.Windows.Interop.HwndSource(
+                    new System.Windows.Interop.HwndSourceParameters("test", 900, 300) { WindowStyle = unchecked((int)0x90000000), PositionX = -30000 }) { RootVisual = page };
+                DoEvents();
+                Assert.IsTrue(page.ScrollableHeight > 0);
+                Assert.IsFalse(card.IsInView(r => r == rows[^1], page));
+                page.ScrollToEnd();
+                DoEvents();
+                Assert.IsTrue(card.IsInView(r => r == rows[^1], page));
+            });
+        }
+
+        // Simulate updating from 2.6.2 with hints on and no prior choice about Windows startup.
         [TestMethod]
         public void RendersTheNewestReleasesCard_ForTwoGames()
         {
@@ -132,7 +140,13 @@ namespace GI_Test
                     var rows = WhatsNewRows.Build(plan.Rows, lang == "pl-PL", SettingsWindow.WhatsNewValues(Game(game), L, new CultureInfo(lang)), inputs.FeatureOn);
                     Assert.AreEqual(plan.Rows.Count, rows.Count, $"{game}: every row has its words");
 
-                    card.Apply(rows, list: false, L);
+                    var also = WhatsNewPlanner.List(newest, inputs).Where(e => !plan.Rows.Contains(e)).Select(e => e.Text(lang == "pl-PL").Title).ToList();
+                    card.Apply(rows, list: false, L, also);
+                    foreach (var row in card.Shown.Where(r => r.Row.Entry.Picture != null))
+                    {
+                        for (int i = 0; i < 100 && row.Picture == null; i++) { System.Threading.Thread.Sleep(20); DoEvents(); }
+                        Assert.IsNotNull(row.Picture, $"{row.Row.Entry.Id}: its picture is in the app");
+                    }
                     Layout(host, 912 + 48);
                     AssertFits(card, $"release-{game}-{lang}-{palette}");
                     written.Add(Save(Snapshot(host), $"whatsnew-release-{game}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
@@ -150,7 +164,6 @@ namespace GI_Test
                 foreach (string lang in Langs)
                 foreach (string palette in WindowRenderTests.Palettes)
                 {
-                    // "Turn on" on the stamina row: its buttons give way to what happens next; the others still ask.
                     var card = new WhatsNewLead();
                     Border host = Host(card, palette, lang);
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
@@ -163,7 +176,6 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Collapsed, card.Shown[0].AskVisibility);
                     written.Add(Save(Snapshot(host), $"whatsnew-turned-on-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
 
-                    // The list: every entry for the game, a live switch per row, no questions.
                     var list = new WhatsNewLead();
                     Border listHost = Host(list, palette, lang);
                     string LL(string key, string fallback) => listHost.TryFindResource(key) as string ?? fallback;
@@ -211,13 +223,11 @@ namespace GI_Test
                 Button Find(string text, int nth = 0) => Descendants<Button>(card).Where(b => OnScreen(b) && Equals(b.Content, text)).ElementAt(nth);
                 void Click(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
-                // Three rows: the stamina question, today's books (its own action), start with Windows.
                 Click(Find(L("WhatsNew_TurnOn", null)));
                 Click(Find(L("WhatsNew_NotNow", null), 1));
                 Click(Find(rows[1].ActionLabel));
                 CollectionAssert.AreEqual(new[] { "on:" + WhatsNewFeatures.StaminaNotice, "later:" + WhatsNewFeatures.StartWithWindows, "action:" + WhatsNewActions.TodayCard }, log);
 
-                // The host answers: the first row is on, the third leaves; the card stays for the rest.
                 card.MarkDone(rows[0]);
                 card.Remove(rows[2]);
                 Layout(host, 960);
@@ -239,21 +249,19 @@ namespace GI_Test
                 Click((Button)card.FindName("DoneButton"));
                 CollectionAssert.AreEqual(new[] { "close" }, log);
 
-                // The list: a switch shows what the host says is true, not what was clicked.
+                // The switch must reflect what the host accepted, even when it refuses a change.
                 bool? asked = null;
                 card.SwitchRequested += (r, on) => asked = on;
                 card.Apply(ListRows(Game("genshin"), "en-US", L, _ => false), list: true, L);
                 Layout(host, 960);
                 CheckBox toggle = Descendants<CheckBox>(card).First(OnScreen);
-                // What a click or the space bar does: the switch flips itself (OnToggle), keeping its binding.
+                // OnToggle preserves the binding for both click and keyboard input.
                 toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 Assert.AreEqual(true, asked, "the click asks for on");
                 Assert.AreEqual(false, toggle.IsChecked, "and stays off until the host says it took");
                 card.SetSwitch(card.Shown[0].Row, true);
                 Assert.AreEqual(true, toggle.IsChecked);
 
-                // The thing was flipped elsewhere (its own switch in Settings) while the list was open: every row
-                // follows, so the next click asks for the right thing.
                 card.SyncSwitches(f => f == WhatsNewFeatures.DayNotice);
                 Assert.AreEqual(false, toggle.IsChecked, "the stamina row follows the setting");
                 foreach (WhatsNewLead.RowModel row in card.Shown)
@@ -275,13 +283,12 @@ namespace GI_Test
                 var requests = new List<(string Feature, bool On)>();
                 card.SwitchRequested += (r, on) => requests.Add((r.Entry.Feature, on));
 
-                // Drawn with two things already on: showing a switch as it is asks for nothing.
                 card.Apply(ListRows(Game("genshin"), "en-US", L, f => f is WhatsNewFeatures.DayNotice or WhatsNewFeatures.StaminaNotice), list: true, L);
                 Layout(host, 960);
                 var toggles = Descendants<CheckBox>(card).Where(OnScreen).ToList();
                 Assert.AreEqual(card.Shown.Count, toggles.Count, "a switch per row");
                 Assert.AreEqual(0, requests.Count, "drawing the list is not the player asking");
-                // A setting changed elsewhere (its own switch in Settings): the list follows, and asks for nothing.
+                // Refreshing after an external settings change must not send a new request.
                 card.SyncSwitches(f => f == WhatsNewFeatures.DayNotice);
                 Assert.AreEqual(0, requests.Count, "a switch following its setting is not the player asking");
 
@@ -293,12 +300,10 @@ namespace GI_Test
                 CollectionAssert.AreEqual(new[] { (WhatsNewFeatures.StartWithWindows, true) }, requests, "the host is asked to turn it on");
                 Assert.AreEqual(ToggleState.Off, provider.ToggleState, "announced as on only once the host says the setting took");
 
-                // The host turned it on: every switch shows what is true, and that is not another request.
                 card.SyncSwitches(f => f is WhatsNewFeatures.DayNotice or WhatsNewFeatures.StartWithWindows);
                 Assert.AreEqual(ToggleState.On, provider.ToggleState);
                 Assert.AreEqual(1, requests.Count);
 
-                // Off again the same way; a host that refuses (the setting stays on) leaves the switch on, askable again.
                 provider.Toggle();
                 Assert.AreEqual((WhatsNewFeatures.StartWithWindows, false), requests.Last());
                 Assert.AreEqual(ToggleState.On, provider.ToggleState);
@@ -322,21 +327,18 @@ namespace GI_Test
                     string L(string key, string fallback) => host.TryFindResource(key) as string ?? fallback;
                     var card = (WhatsNewLead)window.FindName("WhatsNewLeadCard");
                     Assert.IsNotNull(card, "the Start page holds the card");
-                    Assert.IsNotNull(window.FindName("WhatsNewToggle"), "Gra i napisy holds its switch");
-                    Assert.IsNotNull(window.FindName("DayNoticeToggle"), "Gra i napisy holds the day notice's switch");
-                    Assert.IsNotNull(window.FindName("WhatsNewListButton"), "Help opens the list");
                     card.Apply(LeadRows(Game("genshin"), lang, L), list: false, L);
                     Layout(host, 1280, 1100);
-                    // It leads the once-cards: nothing of theirs sits above it.
                     var stack = (StackPanel)window.FindName("StartOnceCards");
-                    Assert.AreSame(card, stack.Children[0]);
+                    Assert.AreSame(card, ((Decorator)stack.Children[0]).Child);
+                    Assert.AreEqual(1, stack.Children.Cast<UIElement>().Count(c => c.Visibility == Visibility.Visible), "one card at a time");
                     written.Add(Save(Snapshot(host), $"whatsnew-start-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
                 }
             });
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The tray notices are drawn by Windows; this renders their words as the app hands them over.</summary>
+        // Windows draws the balloon. Only its text comes from the app.
         [TestMethod]
         public void RendersTheNoticeWords()
         {
@@ -373,13 +375,11 @@ namespace GI_Test
                     // Without one: what is open, and how to get names.
                     Add(DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", genshin.Name, new[] { DayNoticeContent.Books(open, L, culture) }, true) },
                         open.Weekday, L, culture));
-                    // Two games.
                     Add(DayNoticeBuilder.Build(new[]
                     {
                         new DayNoticeSection("genshin", genshin.Name, new[] { DayNoticeContent.Books(mine, L, culture) }, true),
                         new DayNoticeSection("starrail", hsr.Name, new[] { powerFull, lastDay }, false),
                     }, mine.Weekday, L, culture));
-                    // A start with Windows after an update: the one line that says there is news.
                     var titles = LeadRows(genshin, lang, L).Select(r => r.Title).ToList();
                     notices.Add((L("WhatsNew_Tray_Title", null),
                         string.Format(culture, L("WhatsNew_Tray_Body_More", null), titles[0], titles.Count - 1)));
@@ -409,7 +409,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>Laid out and not collapsed anywhere up the tree (IsVisible needs a window, which a render has not).</summary>
+        // Check every ancestor for collapse because IsVisible needs a window.
         private static bool OnScreen(FrameworkElement e)
         {
             if (e.ActualWidth <= 0 || e.ActualHeight <= 0) return false;

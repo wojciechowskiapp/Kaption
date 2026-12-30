@@ -4,10 +4,7 @@ using GI_Subtitles.Views.Shell;
 
 namespace GI_Subtitles.Services.Security;
 
-/// <summary>
-/// The last page of a sign-in, shown by the browser from this PC: one for done, one for every failure. Its words come
-/// only from the app's own strings, never from the address, and it loads nothing from anywhere.
-/// </summary>
+// Use only local strings and assets. Never reflect the callback URL in the page.
 internal static class SignInPage
 {
     /// <summary>Sent with the page, so the browser itself refuses scripts and outside files.</summary>

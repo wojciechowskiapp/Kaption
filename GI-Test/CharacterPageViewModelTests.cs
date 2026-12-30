@@ -5,7 +5,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The single-page character view: reading order, at-a-glance facts, names, ladder, teams.</summary>
     [TestClass]
     public class CharacterPageViewModelTests
     {

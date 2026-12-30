@@ -6,15 +6,10 @@ using GI_Subtitles.Services.Characters;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// A goal value ("2 500–3 000+") whose thousands gaps stay visible: the display font draws the narrow no-break
-    /// space about 2 px wide, so a small spacer goes before each one, as the site does (0.08em). The runs keep the
-    /// text exactly as given, and screen readers get it whole.
-    /// Usage: <c>&lt;TextBlock local:GoalValueText.Text="{Binding Value}"/&gt;</c> instead of <c>Text=</c>.
-    /// </summary>
+    // The display font leaves about 2 px between thousands. Add 0.08 em before each gap as on the site.
+    // Keep the original number intact for screen readers.
     public static class GoalValueText
     {
-        /// <summary>The spacer's width in em, the site's margin before each gap.</summary>
         public const double GapEm = 0.08;
 
         public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(

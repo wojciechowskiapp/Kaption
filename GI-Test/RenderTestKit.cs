@@ -20,19 +20,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Shared plumbing for the render-to-PNG tests: STA runner, pack URIs, string dictionaries, layout,
-    /// snapshots, and a loader that turns a window's XAML into a renderable tree without its code-behind.
-    /// Output goes to %TEMP%\kaption-render\.
-    /// </summary>
     internal static class RenderTestKit
     {
         public static string OutputDir => Path.Combine(Path.GetTempPath(), "kaption-render");
 
-        /// <summary>
-        /// The 2.6 review renders: %TEMP%\kaption-w26\renders\&lt;yyyyMMdd-HHmm&gt;\, one dated folder per test run (set
-        /// KAPTION_RENDER_STAMP to choose the name), so a review copy is never overwritten by another agent's run.
-        /// </summary>
+        // Use a separate timestamped folder per run to avoid overwriting review images.
         public static string ReviewDir => ReviewDirValue.Value;
         private static readonly Lazy<string> ReviewDirValue = new(() =>
         {
@@ -44,7 +36,7 @@ namespace GI_Test
 
         private const int DatedRunsKept = 10;
 
-        /// <summary>Each run is about 50 MB: 78 of them took 4.5 GB of the system drive by 22 December. Named folders stay.</summary>
+        // A run uses about 50 MB. Prune dated folders only and preserve named copies.
         private static void DropOldRuns(string root)
         {
             if (!Directory.Exists(root)) return;
@@ -57,7 +49,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>Writes a review render into <see cref="ReviewDir"/> (sub-folder allowed in the name); returns the path.</summary>
         public static string SaveReview(BitmapSource bitmap, string name)
         {
             AssertNotBlank(bitmap, name);
@@ -76,10 +67,7 @@ namespace GI_Test
             return null;
         }
 
-        /// <summary>
-        /// Runs a WPF test on its own STA thread: one UI test at a time on this machine, whichever test process runs it
-        /// (<see cref="MachineUiLock"/>), and no input from the desktop reaches its windows (<see cref="DropDesktopInput"/>).
-        /// </summary>
+        // Run one STA test at a time across processes and isolate its windows from desktop input.
         public static void RunSta(Action action)
         {
             using var uiLock = MachineUiLock.Acquire();
@@ -100,30 +88,21 @@ namespace GI_Test
             if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
         }
 
-        /// <summary>
-        /// UI tests never type or click, so keys, text and mouse clicks from the desktop are dropped. Windows the
-        /// product shows take the foreground (the fix window calls Activate and focuses its box), and on a desktop
-        /// someone is using, their keystrokes landed there: a "/" or a Backspace in the fix box failed its test.
-        /// Focus and activation still go through.
-        /// </summary>
+        // Activated test windows can receive the user's keystrokes. Filter keyboard and mouse input
+        // while preserving focus and activation events.
         internal static void DropDesktopInput(object sender, PreProcessInputEventArgs e)
         {
             if (e.StagingItem.Input is KeyEventArgs or TextCompositionEventArgs or MouseButtonEventArgs or MouseWheelEventArgs)
                 e.Cancel();
         }
 
-        /// <summary>
-        /// A machine-wide mutex around each WPF UI test. CI runs two Windows runners in one desktop session (and agents
-        /// run GI-Test there too), so without it two test processes show and activate windows at once and take each
-        /// other's focus, and write same-named renders (%TEMP%\kaption-render, the review folder) at once. Tests outside
-        /// <see cref="RunSta"/> still run side by side. Acquired and released on the calling thread (a mutex is owned
-        /// by a thread).
-        /// </summary>
+        // Windows runners share a desktop and render paths. Serialize UI tests to avoid focus and file races.
+        // Acquire and release the mutex on the same thread.
         internal sealed class MachineUiLock : IDisposable
         {
             public const string Name = @"Global\KaptionGiTestWpfUi";
 
-            /// <summary>Far longer than any UI test (the slowest render takes ~16 s), under CI's 10-minute hang timeout.</summary>
+            // Allow more than the slowest render (about 16 s) but less than CI's 10-minute hang timeout.
             public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(5);
 
             private readonly Mutex _mutex;
@@ -202,7 +181,6 @@ namespace GI_Test
                 yield return Dictionary($"Resources/Strings.{culture}.xaml");
         }
 
-        /// <summary>Measures and arranges at a fixed width; the height is fixed too when given.</summary>
         public static void Layout(FrameworkElement host, double width, double height = double.NaN)
         {
             host.Width = width;
@@ -258,7 +236,6 @@ namespace GI_Test
             Assert.IsTrue(distinct.Count >= 16, $"{name} looks blank ({distinct.Count} colours).");
         }
 
-        /// <summary>Checks the bitmap is not blank and writes it to the output folder; returns the path.</summary>
         public static string Save(BitmapSource bitmap, string name)
         {
             AssertNotBlank(bitmap, name);
@@ -270,12 +247,9 @@ namespace GI_Test
             return path;
         }
 
-        // ── contrast (WCAG ratio of a text against what is drawn behind it) ──
-
         public static Color Fg(Brush brush) => brush is SolidColorBrush s ? s.Color : Colors.White;
 
-        /// <summary>Where a text's glyphs are: the element's box, narrowed to the text it holds (a stretched line is
-        /// as wide as its column, the words are not).</summary>
+        // Measure only the glyph area. Stretched labels can cover the entire column.
         public static Rect InkBox(FrameworkElement element, FrameworkElement host)
         {
             FrameworkElement text = element is TextBlock ? element : Descendants<TextBlock>(element).FirstOrDefault() ?? element;
@@ -285,7 +259,7 @@ namespace GI_Test
             return text.TransformToAncestor(host).TransformBounds(new Rect(0, 0, Math.Max(1, width), text.ActualHeight));
         }
 
-        /// <summary>The relative luminance below which <paramref name="fraction"/> of the pixels in a box fall.</summary>
+        // Relative luminance below which the requested fraction of pixels falls.
         public static double BrightestLuminance(BitmapSource bitmap, Rect box, double fraction)
         {
             int x0 = Math.Max(0, (int)Math.Floor(box.X)), y0 = Math.Max(0, (int)Math.Floor(box.Y));
@@ -320,8 +294,6 @@ namespace GI_Test
             }
         }
 
-        // ── window XAML without code-behind ──────────────────────────────
-
         private static readonly Lazy<HashSet<string>> EventNames = new Lazy<HashSet<string>>(() =>
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -354,25 +326,32 @@ namespace GI_Test
         private static readonly Regex LocalNamespace = new Regex(
             "(xmlns:\\w+=\"clr-namespace:[\\w.]+)\"", RegexOptions.CultureInvariant);
 
-        /// <summary>The game pickers the windows' constructors build from the registered games, built the same way.</summary>
         public static void BuildGamePickers(Window window)
         {
-            if (window.FindName("GamePills") is Panel pills) SettingsWindow.BuildGamePills(pills, GameRegionProfile.RegisteredProfiles, null);
+            foreach (string host in new[] { "GamePicker", "StartGameTiles" })
+                if (window.FindName(host) is Panel tiles) GameTiles.Build<Button>(tiles, GameRegionProfile.RegisteredProfiles);
             if (window.FindName("GameSelector") is ComboBox selector) SettingsWindow.FillGameSelector(selector, GameRegionProfile.RegisteredProfiles);
             if (window.FindName("GameRadios") is Panel radios) OnboardingWindow.BuildGameRadios(radios, GameRegionProfile.RegisteredProfiles, null);
         }
 
-        /// <summary>The picker entry for <paramref name="gameId"/> inside a named panel (GamePills, GameRadios).</summary>
         public static T GamePicker<T>(Func<string, object> find, string panel, string gameId) where T : FrameworkElement =>
             ((Panel)find(panel)).Children.OfType<T>().First(e => string.Equals(e.Tag as string, gameId, StringComparison.Ordinal));
 
-        /// <summary>
-        /// Parses GI-Subtitles/&lt;viewPath&gt; without x:Class and event handlers, then moves the content into a
-        /// plain host that carries the window's background, its resources and the UI strings. Code-behind never
-        /// runs, so text it sets at runtime shows the XAML defaults.
-        /// </summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapSource> GamePictures = new();
+
+        /// <summary>A picture of Assets/Games ("genshin/world"); null in the public source, which has none.</summary>
+        internal static BitmapSource GamePicture(string asset) => GamePictures.GetOrAdd(asset, name =>
+        {
+            string path = Path.Combine(RepoRoot(), "GI-Subtitles", "Assets", "Games", GI_Subtitles.Views.Shell.AmbienceArt.FileOf(name));
+            return File.Exists(path) ? (BitmapSource)GI_Subtitles.Views.Shell.AmbienceArt.LoadFile(path) : null;
+        });
+
+        // Strip x:Class and event handlers so the window loads without code-behind.
+        // Runtime text then retains its XAML defaults.
+
         public static Border LoadLooseWindow(string viewPath, string lang, out Window window, string palette = "Light")
         {
+            GI_Subtitles.Views.Shell.Tile.SceneSource = asset => System.Threading.Tasks.Task.FromResult<System.Windows.Media.ImageSource>(GamePicture(asset));
             string root = RepoRoot() ?? throw new AssertInconclusiveException("Repository root not found.");
             string xaml = File.ReadAllText(Path.Combine(root, "GI-Subtitles", viewPath.Replace('/', Path.DirectorySeparatorChar)));
             xaml = ClassAttributes.Replace(xaml, "");
@@ -389,12 +368,13 @@ namespace GI_Test
             window.Resources = new ResourceDictionary();
 
             var host = new Border { Child = content, UseLayoutRounding = true, SnapsToDevicePixels = true };
-            // The app-level palette slot (ThemeService) comes first; window resources may not redefine its keys.
+            // ThemeService needs the first palette slot. Window resources must not shadow its keys.
             host.Resources.MergedDictionaries.Add(Dictionary("Themes/Tokens.xaml"));
             host.Resources.MergedDictionaries.Add(Dictionary($"Themes/Palette.{palette}.xaml"));
             host.Resources.MergedDictionaries.Add(Dictionary("Themes/Shell.xaml"));
             foreach (var d in Strings(lang)) host.Resources.MergedDictionaries.Add(d);
             host.Resources.MergedDictionaries.Add(resources);
+            GI_Subtitles.Themes.GameLook.AddMissingTokens(host.Resources); // as ThemeService does at start
             if (window.Background is SolidColorBrush b && b.Color.A == 0) host.Background = Brushes.Transparent;
             else host.SetResourceReference(Border.BackgroundProperty, "BgBrush");
             host.SetResourceReference(TextElement.ForegroundProperty, "TextBrush");

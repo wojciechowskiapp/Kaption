@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using GI_Subtitles.Services.Data;
 using GI_Subtitles.Services.Network;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
@@ -13,10 +14,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Translations banner shows one localized line per <see cref="DictionarySyncStatus"/>, never the English
-    /// <see cref="DictionarySyncResult.Messages"/>. The key names are shared with the string dictionaries.
-    /// </summary>
+    // Players see localized status keys. Diagnostic messages are English only.
     [TestClass]
     public class DictionarySyncStatusTests
     {
@@ -57,7 +55,7 @@ namespace GI_Test
             Assert.AreEqual(lines.Count, lines.Distinct().Count(), "each status reads differently");
             foreach (string line in lines)
             {
-                // Kaption is free: no subscription wording, no jargon, no em dash (CopyRules).
+                // Kaption is free, so subscription wording would mislead players.
                 foreach (string banned in new[] { "plan", "paid", "tier", "OCR", "dictionar", "—" })
                     Assert.IsFalse(line.Contains(banned, StringComparison.OrdinalIgnoreCase), $"\"{line}\" contains \"{banned}\"");
             }
@@ -121,8 +119,6 @@ namespace GI_Test
             Assert.IsNull(DictionarySyncNotice.ForBanner(null, DictionarySyncStatus.Ok), "all well: no banner");
         }
 
-        // ── The mappings themselves, against a loopback server that answers like the Worker ──
-
         [TestMethod]
         [DataRow(401, "{}", DictionarySyncStatus.NotSignedIn)]
         [DataRow(403, "{}", DictionarySyncStatus.NothingListed)]
@@ -145,7 +141,6 @@ namespace GI_Test
             finally { PackAvailability.Reset(); }
         }
 
-        /// <summary>A disk with no room: the player reads how many megabytes to free, and nothing is downloaded in vain.</summary>
         [TestMethod]
         public async Task NoRoomForThePack_SaysHowMuchToFree_BeforeAnyDownload()
         {
@@ -190,7 +185,32 @@ namespace GI_Test
             Assert.AreEqual(DictionarySyncStatus.NotSignedIn, scan.RemoteStatus);
         }
 
-        // ── What players actually read: the dictionaries' text, once the strings stream has added the keys ──
+        // A language from the public files lies on the disk as plain text and is no download of Kaption's.
+        [TestMethod, DoNotParallelize]
+        public async Task ALanguageFromThePublicFiles_IsNotReportedAsMissing()
+        {
+            string previous = GameDataPaths.TestRoot;
+            var root = Directory.CreateTempSubdirectory("kaption-inventory-");
+            try
+            {
+                GameDataPaths.TestRoot = root.FullName;
+                string file = GameDataPaths.TextMapJson("Genshin", "DE");
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, """{"1":"Der Hafen ist still."}""");
+                using var server = new StubApi(200, "{\"items\":[]}");
+                using var license = SignedIn(server.BaseUrl);
+                DictionaryInventoryService.ForgetCatalog();
+                var scan = await new DictionaryInventoryService(new KaptionApiClient(server.BaseUrl), license).ScanAsync(CancellationToken.None);
+                Assert.IsTrue(scan.RemoteQueryOk);
+                Assert.IsTrue(scan.Packs.Any(p => p.Game == "Genshin" && p.Language == "DE" && p.IsInstalled && p.LocalPath == file));
+                Assert.IsNull(DictionaryInventoryService.ExplainMissingPack(scan, "Genshin", "DE", isSignedIn: true, scan.RemoteQueryOk));
+            }
+            finally
+            {
+                GameDataPaths.TestRoot = previous;
+                root.Delete(recursive: true);
+            }
+        }
 
         private static readonly string[] DialogKeys =
             { "Dialog_DownloadFailed_Title", "Dialog_DownloadFailed_Body", "Dialog_SignInRequired_Title", "Dialog_SignInRequired_Body" };
@@ -217,16 +237,13 @@ namespace GI_Test
                     Assert.IsFalse(strings[key].Contains(banned, StringComparison.OrdinalIgnoreCase),
                         $"{file} {key} \"{strings[key]}\" contains \"{banned}\"");
 
-            // FormatL passes {0}=language and {1}=game; a translation missing one would drop it.
+            // FormatL expects {0} for language and {1} for game.
             string body = strings["Dialog_DownloadFailed_Body"];
             Assert.IsTrue(body.Contains("{0}") && body.Contains("{1}"), $"{file} Dialog_DownloadFailed_Body: {body}");
             StringAssert.Contains(strings["Sync_Status_DiskFull"], "{0} MB", $"{file}: the missing megabytes");
         }
 
-        /// <summary>
-        /// A LicenseService holding a fake signed-in session. Marked disposed, so a 401 path
-        /// (ReportRemoteRevocation) returns before it could clear the real activation file on a dev box.
-        /// </summary>
+        // Mark the fake session disposed so a 401 cannot clear a developer's real activation file.
         private static LicenseService SignedIn(string baseUrl, string jwt = "fake-jwt-for-tests")
         {
             var activation = TestProtection.FakeActivation();

@@ -10,10 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test;
 
-/// <summary>
-/// Desktop side of the server's referral contract.
-/// Every claim used to fail with 400 because contact_info went out as a string.
-/// </summary>
+// The server rejects referral claims with HTTP 400 when contact_info is a string.
 [TestClass]
 public class ReferralRulesTests
 {

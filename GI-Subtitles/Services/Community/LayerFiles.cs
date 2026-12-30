@@ -14,19 +14,13 @@ namespace GI_Subtitles.Services.Community
     {
         Missing,
         Loaded,
-        /// <summary>Not UTF-8 JSON: moved aside as <c>.bad</c>, treated as empty.</summary>
+        // Set invalid UTF-8 JSON aside as .bad and start empty.
         Corrupt,
-        /// <summary>
-        /// Could not be read right now (locked, no access), or damaged and not movable aside yet: nothing is
-        /// overwritten until it can be.
-        /// </summary>
+        // Never overwrite a file we cannot read or set aside.
         Unreadable,
     }
 
-    /// <summary>
-    /// The two per-game layer files under <c>%APPDATA%\Kaption\&lt;Game&gt;\</c>. Reads tolerate damage entry by entry;
-    /// writes go through <see cref="AtomicFile"/>.
-    /// </summary>
+    // Skip damaged entries individually and write both layer files atomically.
     internal static class LayerFiles
     {
         public const int Schema = 1;
@@ -43,8 +37,6 @@ namespace GI_Subtitles.Services.Community
             CommentHandling = JsonCommentHandling.Skip,
         };
 
-        // ── overrides.<lang>.json ─────────────────────────────────────────
-
         public static Dictionary<string, UserFix> ReadUserFixes(string path, out LayerFileState state)
         {
             var fixes = new Dictionary<string, UserFix>(StringComparer.Ordinal);
@@ -56,7 +48,7 @@ namespace GI_Subtitles.Services.Community
                     string en = Str(item, "en"), text = Str(item, "text");
                     if (string.IsNullOrWhiteSpace(en) || string.IsNullOrEmpty(text)) continue;
                     var fix = new UserFix(en, text, Str(item, "was"), Str(item, "speaker"), Str(item, "note"),
-                        CommunityEntry.ParseTime(Str(item, "savedAt")) ?? DateTimeOffset.MinValue);
+                        CommunityEntry.ParseTime(Str(item, "savedAt")) ?? DateTimeOffset.MinValue, Str(item, "suggestionId"));
                     fixes[fix.En] = fix;
                 }
             }
@@ -78,13 +70,12 @@ namespace GI_Subtitles.Services.Community
                     if (f.Speaker.Length > 0) w.WriteString("speaker", f.Speaker);
                     if (f.Note.Length > 0) w.WriteString("note", f.Note);
                     w.WriteString("savedAt", f.SavedAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture));
+                    if (f.SuggestionId.Length > 0) w.WriteString("suggestionId", f.SuggestionId);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
             }));
         }
-
-        // ── community.<lang>.json ─────────────────────────────────────────
 
         public static Dictionary<string, CommunityEntry> ReadCommunity(string path, out string since, out LayerFileState state)
         {
@@ -123,9 +114,6 @@ namespace GI_Subtitles.Services.Community
             }));
         }
 
-        // ── shared ───────────────────────────────────────────────────────
-
-        /// <summary>Opens and parses a layer file; false with the reason when there is nothing usable.</summary>
         internal static bool TryParse(string path, out JsonDocument doc, out LayerFileState state)
         {
             doc = null;
@@ -162,7 +150,6 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        // Moved aside, the next load starts clean; a file that cannot be moved yet is not overwritten either.
         private static bool Damaged(string path, string why, out LayerFileState state)
         {
             if (AtomicFile.SetAside(path))
@@ -177,7 +164,7 @@ namespace GI_Subtitles.Services.Community
             return false;
         }
 
-        /// <summary>The array under <paramref name="name"/>, or the root itself when the file is a bare array.</summary>
+        // Accept a named array or a bare array.
         internal static IEnumerable<JsonElement> Items(JsonElement root, string name)
         {
             JsonElement array = root.ValueKind == JsonValueKind.Object ? Property(root, name) : root;
@@ -186,7 +173,9 @@ namespace GI_Subtitles.Services.Community
                 if (item.ValueKind == JsonValueKind.Object) yield return item;
         }
 
-        /// <summary>A string value; "" when it is missing, not a string, or broken (half a surrogate pair).</summary>
+        internal static bool Has(JsonElement obj, string name) => Property(obj, name).ValueKind != JsonValueKind.Undefined;
+
+        // Treat invalid strings, including lone surrogates, as missing.
         internal static string Str(JsonElement obj, string name)
         {
             var v = Property(obj, name);
@@ -224,7 +213,7 @@ namespace GI_Subtitles.Services.Community
             if (!string.IsNullOrEmpty(lang)) w.WriteString("lang", lang);
         }
 
-        /// <summary>One JSON object as UTF-8 bytes (no BOM), ready for <see cref="AtomicFile.WriteAllBytes"/>.</summary>
+        // Layer files use UTF-8 without a BOM.
         internal static byte[] Build(Action<Utf8JsonWriter> body)
         {
             using var stream = new MemoryStream();

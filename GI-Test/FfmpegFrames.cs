@@ -6,15 +6,11 @@ using OpenCvSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Video frames for the diagnostics tests that play recorded gameplay, read through the ffmpeg CLI as raw BGR: the
-    /// slim OpenCV runtime the app ships has no video module, so <c>VideoCapture</c> is gone.
-    /// </summary>
+    // The bundled OpenCV has no video module. Read gameplay frames as raw 8-bit BGR through ffmpeg.
     internal static class FfmpegFrames
     {
         public static bool Available() => Run("ffmpeg", "-version") != null && Run("ffprobe", "-version") != null;
 
-        /// <summary>The first video stream's frame rate (average, else nominal), or null when ffprobe cannot read the file.</summary>
         public static double? Fps(string file)
         {
             string output = Run("ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -64,7 +60,6 @@ namespace GI_Test
                 _ffmpeg.BeginErrorReadLine();
             }
 
-            /// <summary>The next frame into <paramref name="frame"/> (8-bit BGR), or false at the end of a cleanly decoded video.</summary>
             public bool Read(Mat frame)
             {
                 int read = _ffmpeg.StandardOutput.BaseStream.ReadAtLeast(_buffer, _buffer.Length, throwOnEndOfStream: false);
@@ -74,7 +69,7 @@ namespace GI_Test
                     System.Runtime.InteropServices.Marshal.Copy(_buffer, 0, frame.Data, _buffer.Length);
                     return true;
                 }
-                // The end: a decode that failed or stopped inside a frame must fail the test, not end it early and pass.
+                // Fail on decode errors or partial frames so a short read cannot pass as a complete video.
                 _ffmpeg.WaitForExit();
                 if (read != 0)
                     throw new InvalidDataException($"ffmpeg stopped inside a frame of {_file} ({read} of {_buffer.Length} bytes).");
@@ -85,7 +80,6 @@ namespace GI_Test
 
             public void Dispose()
             {
-                // Only a reader left before the end still has ffmpeg running.
                 try { if (!_ffmpeg.HasExited) _ffmpeg.Kill(); } catch (InvalidOperationException) { }
                 _ffmpeg.WaitForExit();
                 _ffmpeg.Dispose();
@@ -101,7 +95,6 @@ namespace GI_Test
             return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
         }
 
-        // The tool's standard output, or null when it cannot be started or fails.
         private static string Run(string tool, params string[] args)
         {
             var start = new ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };

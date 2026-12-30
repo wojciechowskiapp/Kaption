@@ -1,6 +1,5 @@
-// ConfigMigrations v6 (2026-12-05): start with Windows is switched on once for a profile that never chose. The app's
-// Config is static and lives in the test run's temporary profile (TestEnvironment); each test starts at migration
-// level 5 and restores what it found. Nothing here touches the registry: the migration writes Config only.
+// Enable Windows startup only for profiles without a saved choice.
+// This migration updates the shared test Config without touching the registry.
 
 using AppConfig = GI_Subtitles.Core.Config.Config;
 using GI_Subtitles.Core.Config;
@@ -48,7 +47,7 @@ namespace GI_Test
         public void TheRule_OnOnlyWhereNothingWasEverSaid()
         {
             Assert.IsTrue(ConfigMigrations.ShouldTurnOnStartWithWindows(keyExists: false, newsCardAnswer: null));
-            // "Turn on" on the card writes the key too; an answer of On with the key gone is not a refusal.
+            // A saved “Turn on” answer still counts as consent if the setting key disappears.
             Assert.IsTrue(ConfigMigrations.ShouldTurnOnStartWithWindows(false, WhatsNewAnswer.On));
             Assert.IsFalse(ConfigMigrations.ShouldTurnOnStartWithWindows(false, WhatsNewAnswer.Later));
             Assert.IsFalse(ConfigMigrations.ShouldTurnOnStartWithWindows(false, WhatsNewAnswer.Never));
@@ -65,7 +64,6 @@ namespace GI_Test
             Assert.IsTrue(AppConfig.Get(Key, false));
             Assert.AreEqual(6, AppConfig.Get<int>(VersionKey, 0));
 
-            // The player switches it off afterwards: the next start leaves it off.
             AppConfig.Set(Key, false);
             ConfigMigrations.RunAll();
             Assert.IsFalse(AppConfig.Get(Key, true));
@@ -76,7 +74,6 @@ namespace GI_Test
         [DataRow(true)]
         public void AChoiceInSettingsOrSetup_IsKept(bool chosen)
         {
-            // The checkbox writes the key on a click, either way: the stored shape of a choice.
             AppConfig.Set(Key, chosen);
 
             ConfigMigrations.RunAll();
@@ -90,7 +87,7 @@ namespace GI_Test
         [DataRow("start-with-windows=never")]
         public void DeclinedOnTheNewsCard_StaysOff_AndTheKeyStaysAbsent(string stored)
         {
-            // What "Nie teraz" and "Nie pytaj wiecej" leave in Config.json, among other features' answers.
+            // Stored answers for “Not now” and “Don't ask again” share the file with other features.
             AppConfig.Set(AnswersKey, new[] { "stamina-notice=on", stored });
 
             ConfigMigrations.RunAll();

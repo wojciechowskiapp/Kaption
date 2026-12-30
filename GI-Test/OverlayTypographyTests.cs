@@ -6,15 +6,11 @@ using System.Windows.Media;
 using GI_Subtitles.Services.Rendering;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
-// GI_Test has a Config of its own; the overlay reads the app's.
+// The overlay reads the app's Config, which GI_Test.Config shadows.
 using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The 2.6 overlay: bundled faces, the text layout (spacing, balanced lines), the style read from Config (a saved size,
-    /// position and panel keep their meaning), where the panel sits, and the panel control itself.
-    /// </summary>
     [TestClass]
     public class OverlayTypographyTests
     {
@@ -24,7 +20,6 @@ namespace GI_Test
             OverlayStyle.OutlineKey, OverlayStyle.LetterSpacingKey, OverlayStyle.AutoDarkenKey,
         };
 
-        /// <summary>Runs <paramref name="test"/> with the style keys cleared, then puts back what was saved.</summary>
         private static void WithCleanStyleKeys(Action test)
         {
             var saved = StyleKeys.Where(AppConfig.Has).ToDictionary(k => k, k => AppConfig.Get<System.Text.Json.Nodes.JsonNode>(k, null)?.ToJsonString());
@@ -37,8 +32,6 @@ namespace GI_Test
                     if (kv.Value != null) AppConfig.Set(kv.Key, System.Text.Json.Nodes.JsonNode.Parse(kv.Value));
             }
         }
-
-        // ── Faces ───────────────────────────────────────────────────────────────
 
         [TestMethod]
         public void BundledFaces_LoadFromTheAssembly_WithPolishDiacritics()
@@ -73,8 +66,6 @@ namespace GI_Test
                 Assert.IsTrue(OverlayFonts.FaceScale(OverlayFonts.SourceSans) > 1.0, "Source Sans 3 is drawn a little larger so 22 still looks like 22");
             });
         }
-
-        // ── Text layout ─────────────────────────────────────────────────────────
 
         private static OverlayTextBlockLayout Lay(string text, double width, double tracking = 0, bool balance = true, string face = OverlayFonts.SourceSans) =>
             OverlayTextLayout.Build(text, new Typeface(OverlayFonts.Resolve(face), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
@@ -157,8 +148,6 @@ namespace GI_Test
             });
         }
 
-        // ── Style from Config: the update keeps what people saved ─────────────
-
         [TestMethod]
         public void NothingSaved_ReadsTheDefaults()
         {
@@ -238,10 +227,10 @@ namespace GI_Test
         [TestMethod]
         public void Kino_PutsThePanelJustAboveTheDialogue()
         {
-            const double regionTop = 922, regionHeight = 150;
+            const double regionTop = 922;
             double referenceWindow = 96;
             int pad = OverlayStyle.SnugPad(referenceWindow);
-            double windowTop = OverlayPlacement.WindowTop(regionTop, regionHeight, pad, referenceWindow, referenceWindow);
+            double windowTop = OverlayPlacement.WindowTop(regionTop, pad, referenceWindow, referenceWindow);
             double panelBottom = windowTop + referenceWindow - OverlayStyle.WindowMargin;
             Assert.AreEqual(regionTop - OverlayStyle.CinemaGap, panelBottom, 0.5, "the panel ends a small gap above the game's dialogue");
             Assert.IsTrue(windowTop + referenceWindow <= regionTop, "and the overlay window never reaches into the dialogue area");
@@ -260,41 +249,45 @@ namespace GI_Test
             Assert.IsTrue((OverlayStyle.Default with { Size = 34 }).Tracking < 0, "large text a little tighter");
         }
 
-        // ── Where the panel sits ────────────────────────────────────────────────
-
         [TestMethod]
         public void AOneLineSubtitleWithAName_LandsWhereTheSavedOffsetAlwaysPutIt()
         {
-            const double regionTop = 900, regionHeight = 140, pad = -175, reference = 92;
-            double top = OverlayPlacement.WindowTop(regionTop, regionHeight, pad, reference, reference);
+            const double regionTop = 900, pad = -175, reference = 92;
+            double top = OverlayPlacement.WindowTop(regionTop, pad, reference, reference);
             Assert.AreEqual(regionTop + pad, top, "the reference panel's top is the pre-2.6 top");
         }
 
         [TestMethod]
         public void AboveTheDialogue_ALongerLineGrowsUpward_BelowItDownward()
         {
-            const double regionTop = 900, regionHeight = 140, reference = 92;
-            Assert.IsTrue(OverlayPlacement.GrowsUpward(regionTop, regionHeight, -175, reference));
-            double tall = OverlayPlacement.WindowTop(regionTop, regionHeight, -175, reference, reference + 30);
+            const double regionTop = 900, reference = 92;
+            Assert.IsTrue(OverlayPlacement.GrowsUpward(-175, reference));
+            double tall = OverlayPlacement.WindowTop(regionTop, -175, reference, reference + 30);
             Assert.AreEqual(regionTop - 175 - 30, tall, "the bottom edge stays put");
 
-            Assert.IsFalse(OverlayPlacement.GrowsUpward(regionTop, regionHeight, 160, reference), "placed under the dialogue");
-            Assert.AreEqual(regionTop + 160, OverlayPlacement.WindowTop(regionTop, regionHeight, 160, reference, reference + 30));
+            Assert.IsFalse(OverlayPlacement.GrowsUpward(160, reference), "placed under the dialogue");
+            Assert.AreEqual(regionTop + 160, OverlayPlacement.WindowTop(regionTop, 160, reference, reference + 30));
         }
 
         [TestMethod]
         public void ADroppedPanel_SavesTheOffsetThatPutsItBackThere()
         {
-            const double regionTop = 900, regionHeight = 140, reference = 92;
+            const double regionTop = 900, reference = 92;
             foreach (double pad in new[] { -175.0, -320, 160 })
             foreach (double height in new[] { reference, reference + 41 })
             {
-                double top = OverlayPlacement.WindowTop(regionTop, regionHeight, pad, reference, height);
-                Assert.AreEqual((int)pad, OverlayPlacement.PadFor(top, height, regionTop, regionHeight, reference), $"pad {pad}, height {height}");
+                double top = OverlayPlacement.WindowTop(regionTop, pad, reference, height);
+                Assert.AreEqual((int)pad, OverlayPlacement.PadFor(top, height, regionTop, reference), $"pad {pad}, height {height}");
+            }
+
+            // Also on the dialogue and across its edge, however many lines it had: it never jumps away from the hand.
+            foreach (double height in new[] { reference, 2 * reference, 3 * reference })
+            for (double dropped = regionTop - 400; dropped <= regionTop + 200; dropped += 7)
+            {
+                int pad = OverlayPlacement.PadFor(dropped, height, regionTop, reference);
+                Assert.AreEqual(dropped, OverlayPlacement.WindowTop(regionTop, pad, reference, height), 0.5 * height / reference + 0.01, $"{height} high");
             }
         }
-
-        // ── The panel control ───────────────────────────────────────────────────
 
         [TestMethod]
         public void PanelParts_KeepTheirNames_ForCodeThatFindsThemByName()
@@ -304,7 +297,7 @@ namespace GI_Test
                 var root = new System.Windows.Controls.Grid();
                 var card = new SubtitleCard { Name = "SubtitleBackground" };
                 root.Children.Add(card);
-                foreach (string name in new[] { "HeaderText", "SubtitleText", "AnswerText", "AnswerSeparator" })
+                foreach (string name in new[] { "HeaderText", "SubtitleText" })
                     Assert.IsNotNull(LogicalTreeHelper.FindLogicalNode(root, name), $"the promo renderer finds {name}");
                 Assert.IsInstanceOfType(LogicalTreeHelper.FindLogicalNode(root, "SubtitleText"), typeof(OutlinedTextBlock));
             });
@@ -367,8 +360,6 @@ namespace GI_Test
             Assert.IsTrue(BackdropSampler.Luminance(mostlyDark) > 0.3);
         }
 
-        // ── Auto-shrink and the two-line preference ─────────────────────────────
-
         private static SubtitleLayoutParams Params(Func<double, double, SubtitleContentMeasure> measure, int maxLines = 2, bool autoShrink = true) => new()
         {
             Text = "x", FontSize = 22, CaptureRegion = new[] { 160, 955, 1650, 255 }, Scale = 1, PadVertical = -175,
@@ -396,6 +387,58 @@ namespace GI_Test
         {
             var r = new DefaultSubtitleLayoutEngine().CalculateLayout(Params((s, w) => new SubtitleContentMeasure(new Size(800, s * 5), 3), autoShrink: false));
             Assert.AreEqual(22, r.EffectiveFontSize);
+        }
+
+        [TestMethod]
+        public void AutomaticHeight_GivesWayBeforeTheLineIsCut_AndTheOwnHeightCuts()
+        {
+            // 300 of a 1080 screen: over the automatic quarter (270), under the ceiling (486).
+            var p = Params((s, w) => new SubtitleContentMeasure(new Size(800, 290), 6), autoShrink: false);
+            p.ScreenBounds = new Rect(0, 0, 1920, 1080);
+            p.MaxHeight = 0;
+            var tall = new DefaultSubtitleLayoutEngine().CalculateLayout(p);
+            Assert.AreEqual(300, tall.Height, 0.01, "the whole line, with the window's margin");
+            Assert.IsFalse(tall.TextClipped);
+
+            p.MaxHeight = 120;
+            var own = new DefaultSubtitleLayoutEngine().CalculateLayout(p);
+            Assert.AreEqual(120, own.Height, 0.01, "the height the player set");
+            Assert.IsTrue(own.TextClipped);
+
+            p.MaxHeight = 0;
+            p.MeasureContent = (s, w) => new SubtitleContentMeasure(new Size(800, 900), 20);
+            var endless = new DefaultSubtitleLayoutEngine().CalculateLayout(p);
+            Assert.AreEqual(1080 * DefaultSubtitleLayoutEngine.LongTextScreenFraction, endless.Height, 0.01);
+            Assert.IsTrue(endless.TextClipped);
+
+            // At the bottom edge a tall panel can be pushed back over the dialogue.
+            p.RoomForPanel = OverlayPlacement.Room(regionTop: 700, regionHeight: 40, pad: 60, referenceWindowHeight: 50, screenTop: 0, screenBottom: 1080);
+            Assert.AreEqual(340, p.RoomForPanel, "from the dialogue's lower edge to the screen's");
+            Assert.AreEqual(340, new DefaultSubtitleLayoutEngine().CalculateLayout(p).Height, 0.01);
+            // Keep at least one line when even the automatic quarter-screen height cannot fit.
+            p.RoomForPanel = 170;
+            p.MeasureContent = (s, w) => new SubtitleContentMeasure(new Size(800, 190), 4);
+            Assert.AreEqual(170, new DefaultSubtitleLayoutEngine().CalculateLayout(p).Height, 0.01);
+            p.RoomForPanel = 0;
+            Assert.IsTrue(new DefaultSubtitleLayoutEngine().CalculateLayout(p).Height > p.FontSize * 1.5);
+            Assert.AreEqual(700, OverlayPlacement.Room(700, 200, -120, 50, 0, 1080), "over the dialogue: up to the screen's top");
+            Assert.AreEqual(370, OverlayPlacement.Room(700, 200, 10, 50, 0, 1080), "on it: down to the screen's end");
+            Assert.AreEqual(760, OverlayPlacement.Room(700, 200, -25, 50, 0, 1080), "half above it: both ways alike until the nearer end");
+        }
+
+        [TestMethod]
+        public void AutomaticHeight_ShrinksTheText_BeforeThePanelReachesTheDialogue()
+        {
+            // At size 22 the text and margin need 76 pixels. Only 60 are free, leaving 16 pixels of overlap.
+            var p = Params((s, w) => new SubtitleContentMeasure(new Size(800, s * 3), 1), autoShrink: true);
+            p.ScreenBounds = new Rect(0, 0, 1920, 1080);
+            p.MaxHeight = 0;
+            const double top = 980, height = 40;
+            p.RoomForPanel = OverlayPlacement.Room(top, height, pad: 50, referenceWindowHeight: 76, screenTop: 0, screenBottom: 1080);
+            var r = new DefaultSubtitleLayoutEngine().CalculateLayout(p);
+            Assert.IsTrue(r.Height <= 60, $"{r.Height} of 60");
+            Assert.AreEqual(16, r.EffectiveFontSize, "the largest size that fits");
+            Assert.IsFalse(r.TextClipped);
         }
     }
 }

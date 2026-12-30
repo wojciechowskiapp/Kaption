@@ -8,10 +8,8 @@
         mc:Ignorable="d"
         WindowStyle="None" Height="20" ShowInTaskbar="False" Topmost="True" Background="Transparent" AllowsTransparency="True" PreviewMouseLeftButtonDown="Window_MouseDown">
     <Grid Background="Transparent">
-        <!-- The subtitle panel: speaker tag, the line (two balanced lines at most), answers. The same control draws the
-             preview on Wygląd napisów; its parts keep their names (HeaderText, SubtitleText, AnswerSeparator, AnswerText)
-             for the code that finds them by name. Look and size come from OverlayStyle at runtime. -->
-        <!-- PanelRoot hides it whole for the hide key; the window's own grid stays for the overlay read check. -->
+        <!-- Keep HeaderText and SubtitleText stable. The overlay and preview find them by name. -->
+        <!-- Hide PanelRoot alone so the window grid remains available for capture checks. -->
         <Grid x:Name="PanelRoot">
             <rendering:SubtitleCard x:Name="SubtitleBackground"/>
         </Grid>

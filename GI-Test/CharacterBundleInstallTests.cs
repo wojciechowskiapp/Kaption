@@ -9,7 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The optional `characters` bundle section installs, and never breaks a bundle install.</summary>
     [TestClass]
     public class CharacterBundleInstallTests
     {

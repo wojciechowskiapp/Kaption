@@ -10,10 +10,7 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The player's UID: "Usuń UID i dane" leaves neither it nor what was read with it on the disk, the build card and
-    /// the farm card share one, and it says which server's day counts. Every UID here is invented.
-    /// </summary>
+    // All UIDs are fictional. Deleting a UID must also erase data retrieved for it.
     [TestClass]
     [DoNotParallelize] // the UIDs and the server are Config keys, the showcase one file
     public class PlayerUidTests
@@ -27,7 +24,8 @@ namespace GI_Test
         public void Clear()
         {
             BuildCardMemory.ForgetAll();
-            foreach (string key in new[] { FarmCardSettings.RegionKey, "ApiUrl" }) AppConfig.Remove(key);
+            AppConfig.Remove(FarmCardSettings.RegionKey);
+            TestEnvironment.NoServer();
             Directory.CreateDirectory(FarmTodayData.Dir);
             foreach (string file in new[] { Bad, Unrestored, FarmTodayData.ShowcaseFile, FarmTodayData.ShowcaseFile + ".part" }) File.Delete(file);
         }
@@ -44,7 +42,7 @@ namespace GI_Test
         [TestMethod]
         public void Removing_LeavesNoUidAndNoShowcaseOnTheDisk()
         {
-            // As a player of an older version has it: one UID typed for the farm card, another read for the build card.
+            // Existing profiles can hold different UIDs for the farm and build cards.
             AppConfig.Set("ShowcaseUid_Genshin", Typed);
             AppConfig.Set("BuildCard.Uid.Genshin", Read);
             AppConfig.Set("BuildCard.Uid.StarRail", StarRail);
@@ -107,13 +105,13 @@ namespace GI_Test
             {
                 var line = new System.Windows.Controls.TextBlock();
                 var button = new System.Windows.Controls.Button();
-                // Nothing is remembered any more, and Start used to say "No UID saved" with the button off.
+                // Leave deletion available even if only backup copies contain the UID.
                 GI_Subtitles.Views.SettingsWindow.ApplyBuildCardMemoryTo(name => name == "BuildCardMemoryText" ? line : button,
                     BuildCardMemory.All(), (key, _) => key, System.Globalization.CultureInfo.InvariantCulture, BuildCardMemory.RemovalOwed);
                 Assert.AreEqual(("FarmBlock_ForgetFailed", true), (line.Text, button.IsEnabled));
             });
 
-            // One kept copy another program holds does not keep the UID in the next one.
+            // One locked copy must not prevent cleanup of the others.
             string held = AppConfig.SettingsFilePath + ".1.bad", free = AppConfig.SettingsFilePath + ".2.bad";
             foreach (string copy in new[] { held, free }) File.WriteAllText(copy, $$"""{"BuildCard.Uid.Genshin":"{{Typed}}"}""");
             try

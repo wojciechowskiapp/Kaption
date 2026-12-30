@@ -5,12 +5,8 @@ using System.Drawing;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// Where Kaption's own panels were at the reads of this capture tick and of the tick before. A frame can be one
-    /// composition older than the layout, so a read masks these places as well as where the panels are now
-    /// (<see cref="OverlayMask"/>). One tick makes several reads (dialogue, answers, the stamina strip, which copies
-    /// the frame the tick already holds); the caller says when a tick begins, and everything seen within it is kept
-    /// for the tick's later reads, however long they take. A tick's places stop counting once they are older than
-    /// the freshness given here: no frame shows them any more, and masking them would only black out game text.
+    /// Composition can lag layout by a frame. Mask all areas seen this tick and fresh ones from the previous tick.
+    /// Expire older positions so the mask does not cover game text.
     /// </summary>
     public sealed class OverlayAreaHistory
     {
@@ -20,13 +16,11 @@ namespace GI_Subtitles.Services.Capture
         private long _thisTickAt = long.MinValue;
         private long _lastTickAt = long.MinValue;
 
-        /// <param name="freshMs">How long after a tick's last read its places can still be in a frame.</param>
         public OverlayAreaHistory(int freshMs)
         {
             _freshMs = Math.Max(0, freshMs);
         }
 
-        /// <summary>A new capture tick begins: this tick's places become "the tick before", and older ones are forgotten.</summary>
         public void NextTick()
         {
             (_lastTick, _thisTick) = (_thisTick, _lastTick);
@@ -35,10 +29,6 @@ namespace GI_Subtitles.Services.Capture
             _thisTickAt = long.MinValue;
         }
 
-        /// <summary>
-        /// Notes the areas of a read at <paramref name="atMs"/> and returns the earlier ones its frame may still show:
-        /// this tick's earlier reads, and the tick before while that is fresh.
-        /// </summary>
         public IReadOnlyList<Rectangle> Observe(IReadOnlyList<Rectangle> now, long atMs)
         {
             var before = Join(Fresh(_lastTickAt, atMs) ? _lastTick : null, _thisTick);
@@ -50,16 +40,12 @@ namespace GI_Subtitles.Services.Capture
         }
 
         /// <summary>
-        /// For a read outside the capture tick (Ctrl+Q, the dialogue-area search, the UID read): the places of the
-        /// last two ticks, each only while it is fresh at <paramref name="atMs"/>. Notes nothing.
+        /// One-off reads may need both recent ticks and must
+        /// leave the capture history unchanged.
         /// </summary>
         public IReadOnlyList<Rectangle> Recent(long atMs) =>
             Join(Fresh(_lastTickAt, atMs) ? _lastTick : null, Fresh(_thisTickAt, atMs) ? _thisTick : null);
 
-        /// <summary>
-        /// Everything a one-off read has to black out: where the panels are <paramref name="now"/>, plus where the last
-        /// ticks saw them while that is fresh (<see cref="Recent"/>). Notes nothing.
-        /// </summary>
         public IReadOnlyList<Rectangle> WithRecent(IReadOnlyList<Rectangle> now, long atMs)
         {
             var recent = Recent(atMs);
@@ -71,7 +57,7 @@ namespace GI_Subtitles.Services.Capture
             return all;
         }
 
-        /// <summary>A tick read at <paramref name="tickAt"/> still counts at <paramref name="atMs"/>; a clock that went backwards does not.</summary>
+        // Discard timestamps if the clock moved backwards.
         private bool Fresh(long tickAt, long atMs) => tickAt != long.MinValue && atMs >= tickAt && atMs - tickAt <= _freshMs;
 
         private static IReadOnlyList<Rectangle> Join(List<Rectangle> first, List<Rectangle> second)

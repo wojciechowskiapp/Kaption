@@ -4,11 +4,8 @@ using System.Linq;
 
 namespace GI_Subtitles.Core.Logging
 {
-    /// <summary>
-    /// How many errors one PC may send, whichever way they go out (an Error line or ReportException). Sentry's free plan takes
-    /// 5,000 events a month for everyone together, so an error in a loop gets a few reports and the rest of the day's total
-    /// stays for other errors. Refilled daily: Kaption can run in the tray for weeks. Kept in memory, so a restart refills it.
-    /// </summary>
+    // Both reporting paths share Sentry's 5,000 monthly events. Limit repeated errors to leave room for others.
+    // Reset daily for long tray sessions. Restarting also clears the in-memory counts.
     internal sealed class ReportBudget
     {
         internal const int PerDay = 20;
@@ -27,11 +24,8 @@ namespace GI_Subtitles.Core.Logging
 
         public ReportBudget(Func<DateTimeOffset> now) => _now = now;
 
-        /// <summary>
-        /// What makes two errors the same one: the type and the first frame of ours, looked for in the inner exceptions too (an
-        /// unobserved task's own exception has no frames). The deepest frame is mostly .NET's, shared by every failed file or
-        /// request, so without a frame of ours the start of the line tells them apart.
-        /// </summary>
+        // Search inner exceptions for an app frame because unobserved tasks can lack a stack.
+        // Use the message prefix if only shared framework frames are available.
         public static string KeyFor(Exception ex, string line)
         {
             string start = line is { Length: > 200 } ? line[..200] : line;
@@ -45,18 +39,15 @@ namespace GI_Subtitles.Core.Logging
         private static IEnumerable<string> Frames(Exception e) =>
             (e.StackTrace ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(f => f.TrimEnd());
 
-        /// <summary>
-        /// True when this error may be sent now. An error that ends the app needs room for itself only: it goes out even when
-        /// others have used up the day. <paramref name="note"/> is a line for the local log, given once a day for each error
-        /// that is held back and once for the total.
-        /// </summary>
+        // Errors that end the app bypass the daily total but still count toward the per-error limit.
+        // Log each limit locally at most once per day.
         public bool TryTake(string error, bool endsApp, out string note)
         {
             note = null;
             DateTimeOffset now = _now();
             lock (_lock)
             {
-                // Before the start: the PC's clock was set back.
+                // Reset the window if the PC clock moves behind its start.
                 if (now - _dayStart >= Day || now < _dayStart)
                 {
                     _dayStart = now;

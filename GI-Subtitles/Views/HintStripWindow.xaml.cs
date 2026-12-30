@@ -7,32 +7,23 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>What the strip offers at this moment.</summary>
     public enum HintStripMode
     {
-        /// <summary>Over a sheet: keep on screen, move, hide.</summary>
         Sheet,
-        /// <summary>Over an echo or a tip: move, hide.</summary>
         Line,
-        /// <summary>Over a teaching tip: move, and an × that means never again.</summary>
+        // Closing a teaching tip suppresses it permanently.
         Teaching,
-        /// <summary>For a few seconds after a sheet was hidden: "Don't show again".</summary>
         Never,
     }
 
-    /// <summary>
-    /// The hint card's buttons: a second, tiny window, because
-    /// the card itself never takes a click. It can be clicked and still never becomes the active window, so the
-    /// game keeps the keyboard. MainWindow.Hints.cs shows it only after a visible pointer rested on the card
-    /// (HintInteractivity). The constructor only loads the XAML.
-    /// </summary>
+    // Keep buttons in a separate window shown only
+    // after a visible pointer rests on the click-through card.
     public partial class HintStripWindow : Window
     {
         private const int WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3;
 
         private IntPtr _hwnd;
         private long _hiddenSinceMs;
-        // A plain field, not the window's own property: the capture tick asks every tick.
         private volatile bool _shown;
 
         public event Action PinClicked, MoveClicked, CloseClicked, NeverClicked;
@@ -66,7 +57,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>A click on a button must not make this the active window: the game would lose the keyboard.</summary>
+        // Clicking the strip must leave keyboard focus with the game.
         private static IntPtr NeverActivate(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg != WM_MOUSEACTIVATE) return IntPtr.Zero;
@@ -84,7 +75,7 @@ namespace GI_Subtitles.Views
             PinButton.SetResourceReference(ToolTipProperty, (pinned ? HintCatalog.StripUnpin : HintCatalog.StripPin).Key);
         }
 
-        /// <summary>The strip's size in DIPs as it is set up now, before it is shown.</summary>
+        // Measure in DIPs before positioning in screen pixels.
         public Size MeasureContent()
         {
             RootBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -92,7 +83,6 @@ namespace GI_Subtitles.Views
             return RootBorder.DesiredSize;
         }
 
-        /// <summary>Shows the strip with its top left corner at a point in screen pixels, without activating it.</summary>
         public void Present(System.Drawing.Point topLeft)
         {
             if (_hwnd == IntPtr.Zero) new WindowInteropHelper(this).EnsureHandle();

@@ -10,11 +10,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Renders the app's windows to PNG from their XAML (no code-behind), in both palettes and at 100 % and 125 %,
-    /// for visual review; also proves every window parses with the current resources.
-    /// Output: %TEMP%\kaption-render\window-*.png.
-    /// </summary>
+    // These renders load XAML without running code-behind.
     [TestClass]
     public class WindowRenderTests
     {
@@ -38,14 +34,16 @@ namespace GI_Test
                     {
                         var tab = (TabItem)tabs.Items[i];
                         Assert.AreEqual(SettingsNavigation.Pages[i], tab.Tag as string, "rail order = SettingsNavigation.Pages");
-                        if (lang == "en-US" && i > 0) break; // English: Start is enough to check fit
+                        if (lang == "en-US" && i > 0) break;
                         tabs.SelectedIndex = i;
                         Layout(host, SettingsWidth, SettingsHeight);
                         string name = $"window-settings-{i}-{Tag(tab)}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}";
                         written.Add(Save(Snapshot(host), name + ".png"));
                         if (lang == "pl-PL") written.Add(Save(Snapshot(host, 1.25), name + "@125.png"));
                     }
-                    // Narrow window: icon-only rail.
+                    // Narrow layouts move names below icons.
+                    ShellRenderTests.Fill(host, window, ShellRenderTests.Scene.Stopped, lang);
+                    ShellRenderTests.FillCodes(host, window, lang);
                     tabs.SelectedIndex = 0;
                     NavRail.SetIsCompact(tabs, true);
                     Layout(host, 960, 640);
@@ -63,7 +61,6 @@ namespace GI_Test
                 ("Views/ModernDialog.xaml", 460, double.NaN),
                 ("Views/LoginWindow.xaml", 480, 560),
                 ("Views/EulaAcceptanceWindow.xaml", 560, 620),
-                ("Views/SendFeedbackWindow.xaml", 520, 520),
                 ("Views/FileProtectionBootstrapWindow.xaml", 420, 220),
                 ("Views/ReferralsWindow.xaml", 560, 640),
             };
@@ -85,7 +82,48 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The re-login window when sign-in fails: a token the server rejected, and a browser that would not open.</summary>
+        [TestMethod]
+        public void RendersTheFeedbackWindow()
+        {
+            var written = new List<string>();
+            RunSta(() =>
+            {
+                foreach (string palette in Palettes)
+                foreach (string lang in new[] { "pl-PL", "en-US" })
+                foreach (var (state, height) in new[] { ("empty", 700.0), ("files", 700.0), ("files-small", 574.0), ("not-all-sent", 700.0) }) // 574: 1366x768 at 125 % without the taskbar
+                {
+                    var host = LoadLooseWindow("Views/SendFeedbackWindow.xaml", lang, out var window, palette);
+                    if (state != "empty")
+                        ((ItemsControl)window.FindName("FileList")).ItemsSource = new[]
+                        {
+                            new GI_Subtitles.Views.SendFeedbackWindow.AddedFile(@"C:\p\zrzut ekranu 2026-12-28 161402.png", new byte[1_830_000]),
+                            new GI_Subtitles.Views.SendFeedbackWindow.AddedFile(@"C:\p\a very long name of a file that does not fit on one line of the window.txt", new byte[900]),
+                        };
+                    if (state == "not-all-sent")
+                    {
+                        foreach (string gone in new[] { "ComposePanel", "CategoryPanel", "CharCount", "BtnSend", "BtnCancel", "AttachPanel", "BtnAddFile" })
+                            ((UIElement)window.FindName(gone)).Visibility = Visibility.Collapsed;
+                        ((UIElement)window.FindName("ThanksPanel")).Visibility = Visibility.Visible;
+                        var note = (TextBlock)window.FindName("FilesNotSent");
+                        note.Text = string.Format((string)host.FindResource("Feedback_FilesNotSent"), "zrzut ekranu.png");
+                        note.Visibility = Visibility.Visible;
+                    }
+                    Layout(host, 540, height);
+                    if (state.StartsWith("files"))
+                    {
+                        var send = (FrameworkElement)window.FindName("BtnSend");
+                        double sendEnds = send.TranslatePoint(new Point(0, send.ActualHeight), (UIElement)host).Y;
+                        double compose = ((FrameworkElement)window.FindName("ComposePanel")).ActualHeight;
+                        Console.WriteLine($"{lang} {state}: {compose:0} px to write, Send ends at {sendEnds:0} of {height:0}");
+                        Assert.IsTrue(sendEnds <= height, $"{lang} {state}: Send is cut off, it ends at {sendEnds:0} of {height:0}");
+                        Assert.IsTrue(compose >= 60, $"{lang} {state}: room to write, {compose:0} px");
+                    }
+                    written.Add(Save(Snapshot(host), $"window-feedback-{state}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png"));
+                }
+            });
+            foreach (string p in written) Console.WriteLine(p);
+        }
+
         [TestMethod]
         public void RendersTheSignInWindowWhenSignInFails()
         {
@@ -102,7 +140,6 @@ namespace GI_Test
                     ((UIElement)window.FindName("InitialPanel")).Visibility = Visibility.Collapsed;
                     if (state == "rejected")
                     {
-                        // As LoginWindow.SignIn_Click shows it: always the UI language.
                         ((UIElement)window.FindName("ErrorPanel")).Visibility = Visibility.Visible;
                         var (title, message) = GI_Subtitles.Views.LoginWindow.FailureText(GI_Subtitles.Services.Security.ActivationFailureReason.ServerRejected);
                         ((TextBlock)window.FindName("ErrorTitle")).Text = L(title.Key);

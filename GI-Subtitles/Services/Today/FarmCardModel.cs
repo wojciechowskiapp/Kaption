@@ -6,26 +6,19 @@ using GI_Subtitles.Services.Characters;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>What the card can say about the player's own characters.</summary>
     public enum FarmPlayerState
     {
-        /// <summary>No UID saved: the card invites one.</summary>
         NoUid,
-        /// <summary>Rows to show.</summary>
         Rows,
         /// <summary>The showcase was read, but none of its characters takes today's books.</summary>
         NothingToday,
-        /// <summary>The showcase is empty or hidden in the game.</summary>
         ShowcaseEmpty,
-        /// <summary>A UID is saved but its showcase could not be read (and nothing is cached).</summary>
         Unavailable,
         /// <summary>The API says no player has the saved UID: the player is pointed to the field.</summary>
         UnknownUid,
-        /// <summary>The showcase was read, but this PC has no Genshin character data yet to plan with.</summary>
         CatalogMissing,
     }
 
-    /// <summary>One open book series today: the Philosophies tile with its region.</summary>
     public sealed class FarmBook
     {
         public string Domain { get; init; } = "";
@@ -34,9 +27,7 @@ namespace GI_Subtitles.Services.Today
         /// <summary>English item names by tier (Teachings, Guide, Philosophies), the game's own.</summary>
         public IReadOnlyList<string> Items { get; init; } = Array.Empty<string>();
         public string IconUrl { get; init; }
-        /// <summary>Local file once downloaded; the view shows a tier glyph without it.</summary>
         public string IconPath { get; set; }
-        /// <summary>How many of the player's characters take these books today.</summary>
         public int Mine { get; init; }
     }
 
@@ -71,7 +62,6 @@ namespace GI_Subtitles.Services.Today
         public string Initial => Name.Length > 0 ? Name.Substring(0, 1).ToUpperInvariant() : "?";
     }
 
-    /// <summary>Everything the card shows, built once per showing. Pure data: the view only lays it out.</summary>
     public sealed class FarmCardModel
     {
         public const int MaxRows = 5;
@@ -85,11 +75,10 @@ namespace GI_Subtitles.Services.Today
         public IReadOnlyList<FarmBook> Books { get; init; } = Array.Empty<FarmBook>();
         public FarmPlayerState Player { get; init; }
         public IReadOnlyList<FarmRow> Rows { get; init; } = Array.Empty<FarmRow>();
-        /// <summary>Characters past <see cref="MaxRows"/> that could also level today.</summary>
         public int MoreRows { get; init; }
         public string FullListUrl { get; init; } = "";
 
-        /// <summary>Roughly the characters a player reads, for ReadingTime.</summary>
+        // Estimate reading time from visible characters.
         public int ReadingChars =>
             40 + Books.Sum(b => b.Series.Length + b.Region.Length) + Rows.Sum(r => r.Name.Length + r.Steps.Count * 14) +
             (Player == FarmPlayerState.Rows ? 0 : 60);
@@ -99,7 +88,6 @@ namespace GI_Subtitles.Services.Today
                  .Where(u => !string.IsNullOrEmpty(u)).Distinct();
     }
 
-    /// <summary>Builds the card from the schedule, the day, the cached showcase and the character data. Pure.</summary>
     public static class FarmCardBuilder
     {
         public const string PolishPath = "/pl/dzisiaj/";
@@ -186,7 +174,6 @@ namespace GI_Subtitles.Services.Today
             };
         }
 
-        /// <summary>A series as players name it: "Teachings of Freedom" → "Freedom".</summary>
         public static string Series(TalentDomain d)
         {
             string first = d.Items.Count > 0 ? d.Items[0].Name : "";
@@ -199,14 +186,13 @@ namespace GI_Subtitles.Services.Today
         private static string ShortOf(TalentStep s) =>
             !string.IsNullOrEmpty(s.Short) ? s.Short : s.Kind switch { "basic" => "NA", "skill" => "E", "ultimate" => "Q", _ => s.Kind };
 
-        /// <summary>A character with no release day is out (the data lists none for the launch roster), unless the data
-        /// calls it upcoming: its banner's day is not known yet.</summary>
+        // Launch characters can lack release dates.
+        // Exclude undated characters only when marked upcoming.
         public static bool IsReleased(CharacterRecord c, DateTimeOffset now) =>
             string.IsNullOrEmpty(c.ReleaseDate) ? !c.Upcoming :
             !DateTime.TryParseExact(c.ReleaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ||
             d <= now.UtcDateTime;
 
-        /// <summary>Versions with a released character, as the site counts them (its versionsOut).</summary>
         public static IReadOnlySet<string> CatalogVersionsOut(CharacterCatalog catalog, DateTimeOffset now)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);

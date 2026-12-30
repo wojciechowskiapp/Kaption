@@ -3,12 +3,8 @@ using System.Linq;
 
 namespace GI_Subtitles.Services.Detection
 {
-    /// <summary>
-    /// Separates the decision to capture from the decision to keep Kaption's
-    /// overlay visible. Window titles alone are not trustworthy: desktop and
-    /// several shell windows expose an empty title, while a browser tab can
-    /// contain a game's name without being the game.
-    /// </summary>
+    // Browsers can show the game's title and shell windows can have none.
+    // Decide capture and visibility separately.
     internal enum ForegroundTarget
     {
         Game,
@@ -35,22 +31,18 @@ namespace GI_Subtitles.Services.Detection
                 return ForegroundTarget.Game;
 
             string normalizedProcess = NormalizeProcessName(processName);
-            // Process-name lookup may be denied when the game is elevated.
-            // Use the PID captured by the explicit start gate only as that
-            // lookup fallback. If a different process now owns a reused PID,
-            // its available non-game name must win.
+            // Elevated games may deny name lookup.
+            // Only then trust the start gate's PID, since Windows can reuse it.
             if (isKnownGameProcessId && string.IsNullOrEmpty(normalizedProcess))
                 return ForegroundTarget.Game;
-            // The start gate checked this process, title included; the game's name on it means the id wasn't reused.
             if (isKnownGameProcessId && GameProcessMatch.NameMatches(profile, normalizedProcess))
                 return ForegroundTarget.Game;
-            // A generic engine executable (RequiresWindowTitle) counts only with the game's title in front.
+            // Generic engine executables also need the game's foreground title.
             if (GameProcessMatch.Matches(profile, normalizedProcess, windowTitle))
                 return ForegroundTarget.Game;
 
-            // Cloud gaming is an explicit, session-only user choice. Only in
-            // that mode may a known cloud host or the expected game title stand
-            // in for a local game process.
+            // Only an explicit choice for this session allows a cloud host
+            // or title to stand in for the game process.
             if (cloudSessionBypass &&
                 (IsKnownCloudHost(normalizedProcess, windowTitle) ||
                  profile?.WindowTitles?.Any(title => Contains(windowTitle, title)) == true))
@@ -58,8 +50,7 @@ namespace GI_Subtitles.Services.Detection
                 return ForegroundTarget.Game;
             }
 
-            // Unknown/custom games have no registered process. Preserve their
-            // title-based compatibility without weakening registered profiles.
+            // Custom games without registered processes rely on title matching.
             bool hasRegisteredProcesses = profile?.ProcessNames?.Any(name => !string.IsNullOrWhiteSpace(name)) == true;
             if (!hasRegisteredProcesses &&
                 profile?.WindowTitles?.Any(title => Contains(windowTitle, title)) == true)

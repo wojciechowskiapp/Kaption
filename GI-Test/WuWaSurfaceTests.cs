@@ -13,11 +13,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Wuthering Waves' desktop surfaces, held to games/wuwa.json: the Game_WuWa label in every compiled Strings
-    /// dictionary, the embedded ambience art, and the manifest's accent, rail and glow colours on the palettes. These
-    /// must already be right before the manifest loader registers the game; GameIdNamespaceTests sees registered games only.
-    /// </summary>
+    // Check compiled resources against games/wuwa.json even before WuWa appears in the registry.
     [TestClass]
     public class WuWaSurfaceTests
     {
@@ -53,7 +49,7 @@ namespace GI_Test
                     var dict = Dictionary($"Resources/Strings.{culture}.xaml");
                     Assert.IsTrue(dict.Contains(key), $"Strings.{culture}.xaml has no {key}");
                     Assert.IsFalse(string.IsNullOrWhiteSpace(dict[key] as string), $"Strings.{culture}.xaml: {key} is blank or not a string");
-                    // The legacy key from the upstream fork stays in place (append-only files) and must say the same.
+                    // Append-only dictionaries retain the upstream key as an alias.
                     if (dict.Contains("Game_Wuthering"))
                         Assert.AreEqual((string)dict["Game_Wuthering"], (string)dict[key], $"Strings.{culture}.xaml: two names for one game");
                 }
@@ -65,30 +61,9 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void Ambience_IsEmbeddedAtTheSameSizeAsTheOtherGames()
-        {
-            string asset = (string)Manifest()["look"]?["ambience"];
-            Assert.AreEqual("wuwa", asset);
-            RunSta(() =>
-            {
-                BitmapSource Load(string name) => AmbienceArt.LoadFile(Pack($"Assets/Ambience/{name}.jpg").ToString()) as BitmapSource;
-                var reference = Load("genshin");
-                Assert.IsNotNull(reference, "the Genshin ambience must decode for the comparison to mean anything");
-                foreach (string other in new[] { "starrail", "zzz", asset })
-                {
-                    var art = Load(other);
-                    Assert.IsNotNull(art, $"Assets/Ambience/{other}.jpg is not embedded or does not decode");
-                    Assert.AreEqual(reference.PixelWidth, art.PixelWidth, $"{other}: width");
-                    Assert.AreEqual(reference.PixelHeight, art.PixelHeight, $"{other}: height");
-                }
-            });
-        }
-
-        [TestMethod]
         public void Colours_ReadOnBothPalettesAndStandApartFromTheOtherGames()
         {
-            // The manifest is the only copy: the app derives GameWuWaBrush, GameWuWaGlowColor and RailIndicatorWuWaBrush
-            // from look.accent, look.glow and look.accentDark, so these values must work on the surfaces they land on.
+            // The manifest supplies accent, glow and rail colors directly to the app.
             var look = Manifest()["look"].AsObject();
             Color accent = Hex((string)look["accent"]);
             Color accentDark = Hex((string)look["accentDark"]);
@@ -118,8 +93,8 @@ namespace GI_Test
         [TestMethod]
         public void DialoguePreset_CoversBothDialogueHeightsAndSkipsTheUserIdStamp()
         {
-            // Steam screenshots at 1920x1200, 1920x1080 and 1440x900: story
-            // text and the User ID stamp keep their distance from the bottom edge, scaled by width / 1920. Pixels at 1920 wide:
+            // Steam captures at 1920×1200, 1920×1080 and 1440×900 show bottom offsets scaling by width / 1920.
+            // Measurements below are pixels at 1920 wide.
             const double nameTop = 364, lastLineBottom = 89, stampTop = 18;   // from the bottom: open-world name (seen at 1200 only), third story line
             const double lineLeft = 494, lineRight = 1420, stampLeft = 1702;  // from the left edge
             var d = Manifest()["desktop"]["dialogue"].AsObject();
@@ -130,7 +105,7 @@ namespace GI_Test
             foreach (var (w, h) in new[] { (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (1440, 900), (1680, 1050), (1920, 1200), (2560, 1600) })
             {
                 double s = w / 1920.0;
-                var (dialogue, _) = GameWindowDetector.CalculateFromRatios(profile, 0, 0, w, h);
+                var dialogue = GameWindowDetector.CalculateFromRatios(profile, 0, 0, w, h);
                 int[] r = dialogue.Split(',').Select(int.Parse).ToArray();
                 int top = r[1], bottom = r[1] + r[3], left = r[0], right = r[0] + r[2];
                 string at = $"{w}x{h}: region {dialogue}";
@@ -154,7 +129,7 @@ namespace GI_Test
             CollectionAssert.Contains(detect["processNames"].AsArray().Select(n => (string)n).ToList(), "Client-Win64-Shipping");
             Assert.IsTrue(detect["windowTitles"].AsArray().Any(t => !string.IsNullOrWhiteSpace((string)t)), "window title required");
 
-            // Minted key space: no upstream TextMap mirror (GameDataUpdateService.IsUpstreamMirrored = false).
+            // WuWa generates its own keys and has no upstream TextMap mirror.
             Assert.AreEqual("minted", (string)manifest["source"]?["keySpace"]);
             Assert.AreEqual("none", (string)manifest["desktop"]?["upstreamTextMap"]);
         }

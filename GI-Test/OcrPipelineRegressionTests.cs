@@ -126,15 +126,14 @@ namespace GI_Test
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             string repoRoot = Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", ".."));
             string screenshotPath = Path.Combine(
-                repoRoot, "docs", "screenshots", "hero-dialog.jpg");
+                repoRoot, "GI-Test", "Fixtures", "scenes", "linlang-shop.jpg");
             OcrModelProfile profile = OcrModelProfiles.Resolve(
                 OcrModelProfiles.RecommendedId, "EN");
             OCRModelConfig config = profile.CreateModelConfig(
                 Path.Combine(assemblyRoot, "inference"));
             var parameters = new OCRParameter
             {
-                // Exercise the production path: request DirectML and allow
-                // PaddleOCREngine's built-in CPU fallback on headless CI.
+                // Headless CI relies on the engine's CPU fallback when DirectML is unavailable.
                 use_gpu = true,
                 cpu_math_library_num_threads = 3,
                 max_side_len = 960,
@@ -183,7 +182,7 @@ namespace GI_Test
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             string repoRoot = Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", ".."));
             string screenshotPath = Path.Combine(
-                repoRoot, "docs", "screenshots", "hero-dialog.jpg");
+                repoRoot, "GI-Test", "Fixtures", "scenes", "linlang-shop.jpg");
             OcrModelProfile profile = OcrModelProfiles.Resolve(
                 OcrModelProfiles.RecommendedId, "EN");
             var parameters = new OCRParameter

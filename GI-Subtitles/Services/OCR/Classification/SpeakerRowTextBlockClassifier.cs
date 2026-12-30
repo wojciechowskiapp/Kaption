@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GI_Subtitles.Models;
 using OpenCvSharp;
 using PaddleOCRSharp;
@@ -7,56 +8,43 @@ using PaddleOCRSharp;
 namespace GI_Subtitles.Services.OCR.Classification
 {
     /// <summary>
-    /// Speaker/body split for a centred dialogue column whose speaker is the top row: Wuthering Waves.
-    ///
-    /// <para>WuWa prints the speaker in pale gold and a larger font, centred above up to four centred body rows. The
-    /// accent gate reads the panel-backed layouts well, but free-roam lines have no panel: white body text over sunlit
-    /// scenery passes it, and <see cref="AccentColorTextBlockClassifier"/>'s name band (top + 1.5 × the name box, which
-    /// the larger name font stretches over the first body row) pulls that row into the name. Over pale art the name
-    /// fails the gate and stays in the body, where the header split then matches the name itself.</para>
-    ///
-    /// <para>So the speaker is decided per printed row, and only the top row of the dialogue column can be it: when it
-    /// has at most <see cref="GeometryTextBlockClassifier.MaxSpeakerNameChars"/> characters and is accent-coloured or
-    /// at least <see cref="TallerNameRatio"/> times as tall as the body rows. Accent rows lower down stay in the body.
-    /// Rows starting right of <see cref="SideRowStartFraction"/> of the frame are the choice panel or HUD keys:
-    /// centred text always starts left of the centre.</para>
+    /// In WuWa, sunlight can colour body text and pale scenery can hide the name's gold tint.
+    /// Only the top row can be a speaker. Use its larger font as a second signal.
     /// </summary>
     public sealed class SpeakerRowTextBlockClassifier : ITextBlockClassifier
     {
-        /// <summary>Shared stateless instance — safe to reuse across threads.</summary>
         public static readonly SpeakerRowTextBlockClassifier Instance = new SpeakerRowTextBlockClassifier(filterJunk: false);
 
-        /// <summary>The same split after dropping <see cref="OcrTextJunkFilter"/> blocks (profile <c>FiltersOcrJunk</c>).</summary>
         public static readonly SpeakerRowTextBlockClassifier WithJunkFilter = new SpeakerRowTextBlockClassifier(filterJunk: true);
 
-        /// <summary>
-        /// A row whose left edge lies right of this fraction of the frame width is not dialogue. WuWa's choice panels
-        /// start at 0.75 of the default region; 0.62 leaves room for a region drawn off-centre by about 0.07 of the band.
-        /// Star Rail's accent path uses it too: there prompts start at 0.89 of the area, choice options and the phone
-        /// panel at 0.68, and centred dialogue rows left of 0.5.
-        /// </summary>
+        // WuWa choices start at 0.75 of the crop. A 0.62 cutoff allows about 0.07 of off-centre placement.
+        // Star Rail prompts start at 0.89 and choices at 0.68, while centred dialogue starts left of 0.5.
         internal const float SideRowStartFraction = 0.62f;
 
-        /// <summary>
-        /// Name row height over the median body row height that marks the name without colour. Measured: names 1.33×
-        /// (p05 1.04), body rows 0.90–1.10× (p99 1.16).
-        /// </summary>
+        // Relative to median WuWa body height, names measured 1.33× (p05
+        // 1.04) and body rows 0.90–1.10× (p99 1.16).
         internal const float TallerNameRatio = 1.15f;
 
+        /// <summary>Keep the centred name and body when other text shares their baseline.</summary>
+        public static readonly SpeakerRowTextBlockClassifier Centred = new(filterJunk: false, centred: true);
+        public static readonly SpeakerRowTextBlockClassifier CentredWithJunkFilter = new(filterJunk: true, centred: true);
+
+        private readonly bool _centred;
         private readonly bool _filterJunk;
 
-        private SpeakerRowTextBlockClassifier(bool filterJunk)
+        private SpeakerRowTextBlockClassifier(bool filterJunk, bool centred = false)
         {
             _filterJunk = filterJunk;
+            _centred = centred;
         }
 
-        /// <inheritdoc/>
         public DetectedTextResult Classify(Mat colorFrame, List<TextBlock> textBlocks)
         {
             var result = new DetectedTextResult();
             if (textBlocks == null || textBlocks.Count == 0)
                 return result;
 
+            bool hasFrame = colorFrame != null && !colorFrame.Empty();
             var usable = new List<TextBlockInfo>(textBlocks.Count);
             foreach (var block in textBlocks)
             {
@@ -68,11 +56,12 @@ namespace GI_Subtitles.Services.OCR.Classification
                 if (info.BoundingRect.Width <= 0 || info.BoundingRect.Height <= 0) continue;
                 usable.Add(info);
             }
+            if (_centred && hasFrame) KeepCentredColumn(usable, colorFrame.Width, colorFrame.Height);
             if (usable.Count == 0)
                 return result;
 
             // Without the frame its width is unknown, so nothing counts as a side panel.
-            bool hasColour = colorFrame != null && !colorFrame.Empty();
+            bool hasColour = hasFrame;
             float sideStart = hasColour ? SideRowStartFraction * colorFrame.Width : float.MaxValue;
 
             var column = new List<List<TextBlockInfo>>();
@@ -87,14 +76,14 @@ namespace GI_Subtitles.Services.OCR.Classification
             bool headIsName = false;
             if (TrimmedLength(head) <= GeometryTextBlockClassifier.MaxSpeakerNameChars)
             {
-                // A lone row has no body to compare heights with; like the accent path, an accent one waits as name-only.
+                // A lone accent row can be a name waiting for the body to appear.
                 if (column.Count > 1 && RowHeight(head) >= TallerNameRatio * MedianRowHeight(column))
                     headIsName = true;
                 else if (hasColour)
                     headIsName = IsAccentRow(colorFrame, head);
             }
 
-            // Row by row, left to right: the reader returns the pieces of one printed row in any order.
+            // OCR can return fragments of a printed row in any order.
             foreach (var row in column)
             {
                 bool isName = headIsName && ReferenceEquals(row, head);
@@ -108,6 +97,34 @@ namespace GI_Subtitles.Services.OCR.Classification
             return result;
         }
 
+        // NTE, as fractions of the crop: choices start at 0.73 or further right, the speed readout while driving starts at
+        // 0.854 of the height and the lowest cinematic line at 0.825. A line being typed starts at its final left edge, so
+        // its centre says nothing yet. Runs before rows are grouped, or a choice joins the name beside it.
+        private static void KeepCentredColumn(List<TextBlockInfo> blocks, int width, int height)
+        {
+            blocks.RemoveAll(b => b.BoundingRect.Top >= 0.85f * height);
+
+            // Words of one row are never more than a row height apart, and one row can come back as several boxes.
+            var rows = new List<List<TextBlockInfo>>();
+            foreach (var block in blocks.OrderBy(b => b.BoundingRect.Left))
+            {
+                var row = rows.Find(r => r.Exists(b => SameRow(b, block) && block.BoundingRect.Left - b.BoundingRect.Right <= Math.Min(b.BoundingRect.Height, block.BoundingRect.Height)));
+                if (row == null) rows.Add([block]);
+                else row.Add(block);
+            }
+            var text = rows.Where(r => r.Exists(b => InTheMiddle(b.BoundingRect.Left, b.BoundingRect.Right))
+                || InTheMiddle(r[0].BoundingRect.Left, r.Max(b => b.BoundingRect.Right))).SelectMany(r => r).ToHashSet();
+            // Drop a sign or a quest label beside finished text.
+            foreach (var row in rows.Where(r => !text.Contains(r[0])))
+                if (row[0].BoundingRect.Left >= SideRowStartFraction * width || row.Exists(b => text.Any(c => SameRow(b, c)))) blocks.RemoveAll(row.Contains);
+
+            bool InTheMiddle(float left, float right) => Math.Abs((left + right) / 2 - width / 2f) <= 0.14f * width;
+        }
+
+        private static bool SameRow(TextBlockInfo a, TextBlockInfo b) =>
+            Math.Min(a.BoundingRect.Bottom, b.BoundingRect.Bottom) - Math.Max(a.BoundingRect.Top, b.BoundingRect.Top)
+                > Math.Min(a.BoundingRect.Height, b.BoundingRect.Height) / 2f;
+
         private static bool IsAccentRow(Mat colorFrame, List<TextBlockInfo> row)
         {
             using var hsvFrame = new Mat();
@@ -119,7 +136,6 @@ namespace GI_Subtitles.Services.OCR.Classification
             return false;
         }
 
-        /// <summary>Median height of the rows below the head.</summary>
         private static float MedianRowHeight(List<List<TextBlockInfo>> column)
         {
             var heights = new List<float>(column.Count - 1);

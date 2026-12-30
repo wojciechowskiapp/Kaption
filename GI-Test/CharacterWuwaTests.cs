@@ -10,11 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Wuthering Waves' `characters` section as the data builder writes it: asset-path icon names under one
-    /// base, its own skill kinds and the Resonance Chain as `sequence` (S1-S6), Sonata sets with 5-, 3- and 1-piece
-    /// bonuses, nation and faction (ignored by the app), and the release fields.
-    /// </summary>
+    // The WuWa builder uses asset paths for icons and stores the Resonance Chain as sequence (S1–S6).
     [TestClass]
     public class CharacterWuwaTests
     {

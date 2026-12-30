@@ -1,21 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// The OCR trigger gate decides, every tick, whether to spend an OCR inference.
-// It was extracted from MainWindow.GetOCR precisely so it could be reasoned
-// about and measured — but it shipped with no tests at all, which meant the
-// pacing sweep was re-tuning a state machine nothing pinned.
-//
-// Two properties in here are load-bearing and surprising enough that a future
-// "cleanup" would plausibly break them without noticing:
-//
-//   * The forced timeout compares with STRICT >, and only on a tick boundary,
-//     so the knob is quantised by OcrIntervalMs. At a 100 ms tick every value
-//     in the OPEN interval (0, 0.1) fires at the first tick; 0.1 itself does
-//     NOT (0.1 > 0.1 is false) and slips to the second, landing with 0.15. That
-//     is why the pacing sweep measured F=0.15 and F=0.1 as byte-identical.
-//     The boundary value is the surprising one — mind the open interval.
-//   * MinStableFrames is a hard floor of 2 applied AFTER the profile and the
-//     user Config key. A profile asking for 1 still gets 2.
-// ─────────────────────────────────────────────────────────────────────────────
+// The two-frame minimum applies even to explicit user overrides.
 
 using System;
 using GI_Subtitles.Services.OCR;
@@ -23,17 +6,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Behaviour of <see cref="OcrTriggerGate"/> — the "should we run OCR on
-    /// this frame?" state machine that sets subtitle latency for all three
-    /// games. Pure: no pixels, no wall clock, so these run anywhere.
-    /// </summary>
     [TestClass]
     public class OcrTriggerGateTests
     {
         private static readonly DateTime T0 = new DateTime(2026, 8, 20, 12, 0, 0, DateTimeKind.Utc);
 
-        /// <summary>A tick with everything settled unless overridden.</summary>
         private static OcrTriggerGate.Inputs Tick(
             double? vsPrev = 0.0,
             double? vsBaseline = 1.0,
@@ -60,8 +37,7 @@ namespace GI_Test
         {
             var gate = new OcrTriggerGate();
 
-            // No previous frame counts as stable, no baseline counts as changed,
-            // but one stable frame is below the floor of 2.
+            // With no previous frame the first read is stable, but it still falls short of the two-frame minimum.
             OcrTriggerGate.Decision d = gate.Evaluate(Tick(vsPrev: null, vsBaseline: null));
 
             Assert.IsFalse(d.ReadyForOcr, "A single stable frame must not trigger OCR — that is the flicker path.");
@@ -86,8 +62,7 @@ namespace GI_Test
         [TestMethod]
         public void StableFrameThreshold_IsNotReachedEarly()
         {
-            // Genshin shipped StableFramesDefault=3 until 2026-08-20; the count
-            // must actually be honoured rather than collapsing to the floor.
+            // The minimum must not override a higher profile setting.
             var gate = new OcrTriggerGate();
             gate.Evaluate(Tick(vsPrev: null, vsBaseline: null, stableDefault: 3));
 
@@ -102,8 +77,7 @@ namespace GI_Test
         {
             var gate = new OcrTriggerGate();
 
-            // One tick only: the consecutive counter is 1, below the floor, but
-            // the window says the line has genuinely settled.
+            // The stability window can detect a settled line before the consecutive counter does.
             OcrTriggerGate.Decision d = gate.Evaluate(Tick(overWindow: 0.0));
 
             Assert.IsTrue(d.ReadyForOcr);
@@ -175,16 +149,8 @@ namespace GI_Test
             Assert.IsFalse(fired.EagerPreview, "A forced read is not an eager preview.");
         }
 
-        /// <summary>
-        /// The strict &gt; comparison means the timeout can only be observed on a
-        /// tick boundary, so ForceOcrAfterSeconds is quantised by the OCR
-        /// interval. At a 100 ms tick, 0.05 s fires one tick EARLIER than 0.1 s:
-        /// 0.1 &gt; 0.05 is true at the first tick, while 0.1 &gt; 0.1 is false and
-        /// slips to the second. So 0.1 and 0.15 are the pair that behave
-        /// identically — which is why the sweep saw them produce identical
-        /// Genshin numbers, and why lowering the timeout below one tick period
-        /// buys nothing without also lowering the interval.
-        /// </summary>
+        // At 100 ms ticks a strict > fires 0.05 s on the first tick but 0.1 s on the second.
+        // That explains the identical Genshin sweep results for 0.1 s and 0.15 s.
         [TestMethod]
         [DataRow(0.15, 0.2, "below one tick, so the 0.2 s tick is the first that exceeds it")]
         [DataRow(0.10, 0.2, "exactly one tick cannot fire on strict >, so it waits for the next")]
@@ -218,8 +184,7 @@ namespace GI_Test
             gate.NotifyOcrStarted();
             gate.NotifyBaselineCommitted();
 
-            // The clock keeps running, but the timer restarted, so 0.7 s absolute
-            // is only 0.0 s since the new baseline.
+            // Restarting the timer makes 0.7 s on the clock zero elapsed time for the new baseline.
             Assert.IsFalse(gate.Evaluate(Tick(vsPrev: 0.9, atSeconds: 0.7, forceAfter: 0.5)).Forced,
                 "After a read commits, the timeout must measure from that read, not from the original divergence.");
             Assert.IsTrue(gate.Evaluate(Tick(vsPrev: 0.9, atSeconds: 1.4, forceAfter: 0.5)).Forced,
@@ -291,8 +256,7 @@ namespace GI_Test
         {
             var gate = new OcrTriggerGate();
 
-            // PositiveInfinity is the documented "frame size or channel count
-            // changed" signal — a resolution switch must not read as stable.
+            // PositiveInfinity signals a frame size or channel change. A resolution switch must break stability.
             OcrTriggerGate.Decision d = gate.Evaluate(
                 Tick(vsPrev: double.PositiveInfinity, vsBaseline: double.PositiveInfinity));
 

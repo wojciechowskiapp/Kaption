@@ -42,7 +42,6 @@
 
         <ScrollViewer Grid.Row="2" x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel Margin="24,14,24,20">
-            <!-- The line as the overlay showed it: speaker, English, the Polish in use now. -->
             <Border Style="{StaticResource Callout}" Padding="14,12">
                 <StackPanel>
                     <TextBlock x:Name="SpeakerText" Style="{StaticResource Eyebrow}" Foreground="{DynamicResource AccentTextBrush}"

@@ -8,7 +8,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>Skill-type markers become chips after the name, the same three looks in every game.</summary>
     [TestClass]
     public class SkillChipTextTests
     {

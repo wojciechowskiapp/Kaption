@@ -7,24 +7,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Fetches and stores this PC's file-protection secret (POST /api/app/file-protection-key). Used silently by the
-    /// setup window's "Przygotowuję" step and, with its own window, by returning users whose key is missing.
-    /// Three attempts (now, +1 s, +3 s), 10 s each; stops early on answers a retry cannot fix.
-    /// </summary>
+    // POST /api/app/file-protection-key provisions the device secret.
+    // Stop retrying on permanent failures.
     public static class DeviceKeyBootstrap
     {
-        /// <summary>What the fetch ended with: <see cref="Error"/> is null when the key is stored.</summary>
-        /// <param name="Error">A message for the user, or null on success.</param>
-        /// <param name="SessionRefused">The server refused the stored sign-in (401): only a new sign-in helps.</param>
         public sealed record Result(string Error, bool SessionRefused = false);
 
         private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
-        /// <summary>
-        /// Without a window: fetches the key when there is none, and gives one past its date a new date. Returns whether
-        /// files can be opened. A failure changes nothing: the next heartbeat or subtitle check asks again.
-        /// </summary>
+        // Failed silent renewal leaves the key unchanged.
+        // The next heartbeat or subtitle check retries.
         public static async Task<bool> EnsureAsync(LicenseService license, TimeSpan limit, KaptionApiClient api = null)
         {
             if (license == null) return false;
@@ -51,8 +43,8 @@ namespace GI_Subtitles.Views.Shell
                                                    KaptionApiClient api = null)
         {
             if (license == null) throw new ArgumentNullException(nameof(license));
-            // Always the server's word, never the token's exp on this PC's clock: the Worker accepts a signed token for a
-            // live, unrevoked device whatever its exp (since 2026-12-02). Only its 401 sends the player to the sign-in.
+            // Only a server 401 requires sign-in.
+            // The server accepts signed tokens for live devices despite local expiry.
             int[] backoffMs = { 1000, 3000 };
             int maxAttempts = backoffMs.Length + 1;
             string lastError = null;
@@ -110,10 +102,7 @@ namespace GI_Subtitles.Views.Shell
             return new Result(lastError);
         }
 
-        /// <summary>
-        /// Kept, the refused token came back on every start and "restart to sign in" was all the player ever saw
-        /// (2026-12-02); forgotten, the sign-in follows now or at the next start.
-        /// </summary>
+        // Forget a refused token so the next launch cannot replay it indefinitely.
         private static Result Refused(LicenseService license, string deviceSessionJwt, Func<string, string, string> L)
         {
             license.ReportRemoteRevocation("file key 401", deviceSessionJwt);

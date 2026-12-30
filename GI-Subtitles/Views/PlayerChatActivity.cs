@@ -26,9 +26,8 @@ internal sealed partial class PlayerChatViewModel
 
         public bool ObserveTranscript(ChatMessage[] history, HashSet<string> muted, string[] blocked, long through)
         {
-            // The first transcript can lag a background snapshot. Keep its extra IDs for that
-            // handoff only. PollAsync serializes later reads of the full room, so a deleted
-            // first or last line (or an empty room) must also clear the corresponding badge.
+            // Retain extra IDs only until the first transcript catches up.
+            // Later snapshots must clear badges for deleted messages.
             IEnumerable<ChatActivityItem> outside = [];
             if (_fromActivity)
             {
@@ -43,7 +42,8 @@ internal sealed partial class PlayerChatViewModel
 
         private bool Observe(ChatActivityItem[] items, HashSet<string> hidden, IEnumerable<ChatActivityItem> outside, long through)
         {
-            // Muted messages advance the arrival cursor too. Revealing an old line must stay silent.
+            // Muted messages advance the arrival cursor too.
+            // Revealing an old line must stay silent.
             long before = _observed;
             _observed = Math.Max(before, items.Select(m => m.Id).DefaultIfEmpty().Max());
             _read = Math.Max(_read, before < 0 ? _observed : through);
@@ -90,10 +90,16 @@ internal sealed partial class PlayerChatViewModel
         set { client.Sound = value; OnPropertyChanged(); }
     }
 
-    // The opt-in badge polls at most three times a minute, or once a minute to reduce wakeups in low power.
-    private static readonly TimeSpan NormalActivityInterval = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan LowPowerActivityInterval = TimeSpan.FromMinutes(1);
-    public TimeSpan ActivityInterval => client.LowPower ? LowPowerActivityInterval : NormalActivityInterval;
+    // Each tick reads the public signal file. Every signed-in app does, so the Worker is asked only after the signal
+    // changed, or now and then in case one was lost.
+    public static readonly TimeSpan ActivityInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan UnchangedInterval = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan NoSignalInterval = TimeSpan.FromMinutes(2);
+    private string _signal;
+    // The room whose last signal was left to the transcript on screen.
+    private string _leftToTranscript;
+    private string TranscriptRoom => !_visible || _paused || Editing ? null : General ? "general" : "lfg";
+    private DateTimeOffset _askAnyway;
     private long DisplayedThrough => Messages.Select(m => m.Id).DefaultIfEmpty().Max();
     private bool CanRead => _visible && !_paused && Ready && !Editing && !Managing && !RosterOpen && !OnlyLooking;
 
@@ -129,6 +135,7 @@ internal sealed partial class PlayerChatViewModel
         _activity?.Cancel();
         _activity = null;
         _retryActivity = default;
+        _askAnyway = default;
         _generalActivity = new();
         _partyActivity = new();
         NotifyActivity();
@@ -145,23 +152,30 @@ internal sealed partial class PlayerChatViewModel
         int revision = _revision;
         try
         {
+            string signal = await client.SignalAsync(request.Token);
+            // Closing the Tavern before the transcript's next read must not lose what the signal announced.
+            bool missed = _leftToTranscript != null && _leftToTranscript != TranscriptRoom;
+            if (signal == _signal && !missed && DateTimeOffset.UtcNow < _askAnyway) return;
             var snapshot = await client.ActivityAsync(request.Token);
             RefreshSession();
             if (request.IsCancellationRequested || !client.Background || revision != _revision) return;
-            // While the transcript is polling, it owns this room. A minimized tab or a profile editor
-            // pauses that poll, so the badge must still observe both rooms.
-            bool general = (!_visible || _paused || Editing || !General) && _generalActivity.ObserveActivity(snapshot.General, _muted);
-            bool party = (!_visible || _paused || Editing || !Party) && _partyActivity.ObserveActivity(snapshot.Lfg, _muted);
+            _signal = signal;
+            _askAnyway = DateTimeOffset.UtcNow + (signal == null ? NoSignalInterval : UnchangedInterval);
+            // While transcript polling is paused for minimization or profile editing,
+            // the badge watches both rooms.
+            _leftToTranscript = TranscriptRoom;
+            bool general = _leftToTranscript != "general" && _generalActivity.ObserveActivity(snapshot.General, _muted);
+            bool party = _leftToTranscript != "lfg" && _partyActivity.ObserveActivity(snapshot.Lfg, _muted);
             NotifyActivity(general || party);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            // This timer runs during gameplay. An invalid reply must never tear down the overlay.
+            // This timer runs during gameplay.
+            // An invalid reply must never tear down the overlay.
             var error = ex as ChatException ?? new ChatException("unavailable");
             RefreshSession();
             if (request.IsCancellationRequested || revision != _revision) return;
-            // Both reads share the same access checks. Profile editing can pause transcript reads indefinitely.
             bool accessLost = error.Code is "unauthorized" or "forbidden" or "chat_closed";
             if (accessLost) Fail(error, Request.Read);
             _retryActivity = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(error.RetryAfter.TotalSeconds,

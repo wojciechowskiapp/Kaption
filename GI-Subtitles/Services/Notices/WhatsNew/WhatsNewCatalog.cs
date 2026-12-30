@@ -10,19 +10,16 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
 {
     public enum WhatsNewKind
     {
-        /// <summary>Something that is simply there now; may carry one action.</summary>
         Info,
         /// <summary>An opt-in: "Turn on", "Not now", "Don't ask again".</summary>
         Ask,
     }
 
-    /// <summary>One entry's words in one language. <see cref="Done"/> replaces the row once the player turned it on.</summary>
+    // Done replaces the row after opt-in.
     public sealed record WhatsNewText(string Title, string Body, string Done, string Action);
 
-    /// <summary>
-    /// One line of "New in Kaption": a feature in a release (Resources/WhatsNew/entries.json). A release adds entries,
-    /// not code, unless it brings a new switch (<see cref="WhatsNewFeatures"/>) or condition (<see cref="WhatsNewRequirements"/>).
-    /// </summary>
+    // Resources/WhatsNew/entries.json holds one entry per feature and release.
+    // New switches and conditions need code.
     public sealed record WhatsNewEntry(
         string Id,
         Version Since,
@@ -34,12 +31,12 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
         string Icon,
         string Action,
         WhatsNewText English,
-        WhatsNewText Polish)
+        WhatsNewText Polish,
+        string Picture = null) // a file in Assets/Games
     {
         public WhatsNewText Text(bool polish) => polish ? Polish : English;
     }
 
-    /// <summary>The entries this build ships, newest release first, then by <see cref="WhatsNewEntry.Order"/>.</summary>
     public sealed class WhatsNewCatalog
     {
         public const int Schema = 1;
@@ -60,10 +57,8 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
 
         public IReadOnlyList<WhatsNewEntry> Entries { get; }
 
-        /// <summary>The newest release any entry belongs to; null for an empty catalog.</summary>
         public Version Level => Entries.Count > 0 ? Entries[0].Since : null;
 
-        /// <summary>The catalog embedded in this build; <see cref="Empty"/> when it cannot be read (logged once).</summary>
         public static WhatsNewCatalog Default => Shipped.Value;
 
         private static WhatsNewCatalog LoadEmbedded()
@@ -88,10 +83,7 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
             }
         }
 
-        /// <summary>
-        /// Tolerant: an entry this build cannot show (no id, no release, a language missing) is skipped and named in
-        /// <paramref name="skipped"/>; a file that is not ours gives <see cref="Empty"/>.
-        /// </summary>
+        // Skip entries lacking an ID, release or language. An unusable catalog yields no rows.
         public static WhatsNewCatalog Parse(string json, out IReadOnlyList<string> skipped)
         {
             var problems = new List<string>();
@@ -135,7 +127,7 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
                         : new List<string>();
                     int order = e.TryGetProperty("order", out var o) && o.ValueKind == JsonValueKind.Number && o.TryGetInt32(out int n) ? n : int.MaxValue;
                     entries.Add(new WhatsNewEntry(id, since, order, kind, NullIfBlank(feature), NullIfBlank(Str(e, "requires")), games,
-                        NullIfBlank(Str(e, "icon")), NullIfBlank(action), en, pl));
+                        NullIfBlank(Str(e, "icon")), NullIfBlank(action), en, pl, NullIfBlank(Str(e, "picture"))));
                 }
                 return new WhatsNewCatalog(entries);
             }
@@ -146,14 +138,10 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
             }
         }
 
-        /// <summary>The <c>{name}</c> placeholders a text uses.</summary>
         public static IReadOnlyCollection<string> PlaceholdersOf(string text) =>
             text == null ? Array.Empty<string>() : Placeholder.Matches(text).Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).ToList();
 
-        /// <summary>
-        /// Puts the values in; null when the text names a placeholder there is no value for (the row is then left out
-        /// rather than shown with a hole in it).
-        /// </summary>
+        // Hide rows with unresolved placeholders.
         public static string Fill(string text, IReadOnlyDictionary<string, string> values)
         {
             if (text == null) return null;

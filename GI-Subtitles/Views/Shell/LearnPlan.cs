@@ -10,8 +10,8 @@ namespace GI_Subtitles.Views.Shell;
 internal sealed class LearnPlan
 {
     internal const string TrackKey = "Learn.Track", MinutesKey = "Learn.Minutes";
-    // Keep a short break in the same session. A later visit without new
-    // dialogue should start with the game's general lesson again.
+    // Short breaks keep the current session.
+    // Later visits without new dialogue return to the general lesson.
     private static readonly TimeSpan RecentSession = TimeSpan.FromHours(2);
     internal string Track { get; }
     internal string Topic { get; }
@@ -36,8 +36,8 @@ internal sealed class LearnPlan
         Track = current?.Id is "genshin" or "starrail" or "wuwa" or "zzz" or "endfield" ? current.Id : "archive";
         if (Track == "archive" || lines == null) return;
 
-        // The fix-line ring is already in RAM, oldest first. Count at most one
-        // vote per line and use recency to break ties. Never keep any line.
+        // Count each in-memory line once and prefer recent lines on ties.
+        // Never retain the text.
         var votes = new Dictionary<string, int>();
         int best = 0;
         bool talked = false;
@@ -47,7 +47,8 @@ internal sealed class LearnPlan
                 utcNow - line.At > RecentSession) continue;
             string topic = Classify(line.EnKey);
             if (topic == null) continue;
-            // A "please" is in almost every scene, so it says something only when nothing else does.
+            // A "please" is in almost every scene,
+            // so it says something only when nothing else does.
             if (topic == "dialogue")
             {
                 talked = true;

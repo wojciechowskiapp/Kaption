@@ -4,15 +4,9 @@ using GI_Subtitles.Services.Hints;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The in-game hints switch at the top of the Shortcuts tab: on or off, and "Show it now". The card itself lives
-    /// with the overlay (MainWindow.Hints.cs); this file only writes the switch and asks for the sheet.
-    /// </summary>
     public partial class SettingsWindow
     {
-        /// <summary>Shows the sheet of shortcuts now, whatever is in front (MainWindow).</summary>
         public Action OnShowHintSheet;
-        /// <summary>The shortcuts were registered again: what the card says about them is stale (MainWindow).</summary>
         public Action OnHotkeysRegistered;
 
         private bool _syncingHints, _hintsSwitchWatched;

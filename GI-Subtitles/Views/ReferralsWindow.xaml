@@ -20,7 +20,6 @@
                 <ResourceDictionary Source="../Resources/ModernStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Stat-card template — 4 used in the stats row. -->
             <Style TargetType="Border" x:Key="StatCard">
                 <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
                 <Setter Property="CornerRadius" Value="8"/>
@@ -39,11 +38,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ═══════════════════════════════════════════════════════════════
-             LOADING PLACEHOLDER — swapped in/out from code-behind so the
-             user doesn't stare at zero-filled cards while /ensure-code
-             round-trips.
-             ═══════════════════════════════════════════════════════════════ -->
+        <!-- Hide the counts until the server responds so loading cannot look like zero referrals. -->
         <Grid x:Name="LoadingPanel" Grid.Row="0" Background="{DynamicResource BgBrush}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="{DynamicResource Referrals_Loading}"
@@ -57,11 +52,6 @@
             </StackPanel>
         </Grid>
 
-        <!-- ═══════════════════════════════════════════════════════════════
-             ERROR STATE — shown when /ensure-code fails. Retry button
-             restarts the load cycle. Unauthorized / tier errors bubble
-             up as human-readable text.
-             ═══════════════════════════════════════════════════════════════ -->
         <Grid x:Name="ErrorPanel" Grid.Row="0" Background="{DynamicResource BgBrush}" Visibility="Collapsed">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
                 <TextBlock Text="{DynamicResource Referrals_LoadError_Title}"
@@ -81,20 +71,12 @@
             </StackPanel>
         </Grid>
 
-        <!-- ═══════════════════════════════════════════════════════════════
-             MAIN CONTENT — the interesting part. Scrolls vertically; every
-             card stretches to the window width so resizing looks natural.
-             ═══════════════════════════════════════════════════════════════ -->
         <ScrollViewer x:Name="ContentScroll" Grid.Row="0"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       Visibility="Collapsed"
                       Padding="20,16,20,14">
             <StackPanel>
-
-                <!-- Page title row — kept tight; the full marketing copy
-                     lives on the web page. Desktop is for "grab code, see
-                     progress, claim". -->
                 <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -111,9 +93,6 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- ═════════════════════════════════════════════════════
-                     CODE + SHARE URL CARD
-                     ═════════════════════════════════════════════════════ -->
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                         Padding="16,14" Margin="0,10,0,0">
@@ -164,8 +143,6 @@
                                          TextWrapping="NoWrap"
                                          Text=""/>
                             </Border>
-                            <!-- Primary share CTA: one button, one job. "Open web"
-                                 moved to the footer so the hero stays focused. -->
                             <Button x:Name="BtnCopyUrl" Grid.Column="1"
                                     Style="{StaticResource ModernButton}"
                                     Content="{DynamicResource Referrals_Share_Primary}"
@@ -174,8 +151,7 @@
                                     VerticalAlignment="Center"
                                     Click="CopyUrl_Click"
                                     AutomationProperties.Name="{DynamicResource Referrals_CopyLink_Automation}"/>
-                            <!-- Kept in the tree (Visibility=Collapsed) so the
-                                 CodeBehind's x:Name reference still resolves. -->
+                            <!-- Code-behind still needs the named element even while collapsed. -->
                             <Button x:Name="BtnOpenReferrals"
                                     Visibility="Collapsed"
                                     Click="OpenReferrals_Click"/>
@@ -183,9 +159,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ═════════════════════════════════════════════════════
-                     STATS ROW
-                     ═════════════════════════════════════════════════════ -->
                 <Grid Margin="0,12,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -231,11 +204,7 @@
                     </Border>
                 </Grid>
 
-                <!-- ═════════════════════════════════════════════════════
-                     PROGRESS BARS — 15 active + 40 active reward tiers.
-                     Threshold values mirror the site's and the server's referral tiers
-                     and ReferralsWindow.xaml.cs::TierLowerFriends/TierUpperFriends.
-                     ═════════════════════════════════════════════════════ -->
+                <!-- Match both active-friend thresholds to the server and site. -->
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                         Padding="16,12" Margin="0,12,0,0">
@@ -245,7 +214,6 @@
                                    Foreground="{DynamicResource TextTertiaryBrush}"
                                    Margin="0,0,0,10"/>
 
-                        <!-- Tier 1: 15 active = 1980 crystals (~$30) -->
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -270,7 +238,6 @@
                                      Background="{DynamicResource SkeletonBrush}" Foreground="{DynamicResource AccentBrush}"
                                      BorderThickness="0"/>
 
-                        <!-- Tier 2: 40 active = 3280 crystals -->
                         <Grid Margin="0,14,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -297,12 +264,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ═════════════════════════════════════════════════════
-                     INVITED FRIENDS — one row per signup attributed to the
-                     user's code, pending first so the most actionable state
-                     leads. Hidden when the list is empty so a new user
-                     doesn't see a sad placeholder card.
-                     ═════════════════════════════════════════════════════ -->
+                <!-- Put pending friends first so players can see what still needs to happen. -->
                 <Border x:Name="InviteesCard"
                         Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
@@ -332,10 +294,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ═════════════════════════════════════════════════════
-                     REWARDS LIST — one row per ReferralReward, visible only
-                     when at least one exists.
-                     ═════════════════════════════════════════════════════ -->
                 <Border x:Name="RewardsCard"
                         Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
@@ -350,12 +308,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ═════════════════════════════════════════════════════
-                     INLINE CLAIM PANEL — expanded when user clicks "Claim"
-                     on a reward row. Stays in the same XAML rather than a
-                     separate window so the user keeps context and the
-                     entire flow is one dialog.
-                     ═════════════════════════════════════════════════════ -->
+                <!-- Keep the selected reward visible during a claim. -->
                 <Border x:Name="ClaimPanel"
                         Background="{DynamicResource AccentLightBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
@@ -382,7 +335,6 @@
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextWrapping="Wrap"/>
 
-                        <!-- Delivery method radios -->
                         <TextBlock Text="{DynamicResource Referrals_Claim_DeliveryPrompt}"
                                    FontSize="12" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}"
@@ -411,7 +363,6 @@
                                          Foreground="{DynamicResource TextBrush}"/>
                         </StackPanel>
 
-                        <!-- HoYoLAB-specific inputs: UID + region dropdown -->
                         <Grid x:Name="HoyolabInputPanel" Margin="0,12,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -454,7 +405,6 @@
                             </ComboBox>
                         </Grid>
 
-                        <!-- Email input (used for PayPal / Amazon Gift Card) -->
                         <Grid x:Name="EmailInputPanel" Margin="0,12,0,0" Visibility="Collapsed">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -478,7 +428,6 @@
                             </Border>
                         </Grid>
 
-                        <!-- Error / submit row -->
                         <Grid Margin="0,12,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -499,14 +448,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ═════════════════════════════════════════════════════
-                     "INVITED BY A FRIEND?" PANEL
-                     Always rendered. The server rejects codes from users who
-                     are past the 7-day window or already attributed; we just
-                     surface those errors inline. First-launch setup wizard
-                     also surfaces this question, so most users will have
-                     already answered it there.
-                     ═════════════════════════════════════════════════════ -->
+                <!-- The server rejects duplicate attribution and codes submitted more than seven days after signup. -->
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="10"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                         Padding="18,14" Margin="0,16,0,0">
@@ -552,7 +494,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Fraud / terms notice -->
                 <TextBlock Margin="4,14,4,0"
                            FontSize="10" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextTertiaryBrush}"
@@ -567,9 +508,6 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ═══════════════════════════════════════════════════════════════
-             FOOTER — Close button, always visible
-             ═══════════════════════════════════════════════════════════════ -->
         <Border Grid.Row="1"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0"
@@ -585,8 +523,6 @@
                            VerticalAlignment="Center"
                            FontSize="11"
                            Foreground="{DynamicResource TextTertiaryBrush}"/>
-                <!-- Moved here from the hero row — keeps it discoverable but
-                     out of the primary share flow. -->
                 <Button Grid.Column="1"
                         x:Name="BtnFooterOpenWeb"
                         Style="{StaticResource SecondaryButton}"

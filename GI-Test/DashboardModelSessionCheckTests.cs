@@ -11,10 +11,6 @@ using OpenCvSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The first-session check: the Start card's three "why no line shows" states and the one-time "it works", from
-    /// the reading loop's evidence. Pure model, the counters and the frame test; no window.
-    /// </summary>
     [TestClass]
     public class DashboardModelSessionCheckTests
     {
@@ -24,14 +20,12 @@ namespace GI_Test
 
         private static SessionEvidenceSnapshot Seen(int dialogue = 0, int matched = 0, int black = 0, int packHits = 0,
             int unmatchedRun = 0, double inFront = 0, double blackSeconds = 0, bool picture = true, double pictureSeconds = 0, int textReads = -1) =>
-            // Every counted read is a read with text; a test that needs others (HUD numbers, repeats) says so.
+            // Reads contain text unless the case specifies HUD numbers or repeats.
             new(dialogue, matched, black, packHits, unmatchedRun, inFront, blackSeconds, picture, pictureSeconds,
                 textReads >= 0 ? textReads : dialogue + packHits);
 
         private static SessionCheckKind Raised(SessionEvidenceSnapshot e, SessionCheckContext c) =>
             SessionCheckModel.Next(default, e, Defaults, c).Kind;
-
-        // ── Each state from its own evidence ────────────────────────────────
 
         [TestMethod]
         public void FullScreen_NeedsBlackFramesForTheWholeThreshold_BeforeAnyLineWasFound()
@@ -48,7 +42,7 @@ namespace GI_Test
         [TestMethod]
         public void FullScreen_IsStillSaid_WhenTheGameGoesFullScreenAfterItsSplashWindow()
         {
-            // The launcher's splash is a picture; then the game takes the screen exclusively and every frame is black.
+            // The launcher's splash can precede black frames when the game takes exclusive control.
             var e = new SessionEvidence();
             long t = 10_000;
             for (int i = 0; i <= 50; i++) e.OnGameFrame(black: false, t + i * 100);          // 5 s of splash
@@ -64,7 +58,7 @@ namespace GI_Test
         {
             var cloud = Playing with { LocalGameWindow = false };
             Assert.AreEqual(SessionCheckKind.None, Raised(Seen(black: 900, inFront: 90, blackSeconds: 90, picture: false), cloud));
-            // The other two rest on what was read, not on the window, so a cloud session still gets them.
+            // Cloud sessions can use text evidence without a local game window.
             Assert.AreEqual(SessionCheckKind.NoMatch, Raised(Seen(dialogue: 20, unmatchedRun: 20, inFront: 90), cloud));
             Assert.AreEqual(SessionCheckKind.NoDialogue, Raised(Seen(inFront: 60), cloud with { FirstLinePending = true }));
         }
@@ -93,13 +87,11 @@ namespace GI_Test
         [TestMethod]
         public void WhenTwoCausesFit_TheOneWithDirectEvidenceShows()
         {
-            // A black picture also means nothing was read for a minute: advising the area there would be wrong.
+            // Black frames also mean no text. Changing the dialogue area cannot fix capture.
             var black = Seen(black: 900, inFront: 90, blackSeconds: 90, picture: false);
             Assert.AreEqual(SessionCheckKind.FullScreen, Raised(black, NewInstall));
             Assert.AreEqual(SessionCheckKind.FullScreen, SessionCheckModel.Evidence(black, Defaults, NewInstall));
         }
-
-        // ── Held, not flapping ──────────────────────────────────────────────
 
         [TestMethod]
         public void AState_StaysUntilALineMatches_AndDoesNotFlapAcrossRefreshes()
@@ -113,13 +105,13 @@ namespace GI_Test
             }
 
             Step(Seen(dialogue: 19, unmatchedRun: 19, inFront: 100));
-            Step(Seen(dialogue: 20, unmatchedRun: 20, inFront: 101));   // raised
+            Step(Seen(dialogue: 20, unmatchedRun: 20, inFront: 101));
             Step(Seen(dialogue: 21, unmatchedRun: 21, inFront: 102));
-            Step(Seen(dialogue: 21, unmatchedRun: 21, inFront: 160));   // nothing new: still there
-            Step(Seen(dialogue: 22, matched: 1, unmatchedRun: 0, inFront: 161));   // a line matched: gone
-            Step(Seen(dialogue: 23, matched: 1, unmatchedRun: 1, inFront: 162));   // one miss does not bring it back
+            Step(Seen(dialogue: 21, unmatchedRun: 21, inFront: 160));
+            Step(Seen(dialogue: 22, matched: 1, unmatchedRun: 0, inFront: 161));
+            Step(Seen(dialogue: 23, matched: 1, unmatchedRun: 1, inFront: 162));
             Step(Seen(dialogue: 41, matched: 1, unmatchedRun: 19, inFront: 200));
-            Step(Seen(dialogue: 42, matched: 1, unmatchedRun: 20, inFront: 201));  // its own evidence again
+            Step(Seen(dialogue: 42, matched: 1, unmatchedRun: 20, inFront: 201));
 
             CollectionAssert.AreEqual(new[]
             {
@@ -131,7 +123,7 @@ namespace GI_Test
         [TestMethod]
         public void AMatchBetweenTwoRefreshes_StillClearsTheState()
         {
-            // The run was reset by a match and has grown again before the card looked: the match count tells.
+            // Only the match count reveals a reset between card updates.
             var raised = SessionCheckModel.Next(default, Seen(dialogue: 20, unmatchedRun: 20), Defaults, Playing);
             var later = SessionCheckModel.Next(raised, Seen(dialogue: 24, matched: 1, unmatchedRun: 3), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.None, later.Kind);
@@ -152,12 +144,11 @@ namespace GI_Test
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind);
             state = SessionCheckModel.Next(state, Seen(black: 300, inFront: 90, blackSeconds: 30, picture: false), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind, "the player is in another window: nothing new, it stays");
-            // One frame comes through while the display mode changes, then black again: nothing is proved, it stays.
+            // One visible frame during a display mode change cannot prove that capture recovered.
             state = SessionCheckModel.Next(state, Seen(black: 300, inFront: 90.1, blackSeconds: 0, picture: true, pictureSeconds: 0.1), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind);
             state = SessionCheckModel.Next(state, Seen(black: 320, inFront: 93, blackSeconds: 2, picture: true), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind);
-            // As much unbroken picture as it took black to raise it: the game is visible after all.
             state = SessionCheckModel.Next(state, Seen(black: 320, inFront: 122, blackSeconds: 0, picture: true, pictureSeconds: 29), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind);
             state = SessionCheckModel.Next(state, Seen(black: 320, inFront: 123, blackSeconds: 0, picture: true, pictureSeconds: 30), Defaults, Playing);
@@ -175,8 +166,7 @@ namespace GI_Test
         [TestMethod]
         public void FullScreen_GivesWayOnceLinesAreReadAgain_EvenBetweenFades()
         {
-            // Raised, then the player switches to Borderless, but the game is in German: lines are read and not
-            // found, and fades keep every picture run short. The capture works, so the language question must get through.
+            // Fades can interrupt every visible run. Reading unmatched lines still points to a language issue.
             var state = SessionCheckModel.Next(default, Seen(black: 300, inFront: 30, blackSeconds: 30, picture: false), Defaults, Playing);
             Assert.AreEqual(SessionCheckKind.FullScreen, state.Kind);
             state = SessionCheckModel.Next(state, Seen(black: 300, inFront: 38, picture: true, pictureSeconds: 8), Defaults, Playing);
@@ -192,8 +182,7 @@ namespace GI_Test
         [TestMethod]
         public void FullScreen_GivesWay_WhenTheSameLineIsReadAgain_ThroughTheRealCounters()
         {
-            // A line is read and missed, the picture goes black for the whole threshold, then the very same line is
-            // read again: the resolver answers from its memo and the miss is not counted twice, yet text was read.
+            // A cached miss still proves text was visible even though the miss counter stays unchanged.
             var e = new SessionEvidence();
             var miss = new SubtitleResolution { Source = ResolutionSource.Matcher, Content = "" };
             var memoMiss = new SubtitleResolution { Source = ResolutionSource.MemoCache, Content = "" };
@@ -219,7 +208,6 @@ namespace GI_Test
         [TestMethod]
         public void ABalloon_WaitsWhileThePlayerIsOnAnotherPage()
         {
-            // The in-game hint card cannot say it here (HintPlannerTests has the rows where it can): the balloon as it always was.
             const GI_Subtitles.Services.Hints.HintCheckAnswer noCard = GI_Subtitles.Services.Hints.HintCheckAnswer.Cannot;
             Assert.AreEqual(GI_Subtitles.Views.SettingsWindow.CheckBalloon.Send, GI_Subtitles.Views.SettingsWindow.BalloonDecision(windowActive: false, startPageInView: false, noCard));
             Assert.AreEqual(GI_Subtitles.Views.SettingsWindow.CheckBalloon.Send, GI_Subtitles.Views.SettingsWindow.BalloonDecision(windowActive: false, startPageInView: true, noCard),
@@ -266,8 +254,6 @@ namespace GI_Test
             Assert.AreEqual(SessionCheckKind.None, Raised(Seen(dialogue: 50, unmatchedRun: 50), stopped));
         }
 
-        // ── Thresholds are data ─────────────────────────────────────────────
-
         [TestMethod]
         public void Thresholds_ComeFromTheProfile_WithDefaults_AndAManifestMayOverrideThem()
         {
@@ -300,8 +286,6 @@ namespace GI_Test
             CollectionAssert.AreEquivalent(new[] { "blackSeconds", "unmatchedReads", "quietSeconds" }, keys);
         }
 
-        // ── The card ────────────────────────────────────────────────────────
-
         private static StartCardInputs Translating(SessionCheckKind check = SessionCheckKind.None, bool firstLine = false) => new()
         {
             Translating = true, Reader = ReaderState.Ready, PackOnDisk = true, SessionCheck = check, FirstLineShown = firstLine,
@@ -321,7 +305,7 @@ namespace GI_Test
                 Assert.IsFalse(StartCardModel.IsGradientAction(s.Action), "the brand gradient stays with start and stop");
                 Assert.IsTrue(StartCardModel.IsTranslating(s.Kind));
             }
-            // The same evidence fits an area in the wrong place for these two; "no dialogue" already leads with it.
+            // Both symptoms can also indicate a misplaced dialogue area.
             Assert.IsTrue(StartCardModel.OffersAreaAsSecondFix(full.Kind) && StartCardModel.OffersAreaAsSecondFix(miss.Kind));
             Assert.IsFalse(StartCardModel.OffersAreaAsSecondFix(quiet.Kind) || StartCardModel.OffersAreaAsSecondFix(StartCardKind.Translating));
         }
@@ -332,7 +316,6 @@ namespace GI_Test
             var limit = StartCardModel.Compute(new StartCardInputs { DeviceLimit = true, Translating = true, SessionCheck = SessionCheckKind.FullScreen });
             Assert.AreEqual(StartCardKind.DeviceLimit, limit.Kind);
 
-            // Not translating: every existing state keeps its place, whatever the check input says.
             var cases = new (StartCardInputs Inputs, StartCardKind Kind)[]
             {
                 (new StartCardInputs { Reader = ReaderState.Ready, PackOnDisk = true }, StartCardKind.Stopped),
@@ -365,7 +348,7 @@ namespace GI_Test
             Assert.AreEqual(StartCardKind.Translating, StartCardModel.Compute(Translating()).Kind);
             Assert.AreEqual(StartCardAction.Stop, StartCardModel.Compute(Translating()).Action);
 
-            // A reader that still reads: without Start here only the shortcut could start translation again.
+            // Without Start the shortcut would be the only way to resume translation.
             Assert.AreEqual(StartCardAction.Start,
                 StartCardModel.Compute(new StartCardInputs { Reader = ReaderState.Failed, ReaderUsable = true, PackOnDisk = true }).Action);
         }
@@ -373,8 +356,7 @@ namespace GI_Test
         [TestMethod]
         public void ACheck_IsNeverLaidOverAProblemTheCardKnows()
         {
-            // Translation "wins" over these on the card (it read Translating before the check existed); with one of
-            // them present, advice about the game's language or the area would point the player the wrong way.
+            // These conditions make language or area advice misleading even while translation is active.
             var problems = new[]
             {
                 new StartCardInputs { Translating = true, Reader = ReaderState.Unavailable, PackOnDisk = true, SessionCheck = SessionCheckKind.FullScreen },
@@ -433,16 +415,14 @@ namespace GI_Test
             Assert.IsFalse(StartCardModel.Compute(inputs).ShowRegionAutoSetNote);
         }
 
-        // ── The counters ────────────────────────────────────────────────────
-
         [TestMethod]
         public void Evidence_CountsTimeInFront_FromFrameToFrame_AndDropsLongGaps()
         {
             var e = new SessionEvidence();
             long t = 1_000_000;
-            for (int i = 0; i <= 100; i++) e.OnGameFrame(black: false, t + i * 100);   // 10 s of frames
+            for (int i = 0; i <= 100; i++) e.OnGameFrame(black: false, t + i * 100);
             Assert.AreEqual(10.0, e.Snapshot().InFrontSeconds, 0.001);
-            e.OnGameFrame(black: false, t + 10_000 + 600_000);   // back after ten minutes in another window
+            e.OnGameFrame(black: false, t + 10_000 + 600_000);
             Assert.AreEqual(10.0, e.Snapshot().InFrontSeconds, 0.001, "the gap is not time in front");
             e.OnGameFrame(black: false, t + 10_000 + 600_100);
             Assert.AreEqual(10.1, e.Snapshot().InFrontSeconds, 0.001);
@@ -473,9 +453,9 @@ namespace GI_Test
             // Two loading screens with another window in between are not one black run.
             var e = new SessionEvidence();
             long t = 50_000;
-            for (int i = 0; i <= 180; i++) e.OnGameFrame(black: true, t + i * 100);             // 18 s black
-            long back = t + 18_000 + 5_000;                                                      // five seconds away
-            for (int i = 0; i <= 120; i++) e.OnGameFrame(black: true, back + i * 100);          // 12 s black
+            for (int i = 0; i <= 180; i++) e.OnGameFrame(black: true, t + i * 100);
+            long back = t + 18_000 + 5_000;
+            for (int i = 0; i <= 120; i++) e.OnGameFrame(black: true, back + i * 100);
             var s = e.Snapshot();
             Assert.AreEqual(12.0, s.BlackSeconds, 0.001);
             Assert.AreEqual(30.0, s.InFrontSeconds, 0.001);
@@ -483,7 +463,6 @@ namespace GI_Test
             for (int i = 121; i <= 300; i++) e.OnGameFrame(black: true, back + i * 100);
             Assert.AreEqual(SessionCheckKind.FullScreen, Raised(e.Snapshot(), Playing));
 
-            // The picture run is counted the same way, and a black frame ends it.
             var p = new SessionEvidence();
             for (int i = 0; i <= 100; i++) p.OnGameFrame(black: false, t + i * 100);
             Assert.AreEqual(10.0, p.Snapshot().PictureSeconds, 0.001);
@@ -511,7 +490,7 @@ namespace GI_Test
         {
             var e = new SessionEvidence();
             e.OnRead(ReadOutcome.Unmatched, "Guten Tag, Reisender.");
-            e.OnRead(ReadOutcome.Unmatched, "Guten Tag, Reisender.");          // the same line read again: once
+            e.OnRead(ReadOutcome.Unmatched, "Guten Tag, Reisender.");
             e.OnRead(ReadOutcome.Unmatched, "Was fuehrt dich hierher?");
             e.OnRead(ReadOutcome.Ignored, "Lv. 90");
             e.OnRead(ReadOutcome.NoText, "");
@@ -541,8 +520,6 @@ namespace GI_Test
             Assert.AreEqual(SessionCheckKind.NoMatch, Raised(e.Snapshot(), Playing));
         }
 
-        // ── What a read counts as ───────────────────────────────────────────
-
         [TestMethod]
         public void Classify_OnlyASpeakerWithASentence_IsALineThePackShouldHave()
         {
@@ -570,11 +547,7 @@ namespace GI_Test
                 "a remembered miss was counted when it was first read");
         }
 
-        /// <summary>
-        /// The Genshin trap: the evidence gate refuses map, menu and item text on purpose. A long visit to the menus
-        /// (pack text refused as not dialogue, labels, numbers, the same panels seen again from the resolver's memo)
-        /// must never look like "reads text but finds no line".
-        /// </summary>
+        // Genshin deliberately rejects menu and item text. Repeated visits must not trigger language advice.
         [TestMethod]
         public void AGenshinMenuVisit_NeverRaisesTheLanguageQuestion()
         {
@@ -590,10 +563,10 @@ namespace GI_Test
             {
                 Read("A sword that once belonged to a wandering knight.", "Favonius Sword", notDialogue);   // item text, gold name
                 Read("Weapons Artifacts Character Development Items Food Materials", "", headerMiss);        // merged tab labels
-                Read($"Mora {visit},345,678", "", default, ui: true);                                        // numbers
+                Read($"Mora {visit},345,678", "", default, ui: true);
                 Read("Enhance", "Lock", miss);                                                               // a button under a gold word
-                Read("A sword that once belonged to a wandering knight.", "Favonius Sword", memoMiss);       // the same panel again
-                Read($"Obtained from the event shop of version {visit}.", "", headerMiss);                   // a sentence, no speaker
+                Read("A sword that once belonged to a wandering knight.", "Favonius Sword", memoMiss);
+                Read($"Obtained from the event shop of version {visit}.", "", headerMiss);
             }
             var s = e.Snapshot();
             Assert.AreEqual(0, s.UnmatchedRun);
@@ -602,8 +575,6 @@ namespace GI_Test
             Assert.AreEqual(180, s.TextReads);
             Assert.AreEqual(SessionCheckKind.None, Raised(s with { InFrontSeconds = 900 }, Playing));
         }
-
-        // ── Black frames ────────────────────────────────────────────────────
 
         [TestMethod]
         public void FrameBlackness_ABlockedCaptureIsBlack_AnyPictureIsNot()
@@ -624,8 +595,6 @@ namespace GI_Test
             Assert.IsTrue(FrameBlackness.IsBlack(null));
         }
 
-        // ── Strings ─────────────────────────────────────────────────────────
-
         private static readonly string[] NewKeys =
         {
             "shell_Card_FullScreen", "shell_Card_FullScreen_Detail", "shell_Card_NoMatch", "shell_Card_NoMatch_Detail",
@@ -633,7 +602,7 @@ namespace GI_Test
             "shell_Action_ShowHow", "shell_Action_LanguageGuide", "shell_Action_CheckArea",
         };
 
-        /// <summary>L("key") resolves at runtime, so the build's XAML check does not see a missing key: this does.</summary>
+        // Runtime string lookups bypass the XAML build check.
         [TestMethod]
         public void EverySentence_IsInBothDictionaries_AndSpeaksToPlayers()
         {

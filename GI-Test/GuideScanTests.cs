@@ -9,6 +9,8 @@ namespace GI_Test
     [TestClass]
     public class GuideScanTests
     {
+        internal static QuestGuide[] Guides(string body) => QuestGuides.Parse(body, "genshin", "genshin-impact");
+
         internal const string Feed = """
             {"schema":1,"game":"genshin","quests":[
               {"title":"With You","aliases":[],"en":"/quests/genshin-impact/with-you/","pl":"/pl/questy/genshin-impact/with-you/",
@@ -110,7 +112,7 @@ namespace GI_Test
         [TestMethod]
         public void MatchesDistinctiveObjectivesAndPreservesUnknownRewardsAndLanguageFallback()
         {
-            var quests = QuestGuides.Parse(Feed);
+            var quests = Guides(Feed);
             var polish = GuideScan.Quests(quests, ["Udaj sie na wyspe Amakane (0/1)"]).Single();
             Assert.AreEqual(60, polish.Primogems);
             Assert.AreEqual(polish, GuideScan.Quests(quests, ["Go to Amakane", "Island"]).Single());
@@ -126,22 +128,22 @@ namespace GI_Test
         public void PolishTitlesAreOptionalAndDoNotMaskAliasesOrCollisions()
         {
             string localized = Feed.Replace("\"aliases\":[]", "\"titlePl\":\"Miasto Wolności\",\"aliases\":[\"City of Freedom\"]");
-            var quests = QuestGuides.Parse(localized);
+            var quests = Guides(localized);
             Assert.AreEqual(2, GuideScan.Quests(quests, ["Miasto Wolnosci"]).Count);
             Assert.AreEqual("Miasto Wolności (With You)", quests[0].Label(true));
             Assert.AreEqual("With You", quests[0].Label(false));
             Assert.AreEqual("Miasto Wolności (Woven Wishes) (EN)", quests[1].Label(true));
-            Assert.AreEqual("Woven Wishes (EN)", QuestGuides.Parse(Feed)[1].Label(true));
+            Assert.AreEqual("Woven Wishes (EN)", Guides(Feed)[1].Label(true));
             Assert.AreEqual(2, GuideScan.Quests(quests, ["City of Freedom"]).Count);
             Assert.AreEqual(0, GuideScan.Quests(quests, ["Prolog Miasto Wolności"]).Count);
             Assert.AreEqual(1, GuideScan.Quests(quests, ["With You"]).Count);
-            Assert.AreEqual(0, GuideScan.Quests(QuestGuides.Parse(Feed), ["Miasto Wolności"]).Count);
+            Assert.AreEqual(0, GuideScan.Quests(Guides(Feed), ["Miasto Wolności"]).Count);
         }
 
         [TestMethod]
         public void StepLinksRequireOneRecognizedObjectiveAndAnExplicitStep()
         {
-            var q = QuestGuides.Parse(Feed.Replace("\"en\":\"Go to", "\"step\":1,\"en\":\"Go to"))[0];
+            var q = Guides(Feed.Replace("\"en\":\"Go to", "\"step\":1,\"en\":\"Go to"))[0];
             const string goal = "Go to Amakane Island";
             Assert.AreEqual(q.Url(false) + "#s1", GuideScan.Quests([q], [goal]).Single().Url(false));
             Assert.AreEqual(q.Url(true), GuideScan.Quests([q], ["With You"]).Single().Url(true));
@@ -168,7 +170,7 @@ namespace GI_Test
         [TestMethod]
         public void ChapterUsesExactBilingualTitleOrMoreSpecificObjectiveInTheSamePart()
         {
-            var quests = QuestGuides.Parse(Chain);
+            var quests = Guides(Chain);
             var q = quests.Single();
             string Link(params string[] labels) => GuideScan.Quests(quests, labels).Single().Url(true);
             Assert.AreEqual(q.Url(false) + "#s4", Link(Device));
@@ -182,7 +184,7 @@ namespace GI_Test
         [TestMethod]
         public void WrappedAndSeparateChapterLabelsIdentifyThePartEvenBesideTheGuideTitle()
         {
-            var quests = QuestGuides.Parse(Chain);
+            var quests = Guides(Chain);
             int? Step(params string[] labels) => GuideScan.Quests(quests, labels).Single().MatchedStep;
             Assert.AreEqual(4, Step("Tatara Tales:", "Purification Device"));
             Assert.AreEqual(4, Step("Tatara Tales: Urzadzenie", "oczyszczajace"));
@@ -195,8 +197,8 @@ namespace GI_Test
         [TestMethod]
         public void ASharedChapterLabelOnlyBlocksAnchorsDependingOnThatLabel()
         {
-            var chain = QuestGuides.Parse(Chain).Single();
-            var other = QuestGuides.Parse(Feed)[0] with { Objectives = [new("Go to Amakane Island", null, 1)] };
+            var chain = Guides(Chain).Single();
+            var other = Guides(Feed)[0] with { Objectives = [new("Go to Amakane Island", null, 1)] };
             var separate = GuideScan.Quests([chain, other], [Device, "Go to Amakane Island"]);
             Assert.AreEqual(4, separate.Single(q => q.En == chain.En).MatchedStep);
             Assert.AreEqual(1, separate.Single(q => q.En == other.En).MatchedStep);
@@ -214,8 +216,8 @@ namespace GI_Test
         [TestMethod]
         public void WrappedSharedNamesKeepBothGuidesAndDoNotPickTheChapter()
         {
-            var chain = QuestGuides.Parse(Chain).Single();
-            var other = QuestGuides.Parse(Feed)[0] with { Objectives = [new("Go to Amakane Island", null, 1)] };
+            var chain = Guides(Chain).Single();
+            var other = Guides(Feed)[0] with { Objectives = [new("Go to Amakane Island", null, 1)] };
             foreach (var competing in new[] { other with { Aliases = [Device] }, other with { Title = Device }, other with { TitlePl = Device } })
             {
                 foreach (string[] lines in new[] { new[] { Device }, new[] { "Tatara Tales:", "Purification Device" } })
@@ -233,8 +235,8 @@ namespace GI_Test
         [TestMethod]
         public void OnlyVisibleIndependentEvidenceCanDisambiguateASharedChapter()
         {
-            var chain = QuestGuides.Parse(Chain).Single();
-            var other = QuestGuides.Parse(Feed)[0] with { Aliases = [Device] };
+            var chain = Guides(Chain).Single();
+            var other = Guides(Feed)[0] with { Aliases = [Device] };
             const string translation = "Tatara Tales: Urządzenie oczyszczające";
             int? Step(QuestGuide q, QuestGuide rival, params string[] labels)
                 => GuideScan.Quests([q, rival], labels).Single(m => m.En == q.En).MatchedStep;
@@ -250,9 +252,9 @@ namespace GI_Test
         {
             // The rival's objective names the chain's chapter and, in Polish, one of the chain's aliases.
             const string alias = "Purification Device Investigation";
-            var chain = QuestGuides.Parse(Chain).Single();
+            var chain = Guides(Chain).Single();
             chain = chain with { Aliases = [.. chain.Aliases, alias] };
-            var rival = QuestGuides.Parse(Feed)[0] with { Objectives = [new(Device, alias, 1)] };
+            var rival = Guides(Feed)[0] with { Objectives = [new(Device, alias, 1)] };
             var both = GuideScan.Quests([chain, rival], [Device, alias]);
             Assert.AreEqual(2, both.Count);
             Assert.IsTrue(both.All(q => q.MatchedStep == null));
@@ -261,7 +263,7 @@ namespace GI_Test
         [TestMethod]
         public void ConflictsRepeatedObjectivesAndOverlappingChapterNamesKeepTheGuideAtTheTop()
         {
-            var quests = QuestGuides.Parse(Chain);
+            var quests = Guides(Chain);
             string Link(params string[] labels) => GuideScan.Quests(quests, labels).Single().Url(false);
             string top = quests.Single().Url(false);
             Assert.AreEqual(top, Link(Device, Data));
@@ -272,11 +274,11 @@ namespace GI_Test
             Assert.AreEqual(top, Link(Data, "Collect three Crystal Marrow"));
             Assert.AreEqual(top, Link(Data, "Report back to Xavier"));
             Assert.AreEqual(top, Link(Device, "Collect three Crystal Marrow", "Retrieve the beacon"));
-            var collision = QuestGuides.Parse(Chain.Replace("Tatara Tales: Zbieranie danych", Device));
+            var collision = Guides(Chain.Replace("Tatara Tales: Zbieranie danych", Device));
             Assert.AreEqual(top, GuideScan.Quests(collision, [Device]).Single().Url(false));
             var sameTitle = quests[0] with { Title = Device };
             Assert.AreEqual(top, GuideScan.Quests([sameTitle], [Device]).Single().Url(false));
-            var other = QuestGuides.Parse(Feed)[0] with { Aliases = [Device] };
+            var other = Guides(Feed)[0] with { Aliases = [Device] };
             var hits = GuideScan.Quests([quests[0], other], [Device]);
             Assert.AreEqual(2, hits.Count);
             Assert.IsTrue(hits.All(hit => hit.MatchedStep == null));
@@ -287,7 +289,7 @@ namespace GI_Test
         {
             foreach (string step in new[] { "null", "-1", "1", "7", "1001", "4.5", "\"4\"" })
             {
-                var quests = QuestGuides.Parse(Chain.Replace("oczyszczające\",\"step\":4", "oczyszczające\",\"step\":" + step));
+                var quests = Guides(Chain.Replace("oczyszczające\",\"step\":4", "oczyszczające\",\"step\":" + step));
                 Assert.IsNull(quests.Single().Chapters);
                 Assert.IsNull(GuideScan.Quests(quests, [Device]).Single().MatchedStep);
             }
@@ -316,7 +318,7 @@ namespace GI_Test
 
             static void Check(string body)
             {
-                var quests = QuestGuides.Parse(body);
+                var quests = Guides(body);
                 Assert.IsNull(quests.Single().Chapters);
                 Assert.IsNull(GuideScan.Quests(quests, [Device]).Single().MatchedStep);
                 Assert.AreEqual(5, GuideScan.Quests(quests, ["Collect three Crystal Marrow"]).Single().MatchedStep);
@@ -328,7 +330,7 @@ namespace GI_Test
         {
             string path = Environment.GetEnvironmentVariable("KAPTION_TEST_QUEST_FEED");
             if (string.IsNullOrEmpty(path)) Assert.Inconclusive("Set KAPTION_TEST_QUEST_FEED to the public built index.");
-            var quests = QuestGuides.Parse(System.IO.File.ReadAllText(path));
+            var quests = Guides(System.IO.File.ReadAllText(path));
             Assert.IsTrue(quests.Length > 0);
             if (Environment.GetEnvironmentVariable("KAPTION_TEST_REQUIRE_CHAPTERS") == "1")
                 Assert.IsTrue(quests.Any(q => q.Chapters is { Length: > 0 }));
@@ -366,10 +368,10 @@ namespace GI_Test
         public void RejectsWrongFeedsAndUntrustedLinks()
         {
             foreach (var bad in new[] { "//example.org/", "/quests/genshin-impact/../", "/quests/genshin-impact/%2f/", "/quests/genshin-impact/x/?q=a" })
-                Assert.AreEqual(0, QuestGuides.Parse(Feed.Replace("/quests/genshin-impact/with-you/", bad)).Length);
-            Assert.AreEqual(0, QuestGuides.Parse(Feed.Replace("genshin", "zzz")).Length);
-            Assert.AreEqual(0, QuestGuides.Parse(Feed.Replace("schema\":1", "schema\":2")).Length);
-            Assert.AreEqual(0, QuestGuides.Parse("{").Length);
+                Assert.AreEqual(0, Guides(Feed.Replace("/quests/genshin-impact/with-you/", bad)).Length);
+            Assert.AreEqual(0, Guides(Feed.Replace("genshin", "zzz")).Length);
+            Assert.AreEqual(0, Guides(Feed.Replace("schema\":1", "schema\":2")).Length);
+            Assert.AreEqual(0, Guides("{").Length);
         }
     }
 }

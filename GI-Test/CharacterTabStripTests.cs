@@ -10,7 +10,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The section tab row when it is wider than the page: chevrons, edge fades, the active tab in view.</summary>
     [TestClass]
     public class CharacterTabStripTests
     {
@@ -45,7 +44,6 @@ namespace GI_Test
                 HorizontalOverflow.Refresh(sv);
                 Assert.IsTrue(HorizontalOverflow.GetCanScrollRight(sv), "a chevron press goes back");
 
-                // A row that fits: no chevrons, no fade.
                 var fits = new ScrollViewer { Content = new Border { Width = 120, Height = 20 },
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
                 HorizontalOverflow.SetIsEnabled(fits, true);
@@ -104,8 +102,7 @@ namespace GI_Test
         [TestMethod]
         public void RedrawnPage_KeepsTheReadingPosition()
         {
-            // The Characters tab redraws the page when images arrive; the new view must not clamp a deep offset to the
-            // height of its first (eager) sections.
+            // Image loading rebuilds the page. Clamping before deferred sections load loses the scroll position.
             RenderTestKit.RunSta(() =>
             {
                 string dir = Path.Combine(RenderTestKit.RepoRoot(), "tools", "out", "genshin");

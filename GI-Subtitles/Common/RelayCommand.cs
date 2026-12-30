@@ -3,15 +3,13 @@ using System.Windows.Input;
 
 namespace GI_Subtitles.Common
 {
-    /// <summary>
-    /// Relay command implementation for MVVM pattern
-    /// </summary>
     public class RelayCommand : ICommand
     {
         private readonly Action _execute;
         private readonly Func<bool> _canExecute;
 
-        public event EventHandler CanExecuteChanged;
+        // CanExecute never changes, so no subscriber needs to be retained.
+        public event EventHandler CanExecuteChanged { add { } remove { } }
 
         public RelayCommand(Action execute, Func<bool> canExecute = null)
         {
@@ -23,10 +21,6 @@ namespace GI_Subtitles.Common
 
         public void Execute(object parameter) => _execute();
 
-        public void RaiseCanExecuteChanged()
-        {
-            CanExecuteChanged?.Invoke(this, EventArgs.Empty);
-        }
     }
 }
 

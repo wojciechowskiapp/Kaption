@@ -7,31 +7,8 @@ using GI_Subtitles.Services.Network;
 namespace GI_Subtitles.Services.Security
 {
     /// <summary>
-    /// AES-256-CBC + HMAC-SHA256 file protection with server-issued device
-    /// secret. The upstream secret is the 32-byte <c>DeviceSecret</c> issued
-    /// by <c>POST /api/app/file-protection-key</c> (persisted DPAPI-wrapped
-    /// in <c>activation.dat</c>) combined with the local
-    /// <see cref="MachineFingerprint"/>.
-    ///
-    /// A stolen <c>.gisub</c> from machine A cannot be decrypted on machine B
-    /// because the machine fingerprint is mixed into PBKDF2. Publishing the
-    /// desktop source reveals nothing usable: the secret lives per-device in
-    /// the backend D1 and never appears in source.
-    ///
-    /// On-disk format: writes <see cref="ProtectedFileFormat.HeaderVersion2ServerKey"/>
-    /// (header byte = 2) for the CBC bulk-encrypt path. Also issues v3
-    /// (AES-CTR + per-block HMAC, mmap-friendly) for the matcher-blob path
-    /// by delegating to the key-source-agnostic <see cref="AesCtrFileProtection"/>
-    /// with ServerKey-derived keys.
-    ///
-    /// Reads only v2 and v3 — files written under the retired v1 (embedded
-    /// AppSecret) scheme are not decryptable here and should be detected
-    /// upstream and force-deleted so the next sync re-encrypts under v2/v3.
-    ///
-    /// Source-available stance: this is the only file-protection service
-    /// in the tree. Nothing usable to a source reader leaks because the
-    /// upstream secret lives per-device in the backend D1 and is fetched
-    /// at first launch via <c>POST /api/app/file-protection-key</c>.
+    /// Bind v2 files to the server's 32-byte device secret and the local fingerprint. The secret stays under DPAPI.
+    /// Startup removes unsupported v1 and v3 files so sync can replace them.
     /// </summary>
     public sealed class ServerKeyFileProtectionService : IFileProtectionService
     {
@@ -45,42 +22,34 @@ namespace GI_Subtitles.Services.Security
         private const int KeySizeBytes = 32; // AES-256
         private const int IvSizeBytes = 16;
 
-        // Function returns the activation row at the moment it's called.
-        // Indirection lets callers swap the source (production, tests).
         private readonly Func<ActivationData> _loadActivation;
         private readonly Pbkdf2Sha256 _kdf;
+
+        // Reuse keys across the ten services created at startup.
+        // Derivation can take 250 ms on a slow PC.
+        private sealed record DerivedKeys(byte[] Source, int Iterations, byte[] EncryptionKey, byte[] HmacKey);
+        private static volatile DerivedKeys _lastDerived;
 
         private readonly object _keyLock = new object();
         private byte[] _encryptionKey;
         private byte[] _hmacKey;
-        private long _derivedFromIssuedAtUnixMs;   // matches activation field; lets us re-derive on rotation
+        private long _derivedFromIssuedAtUnixMs;   // issuance time detects secret rotation
 
-        /// <summary>
-        /// Production constructor. Reads the activation row from
-        /// <see cref="ActivationStore.Load"/> on every key derivation —
-        /// rotation handled by checking the issued-at timestamp.
-        /// </summary>
         public ServerKeyFileProtectionService()
             : this(ActivationStore.Load)
         {
         }
 
-        /// <summary>Test-friendly constructor. <paramref name="activationLoader"/> may return null.</summary>
         public ServerKeyFileProtectionService(Func<ActivationData> activationLoader)
             : this(activationLoader, Pbkdf2Sha256.Shared)
         {
         }
 
-        /// <summary>Tests pass their own <paramref name="kdf"/> to stand in for a broken OS key derivation.</summary>
         internal ServerKeyFileProtectionService(Func<ActivationData> activationLoader, Pbkdf2Sha256 kdf)
         {
             _loadActivation = activationLoader ?? throw new ArgumentNullException(nameof(activationLoader));
             _kdf = kdf ?? throw new ArgumentNullException(nameof(kdf));
         }
-
-        // ─────────────────────────────────────────────────────────────────
-        //  Public encrypt path — always emits v2.
-        // ─────────────────────────────────────────────────────────────────
 
         public void EncryptFile(string plaintextPath, string encryptedPath)
         {
@@ -138,14 +107,10 @@ namespace GI_Subtitles.Services.Security
             }
             catch
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* best effort */ }
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                 throw;
             }
         }
-
-        // ─────────────────────────────────────────────────────────────────
-        //  Public decrypt path — auto-routes by header version.
-        // ─────────────────────────────────────────────────────────────────
 
         public MemoryStream DecryptToStream(string encryptedPath)
         {
@@ -174,8 +139,8 @@ namespace GI_Subtitles.Services.Security
                 throw new CryptographicException(
                     "HMAC verification failed — file tampered or encrypted on a different machine");
 
-            // Decrypted over the ciphertext, so a pack takes its own size once. The overloads that return an array, and
-            // TransformFinalBlock, borrow pack-sized buffers from the shared pool, which keeps them (128 MB each for Genshin).
+            // Decrypt in place to avoid retaining pack-sized arrays in
+            // the shared pool (128 MB each for Genshin).
             using var aes = Aes.Create();
             aes.Key = _encryptionKey;
             int length = aes.DecryptCbc(payload, iv, payload, PaddingMode.PKCS7);
@@ -184,19 +149,8 @@ namespace GI_Subtitles.Services.Security
 
         public Stream OpenDecryptStream(string encryptedPath)
         {
-            // True streaming decrypt — bounded peak memory regardless of
-            // file size. Required for the matcher load path which can be
-            // 25+ MB per file; materialising the whole plaintext into a
-            // MemoryStream adds ~payload-size to peak working set.
-            //
-            // Two-pass design preserves Encrypt-then-MAC semantics:
-            //   Pass 1 — re-open the file, stream the ciphertext through
-            //            HMAC-SHA256 in 64 KB chunks, compare to stored HMAC.
-            //   Pass 2 — re-open, seek past header, return a CryptoStream
-            //            wrapping the FileStream. Reads flow disk → AES → caller.
-            //
-            // ServerKey reads v2 only; v1 files are wiped at startup, v3
-            // goes through OpenDecryptStreamV3.
+            // Authenticate in 64 KB chunks before exposing plaintext.
+            // Two passes avoid buffering a 25+ MB matcher file.
             if (!File.Exists(encryptedPath))
                 throw new FileNotFoundException("Encrypted file not found", encryptedPath);
 
@@ -211,8 +165,7 @@ namespace GI_Subtitles.Services.Security
             if (fileLength < ProtectedFileFormat.HeaderSize)
                 throw new InvalidDataException("File too short to be a valid .gisub file");
 
-            // Pass 1: HMAC-verify in chunks. OS page cache keeps this read
-            // hot for pass 2, so the cost is mostly the AES throughput.
+            // The OS page cache usually serves the second pass.
             byte[] iv;
             byte[] storedHmac;
             using (var verifyStream = new FileStream(
@@ -237,9 +190,6 @@ namespace GI_Subtitles.Services.Security
                 }
             }
 
-            // Pass 2: return CryptoStream over a fresh FileStream seeked
-            // past the header. HMAC is authenticated above so any plaintext
-            // the caller reads is trustworthy.
             FileStream cipherStream = null;
             ICryptoTransform decryptor = null;
             Aes aes = null;
@@ -267,16 +217,15 @@ namespace GI_Subtitles.Services.Security
             }
             catch
             {
-                try { decryptor?.Dispose(); } catch { /* best-effort */ }
-                try { aes?.Dispose(); } catch { /* best-effort */ }
-                try { cipherStream?.Dispose(); } catch { /* best-effort */ }
+                try { decryptor?.Dispose(); } catch { }
+                try { aes?.Dispose(); } catch { }
+                try { cipherStream?.Dispose(); } catch { }
                 throw;
             }
         }
 
-        // Wrapper that disposes the underlying CryptoStream + ICryptoTransform + Aes
-        // when disposed. CryptoStream.Dispose doesn't touch its transform, so we
-        // have to hold them and reap on dispose.
+        // CryptoStream leaves its transform undisposed.
+        // The wrapper owns both the transform and AES instance.
         private sealed class DisposingCryptoStream : Stream
         {
             private readonly CryptoStream _inner;
@@ -315,9 +264,9 @@ namespace GI_Subtitles.Services.Security
                 _disposed = true;
                 if (disposing)
                 {
-                    try { _inner.Dispose(); } catch { /* best-effort */ }
-                    try { _transform.Dispose(); } catch { /* best-effort */ }
-                    try { _aes.Dispose(); } catch { /* best-effort */ }
+                    try { _inner.Dispose(); } catch { }
+                    try { _transform.Dispose(); } catch { }
+                    try { _aes.Dispose(); } catch { }
                 }
                 base.Dispose(disposing);
             }
@@ -331,35 +280,15 @@ namespace GI_Subtitles.Services.Security
             using (var source = new FileStream(plaintextPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: false))
             using (var sink = OpenEncryptStream(encryptedPath))
             {
-                // 16 KB copy buffer keeps peak RAM bounded; the underlying
-                // CryptoStream + HmacForwardingStream are block-oriented
-                // and won't benefit from a larger buffer past ~64 KB.
+                // A 16 KB buffer bounds memory. Block streams gain little beyond about 64 KB.
                 source.CopyTo(sink, 16 * 1024);
 
-                // Two-phase commit: only call Complete() when CopyTo finished
-                // successfully. An exception unwinds past this point and the
-                // `using` disposes sink WITHOUT a Complete() call, which reaps
-                // the .tmp and leaves no half-written .gisub behind.
+                // Commit only after a successful copy.
+                // Otherwise disposal removes the incomplete temporary file.
                 sink.Complete();
             }
         }
 
-        /// <summary>
-        /// Returns a write-only stream that encrypts what is written into it
-        /// and materialises a v2 (server-key) <c>.gisub</c> file at
-        /// <paramref name="encryptedPath"/> on <see cref="EncryptingStream.Complete"/>.
-        ///
-        /// Pipeline layout — outer <see cref="CryptoStream"/> for AES-256-CBC,
-        /// middle <see cref="HmacForwardingStream"/> taps post-AES bytes
-        /// into HMAC-SHA256, inner <see cref="FileStream"/> writes to .tmp.
-        /// On Complete we patch the real HMAC into
-        /// <see cref="ProtectedFileFormat.HmacOffset"/> and atomically rename.
-        /// Disposing without first calling Complete reaps the .tmp.
-        ///
-        /// Required for <c>DictionarySync</c>'s streaming re-encryption path
-        /// (downloaded `.gisub-dist` → machine-bound `.gisub`) once Phase B
-        /// flips <c>FileProtectionFactory</c> to ServerKey.
-        /// </summary>
         public EncryptingStream OpenEncryptStream(string encryptedPath)
         {
             if (string.IsNullOrEmpty(encryptedPath))
@@ -384,16 +313,14 @@ namespace GI_Subtitles.Services.Security
                     tmpPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                     65536, useAsync: false);
 
-                // v2 header: magic + version=2 + category + IV + 32-byte placeholder HMAC.
-                // The placeholder is overwritten on Complete() once the body's HMAC tag
-                // is known. WriteHeaderVersion is required — WriteHeader defaults to v1.
+                // WriteHeader defaults to v1.
+                // Request v2 explicitly and reserve 32 bytes for the final tag.
                 byte[] placeholderHmac = new byte[32];
                 ProtectedFileFormat.WriteHeaderVersion(
                     fileStream, iv, placeholderHmac, category,
                     ProtectedFileFormat.HeaderVersion2ServerKey);
 
-                // HMAC tap: ciphertext is fed to HMAC and forwarded to disk in one pass.
-                // Realises Encrypt-then-MAC because only post-AES bytes flow through.
+                // Authenticate only ciphertext by placing the HMAC stream below AES.
                 hmacStream = new HmacForwardingStream(fileStream, _hmacKey);
 
                 aes = Aes.Create();
@@ -404,8 +331,7 @@ namespace GI_Subtitles.Services.Security
                 aes.IV = iv;
 
                 var encryptor = aes.CreateEncryptor();
-                // leaveOpen:true keeps hmacStream alive after CryptoStream.Dispose so
-                // EncryptingWriteStream can still seek/patch the FileStream below it.
+                // Keep the stream open until the writer has patched the header.
                 cryptoStream = new CryptoStream(hmacStream, encryptor, CryptoStreamMode.Write, leaveOpen: true);
 
                 return new EncryptingWriteStream(
@@ -414,15 +340,14 @@ namespace GI_Subtitles.Services.Security
             }
             catch
             {
-                try { cryptoStream?.Dispose(); } catch { /* ignore */ }
-                try { hmacStream?.Dispose(); } catch { /* ignore */ }
-                try { aes?.Dispose(); } catch { /* ignore */ }
-                try { fileStream?.Dispose(); } catch { /* ignore */ }
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { /* ignore */ }
+                try { cryptoStream?.Dispose(); } catch { }
+                try { hmacStream?.Dispose(); } catch { }
+                try { aes?.Dispose(); } catch { }
+                try { fileStream?.Dispose(); } catch { }
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
                 throw;
             }
         }
-
 
         public bool IsEncrypted(string filePath) =>
             ProtectedFileFormat.HasMagicHeader(filePath);
@@ -434,55 +359,6 @@ namespace GI_Subtitles.Services.Security
             string name = Path.GetFileNameWithoutExtension(originalPath);
             return Path.Combine(dir ?? "", name + ".gisub");
         }
-
-        // ─────────────────────────────────────────────────────────────────
-        //  v3 (AES-CTR + per-block HMAC, mmap-friendly) — same ServerKey-
-        //  derived encryption + HMAC keys as the v2 CBC path. The low-level
-        //  AesCtrFileProtection helper is key-source-agnostic; we just hand
-        //  it our derived keys.
-        // ─────────────────────────────────────────────────────────────────
-
-        public Stream OpenDecryptStreamV3(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                throw new ArgumentException("path required", nameof(path));
-            if (!ProtectedFileFormatV3.HasV3Header(path))
-                throw new InvalidOperationException("File is not a v3 .gisub: " + path);
-
-            EnsureKeys();
-            return AesCtrFileProtection.OpenDecryptStream(path, _encryptionKey, _hmacKey);
-        }
-
-        public IMmapDecryptor OpenMmapDecryptor(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                throw new ArgumentException("path required", nameof(path));
-            if (!ProtectedFileFormatV3.HasV3Header(path))
-                throw new InvalidOperationException("File is not a v3 .gisub: " + path);
-
-            EnsureKeys();
-            return AesCtrFileProtection.OpenMmapDecryptor(path, _encryptionKey, _hmacKey);
-        }
-
-        public void EncryptStreamToV3(Stream source, long plaintextLength, string encryptedPath)
-        {
-            if (source == null)
-                throw new ArgumentNullException(nameof(source));
-            if (plaintextLength < 0)
-                throw new ArgumentOutOfRangeException(nameof(plaintextLength));
-            if (string.IsNullOrEmpty(encryptedPath))
-                throw new ArgumentException("encryptedPath required", nameof(encryptedPath));
-
-            EnsureKeys();
-            var category = (ProtectedFileFormatV3.FileCategory)(byte)DetectCategory(encryptedPath);
-            AesCtrFileProtection.EncryptStreamToV3(
-                source, plaintextLength, encryptedPath,
-                category, _encryptionKey, _hmacKey);
-        }
-
-        // ─────────────────────────────────────────────────────────────────
-        //  Key derivation
-        // ─────────────────────────────────────────────────────────────────
 
         private void EnsureKeys()
         {
@@ -516,19 +392,21 @@ namespace GI_Subtitles.Services.Security
         {
             byte[] machineId = MachineFingerprint.GetFingerprint();
 
-            // Combined input: device secret || machine fingerprint. The
-            // device secret gives "this app, this device, this user" — the
-            // fingerprint adds the per-machine binding that survives a
-            // stolen activation.dat.
+            // Append the machine fingerprint so a copied activation
+            // alone cannot unlock files on another PC.
             byte[] combined = new byte[deviceSecret.Length + machineId.Length];
             Buffer.BlockCopy(deviceSecret, 0, combined, 0, deviceSecret.Length);
             Buffer.BlockCopy(machineId, 0, combined, deviceSecret.Length, machineId.Length);
 
-            // PBKDF2-SHA256 (server algorithm string says SHA-256). Legacy
-            // SHA-1 v1 files are no longer readable; the startup sweep in
-            // App.WipeLegacyProtectedCacheFiles deletes them so the next
-            // sync re-encrypts under SHA-256 / v2. Pbkdf2Sha256 falls back to
-            // managed code with the same bytes when Windows' derivation fails.
+            // The server requires PBKDF2-SHA256.
+            // The managed fallback must derive identical bytes.
+            byte[] source = SHA256.HashData(combined);
+            if (_kdf == Pbkdf2Sha256.Shared && _lastDerived is { } last && last.Iterations == iterations && last.Source.AsSpan().SequenceEqual(source))
+            {
+                Array.Clear(combined, 0, combined.Length);
+                (_encryptionKey, _hmacKey) = (last.EncryptionKey, last.HmacKey);
+                return;
+            }
             byte[] encryptionKey = _kdf.Derive(combined, machineId, iterations, KeySizeBytes);
 
             byte[] hmacSaltFull = new byte[machineId.Length + HmacSalt.Length];
@@ -537,14 +415,13 @@ namespace GI_Subtitles.Services.Security
 
             byte[] hmacKey = _kdf.Derive(combined, hmacSaltFull, iterations, KeySizeBytes);
 
-            // Published only once both exist, so a failed derivation leaves no half-set pair behind.
+            // Publish the pair together so a failed derivation
+            // cannot expose partially initialized keys.
             _encryptionKey = encryptionKey;
             _hmacKey = hmacKey;
+            if (_kdf == Pbkdf2Sha256.Shared) _lastDerived = new DerivedKeys(source, iterations, encryptionKey, hmacKey);
 
-            // Defence against accidental disclosure: the combined buffer is
-            // about to be GC'd; explicitly clear it so a heap dump after
-            // EnsureKeys() doesn't carry the device secret. Doesn't catch
-            // every copy, but catches the obvious one.
+            // Clear this copy of the device secret before it can appear in a later heap dump.
             Array.Clear(combined, 0, combined.Length);
 
             Logger.Log.Info(

@@ -13,11 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Where the in-game hint card goes (Services/Hints/HintPlacement), against every shipped game's own dialogue
-    /// area, the subtitle panel where the app really puts it, and the manifest's answers box and stamina strip. The
-    /// card's sizes are the design's (a 300 x 190 DIP sheet); the window measures the real ones.
-    /// </summary>
+    // The design uses a 300×190 DIP sheet. The live window measures its content.
     [TestClass]
     public class HintPlacementTests
     {
@@ -30,7 +26,7 @@ namespace GI_Test
             (new Rectangle(1920, 0, 2560, 1440), new Rectangle(1920, 0, 2560, 1400), false),
         };
 
-        /// <summary>Owner, 2026-11-20: the shortcut sheet showed on Kaption's monitor, not where the game and the translation are.</summary>
+        // Keep shortcuts on the game's monitor even if Settings is elsewhere.
         [TestMethod]
         public void OutsideTheGame_TheCardGoesWhereTheTranslationIs()
         {
@@ -61,18 +57,14 @@ namespace GI_Test
             return games;
         }
 
-        /// <summary>The dialogue area the app sets for a game window, by its own rule.</summary>
         private static Rectangle DialogueOf(GameRegionProfile profile, Rectangle client)
         {
-            string region = GameWindowDetector.CalculateFromRatios(profile, client.X, client.Y, client.Width, client.Height).dialogueRegion;
+            string region = GameWindowDetector.CalculateFromRatios(profile, client.X, client.Y, client.Width, client.Height);
             int[] v = region.Split(',').Select(int.Parse).ToArray();
             return new Rectangle(v[0], v[1], v[2], v[3]);
         }
 
-        /// <summary>
-        /// The subtitle panel for a three-line subtitle as wide as the app lets one get, where the app puts it
-        /// (LookGeometry.PanelRect: the profile's offset above the dialogue area, centred on the screen).
-        /// </summary>
+        // Model the widest three-line panel at the profile's offset above dialogue.
         private static Rectangle WideSubtitle(GameRegionProfile profile, Rectangle client, Rectangle dialogue)
         {
             var monitor = new System.Windows.Rect(client.X, client.Y, client.Width, client.Height);
@@ -139,8 +131,7 @@ namespace GI_Test
                         string what = $"{game.Id} {window.Width}x{window.Height} {name}";
                         Assert.IsTrue(HintPlacement.TryPlace(scene, HintPlace.Left, full, compact, out HintPlaced placed), $"{what}: there is a place");
                         AssertKeepsClear(placed, scene, what);
-                        // At 16:9 a subtitle of full width reaches over the left place, so the card goes to the top;
-                        // at 21:9 the subtitle is centred far from the left edge and the card stays.
+                        // A full-width subtitle overlaps the left slot at 16:9 but leaves it free at 21:9.
                         Assert.AreEqual(window.Width == 1920 ? HintPlace.Top : HintPlace.Left, placed.Place, what);
                     }
                 }
@@ -159,14 +150,12 @@ namespace GI_Test
             Assert.IsTrue(HintPlacement.TryKeep(quiet, up, Sheet(), ShortSheet(), out HintPlaced kept));
             Assert.AreEqual(up, kept, "nothing changed: it stays");
 
-            // A wide subtitle arrives under it: the card moves to the top rather than cover the line.
             var talking = quiet with { KeepClear = new[] { WideSubtitle(profile, client, dialogue) } };
             Assert.IsFalse(HintPlacement.IsClear(talking, up.Bounds));
             Assert.IsTrue(HintPlacement.TryKeep(talking, up, Sheet(), ShortSheet(), out HintPlaced moved));
             Assert.AreEqual(HintPlace.Top, moved.Place);
             AssertKeepsClear(moved, talking, "moved");
 
-            // And when the top is taken as well, it has to go.
             var crowded = talking with { KeepClear = talking.KeepClear.Append(new Rectangle(0, 0, 1920, 200)).ToArray() };
             Assert.IsFalse(HintPlacement.TryKeep(crowded, up, Sheet(), ShortSheet(), out _));
         }
@@ -174,8 +163,7 @@ namespace GI_Test
         [TestMethod]
         public void WithThePanelsWidestSizeKeptClear_ACardDoesNotMoveWhenALongLineComes()
         {
-            // A pinned sheet at 16:9 sat at the left and jumped to the top at the first long line.
-            // The window now keeps the most the subtitle panel can cover clear from the start.
+            // Reserve the maximum panel area up front so a pinned sheet never jumps at the first long line.
             foreach (var (game, profile) in Games())
                 foreach (Size window in Windows)
                 {
@@ -183,12 +171,11 @@ namespace GI_Test
                     Rectangle dialogue = DialogueOf(profile, client);
                     Rectangle wide = WideSubtitle(profile, client, dialogue);
 
-                    // The subtitle window as the app lays it out before any line: the dialogue's width plus 200,
-                    // centred, one line high at the profile's offset.
+                    // The idle subtitle window adds 200 DIPs to the dialogue width.
                     double oneLine = SubtitleCard.ReferenceHeight(OverlayStyle.Default) + OverlayStyle.WindowMargin * 2;
                     int width = dialogue.Width + 200;
                     var idle = new Rectangle(client.Left + (client.Width - width) / 2, dialogue.Top + profile.SubtitlePadVertical, width, (int)Math.Ceiling(oneLine));
-                    bool upward = OverlayPlacement.GrowsUpward(dialogue.Top, dialogue.Height, profile.SubtitlePadVertical, oneLine);
+                    bool upward = OverlayPlacement.GrowsUpward(profile.SubtitlePadVertical, oneLine);
                     Rectangle reserve = HintPlacement.PanelReserve(idle, upward, wide.Width + 8, (int)(client.Height * DefaultSubtitleLayoutEngine.DefaultMaxHeightScreenFraction));
 
                     var quiet = new HintScene(client, dialogue, new[] { reserve }, 1);
@@ -212,7 +199,6 @@ namespace GI_Test
             Assert.AreEqual(ShortSheet(1.25), placed.Bounds.Size);
             Assert.IsTrue(placed.Bounds.Top >= client.Height * HintPlacement.LeftTopLimit);
 
-            // A card with no short form (an echo, a tip) goes on to the next place instead.
             Assert.IsTrue(HintPlacement.TryPlace(scene, HintPlace.Left, Sheet(1.25), Size.Empty, out placed));
             Assert.AreEqual((HintPlace.Top, false), (placed.Place, placed.Compact));
         }
@@ -226,7 +212,6 @@ namespace GI_Test
                 sawStrip = true;
                 var client = new Rectangle(0, 0, 1920, 1080);
                 Rectangle dialogue = DialogueOf(profile, client);
-                // The player moved the card to the top.
                 var readerOff = new HintScene(client, dialogue, HintPlacement.GameAreas(game.Desktop, client, staminaReaderOn: false), 1);
                 Assert.IsTrue(HintPlacement.TryPlace(readerOff, HintPlace.Top, Sheet(), ShortSheet(), out HintPlaced placed), game.Id);
                 Assert.AreEqual(HintPlace.Top, placed.Place, game.Id);
@@ -252,7 +237,6 @@ namespace GI_Test
             Assert.IsFalse(HintPlacement.TryPlace(new HintScene(client, dialogue, keepClear, 1), HintPlace.Left, Sheet(), ShortSheet(), out HintPlaced placed));
             Assert.AreEqual(default, placed);
 
-            // A window too small to hold the card beside its own dialogue.
             var small = new Rectangle(0, 0, 400, 225);
             Assert.IsFalse(HintPlacement.TryPlace(new HintScene(small, DialogueOf(profile, small), Array.Empty<Rectangle>(), 1),
                 HintPlace.Left, Sheet(), ShortSheet(), out _));
@@ -261,7 +245,6 @@ namespace GI_Test
         [TestMethod]
         public void AskedForOutsideTheGame_TheSheetSitsAtTheLeftOfThatScreen()
         {
-            // The screen's work area stands in for the game, and there is no dialogue area to stay above.
             var workArea = new Rectangle(2560, 0, 1920, 1040);
             Assert.IsTrue(HintPlacement.TryPlace(new HintScene(workArea, Rectangle.Empty, Array.Empty<Rectangle>(), 1), HintPlace.Left, Sheet(), ShortSheet(), out HintPlaced placed));
             Assert.AreEqual(new Rectangle(2560 + 16, (1040 - 190) / 2, 300, 190), placed.Bounds);

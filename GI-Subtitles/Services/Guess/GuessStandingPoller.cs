@@ -8,27 +8,18 @@ namespace GI_Subtitles.Services.Guess
 {
     public enum GuessPollOutcome
     {
-        /// <summary>A standing with a global place.</summary>
         Read,
         /// <summary>Played this month without a place yet (0 points): read at the normal interval, a place may come any time.</summary>
         Unplaced,
-        /// <summary>Nothing played this month (most installs never play ranked), or an answer without a standing.</summary>
         NoStanding,
-        /// <summary>Not signed in: nothing was sent.</summary>
         NoSession,
         /// <summary>401 or 403: skipped at Info. The heartbeat alone decides that a session is gone.</summary>
         Refused,
-        /// <summary>Offline, a server error, an unknown route, an unreadable body.</summary>
         Failed,
     }
 
-    /// <summary>
-    /// Reads the player's guess standing in the background (R4 section 2.3) on a <see cref="GuessPollSchedule"/>: the
-    /// first read after FirstDelay, then every Interval, every IdleInterval while nothing is played this month, and the
-    /// Retry steps after failures. The schedule comes from Config pins and the server's <c>poll</c> (the last standing).
-    /// It never touches the licence: a 401 or 403 is logged at Info and the next read waits the normal interval. Never
-    /// on the OCR tick.
-    /// </summary>
+    // Poll away from the OCR tick. Authentication failures wait
+    // for the normal interval and never change the licence.
     public sealed class GuessStandingPoller : IDisposable
     {
         private readonly Func<CancellationToken, Task<GuessStanding>> _fetch;
@@ -46,7 +37,6 @@ namespace GI_Subtitles.Services.Guess
         /// <summary>Raised on a thread-pool thread with every parsed standing, with or without a place this month.</summary>
         public event Action<GuessStanding> StandingRead;
 
-        /// <param name="schedule">The schedule for a standing (null before the first read); default: no Config pins.</param>
         public GuessStandingPoller(Func<CancellationToken, Task<GuessStanding>> fetch, Func<bool> hasSession,
                                    Func<GuessStanding, GuessPollSchedule> schedule = null)
         {
@@ -60,10 +50,9 @@ namespace GI_Subtitles.Services.Guess
             get { lock (_gate) return _timer != null; }
         }
 
-        /// <summary>The schedule now: Config pins, then the last standing's <c>poll</c>, then the defaults.</summary>
+        // Config overrides poll from the latest standing, then defaults apply.
         public GuessPollSchedule Schedule => _schedule(Volatile.Read(ref _last));
 
-        /// <summary>Starts (or restarts) the schedule: the first read after the schedule's FirstDelay.</summary>
         public void Start()
         {
             lock (_gate)
@@ -105,7 +94,7 @@ namespace GI_Subtitles.Services.Guess
             }
             catch (OperationCanceledException)
             {
-                return; // stopped
+                return;
             }
             lock (_gate)
             {
@@ -114,7 +103,6 @@ namespace GI_Subtitles.Services.Guess
             }
         }
 
-        /// <summary>One read. Thrown only for cancellation; every other failure is an outcome.</summary>
         public async Task<GuessPollOutcome> PollOnceAsync(CancellationToken ct)
         {
             if (Interlocked.Exchange(ref _polling, 1) == 1) return GuessPollOutcome.Failed;
@@ -174,17 +162,14 @@ namespace GI_Subtitles.Services.Guess
             }
         }
 
-        /// <summary>A parsed standing's outcome: a place, a play without one, or nothing played.</summary>
         public static GuessPollOutcome OutcomeOf(GuessStanding standing) =>
             standing == null ? GuessPollOutcome.NoStanding
             : standing.Global != null ? GuessPollOutcome.Read
             : standing.PlayedThisMonth ? GuessPollOutcome.Unplaced
             : GuessPollOutcome.NoStanding;
 
-        /// <summary>The wait after reading <paramref name="standing"/> (its own <c>poll</c> applies), for the read's log line.</summary>
         public TimeSpan DelayAfter(GuessStanding standing) => NextDelay(OutcomeOf(standing), 0, _schedule(standing));
 
-        /// <summary>The wait before the next read. <paramref name="failures"/> counts the failures in a row, this one included.</summary>
         public static TimeSpan NextDelay(GuessPollOutcome outcome, int failures, GuessPollSchedule schedule)
         {
             schedule ??= GuessPollSchedule.Default;

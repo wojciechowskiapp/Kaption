@@ -10,10 +10,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The two semantic palettes: same keys, and WCAG AA (4.5:1) for every text/surface pair the shell draws,
-    /// translucent tints composited over the surface they sit on. Plus ThemeService resolution and palette swapping.
-    /// </summary>
+    // Check WCAG AA text contrast (4.5:1) after compositing translucent fills over their backgrounds.
     [TestClass]
     public class PaletteContrastTests
     {
@@ -79,12 +76,8 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// The primary action button (Start's "Uruchom", sign-in, setup's last step) takes the brand gradient from the
-        /// palettes so that high contrast can map it. The 2.5.0 live look on High Contrast Black found the token gradient
-        /// kept under the system's black highlight text (3.7:1). Both palettes carry the token's stops, white text keeps
-        /// 4.5:1 on every stop of the fill and of its hover, and the high-contrast palette makes both the system highlight.
-        /// </summary>
+        // High Contrast Black measured 3.7:1 when black highlight text kept the brand gradient.
+        // Check every gradient stop and use the system highlight pair in high contrast.
         [TestMethod]
         public void PrimaryActionFillIsTheBrandGradientAndHighContrastMapsIt()
         {
@@ -208,8 +201,6 @@ namespace GI_Test
         {
             Assert.AreEqual(compact, NavRail.ShouldBeCompact(width, threshold));
         }
-
-        // ── helpers ──
 
         private static List<string> Keys(ResourceDictionary d) => d.Keys.OfType<string>().OrderBy(k => k).ToList();
 

@@ -4,13 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Escalation rules behind MainWindow.ScheduleOcrRuntimeRecovery, and the
-    /// version-scoping rule behind the persistent GPU quarantine. Both were
-    /// extracted from the window specifically so the 2026-08-17 field failure
-    /// (intermittent DirectML stalls with successes interleaved) has a
-    /// regression test that runs without a GPU.
-    /// </summary>
+    // Intermittent DirectML stalls can escape a consecutive-failure limit.
+    // Quarantine applies only to the affected version.
     [TestClass]
     public class OcrRecoveryPolicyTests
     {
@@ -33,9 +28,7 @@ namespace GI_Test
         [TestMethod]
         public void RecordTimeout_ThreeInsideWindowWithSuccessesBetween_TriggersRecovery()
         {
-            // The exact shape that used to slip past the consecutive-only rule:
-            // every successful frame reset the counter, so a provider stalling
-            // two frames out of three never escalated.
+            // Resetting on every success misses a provider that stalls two frames out of three.
             var policy = new OcrRecoveryPolicy();
 
             Assert.IsFalse(policy.RecordTimeout(T0).ShouldRecover);

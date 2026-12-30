@@ -13,18 +13,12 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// What Kaption says on its own at a start: "New in Kaption" once per release with its questions asked once, the
-    /// notice of the day once per game day, and one notice per start at most. The rules are pure; these tests are the
-    /// record of what is shown on which start and what is remembered.
-    /// </summary>
+    // Show news once per release and daily notices once per game day. Allow at most one notice per launch.
     [TestClass]
     public class StartupNoticesTests
     {
         private static readonly CultureInfo En = new("en-US");
         private static string Fallback(string key, string fallback) => fallback;
-
-        // ── The shipped entries ─────────────────────────────────────────
 
         private static string ShippedJson() =>
             File.ReadAllText(Path.Combine(RenderTestKit.RepoRoot(), "GI-Subtitles", "Resources", "WhatsNew", "entries.json"));
@@ -67,7 +61,6 @@ namespace GI_Test
         [TestMethod]
         public void Shipped_TheWordsArePlayerWords()
         {
-            // Never how it is made, never the reader's jargon, never the old name; both languages, every field.
             string[] banned = { " AI ", "AI-", "model", "OCR", "GI-Subtitles", "machine learning", "sztuczn", "algorytm" };
             foreach (WhatsNewEntry e in WhatsNewCatalog.Parse(ShippedJson(), out _).Entries)
             foreach (WhatsNewText t in new[] { e.English, e.Polish })
@@ -82,9 +75,7 @@ namespace GI_Test
         [TestMethod]
         public void Shipped_TheCardAfter265_KeepsTheWayOutAndTheExperimentsLine_BesideOneNewThing()
         {
-            // Three rows fit on the card. For a profile ConfigMigrations v6 switched on (most players) two are taken:
-            // the one-click way out of start with Windows, and the line that says where Read game screen is. An entry
-            // sorting ahead of both for some game would push one off the card and fail nothing else.
+            // Only three rows fit. Reserve space for disabling Windows startup and locating the screen reader.
             var release = new WhatsNewCatalog(WhatsNewCatalog.Parse(ShippedJson(), out _).Entries.Where(e => e.Since == new Version(2, 6, 5)));
             foreach (GameManifest game in GameRegistry.Current.Listed)
             {
@@ -105,8 +96,7 @@ namespace GI_Test
         [TestMethod]
         public void Shipped_APlayerWhoSkipped265_StillGetsTheOneClickWayOutOfStartWithWindows()
         {
-            // Migration v6 switches start with Windows on at the first start of 2.6.5 or later. Newer news sorts first,
-            // so without the way-out rule a player coming from 2.6.4 would never be told, nor offered the one click.
+            // Newer news must not displace the opt-out when migration enables Windows startup.
             var release = new Version(2, 6, 6);
             var catalog = new WhatsNewCatalog(WhatsNewCatalog.Parse(ShippedJson(), out _).Entries.Where(e => e.Since <= release));
             foreach (GameManifest game in GameRegistry.Current.Listed)
@@ -157,8 +147,6 @@ namespace GI_Test
             Assert.AreEqual("Plain.", WhatsNewCatalog.Fill("Plain.", null));
             Assert.IsNull(WhatsNewCatalog.Fill(null, values));
         }
-
-        // ── Which entries lead the Start page ───────────────────────────
 
         private static WhatsNewEntry Entry(string id, string since, int order, WhatsNewKind kind = WhatsNewKind.Info, string feature = null,
             string requires = null, string[] games = null) =>
@@ -215,7 +203,6 @@ namespace GI_Test
             Assert.AreEqual(WhatsNewPlanState.Baseline, lead.State);
             Assert.AreEqual(new Version(2, 6, 1), lead.Level);
             Assert.AreEqual(0, lead.Rows.Count);
-            // The same profile on a later start: nothing, until a release brings something newer.
             Assert.AreEqual(WhatsNewPlanState.None, WhatsNewPlanner.Lead(Sample, Updated(new Version(2, 6, 1))).State);
         }
 
@@ -232,22 +219,18 @@ namespace GI_Test
         [TestMethod]
         public void Lead_AnAnsweredQuestion_IsNeverAskedAtALaterStart_WhateverTheAnswer()
         {
-            // Asked about stamina and starting with Windows before; neither is on.
             var answered = new HashSet<string> { WhatsNewFeatures.StaminaNotice, WhatsNewFeatures.StartWithWindows };
             var lead = WhatsNewPlanner.Lead(Sample, Updated() with { Answered = answered.Contains });
             CollectionAssert.AreEqual(new[] { "day", "recordings" }, lead.Rows.Select(r => r.Id).ToList());
 
-            // A later release brings the same feature up under a new entry: still not asked on its own. "Not now",
-            // "Don't ask again" and "Turn on" followed by turning it off by hand all end the asking.
+            // Any answer ends automatic prompts for that feature, even if a later release mentions it again.
             var next = new WhatsNewCatalog(Sample.Entries.Append(Entry("stamina-zzz", "2.7.0", 10, WhatsNewKind.Ask,
                 WhatsNewFeatures.StaminaNotice, WhatsNewRequirements.StaminaScreen)));
             var later = WhatsNewPlanner.Lead(next, Updated(new Version(2, 6, 1)) with { Answered = f => f == WhatsNewFeatures.StaminaNotice });
             Assert.AreEqual(WhatsNewPlanState.Retire, later.State);
             Assert.AreEqual(0, later.Rows.Count);
-            // Never asked before: the new entry asks.
             var fresh = WhatsNewPlanner.Lead(next, Updated(new Version(2, 6, 1)));
             CollectionAssert.AreEqual(new[] { "stamina-zzz" }, fresh.Rows.Select(r => r.Id).ToList());
-            // The list the player opens himself still has it.
             Assert.IsTrue(WhatsNewPlanner.List(next, Updated(new Version(2, 6, 1)) with { Answered = _ => true }).Any(e => e.Id == "stamina-zzz"));
         }
 
@@ -260,7 +243,6 @@ namespace GI_Test
             var lead = WhatsNewPlanner.Lead(two, Updated());
             CollectionAssert.AreEqual(new[] { "stamina-zzz", "day", "windows" }, lead.Rows.Select(r => r.Id).ToList(),
                 "the newest entry asks, once, and the row it would have taken goes to the next thing");
-            // The list the player opens himself keeps both entries.
             Assert.AreEqual(2, WhatsNewPlanner.List(two, Updated()).Count(e => e.Feature == WhatsNewFeatures.StaminaNotice));
         }
 
@@ -290,9 +272,7 @@ namespace GI_Test
         [TestMethod]
         public void Lead_OnceShown_NoLaterStartLeadsWithIt()
         {
-            // The first start after the update: the card. The caller records the level once it is on screen.
             Assert.AreEqual(WhatsNewPlanState.Show, WhatsNewPlanner.Lead(Sample, Updated()).State);
-            // The next start, nothing answered, nothing closed: nothing. Once per release.
             Assert.AreEqual(WhatsNewPlanState.None, WhatsNewPlanner.Lead(Sample, Updated(new Version(2, 6, 1))).State);
             // Never on screen (started with Windows, no window): it still waits.
             Assert.AreEqual(WhatsNewPlanState.Show, WhatsNewPlanner.Lead(Sample, Updated(seen: null)).State);
@@ -335,7 +315,6 @@ namespace GI_Test
                 }
                 Assert.IsTrue(rows.First(r => r.Entry.Feature == WhatsNewFeatures.StaminaNotice).Title.Contains("Original Resin"));
             }
-            // A game without a pool: the stamina row cannot be worded, so it is not there.
             var bare = WhatsNewRows.Build(entries, false, new Dictionary<string, string> { ["game"] = "Zenless Zone Zero" }, _ => false);
             Assert.IsFalse(bare.Any(r => r.Entry.Feature == WhatsNewFeatures.StaminaNotice));
             Assert.IsTrue(bare.Any(r => r.Entry.Feature == WhatsNewFeatures.StartWithWindows));
@@ -349,8 +328,7 @@ namespace GI_Test
             Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, genshin));
             Assert.IsTrue(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, hsr));
             Assert.IsFalse(GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.StaminaScreen, zzz), "its screen is not measured");
-            // A game is offered the Today card only with stamina or reset data to put on it: Endfield is live with
-            // neither yet, so it is not offered.
+            // Offer Today only when stamina or reset data is available. Endfield has neither.
             foreach (GameManifest game in GameRegistry.Current.Listed)
                 Assert.AreEqual(game.Resets != null || game.Stamina != null,
                     GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(WhatsNewRequirements.TodayCard, game), game.Id);
@@ -366,7 +344,6 @@ namespace GI_Test
             Assert.IsTrue(bare.ContainsKey("game") && !bare.ContainsKey("stamina"), "no pool to name: rows that name one are left out");
             Assert.AreEqual(0, GI_Subtitles.Views.SettingsWindow.WhatsNewValues(null, Fallback, En).Count);
 
-            // Every shipped entry can be worded for the game it applies to, in both languages.
             foreach (GameManifest game in GameRegistry.Current.Listed)
             {
                 var inputs = new WhatsNewInputs { Game = game.Id, Meets = r => GI_Subtitles.Views.SettingsWindow.WhatsNewMeets(r, game) };
@@ -391,15 +368,12 @@ namespace GI_Test
         [TestMethod]
         public void Tray_ANoticeNeedsAnIconInTheTray()
         {
-            // The tray's own call says nothing when there is no icon: the app's wrapper reports it, so a caller that
-            // remembers "shown" does not on a notice that never went out.
+            // Without a tray icon, delivery can silently fail. Record a notice only after it actually appears.
             Assert.IsTrue(GI_Subtitles.Core.UI.INotifyIcon.CanShowBalloon(hasIcon: true, iconVisible: true));
             Assert.IsFalse(GI_Subtitles.Core.UI.INotifyIcon.CanShowBalloon(hasIcon: true, iconVisible: false));
             Assert.IsFalse(GI_Subtitles.Core.UI.INotifyIcon.CanShowBalloon(hasIcon: false, iconVisible: false));
             Assert.IsFalse(new GI_Subtitles.Core.UI.INotifyIcon().ShowBalloonTip("t", "b"), "no tray icon built: not shown, and it says so");
         }
-
-        // ── What is remembered ──────────────────────────────────────────
 
         [TestMethod]
         public void Memory_RemembersAnswersAndTheLevel()
@@ -424,7 +398,6 @@ namespace GI_Test
                 Assert.AreEqual(WhatsNewAnswer.Never, memory.AnswerOf(WhatsNewFeatures.StartWithWindows));
                 Assert.AreEqual(WhatsNewAnswer.On, memory.AnswerOf(WhatsNewFeatures.ShowInRecordings));
                 Assert.IsNull(memory.AnswerOf(WhatsNewFeatures.DayNotice));
-                // A second answer replaces the first; the list does not grow.
                 memory.Answer(WhatsNewFeatures.StaminaNotice, WhatsNewAnswer.On);
                 Assert.AreEqual(WhatsNewAnswer.On, memory.AnswerOf(WhatsNewFeatures.StaminaNotice));
                 Assert.AreEqual(3, AppConfig.Get<string[]>(ConfigWhatsNewMemory.AnswersKey, null).Length);
@@ -437,7 +410,6 @@ namespace GI_Test
                 Assert.AreEqual(level, new ConfigWhatsNewMemory().SeenThrough);
                 Assert.AreEqual(level, new ConfigWhatsNewMemory().TrayTold);
 
-                // The whole circle: the answers above, read back through the plan for a profile not yet shown the card.
                 var lead = WhatsNewPlanner.Lead(Sample, new WhatsNewInputs
                 {
                     Game = "genshin", Meets = _ => true, FeatureOn = f => f == WhatsNewFeatures.DayNotice,
@@ -463,8 +435,6 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { "nonsense", "start-with-windows=maybe", "=on", "stamina-notice=on" },
                 ConfigWhatsNewMemory.With(stored, "stamina-notice", WhatsNewAnswer.On));
         }
-
-        // ── One notice per start ────────────────────────────────────────
 
         [TestMethod]
         public void Start_OneNoticeAtMost_NewsFirst_TheTrayOnlyEverTheTray()
@@ -511,8 +481,6 @@ namespace GI_Test
             Assert.AreEqual(DayNoticeStep.Show, DayNoticeRule.Next(true, lastDay: null, dayKey: c, startSpentOn: b, false, true));
         }
 
-        // ── What the notice of the day says ─────────────────────────────
-
         [TestMethod]
         public void Books_ForThePlayersCharacters_NamedWithWhoTheyAreFor()
         {
@@ -532,7 +500,7 @@ namespace GI_Test
             FarmCardModel farm = FarmCardSamples.Model(FarmCardSamples.Wednesday, hasUid: false);
             string line = DayNoticeContent.Books(farm, Fallback, En);
             StringAssert.StartsWith(line, "Talent books open today: ");
-            // The first series by name and the rest as a count, so the invitation after them is whole on the toast.
+            // Name one series and count the rest so the invitation fits.
             StringAssert.Contains(line, farm.Books[0].Series);
             Assert.IsTrue(DayNoticeBuilder.Fits(line), line);
             Assert.IsFalse(line.Contains(" +1."), line);
@@ -566,12 +534,11 @@ namespace GI_Test
 
             // Full while Kaption was closed: the notice that fell due overnight was dropped, so the day's notice says it.
             StringAssert.StartsWith(Said(new StaminaReading(resin.Max - 10, now.AddHours(-20), 0)), resin.Name + " filled ");
-            // Read longer ago than a fill from zero takes: at the cap, without a moment nobody can know.
+            // A reading older than a full refill establishes the cap but cannot establish the exact time it was reached.
             Assert.AreEqual(resin.Name + ": at the cap for a while.", Said(new StaminaReading(5, now.AddDays(-3), 0)));
             // Fills before the game day ends: worth knowing now.
             StringAssert.StartsWith(Said(new StaminaReading(resin.Max - 30, now, resin.RegenSeconds)),
                 $"{resin.Name}: ~{resin.Max - 30}/{resin.Max}, full ");
-            // A day and more away: not today's business.
             Assert.IsNull(Said(new StaminaReading(0, now, 0)));
             // No reading, or a reading from the future (a clock that moved): nothing, never a guess.
             Assert.IsNull(Said(null));
@@ -587,7 +554,7 @@ namespace GI_Test
             var read = new Dictionary<string, DateTimeOffset>
             {
                 ["genshin"] = now.AddDays(-2),                                   // played lately with the reader on
-                ["wuwa"] = now.AddDays(-30),                                     // long ago
+                ["wuwa"] = now.AddDays(-30),
                 ["zzz"] = now.AddMinutes(5),                                     // a clock that moved: not trusted
             };
             var games = DayNoticeContent.Games(listed, "starrail", id => read.TryGetValue(id, out var at) ? at : null, now);
@@ -599,7 +566,7 @@ namespace GI_Test
         [TestMethod]
         public void Notice_SpeaksTheAppsLanguage_NotWindows()
         {
-            // Seen on a real run: English Kaption on a Polish Windows said "Genshin Impact today, wtorek".
+            // A Polish Windows locale can leak a Polish weekday into an English notice.
             Assert.AreEqual("Tuesday", DayNoticeContent.CultureFor("en-US").DateTimeFormat.GetDayName(DayOfWeek.Tuesday));
             Assert.AreEqual("wtorek", DayNoticeContent.CultureFor("pl-PL").DateTimeFormat.GetDayName(DayOfWeek.Tuesday));
             Assert.AreEqual("en-US", DayNoticeContent.CultureFor(null).Name, "anything else reads as English, like the interface");
@@ -682,8 +649,7 @@ namespace GI_Test
                 new DayNoticeSection("genshin", "Genshin Impact", new[] { longLine, "Original Resin is at the cap; it filled at 06:10." }, true),
                 new DayNoticeSection("starrail", "Honkai: Star Rail", new[] { "Trailblaze Power is at the cap." }, false),
             }, DayOfWeek.Friday, Fallback, En);
-            // Longer than the toast by itself: cut at a word and marked, never left for Windows to cut mid-word. No
-            // other game has room, so the notice is this game's own.
+            // Truncate at a word boundary and mark the cut before Windows can split a word.
             Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
             Assert.AreEqual("Genshin Impact today, Friday", text.Title);
             StringAssert.StartsWith(text.Body, "Books for your characters: Series0 (Name0), ");
@@ -700,7 +666,6 @@ namespace GI_Test
             }, DayOfWeek.Friday, Fallback, En);
             Assert.AreEqual("Genshin Impact: Short.\nHonkai: Star Rail: Trailblaze Power is at the cap.", both.Body);
 
-            // One sentence longer than the limit on its own is cut, visibly.
             var cut = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { new string('y', 400) }, true) },
                 DayOfWeek.Friday, Fallback, En);
             Assert.AreEqual(DayNoticeBuilder.ToastLines * DayNoticeBuilder.ToastLineChars, cut.Body.Length);
@@ -718,7 +683,7 @@ namespace GI_Test
                 var pl = new CultureInfo("pl-PL");
                 var strings = RenderTestKit.Strings("pl-PL");
                 string L(string key, string fallback) => strings.Select(d => d[key] as string).LastOrDefault(s => s != null) ?? fallback;
-                // The notice a player got on 2026-12-05: Windows cut its last sentence mid-word ("... od dluzszego").
+                // A recorded Windows toast cut off the final Polish sentence at “od dluzszego”.
                 const string books = "Książki dla Twoich postaci: Gold (Zibai), Conflict (Ineffa), Vagrancy (Sandrone, Linnea, Flins).";
                 const string booksEn = "Books for your characters: Gold (Zibai), Conflict (Ineffa), Vagrancy (Sandrone, Linnea, Flins).";
                 string before = books + " Original Resin: limit osiągnięty już od dłuższego czasu.";
@@ -730,7 +695,6 @@ namespace GI_Test
                 Assert.AreEqual(books + " Original Resin: od dawna na limicie.", text.Body);
                 Assert.IsTrue(DayNoticeBuilder.Fits(text.Body));
 
-                // The same notice in English, as shipped, fits too.
                 var en = RenderTestKit.Strings("en-US");
                 string resinEn = string.Format(En, en.Select(d => d["DayNotice_Stamina_FullLongAgo"] as string).LastOrDefault(s => s != null), "Original Resin");
                 var textEn = DayNoticeBuilder.Build(new[] { new DayNoticeSection("genshin", "Genshin Impact", new[] { booksEn, resinEn }, true) },
@@ -738,9 +702,7 @@ namespace GI_Test
                 Assert.AreEqual(booksEn + " Original Resin: at the cap for a while.", textEn.Body);
                 Assert.IsTrue(DayNoticeBuilder.Fits(textEn.Body));
 
-                // Every stamina sentence, in both languages, at its longest moment ("yesterday at", a late hour):
-                // after that day's books (three toast lines) it is still said, and by itself it takes two lines
-                // at most for every game's pool.
+                // “Yesterday at” with a late hour is the longest wording. It must fit in two lines after three lines of books.
                 foreach (string lang in new[] { "pl-PL", "en-US" })
                 {
                     var culture = new CultureInfo(lang);
@@ -785,7 +747,6 @@ namespace GI_Test
                     string hint = L("DayNotice_Books_AddUid", null);
                     for (int day = 0; day < 7; day++)
                     {
-                        // No UID saved: the open series and where to save one, or Sunday's one line.
                         FarmCardModel farm = FarmCardSamples.Model(FarmCardSamples.Wednesday.AddDays(day), hasUid: false, lang: lang);
                         string books = DayNoticeContent.Books(farm, L, culture);
                         Assert.IsFalse(string.IsNullOrWhiteSpace(books), $"{lang} {farm.Weekday}");
@@ -799,7 +760,6 @@ namespace GI_Test
                     }
                 }
             });
-            // A game with nothing to say today, or no game at all: no notice, not an empty one.
             Assert.IsNull(DayNoticeBuilder.Build(new[] { new DayNoticeSection("wuwa", "Wuthering Waves", Array.Empty<string>(), false) }, DayOfWeek.Monday, Fallback, En));
             Assert.IsNull(DayNoticeBuilder.Build(null, DayOfWeek.Monday, Fallback, En));
         }
@@ -816,13 +776,11 @@ namespace GI_Test
                 new DayNoticeSection("endfield", "Arknights: Endfield", new[] { "Sanity has been at the cap for a while." }, false),
             };
             var text = DayNoticeBuilder.Build(sections, DayOfWeek.Saturday, Fallback, En);
-            // The selected game's books are whole; no other game's sentence fits beside them, so they are on their
-            // cards (never a stub of a line each) and the notice is Genshin's own.
+            // When only one game's books fit, omit other games entirely and use that game's title.
             Assert.IsTrue(DayNoticeBuilder.Fits(text.Body), text.Body);
             Assert.AreEqual("Genshin Impact today, Saturday", text.Title);
             Assert.AreEqual(sections[0].Lines[0], text.Body);
 
-            // Three short ones fit whole, one line each: nobody is cut when nothing needs to be.
             var three = DayNoticeBuilder.Build(new[]
             {
                 new DayNoticeSection("a", "Aa", new[] { "One." }, false), new DayNoticeSection("b", "Bb", new[] { "Two." }, false),
@@ -857,7 +815,6 @@ namespace GI_Test
                 Assert.AreEqual("Genshin Impact dziś, środa", text.Title);
                 StringAssert.StartsWith(text.Body, "Książki dla Twoich postaci: ");
                 Assert.IsTrue(text.Body.Length <= DayNoticeBuilder.MaxBody);
-                // Without a UID: the open series, every one of them, still inside the limit.
                 string open = DayNoticeContent.Books(FarmCardSamples.Model(FarmCardSamples.Wednesday, hasUid: false), L, pl);
                 Assert.IsTrue(open.Length <= DayNoticeBuilder.MaxBody, open.Length.ToString());
             });

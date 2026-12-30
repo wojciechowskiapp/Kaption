@@ -19,16 +19,11 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The owner's rule for experiments (5 December 2026): off by default, in an Experiments section, inert when off.
-    /// Every test here runs on the test profile as a new install has it, with no experiment switched on: nothing of an
-    /// experiment shows, captures, fetches, registers a key, starts a timer or sends a notice.
-    /// </summary>
+    // Experiments require opt-in. Until then they must not capture, fetch, register shortcuts, start timers or notify.
     [TestClass]
     [DoNotParallelize] // the switches are Config keys, one Config per test process
     public class ExperimentsOffTests
     {
-        /// <summary>Visible as a player would see it: the element and every parent up the tree.</summary>
         private static bool Shown(DependencyObject element)
         {
             for (var d = element; d != null; d = VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d))
@@ -69,8 +64,7 @@ namespace GI_Test
         {
             RunSta(() =>
             {
-                // The endgame panel's "Pick your characters" opens the same view as a plain picker: the saved roster is
-                // not an experiment, reading the screen is.
+                // Manual roster selection remains available when screen reading is off.
                 var catalog = CharacterTeamIndexTests.Roster();
                 var items = Items(catalog);
                 var scan = new GuideScanView();
@@ -89,8 +83,7 @@ namespace GI_Test
         {
             RunSta(() =>
             {
-                // A read started anyhow (a stale button, a screen reader) stops at the switch: before the game is
-                // looked for, before the guide list is fetched, before the watch makes its timer and its stop window.
+                // Stale controls must respect consent before window lookup, network access or timer creation.
                 var catalog = CharacterTeamIndexTests.Roster();
                 var items = Items(catalog);
                 var scan = new GuideScanView();
@@ -104,7 +97,6 @@ namespace GI_Test
                     Assert.AreEqual(Visibility.Collapsed, scan.Cancel.Visibility, $"{read.Name}: no read in progress");
                 }
 
-                // The control: with the switch on the same click goes in (and stops at the reader, which no test has).
                 scan.ReadingAllowed = () => true;
                 scan.Names.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 DoEvents();
@@ -117,8 +109,7 @@ namespace GI_Test
         {
             RunSta(() =>
             {
-                // Switched off while a watch waits for its next read: what it found so far never comes back over the
-                // hand picker (the quest links, the planner), and the characters picked by hand stay.
+                // Disabling a pending scan must preserve manual picks and discard late results.
                 var catalog = CharacterTeamIndexTests.Roster();
                 var items = Items(catalog);
                 bool on = true;
@@ -128,7 +119,7 @@ namespace GI_Test
                 scan.ShowCharacters(items, manual: true);
                 on = false;
                 scan.ApplyReading();
-                var guides = QuestGuides.Parse(GuideScanTests.Feed);
+                var guides = GuideScanTests.Guides(GuideScanTests.Feed);
                 scan.ShowWatchResults(guides, interrupted: false);
                 scan.ShowQuests(guides);
                 Assert.AreEqual(items.Length, scan.Choices.Items.Count, "the hand-picked list stays");
@@ -148,19 +139,17 @@ namespace GI_Test
             var roster = CharacterTeamIndexTests.Roster();
             try
             {
-                // Whoever calls (a view, a stale task, a later feature): off, the scan's own code stops first.
                 Assert.IsFalse(ExperimentSwitches.ScreenScanOn, "a new profile has the scan off");
                 Assert.AreEqual(GameWindowState.NotFound, GuideScreen.FindGame("Genshin").State);
                 Assert.IsNull(GuideScreen.Read(IntPtr.Zero, "Genshin", null, Array.Empty<System.Drawing.Rectangle>(), roster, null, CancellationToken.None));
-                Assert.AreEqual(0, QuestGuides.LoadAsync(CancellationToken.None).GetAwaiter().GetResult().Length);
+                Assert.AreEqual(0, QuestGuides.LoadAsync(GameRegistry.QuestGuidesGame("genshin"), CancellationToken.None).GetAwaiter().GetResult().Length);
                 Assert.AreEqual(0, lookups, "no game window looked for, so nothing captured");
                 Assert.AreEqual(0, downloads, "the guide list is not fetched");
 
-                // The control: switched on, the same calls reach the window lookup and the download.
                 AppConfig.Set(ExperimentSwitches.ScreenScanKey, true);
                 GuideScreen.FindGame("Genshin");
                 Assert.IsNull(GuideScreen.Read(IntPtr.Zero, "Genshin", null, Array.Empty<System.Drawing.Rectangle>(), roster, null, CancellationToken.None));
-                Assert.AreEqual(2, QuestGuides.LoadAsync(CancellationToken.None).GetAwaiter().GetResult().Length);
+                Assert.AreEqual(2, QuestGuides.LoadAsync(GameRegistry.QuestGuidesGame("genshin"), CancellationToken.None).GetAwaiter().GetResult().Length);
                 Assert.AreEqual(2, lookups);
                 Assert.AreEqual(1, downloads);
             }
@@ -175,7 +164,6 @@ namespace GI_Test
         [TestMethod]
         public void ExperimentsOff_EverySwitchStartsOff()
         {
-            // Every listed game lists the scan first; a manifest's experimental reader joins it, off as well.
             foreach (GameManifest game in GameRegistry.Current.Listed)
             {
                 var rows = ExperimentSwitches.Rows(game, (_, fallback) => fallback);
@@ -198,8 +186,7 @@ namespace GI_Test
                 HotkeySettingsManager.FixLineHotkeyId, HotkeySettingsManager.PlayerChatHotkeyId];
             CollectionAssert.AreEquivalent(approved,
                 HotkeySettingsManager.GetDefaultSettings().Hotkeys.Select(h => h.Id).ToArray());
-            // Nor does the scan register a key or send a tray notice anywhere in its code. (The watch's stop window may
-            // read Windows' quiet hours through GuessNoticeGate: a question, never a notice.)
+            // Checking Windows quiet hours does not send a notice.
             var sends = new System.Text.RegularExpressions.Regex(
                 @"\b(?:RegisterHotKey|HotkeySettingsManager|HotkeySettings|NoticeGate|ShowBalloonTip|INotifyIcon|NotifyIcon)\b");
             string[] files =
@@ -219,11 +206,10 @@ namespace GI_Test
         [TestMethod]
         public void ExperimentsOff_APlayerWhoUsedTheScanKeepsTheirRosterAndIsToldWhereItIs()
         {
-            // No release had the scan (it came after 2.6.4), only test builds. Whoever used it there finds the switch off
-            // after the update, the characters they confirmed still saved, and a line on Start that says where it is.
+            // Keep confirmed characters after an update even when the experimental scanner defaults to off.
             string[] confirmed = CharacterTeamIndexTests.Roster().Characters.Take(2).Select(c => c.Id).ToArray();
             Assert.IsTrue(OwnedRoster.TryRead("genshin", out var before));
-            string[] added = confirmed.Except(before).ToArray(); // the cleanup takes back only these
+            string[] added = confirmed.Except(before).ToArray();
             Assert.IsTrue(OwnedRoster.AddRange("genshin", confirmed));
             try
             {
@@ -232,7 +218,6 @@ namespace GI_Test
                 CollectionAssert.IsSubsetOf(confirmed, saved.ToArray());
                 foreach (GameManifest game in GameRegistry.Current.Listed)
                 {
-                    // The 2.6.5 card, the first release after the test builds.
                     WhatsNewPlan plan = WhatsNewPlanner.Lead(new WhatsNewCatalog(WhatsNewCatalog.Default.Entries.Where(e => e.Since <= new Version(2, 6, 5))),
                         new WhatsNewInputs { SeenThrough = new Version(2, 6, 4), Game = game.Id });
                     Assert.AreEqual(WhatsNewPlanState.Show, plan.State, game.Id);

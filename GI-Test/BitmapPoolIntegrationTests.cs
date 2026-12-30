@@ -10,27 +10,16 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Integration tests exercising <see cref="BitmapPool"/> wired through the
-    /// <see cref="IScreenCapture"/> backends (<see cref="GdiScreenCapture"/>) the way the
-    /// OCR hot path does. These tests touch <c>Graphics.CopyFromScreen</c> so they require
-    /// a real interactive desktop — skip in headless CI.
-    /// </summary>
     [TestClass]
     public class BitmapPoolIntegrationTests
     {
-        // A runner installed as a Windows service (the home CI box) runs in session 0, which has no desktop to capture.
+        // CopyFromScreen requires an interactive desktop. Windows services run in session 0 without one.
         private static void RequireInteractiveDesktop()
         {
             if (!Environment.UserInteractive)
                 Assert.Inconclusive("No interactive desktop: this process runs as a service (a CI runner), so GDI has no screen to capture.");
         }
 
-        /// <summary>
-        /// Capture a tiny top-left region into a pool-rented Bitmap, verify dimensions and
-        /// that at least one non-zero byte was written. Fails if the backend silently dropped
-        /// the destination or the pool handed back a wrong-sized instance.
-        /// </summary>
         [TestMethod]
         [TestCategory("Integration")]
         [TestCategory("RequiresScreen")]
@@ -53,8 +42,7 @@ namespace GI_Test
                     Assert.AreEqual(h, returned.Height);
                     Assert.AreEqual(PixelFormat.Format32bppArgb, returned.PixelFormat);
 
-                    // At least one pixel should be non-fully-transparent (any real desktop
-                    // content has colour). Read via LockBits to avoid per-pixel GetPixel churn.
+                    // An untouched destination stays transparent.
                     BitmapData data = returned.LockBits(
                         new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                     try
@@ -83,11 +71,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Return-then-rent on the same shape must hand back the same instance —
-        /// this is the whole point of pooling. Regression guard for anyone tempted
-        /// to replace the ConcurrentBag with a fresh allocation path.
-        /// </summary>
         [TestMethod]
         [TestCategory("Integration")]
         [TestCategory("RequiresScreen")]
@@ -117,13 +100,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Stress test: N concurrent Rent/Return cycles on T worker threads, each
-        /// performing a real capture into its rented Bitmap. Verifies:
-        ///   - No deadlock (finishes within the timeout)
-        ///   - Pool respects MaxPerKey after the burst settles
-        ///   - No thread produced a null bitmap
-        /// </summary>
         [TestMethod]
         [TestCategory("Integration")]
         [TestCategory("RequiresScreen")]
@@ -143,8 +119,7 @@ namespace GI_Test
                 {
                     try
                     {
-                        // Each thread builds its own capture backend — GDI is cheap and
-                        // this mirrors real behaviour more closely than sharing one instance.
+                        // Each worker owns a GDI backend as in production.
                         using (var gdi = new GdiScreenCapture())
                         {
                             for (int i = 0; i < iterationsPerThread; i++)
@@ -180,10 +155,7 @@ namespace GI_Test
                     Assert.Fail("Concurrent capture stress failed: " + string.Join("; ", messages));
                 }
 
-                // After the burst settles, the pool must not exceed MaxPerKey for the
-                // single shape we used. Allow a small slop factor (2x) because ConcurrentBag
-                // has no atomic Count-cap — racing returners can briefly over-fill before
-                // SafeDispose catches up.
+                // ConcurrentBag cannot cap Count atomically. Racing returns can temporarily fill twice the limit.
                 Assert.IsTrue(pool.Count <= BitmapPool.MaxPerKey * 2,
                     $"Pool over-filled: Count={pool.Count}, MaxPerKey={BitmapPool.MaxPerKey}");
                 Assert.AreEqual(1, pool.BucketCount,
@@ -191,10 +163,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Dispose must invalidate every Bitmap the pool is still holding — subsequent
-        /// property access throws <see cref="ArgumentException"/> on a disposed Bitmap.
-        /// </summary>
         [TestMethod]
         public void Dispose_Invalidates_Pooled_Instances()
         {
@@ -218,10 +186,6 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// Sanity check: GDI backend rejects null destinations with
-        /// <see cref="ArgumentNullException"/> rather than dereferencing.
-        /// </summary>
         [TestMethod]
         public void Backend_Rejects_Null_Destination()
         {
@@ -232,9 +196,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Sanity check: GDI backend rejects destinations smaller than the requested region.
-        /// </summary>
         [TestMethod]
         public void Backend_Rejects_Undersized_Destination()
         {
@@ -246,10 +207,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// Sanity check: GDI backend rejects unsupported pixel formats so a caller typo
-        /// can't silently produce garbled bytes.
-        /// </summary>
         [TestMethod]
         public void Backend_Rejects_Unsupported_PixelFormat()
         {

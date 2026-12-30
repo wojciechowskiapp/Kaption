@@ -13,13 +13,34 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Setup step 2's sample line: which of the three panes shows, that every game the app offers has a real line for it,
-    /// and that the sample fits the pane without pushing the frame card down.
-    /// </summary>
     [TestClass]
     public class SetupSampleLineTests
     {
+        [TestMethod]
+        public void APlayerCannotMistakeTheExampleForADesktopAreaToCorrect()
+        {
+            RunSta(() =>
+            {
+                var game = GameRegistry.Current.Listed.First(g => GameRegistry.SampleLine(g.GameId) != null);
+                ExpanderTop("Dark", "pl-PL", game.GameId, RegionPane.Sample, out var host, out var window);
+                var manual = (Expander)window.FindName("ManualExpander");
+                int ActionsInView(string key) => Descendants<Button>(host).Count(b =>
+                    Equals(b.Content, host.FindResource(key)) && b.Visibility == Visibility.Visible && b.ActualHeight > 0);
+                Assert.AreEqual(0, ActionsInView("onb_Region_Fix"), "No desktop picker beside a sample");
+                Assert.AreEqual(0, ActionsInView("onb_Game_CheckAgain"), "No need to launch the game");
+                manual.IsExpanded = true;
+                Layout(host, 1000, 720);
+                Assert.AreEqual(1, ActionsInView("onb_Region_Fix"), "Still available if automatic detection misses the game");
+                Assert.AreEqual(1, ActionsInView("onb_Game_CheckAgain"));
+                OnboardingWindow.ShowDetection(window.FindName, MarkState.Done);
+                OnboardingWindow.ShowRegionPane(window.FindName, RegionPane.Live, game.GameId, OverlayStyle.Default,
+                    (key, fallback) => host.TryFindResource(key) as string ?? fallback);
+                Layout(host, 1000, 720);
+                Assert.AreEqual(1, ActionsInView("onb_Region_Fix"), "Exactly one way to adjust a real preview");
+                Assert.AreEqual(1, ActionsInView("onb_Game_CheckAgain"));
+            });
+        }
+
         [TestMethod]
         [DataRow(false, false, false, false, true, RegionPane.Sample, DisplayName = "first run, game closed, no frame yet")]
         [DataRow(true, false, false, true, true, RegionPane.Sample, DisplayName = "a frame kept from before, game closed: no picture of the desktop")]
@@ -44,7 +65,7 @@ namespace GI_Test
             Assert.AreEqual(expected, OnboardingFlow.ShouldCapture(frameSet, running, drawnHere, capturedHere));
         }
 
-        /// <summary>Switching games refits from scratch: the same scale as a fresh frame, and one spoken name for the picture.</summary>
+        // Reset scale on game changes so a new sample fits like a fresh frame.
         [TestMethod]
         public void SwitchingGames_FitsLikeAFreshFrame_AndNamesThePicture()
         {
@@ -91,11 +112,7 @@ namespace GI_Test
             Assert.IsNull(GameRegistry.SampleLine("NoSuchGame"));
         }
 
-        /// <summary>
-        /// Step 2 with the game closed, every game with a sample, both palettes, Polish and English: the sample shows, its panel is drawn
-        /// no smaller than the floor, and the frame card ends where it ends with the old empty text (finding 5 of the polish
-        /// plan: nothing may push "Ustawię sam" further down).
-        /// </summary>
+        // The sample must leave the manual frame button as high as in the empty pane.
         [TestMethod]
         public void SampleFitsThePane_AndAddsNoHeight()
         {
@@ -120,7 +137,6 @@ namespace GI_Test
                     Assert.IsTrue(frame.ActualHeight > 100 && frame.ActualWidth > 200, $"{game.Id}: the pane is {frame.ActualWidth}x{frame.ActualHeight}");
 
                     double expanderEmpty = ExpanderTop(palette, lang, game.GameId, RegionPane.Empty, out var before, out _);
-                    // What master showed in this state, for the before/after picture.
                     written.Add(SaveReview(Snapshot(before, 2.0), "setup/" + name.Replace("-sample-", "-empty-")));
                     Assert.AreEqual(expanderEmpty, expanderWithSample, 0.5, $"{game.Id} {lang} {palette}: the sample moved \"Ustawię sam\"");
                 }
@@ -128,10 +144,7 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>
-        /// A rerun draws the sample in the player's own look (at the default size, which the pane is scaled for): every
-        /// preset, any saved size and both bundled faces fit the pane at a scale no smaller than the floor.
-        /// </summary>
+        // Setup previews the saved style at the default size used to scale the pane.
         [TestMethod]
         public void SampleFitsThePane_InEveryLookThePlayerCanSave()
         {
@@ -157,10 +170,7 @@ namespace GI_Test
             });
         }
 
-        /// <summary>
-        /// A rerun with a frame drawn before and the game closed: the status and monitor still describe the saved frame,
-        /// the pane shows the sample (no capture of whatever is on the desktop there). Render for review.
-        /// </summary>
+        // With the game closed, keep the saved frame details but show a sample to avoid capturing the desktop.
         [TestMethod]
         public void KeptFrameWithTheGameClosed_ShowsTheSampleBesideTheSavedFrame()
         {

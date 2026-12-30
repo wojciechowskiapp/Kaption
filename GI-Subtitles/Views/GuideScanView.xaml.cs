@@ -9,6 +9,7 @@ using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Experiments;
 using GI_Subtitles.Services.Usage;
+using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Views
 {
@@ -34,10 +35,7 @@ namespace GI_Subtitles.Views
             Unloaded += (_, _) => Stop();
         }
 
-        /// <summary>
-        /// The screen scan's switch (Help › Experiments). Off, this view is only the hand picker the endgame panel opens:
-        /// no control or word about reading the screen, and a read never starts.
-        /// </summary>
+        // With the experiment disabled, offer only manual selection and never start a read.
         internal Func<bool> ReadingAllowed { get; set; } = () => ExperimentSwitches.ScreenScanOn;
 
         internal void Start(SettingsWindow window, CharacterCatalog catalog, IReadOnlyList<CharacterListItem> items, Action back)
@@ -46,7 +44,7 @@ namespace GI_Subtitles.Views
             _catalog = catalog;
             _items = items;
             _back = back;
-            if (!string.Equals(catalog.Game, "genshin", StringComparison.OrdinalIgnoreCase))
+            if (GameRegistry.QuestGuidesGame(catalog.Game) == null)
             {
                 Watch.Visibility = WatchInfo.Visibility = Quests.Visibility = QuestInfo.Visibility = Visibility.Collapsed;
                 Help.SetResourceReference(TextBlock.TextProperty, "Scan_HelpNames");
@@ -56,7 +54,6 @@ namespace GI_Subtitles.Views
             else Back.Focus();
         }
 
-        /// <summary>Shows the view as the switch is now; switched off, a read in progress stops and its quest results go.</summary>
         internal void ApplyReading()
         {
             bool on = ReadingAllowed();
@@ -91,7 +88,8 @@ namespace GI_Subtitles.Views
 
         private async void Read_Click(object sender, RoutedEventArgs e)
         {
-            // The switch first: off, no game is looked for, no list fetched, no timer or stop window made.
+            // The switch first: off, no game is looked for,
+            // no list fetched, no timer or stop window made.
             if (_scan != null || !ReadingAllowed()) return;
             Clear();
             bool watch = sender == Watch;
@@ -130,7 +128,7 @@ namespace GI_Subtitles.Views
                     Status.Text = Word("Scan_Wait");
                     try
                     {
-                        var guides = await QuestGuides.LoadAsync(token);
+                        var guides = await QuestGuides.LoadAsync(GameRegistry.QuestGuidesGame(game), token);
                         if (guides.Length != 0) _quests = guides;
                     }
                     catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
@@ -181,7 +179,6 @@ namespace GI_Subtitles.Views
             {
                 if (ex is not OperationCanceledException)
                     Common.Logger.Log.Warn($"Guide scan failed ({ex.GetType().Name})");
-                // Switched off mid-read: the hand picker says nothing about a scan.
                 Status.Text = !ReadingAllowed() ? "" : Word(token.IsCancellationRequested ? "Scan_Stopped" : quest ? "Scan_QuestFail" : "Scan_Fail");
             }
             finally
@@ -243,7 +240,8 @@ namespace GI_Subtitles.Views
                 indicator.Readout.Text = string.Format(Word("Scan_WatchTick"), 45, 0);
                 indicator.Show();
                 indicator.Place(area);
-                // Allow Windows to present the visible stop control before the very first capture.
+                // Allow Windows to present the visible stop control
+                // before the very first capture.
                 await Task.Delay(350, end.Token);
                 indicator.Place(area);
                 timer.Start();
@@ -282,7 +280,8 @@ namespace GI_Subtitles.Views
                 timer.Stop();
                 indicator.Close();
             }
-            // Switched off while watching: what was found so far is dropped, unlike after the watch's own Stop.
+            // Turning off scanning discards partial results.
+            // The watch's Stop button keeps them.
             if (!ReadingAllowed())
             {
                 Status.Text = "";
@@ -364,7 +363,7 @@ namespace GI_Subtitles.Views
 
         internal void ShowQuests(IReadOnlyList<QuestGuide> matches)
         {
-            if (!ReadingAllowed()) return; // quest results come only from a read
+            if (!ReadingAllowed()) return;
             Clear();
             bool polish = Polish;
             Planner.Visibility = Visibility.Visible;

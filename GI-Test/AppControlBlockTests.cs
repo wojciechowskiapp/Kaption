@@ -10,10 +10,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Windows App Control (Smart App Control on Windows 11) refusing a Kaption file: KAPTION-DESKTOP-4/5, where the
-    /// blocked OpenCvSharp.dll left Kaption running with no window. The codes come from winerror.h.
-    /// </summary>
+    // App Control can block OpenCvSharp.dll and leave the app running without a window.
+    // Error codes come from winerror.h.
     [TestClass]
     public class AppControlBlockTests
     {
@@ -37,7 +35,7 @@ namespace GI_Test
         [TestMethod]
         public void ARefusalInsideAnotherException_IsFound()
         {
-            // Smart App Control's reputation verdict (ERROR_SYSTEM_INTEGRITY_REPUTATION_UNATTAINABLE, 4581), wrapped.
+            // ERROR_SYSTEM_INTEGRITY_REPUTATION_UNATTAINABLE (4581) is a Smart App Control verdict.
             var ex = new TargetInvocationException(new RefusedLoad("OpenCvSharp, Version=4.11.0.0, Culture=neutral", 0x800711E5));
 
             Assert.IsTrue(AppControlBlock.TryMatch(ex, out string file));

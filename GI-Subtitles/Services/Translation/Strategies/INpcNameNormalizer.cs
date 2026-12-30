@@ -4,23 +4,17 @@ using System.Linq;
 namespace GI_Subtitles.Services.Translation.Strategies
 {
     /// <summary>
-    /// Strategy: normalize raw OCR-detected NPC names for both the reverse
-    /// name-to-role index (built at load time) and runtime preload lookups.
-    /// Kept separate from the role disambiguator because it's pure text
-    /// munging with no graph dependency.
+    /// Use identical normalization when building the name
+    /// index and preloading a speaker from OCR.
     /// </summary>
     public interface INpcNameNormalizer
     {
-        /// <summary>Produce a casing-normalized full name for index keys.</summary>
         string NormalizeFull(string rawName);
 
-        /// <summary>Extract the first-name token — the matching unit most
-        /// robust to OCR noise on trailing titles/roles.</summary>
+        /// <summary>First names survive OCR noise in trailing roles and titles.</summary>
         string ExtractFirstName(string rawName);
     }
 
-    /// <summary>Default: trim + split on whitespace/,./ then lowercase.
-    /// Matches the ad-hoc logic the pre-refactor engine embedded inline.</summary>
     public sealed class TrimNameNormalizer : INpcNameNormalizer
     {
         private static readonly char[] Separators = { ' ', ',', '.' };

@@ -20,12 +20,13 @@ namespace GI_Subtitles.Views
         private static readonly GameChoice AnyGame = new(null, null);
         public IReadOnlyList<GameChoice> Games { get; } =
             [AnyGame, .. GameRegistry.Current.Listed.Select(m => new GameChoice(m.Id, m.ShortName))];
-        // Only hubs with a published list (landing/src/data/tiers). Use the manifest for names and art.
+        // Only offer hubs with a published list.
         public static IReadOnlyList<GameManifest> TierGames { get; } =
             [.. GameRegistry.Current.Listed.Where(m => m.Site?.Hub is "genshin-impact" or "honkai-star-rail")];
         private GameChoice _selectedGame = AnyGame;
         internal enum Request { Read, Send, Block, Report, Profile, Looking }
-        // Owned by the main window. Only the deadlines cross a close/reopen, scoped to the current account.
+        // Owned by the main window. Only the deadlines cross a close/reopen,
+        // scoped to the current account.
         internal sealed class Cooldowns(Func<string> currentAccount)
         {
             private string _account;
@@ -100,7 +101,8 @@ namespace GI_Subtitles.Views
         [ObservableProperty] public partial bool RosterPending { get; private set; }
         public bool ReadyParty => Ready && Party;
 
-        // Browsing never changes what other players see. Only the opt-in below copies this selection.
+        // Browsing never changes what other players see.
+        // Only the opt-in below copies this selection.
         public GameChoice SelectedGame
         {
             get => _selectedGame;
@@ -108,7 +110,8 @@ namespace GI_Subtitles.Views
             {
                 if (value == _selectedGame || !Games.Contains(value) || !ReadyParty || !CanAct || Editing || !Current(_revision)) return;
                 SetProperty(ref _selectedGame, value);
-                // The server caps each roster independently. A previous page cannot answer a new filter.
+                // The server caps each roster independently.
+                // A previous page cannot answer a new filter.
                 RosterPending = true;
                 _party = [];
                 UpdateMessages();
@@ -135,7 +138,6 @@ namespace GI_Subtitles.Views
             var handle = ChatHandle.From(row.Member.Author);
             if (string.IsNullOrEmpty(handle.Tag)) return false;
             string prefix = $"{handle.Name} {handle.Tag}, ";
-            // Return to the whole conversation so a reply stays visible even when we are not listed.
             RosterOpen = OnlyLooking = false;
             if (!Draft.StartsWith(prefix, StringComparison.Ordinal))
             {
@@ -151,8 +153,8 @@ namespace GI_Subtitles.Views
             string game = looking ? SelectedGame.Id : null;
             return WriteAsync(Request.Looking, ct => client.SetLookingAsync(looking, ct, game), () =>
             {
-                // Keep Stop available if the write succeeded but the following snapshot is delayed.
-                // The next successful read supplies the server's exact expiry.
+                // Keep Stop available after a successful write even
+                // if the server's exact expiry arrives later.
                 _lookingUntil = looking ? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds() : 0;
                 LookingGame = game;
                 _history = _history.Select(m => m.Mine ? m with { LookingUntil = _lookingUntil, PartyGame = game } : m).ToArray();
@@ -235,7 +237,8 @@ namespace GI_Subtitles.Views
             var next = new ChatProfile(PreviewFace, PreviewAccessory, PreviewFrame);
             void Apply()
             {
-                // Low power overrides motion temporarily. Restore the user's own choice when it ends.
+                // Low power overrides motion temporarily.
+                // Restore the user's own choice when it ends.
                 if (client.LowPower != PreviewLowPower)
                 {
                     client.LowPower = PreviewLowPower;
@@ -267,8 +270,8 @@ namespace GI_Subtitles.Views
             if (NoticeKey is "Chat_Invalid" or "Chat_NotSent" or "Chat_Reported" or "Chat_SlowDown" or "Chat_ReplyLimit" or "Chat_LinkLimit") NoticeKey = null;
         }
 
-        // A tab switch or minimize pauses reads without ending the conversation. A write the player
-        // already requested may still finish (and clear the draft on success), but cannot trigger a read.
+        // Switching tabs or minimizing pauses reads.
+        // A pending write may finish but cannot start another read.
         public void Pause()
         {
             if (!_visible || _paused) return;
@@ -286,7 +289,6 @@ namespace GI_Subtitles.Views
             {
                 _paused = false;
                 if (SessionChanged) ResetSession();
-                // A closed chat ended the session: ask again, it may be open by now.
                 else if (StateKey is "Chat_Closed" or "Chat_Forbidden") Restart();
                 else
                 {
@@ -387,8 +389,7 @@ namespace GI_Subtitles.Views
             Hidden = [];
         }
 
-        // A cancelled read can finish after a switch, a write or a sign-out. Reject it even if the transport
-        // ignored cancellation. The UI dispatcher serializes state changes, including every continuation.
+        // Check for stale replies on the dispatcher even if the transport ignored cancellation.
         private bool Current(int revision)
         {
             if (_revision != revision || _session == null) return false;
@@ -440,7 +441,8 @@ namespace GI_Subtitles.Views
             var players = hidden.Select(a => new HiddenPlayer(a, _blocked.Contains(a))).ToArray();
             if (!Hidden.SequenceEqual(players)) Hidden = players;
             if (!HasHidden) Managing = false;
-            // Being signed in never implies looking for a party. Expire opt-ins locally even during an outage.
+            // Being signed in never implies looking for a party.
+            // Expire opt-ins locally even during an outage.
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Looking = _lookingUntil > now && _lookingUntil <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
             if (!Looking) LookingGame = null;
@@ -459,8 +461,7 @@ namespace GI_Subtitles.Views
                 Party ? "Chat_EmptyParty" : "Chat_EmptyGeneral";
             if (Messages.SequenceEqual(visible)) return;
 
-            // A new line, expiry or moderation normally changes only one row. Keep the others (including
-            // keyboard focus or an open menu) instead of rebuilding the entire transcript on every poll.
+            // Keep unchanged rows so polling preserves keyboard focus and open menus.
             var ids = visible.Select(m => m.Id).ToHashSet();
             for (int i = Rows.Count - 1; i >= 0; i--)
                 if (!ids.Contains(Rows[i].Message.Id)) Rows.RemoveAt(i);
@@ -547,8 +548,7 @@ namespace GI_Subtitles.Views
         {
             if (!Current(_revision)) return;
             if (CoolingDown(request)) { NoticeKey = LimitMessage(request); return; }
-            // The session has only one active read and no write while CanAct is true.
-            // Retire that request before starting the write and its subsequent refresh.
+            // Retire the current read before writing and refreshing.
             if (_reading)
             {
                 CancelSession();

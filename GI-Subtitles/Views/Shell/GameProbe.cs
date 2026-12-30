@@ -8,12 +8,8 @@ using GI_Subtitles.Services.Detection;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// "Is the game running, is it in front?" for auto-start, cheap enough to ask every second off the UI thread.
-    /// Listing every process costs tens of milliseconds (85 ms with 850 processes), so the common path asks Windows
-    /// about the foreground window's process and the one game process already seen; a full listing runs only every few
-    /// seconds while the game has not been seen yet. Not thread-safe: one probe at a time.
-    /// </summary>
+    // Listing 850 processes took 85 ms. Prefer the foreground and cached processes before a full scan.
+    // Run one probe at a time off the UI thread.
     public sealed class GameProbe
     {
         public static readonly TimeSpan FullScanInterval = TimeSpan.FromSeconds(5);
@@ -24,38 +20,34 @@ namespace GI_Subtitles.Views.Shell
 
         public readonly record struct Result(bool Running, bool Foreground);
 
-        /// <summary>The game process the last probe saw (0 when none).</summary>
         public uint GamePid => _gamePid;
 
-        /// <param name="processNames">The selected game's process names (GameRegionProfile.ProcessNames).</param>
-        /// <param name="requiredTitles">For a generic executable (GameRegionProfile.RequiresWindowTitle): a process is the
-        /// game only while one of its windows has one of these titles. Null when the name alone decides.</param>
+        // Generic executables require a matching game window title.
         public Result Probe(IReadOnlyCollection<string> processNames, DateTime nowUtc, IReadOnlyCollection<string> requiredTitles = null)
         {
             if (processNames == null || processNames.Count == 0) return default;
             string key = string.Join("|", processNames) + "#" + (requiredTitles == null ? "" : string.Join("|", requiredTitles));
             if (!string.Equals(key, _namesKey, StringComparison.OrdinalIgnoreCase))
             {
-                // Another game was selected: forget the old one's process and look again at once.
                 _namesKey = key;
                 _gamePid = 0;
                 _lastFullScanUtc = DateTime.MinValue;
             }
             IntPtr fg = GetForegroundWindow();
             uint fgPid = ProcessIdOf(fg);
-            // The window in front is a game window: the game's executable and, when required, the game's title.
             bool GameInFront() => fgPid != 0 && Matches(ImageNameOf(fgPid), processNames)
                                   && (requiredTitles == null || GameProcessMatch.TitleMatches(requiredTitles, TitleOf(fg)));
 
-            // The game seen before: still alive?
             if (_gamePid != 0)
             {
                 bool? alive = IsAlive(_gamePid);
-                // A live process under that id must still be the game: Windows reuses the ids of exited processes.
+                // A live process under that id must still be the game:
+                // Windows reuses the ids of exited processes.
                 if (alive == true && ImageNameOf(_gamePid) is string image && !Matches(image, processNames)) alive = false;
                 if (alive == true) return new Result(true, fgPid == _gamePid || GameInFront());
-                if (alive == false) _gamePid = 0; // exited, or the id now belongs to something else
-                // null: Windows will not open it (a protected process). Trust the last listing until the next one is due.
+                if (alive == false) _gamePid = 0;
+                // null: Windows will not open it (a protected process).
+                // Trust the last listing until the next one is due.
                 else if (nowUtc - _lastFullScanUtc < FullScanInterval) return new Result(true, fgPid == _gamePid);
             }
 
@@ -65,7 +57,6 @@ namespace GI_Subtitles.Views.Shell
                 return new Result(true, true);
             }
 
-            // Not seen yet, or the game protects its process: list processes now and then.
             if (nowUtc - _lastFullScanUtc < FullScanInterval) return default;
             _lastFullScanUtc = nowUtc;
             var pids = ListGameProcesses(processNames);
@@ -88,11 +79,42 @@ namespace GI_Subtitles.Views.Shell
             return false;
         }
 
-        /// <summary>The executable name (no ".exe") of the window in front, or null when there is none or Windows will not say.</summary>
         public static string ForegroundImageName()
         {
             uint pid = ProcessIdOf(GetForegroundWindow());
             return pid == 0 ? null : ImageNameOf(pid);
+        }
+
+        // Enumerate only if Windows withholds the process name
+        // and the foreground title matches a game.
+        public static string ForegroundGame(IReadOnlyCollection<GameRegionProfile> games)
+        {
+            IntPtr front = GetForegroundWindow();
+            uint pid = ProcessIdOf(front);
+            return pid == 0 ? null : GameOf(games, ImageNameOf(pid), TitleOf(front), () => NameFromList(pid));
+        }
+
+        internal static string GameOf(IReadOnlyCollection<GameRegionProfile> games, string imageName, string title, Func<string> listedName)
+        {
+            if (imageName == null)
+            {
+                bool gameTitle = false;
+                foreach (var game in games) gameTitle |= GameProcessMatch.TitleMatches(game.WindowTitles, title);
+                if (!gameTitle || (imageName = listedName()) == null) return null;
+            }
+            foreach (var game in games)
+                if (GameProcessMatch.Matches(game, imageName, title)) return game.GameId;
+            return null;
+        }
+
+        private static string NameFromList(uint pid)
+        {
+            try
+            {
+                using var process = Process.GetProcessById((int)pid);
+                return process.ProcessName;
+            }
+            catch { return null; } // exited, or Windows will not say
         }
 
         private static HashSet<uint> ListGameProcesses(IReadOnlyCollection<string> processNames)
@@ -128,7 +150,6 @@ namespace GI_Subtitles.Views.Shell
             return sb.ToString();
         }
 
-        /// <summary>The process's file name without ".exe", or null when Windows will not say.</summary>
         private static string ImageNameOf(uint pid)
         {
             IntPtr h = OpenProcess(ProcessQueryLimitedInformation, false, pid);

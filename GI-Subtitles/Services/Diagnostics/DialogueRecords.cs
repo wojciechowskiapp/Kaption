@@ -4,11 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    /// <summary>
-    /// Which log records hold the game's dialogue or a speaker's name. Kaption marks them where they are written
-    /// (<see cref="Common.Logger.Dialogue"/>), so the diagnostic file can leave them out. Older versions wrote the same
-    /// records without a mark, and their app.log is still on the disk after an update: those go by their first words.
-    /// </summary>
+    // Exclude marked dialogue and speaker names.
+    // Match older unmarked records by prefix because logs survive updates.
     internal static partial class DialogueRecords
     {
         public const string Mark = "[dialogue] ";
@@ -26,10 +23,7 @@ namespace GI_Subtitles.Services.Diagnostics
 
         public static bool Holds(string message) => message != null && DialogueMessage().IsMatch(message);
 
-        /// <summary>
-        /// The log without its dialogue records, the rows they run over included. <paramref name="startsMidway"/>: the
-        /// text was cut at the front, so what stands before the first record may be the end of a dialogue line and goes too.
-        /// </summary>
+        // Remove continuation lines too. A truncated log can begin partway through a dialogue record.
         public static string RemoveFrom(string log, bool startsMidway, out int removed)
         {
             removed = 0;

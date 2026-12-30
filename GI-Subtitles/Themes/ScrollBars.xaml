@@ -1,7 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Slim scroll bars without arrows, for every ScrollViewer under the merging element. The thumb takes
-         ScrollThumbBrush / ScrollThumbHoverBrush from the host: dark on the light windows, light on the popup. -->
+    <!-- The host supplies thumb brushes so the scrollbar contrasts with both window and popup backgrounds. -->
     <Style x:Key="ScrollPageButton" TargetType="RepeatButton">
         <Setter Property="Focusable" Value="False"/>
         <Setter Property="IsTabStop" Value="False"/>

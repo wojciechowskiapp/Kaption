@@ -5,41 +5,31 @@ using CvRect = OpenCvSharp.Rect;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>Reads one cut-out text line; false when the reader is busy (the sample is skipped, never queued).</summary>
+    // Skip busy samples instead of queuing them behind dialogue.
     public delegate bool StaminaLineReader(Mat line, out string text, out float score);
 
     public enum StaminaSampleOutcome
     {
-        /// <summary>The icon is not on screen: the usual case.</summary>
         NoIcon,
         /// <summary>An icon, but no number beside it (a look-alike, or the screen is still fading in).</summary>
         NoNumber,
-        /// <summary>The text reader was busy with dialogue.</summary>
         ReaderBusy,
         /// <summary>Text was read but it is not "value/cap" with the game's cap, or the read was not confident.</summary>
         Refused,
         Read,
     }
 
-    /// <summary>One look at the screen. <see cref="Line"/> is the number's box in the strip (empty when none was cut).</summary>
+    // Line is the number's box in strip pixels.
     public readonly record struct StaminaSample(StaminaSampleOutcome Outcome, int Value, double IconScore, float TextScore,
         CvRect Line, string Text, bool Reused)
     {
-        /// <summary>The icon was found at a place remembered from an earlier read, without the search.</summary>
         public bool KnownPlace { get; init; }
     }
 
-    /// <summary>
-    /// Frames in, a stamina value or nothing out: finds the icon (<see cref="StaminaLocator"/>), cuts the number beside
-    /// it, has it read and checks it (<see cref="StaminaTextParser"/>). A number whose pixels did not change since the
-    /// last read is not read again, so a map left open costs one recognition. Where a number was read is remembered
-    /// per window size and tried first on later looks; the search stays the fallback, so a remembered place only
-    /// ever saves work. Whether a value is believed is the tracker's decision (<see cref="StaminaTracker"/>), not
-    /// this class's.
-    /// </summary>
+    // Skip recognition when pixels are unchanged. StaminaTracker decides whether to trust a value.
     public sealed class StaminaScreenReader : IDisposable
     {
-        /// <summary>Two cut-outs are the same picture when no pixel differs by more than this (0-255): capture noise, not a digit.</summary>
+        // Treat small pixel differences on the 0–255 scale as capture noise.
         private const double SamePictureTolerance = 12;
         /// <summary>Places remembered per window size (a game shows the number on a few screens), and window sizes remembered.</summary>
         private const int MaxPlaces = 4, MaxWindowSizes = 4;
@@ -48,7 +38,6 @@ namespace GI_Subtitles.Services.Stamina
         private readonly GameStaminaScreen _spec;
         private readonly StaminaLocator _locator;
         private readonly System.Collections.Generic.Dictionary<System.Drawing.Size, System.Collections.Generic.List<StaminaAnchor>> _places = new();
-        /// <summary>The cuts this look had read at known places and refused, with what the text engine said.</summary>
         private readonly System.Collections.Generic.List<(CvRect Box, string Text, float Score)> _refused = new();
         private Mat _lastLine;
         private StaminaSample _lastResult;
@@ -60,7 +49,6 @@ namespace GI_Subtitles.Services.Stamina
             _locator = locator ?? throw new ArgumentNullException(nameof(locator));
         }
 
-        /// <summary>The reader for a game, or null when its manifest has no stamina, no measured screen or no icon.</summary>
         public static StaminaScreenReader ForGame(GameManifest game)
         {
             if (game?.Stamina == null || game.Desktop?.StaminaScreen == null) return null;
@@ -68,8 +56,7 @@ namespace GI_Subtitles.Services.Stamina
             return locator == null ? null : new StaminaScreenReader(game.Stamina, game.Desktop.StaminaScreen, locator);
         }
 
-        /// <param name="strip">The search area's pixels (<see cref="StaminaLocator.SearchArea"/>), BGR or BGRA.</param>
-        /// <param name="client">The game's client size in pixels.</param>
+        // Use a BGR or BGRA strip and client dimensions in pixels.
         public StaminaSample Read(Mat strip, System.Drawing.Size client, StaminaLineReader read)
         {
             if (read == null) throw new ArgumentNullException(nameof(read));
@@ -105,10 +92,8 @@ namespace GI_Subtitles.Services.Stamina
             return Forget(miss);
         }
 
-        /// <summary>
-        /// The places the number was read at before, in a window of this size. Only a read (or a busy text reader)
-        /// ends the look here; anything else falls through to the search, which decides as it always did.
-        /// </summary>
+        // Try remembered locations for this window size first.
+        // Fall back to search unless successful or the engine is busy.
         private bool TryKnownPlaces(Mat strip, System.Drawing.Size client, StaminaLineReader read, out StaminaSample sample)
         {
             sample = default;
@@ -133,7 +118,6 @@ namespace GI_Subtitles.Services.Stamina
                     sample = Remember(line, new StaminaSample(StaminaSampleOutcome.Read, value, anchor.Score, score, box, text, false) { KnownPlace = true });
                     return true;
                 }
-                // Read and refused: kept for the search, which may arrive at this very cut.
                 _refused.Add((box, text, score));
             }
             return false;

@@ -24,37 +24,26 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The app shell of the Settings window: rail navigation, the Start page (state card, packs, reader, shortcuts,
-    /// what's new), the status bar chips, theme and advanced mode. Everything here reads state the window already
-    /// has; nothing runs on the capture path.
-    /// </summary>
+    // Keep shell work off the capture path.
     public partial class SettingsWindow
     {
         public const string AdvancedModeKey = "Ui.AdvancedMode";
-        /// <summary>Start translating by itself when the game is on screen (default on).</summary>
         public const string AutoStartTranslationKey = "AutoStartTranslation";
-        /// <summary>Auto-start waits for the game window to be in front (default) or only for the game to run.</summary>
+        // Auto-start normally requires foreground focus.
+        // Players can opt to start as soon as the game runs.
         public const string AutoStartFocusKey = "AutoStartRequireFocus";
+        public const string AutoSwitchGameKey = "AutoSwitchGame";
 
-        /// <summary>Set once the user has seen what 2.5 changes (the setup sets it for new installs).</summary>
         public const string Intro25SeenKey = "Ui.Intro25Seen";
 
-        /// <summary>The auto-start setting changed on Gra i napisy (MainWindow tells the controller).</summary>
         public Action<bool> AutoStartSettingChanged;
-        /// <summary>The gate that keeps auto-start from starting, game aside (MainWindow's silent check); None when clear.</summary>
         public Func<Services.Automation.StartGate> AutoStartBlockedGate;
-        /// <summary>Another game is selected than the one this process loaded; the card offers the restart (MainWindow).</summary>
+        // A pending switch still uses the game loaded at launch.
         public Func<bool> GameSwitchAwaitsRestart;
-        /// <summary>The game this process loaded at launch, named on the card while a switch waits for the restart (MainWindow).</summary>
         public Func<string> LoadedGame;
-        /// <summary>What happened to this session's automatic dialogue area, for the card's note (MainWindow).</summary>
         public Func<RegionAutoFillNote> GetRegionAutoFillNote;
-        /// <summary>Why reads are held right now (MainWindow): the game's window cannot carry the frame.</summary>
         public Func<Services.Detection.AreaHold> GetAreaHold;
-        /// <summary>A setting behind a Start gate changed here (MainWindow re-checks auto-start).</summary>
         public Action GatesChanged;
-        /// <summary>Open what resolves a gate: the Start button's own dialog or page for it (MainWindow).</summary>
         public Action<Services.Automation.StartGate> OnResolveGate;
         private bool _syncingAutoStart;
         private const string AdvancedSectionKeyPrefix = "Ui.Advanced.";
@@ -68,11 +57,11 @@ namespace GI_Subtitles.Views
         private string _artAsset;
         private ReleaseNote _whatsNew;
         private int _linesThisSession;
+        private (string Game, bool Dark)? _cardAccent;
         private bool _packOnDisk;
         private IReadOnlyList<LatestPack> _latestPacks;
         private bool _regionPreviewBusy;
 
-        /// <summary>True while the auto-start controller is armed and the game is not on screen (set by MainWindow).</summary>
         public Func<bool> IsWaitingForGame;
 
         private static readonly string AppVersion =
@@ -90,6 +79,8 @@ namespace GI_Subtitles.Views
             InitializeGuessNotify();
             InitializeNewStory();
             InitializePcCheck();
+            InitializeStartCharacters();
+            InitializeAfterPlay();
             InitializeCodesCard();
             InitializeLearnPage();
             InitializeIntros();
@@ -99,6 +90,8 @@ namespace GI_Subtitles.Views
             InitializeAssistCard();
             InitializeExperimentsCard();
             RestoreAdvancedState();
+            if (TechnicalDetails != null) TechnicalDetails.IsVisibleChanged += (_, _) => RefreshTechnicalDetails();
+            if (StateCard != null) StateCard.SizeChanged += (_, _) => FitStateCard();
             RefreshBuildCardMemory();
             InitializeLookPage();
             InitializeSessionCheck();
@@ -125,7 +118,6 @@ namespace GI_Subtitles.Views
                 BarChatButton.Visibility = TavernTab.IsSelected ? Visibility.Collapsed : Visibility.Visible;
                 if (TavernTab.IsSelected) (Application.Current?.MainWindow as MainWindow)?.DockPlayerChat();
                 var page = (NavTabs.SelectedItem as TabItem)?.Tag as string;
-                // Switching tabs after turning chat off in the Tavern does not reactivate this window.
                 if (page == SettingsNavigation.Help) RefreshPlayerChatPrivacy();
                 LookForAnotherRunningGame();
                 if (page == SettingsNavigation.Game)
@@ -161,9 +153,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // ── Navigation ─────────────────────────────────────────────────────
-
-        /// <summary>Opens a page by id or by an old tab id (Translations, Logs, …), scrolled to the section.</summary>
         internal bool SelectTabByTag(string tag)
         {
             var (page, section) = SettingsNavigation.Resolve(tag);
@@ -179,25 +168,52 @@ namespace GI_Subtitles.Views
 
         private void RevealSection(string section)
         {
+            if (section == SettingsNavigation.SectionChat)
+            {
+                if (TavernTab.IsSelected && TavernHost.Child is PlayerChatView chat) chat.OpenPreferences();
+                return;
+            }
+
             FrameworkElement target = section switch
             {
-                SettingsNavigation.SectionPacks => TranslationsList?.Parent as FrameworkElement,
+                SettingsNavigation.SectionPacks => PacksSection,
                 SettingsNavigation.SectionRegion => RegionCard,
                 SettingsNavigation.SectionAdvanced => GameAdvancedExpander,
                 SettingsNavigation.SectionCommunity => CommunityReferralsButton,
                 SettingsNavigation.SectionLog => LogCard,
-                SettingsNavigation.SectionChat => PlayerChatToggle,
+                SettingsNavigation.SectionPrivacy => UsageCountsCheckBox,
                 _ => null,
             };
-            if (target is Expander ex) ex.IsExpanded = true;
-            target?.BringIntoView();
-            if (target == PlayerChatToggle) PlayerChatToggle.Focus();
+            if (target == null) return;
+            OpenAround(target);
+            target.BringIntoView();
+            if (target is CheckBox or Button) target.Focus();
+        }
+
+        // Automatically opening a section to reveal a control must not change its saved state.
+        private void OpenAround(FrameworkElement target)
+        {
+            _bulkExpanding = true;
+            try
+            {
+                for (DependencyObject at = target; at != null; at = LogicalTreeHelper.GetParent(at))
+                    if (at is Expander section) section.IsExpanded = true;
+            }
+            finally
+            {
+                _bulkExpanding = false;
+            }
+            RefreshOpenedSections();
+            UpdateLayout();
+        }
+
+        private void MoreTile_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: string page }) SelectTabByTag(page);
         }
 
         private void GoToHotkeys_Click(object sender, RoutedEventArgs e) => SelectTabByTag(SettingsNavigation.Hotkeys);
-        private void GoToPacks_Click(object sender, RoutedEventArgs e) => SelectTabByTag("Translations");
 
-        /// <summary>Shows the Characters page (the setup window's last step links here).</summary>
         internal void ShowCharactersPage()
         {
             if (!IsVisible) Show();
@@ -206,51 +222,53 @@ namespace GI_Subtitles.Views
             SelectTabByTag(SettingsNavigation.Characters);
         }
 
-        /// <summary>Switch game the way the game buttons do (writes Config, offers the restart).</summary>
         internal void SwitchGame(string gameId)
         {
-            Button pill = GamePillFor(GameRegionProfile.Get(gameId).GameId);
-            if (pill != null) TranslationsGamePill_Click(pill, new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, pill));
+            string id = GameRegionProfile.Get(gameId).GameId;
+            if (IsOffered(id)) PickGame(id);
         }
 
-        // ── Game pickers: one entry per registered game (games/<id>.json) ───
-
-        private IReadOnlyList<Button> _gamePills = Array.Empty<Button>();
+        private IReadOnlyList<Button> _gameTiles = Array.Empty<Button>();
 
         private void InitGamePickers()
         {
-            _gamePills = BuildGamePills(GamePills, GameRegionProfile.RegisteredProfiles, TranslationsGamePill_Click);
+            var tiles = new List<Button>();
+            foreach (Panel host in new Panel[] { StartGameTiles, GamePicker })
+                tiles.AddRange(GameTiles.Build<Button>(host, GameRegionProfile.RegisteredProfiles));
+            foreach (Button tile in tiles)
+            {
+                tile.SetResourceReference(ToolTipProperty, "Tip_Translations_Game");
+                tile.Click += GameTile_Click;
+            }
+            _gameTiles = tiles;
             FillGameSelector(GameSelector, GameRegionProfile.RegisteredProfiles);
         }
 
-        private Button GamePillFor(string gameId) =>
-            _gamePills.FirstOrDefault(b => string.Equals(b.Tag as string, gameId, StringComparison.OrdinalIgnoreCase));
+        private static bool IsOffered(string gameId) =>
+            GameRegionProfile.RegisteredProfiles.Any(p => string.Equals(p.GameId, gameId, StringComparison.OrdinalIgnoreCase));
 
-        /// <summary>The game pills on Gra i napisy, one per registered game. Static so the render tests build the same row.</summary>
-        internal static List<Button> BuildGamePills(Panel host, IEnumerable<GameRegionProfile> games, RoutedEventHandler onClick)
+        private void GameTile_Click(object sender, RoutedEventArgs e)
         {
-            host.Children.Clear();
-            var pills = new List<Button>();
-            foreach (GameRegionProfile game in games)
-            {
-                var pill = new Button
-                {
-                    Tag = game.GameId,
-                    MinWidth = 140,
-                    Padding = new Thickness(14, 0, 14, 0),
-                    Margin = new Thickness(0, 0, 8, 8),
-                };
-                GamePickerContent.Apply(pill, game);   // a beta game carries a Beta badge
-                pill.SetResourceReference(StyleProperty, "SecondaryButton");
-                pill.SetResourceReference(ToolTipProperty, "Tip_Translations_Game");
-                if (onClick != null) pill.Click += onClick;
-                host.Children.Add(pill);
-                pills.Add(pill);
-            }
-            return pills;
+            if (sender is not FrameworkElement { Tag: string id } tile) return;
+            if (StartGameTiles.Children.Contains(tile)) ShowGamePicker(false);
+            PickGame(id);
         }
 
-        /// <summary>The hidden compatibility game combo, one item per registered game, the first selected.</summary>
+        private void ShowGamePicker(bool show)
+        {
+            StartGamePicker.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show)
+            {
+                DashChangeTranslationButton.Focus();
+                return;
+            }
+            Motion.Enter(StartGamePicker, rise: 6);
+            _ = RefreshPacksCardAsync();
+            UpdateLayout();
+            StartGamePicker.BringIntoView();
+            StartGameTiles.Children.OfType<Button>().FirstOrDefault(Tile.GetIsChosen)?.Focus();
+        }
+
         internal static void FillGameSelector(ComboBox selector, IEnumerable<GameRegionProfile> games)
         {
             selector.Items.Clear();
@@ -259,7 +277,6 @@ namespace GI_Subtitles.Views
             if (selector.Items.Count > 0) selector.SelectedIndex = 0;
         }
 
-        /// <summary>The one-time Genshin display-mode tip, inline on Start (the start gate calls this).</summary>
         internal void ShowDisplayModeNotice()
         {
             ShowStartPage();
@@ -282,9 +299,6 @@ namespace GI_Subtitles.Views
             SelectTabByTag(SettingsNavigation.Home);
         }
 
-        // ── Auto-start setting (Gra i napisy) ───────────────────────────────
-
-        // The controls show the saved settings (default on); InitializeShell calls this once the window is built.
         private void SyncAutoStartControls()
         {
             _syncingAutoStart = true;
@@ -294,6 +308,7 @@ namespace GI_Subtitles.Views
                 if (AutoTranslateToggle != null) AutoTranslateToggle.IsChecked = on;
                 if (Intro25AutoToggle != null) Intro25AutoToggle.IsChecked = on;
                 if (AutoTranslateFocusCheck != null) AutoTranslateFocusCheck.IsChecked = Config.Get(AutoStartFocusKey, true);
+                if (AutoSwitchGameToggle != null) AutoSwitchGameToggle.IsChecked = Config.Get(AutoSwitchGameKey, true);
                 if (AutoStartCheckBox != null) AutoStartCheckBox.IsChecked = Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
                 ShowIntro25IfNew();
             }
@@ -303,17 +318,16 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The setup guide changed the setting: show it on Gra i napisy.</summary>
         internal void RefreshAutoStartControls() => SyncAutoStartControls();
 
-        // XAML's IsChecked="True" fires these while InitializeComponent builds the window: only a user's change may
-        // write, or every launch would turn a saved "off" back on (and the sync would meet controls not built yet).
+        // XAML fires these handlers before construction finishes.
+        // Writing now would override a saved off setting.
         private bool IsUserChange => IsInitialized && !_syncingAutoStart;
 
         private void AutoTranslateToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (!IsUserChange) return;
-            SetAutoStart(AutoTranslateToggle.IsChecked == true, "Gra i napisy");
+            SetAutoStart(AutoTranslateToggle.IsChecked == true, "Napisy");
         }
 
         private void Intro25AutoToggle_Changed(object sender, RoutedEventArgs e)
@@ -348,32 +362,43 @@ namespace GI_Subtitles.Views
             Intro25Card.Visibility = Visibility.Collapsed;
         }
 
+        private void AutoSwitchGameToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!IsUserChange) return;
+            Config.Set(AutoSwitchGameKey, AutoSwitchGameToggle.IsChecked == true);
+            Logger.Log.Info($"Game switch by itself turned {(AutoSwitchGameToggle.IsChecked == true ? "on" : "off")}.");
+        }
+
         private void AutoTranslateFocus_Changed(object sender, RoutedEventArgs e)
         {
             if (!IsUserChange) return;
             Config.Set(AutoStartFocusKey, AutoTranslateFocusCheck.IsChecked == true);
         }
 
-        // ── State card and status bar ──────────────────────────────────────
-
-        /// <summary>Called by MainWindow for every new translated line shown in the overlay.</summary>
         public void CountTranslatedLine()
         {
             _linesThisSession++;
-            bool first = ConfirmFirstLine();
-            // A check state goes with the line that disproves it, so those refresh too.
-            if (first || (_cardState != null && StartCardModel.IsTranslating(_cardState.Kind))) UpdateDashboardStatus();
+            if (ConfirmFirstLine() || _sessionCheck.Kind != SessionCheckKind.None)
+            {
+                UpdateDashboardStatus();
+                return;
+            }
+            if (_cardState?.Kind != StartCardKind.Translating || !InView) return;
+            string title = TranslatingTitle(_linesThisSession, L, CultureInfo.CurrentUICulture);
+            StateChip.ToolTip = title;
+            if (StartPageInView()) StateCardTitle.Text = title;
         }
 
-        // Setup is modeless. The reader, selection and subtitle load can all change under either of its last steps.
+        // Setup is modeless. The reader,
+        // selection and subtitle load can all change under either of its last steps.
         private event Action SetupStateChanged;
         private (string Game, string Language) _firstLoadPack;
         private (Task Sync, string Game, string Language) _syncingPack;
 
         internal void TrackSetupSync(App.InitialStartupStatus status, Task sync)
         {
-            // App announces each new sync on the UI thread before the worker starts. Capture its selection
-            // once, even if a picker has changed Config ahead of the running reader or changes again later.
+            // Snapshot the selection on the UI thread before sync starts.
+            // The picker can change while the reader still uses the old pair.
             if (status != App.InitialStartupStatus.DownloadingTranslations) _syncingPack = default;
             else if (_syncingPack.Sync != sync)
                 _syncingPack = (sync, Config.Get("Game", "Genshin") ?? "Genshin", Config.Get("Output", "PL") ?? "PL");
@@ -382,6 +407,11 @@ namespace GI_Subtitles.Views
         internal void ConnectSetup(OnboardingWindow setup)
         {
             setup.ReadyState = SubtitleReadiness;
+            setup.PrivacySaved = () =>
+            {
+                SyncCrashCheckBox();
+                SyncUsageCountsCheckBox();
+            };
             SetupStateChanged += setup.RefreshRerun;
             setup.Closed += (_, _) => SetupStateChanged -= setup.RefreshRerun;
         }
@@ -391,7 +421,8 @@ namespace GI_Subtitles.Views
             bool Matches(string id, string target) => string.Equals(game, id, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(language, target, StringComparison.OrdinalIgnoreCase);
             if (DictionarySyncService.CurrentDownload is { } dl && Matches(dl.Game, dl.Language)) return SetupSource.Downloading;
-            // Both the automatic retry and Home's retry can still be installing or indexing after progress clears.
+            // Both the automatic retry and Home's retry can still be installing
+            // or indexing after progress clears.
             if (_packRetryRunning && Matches(Game, OutputLanguage)) return SetupSource.Preparing;
             if (_syncingPack.Sync != null && Matches(_syncingPack.Game, _syncingPack.Language)) return SetupSource.Preparing;
             if (_firstLoad is { Task.IsCompleted: false } && Matches(_firstLoadPack.Game, _firstLoadPack.Language))
@@ -409,7 +440,8 @@ namespace GI_Subtitles.Views
 
             SetupIndex SelectedIndex()
             {
-                // Later can outlive a round trip through the pickers. A reload can also be pending for the same pair.
+                // Later can outlive a round trip through the pickers.
+                // A reload can also be pending for the same pair.
                 if (GameSwitchAwaitsRestart?.Invoke() == true || GameSwitchHold.AwaitsRestart(LoadedGame?.Invoke() ?? Game, game)
                     || !string.Equals(_startedInput ?? "EN", input, StringComparison.OrdinalIgnoreCase)
                     || AppRestartPrompt.Router.HasPending(TranslationRestartTag)) return SetupIndex.Restart;
@@ -428,7 +460,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Refreshes the state card and the status chips. Safe from any thread.</summary>
+        // Callers may run on worker threads.
         public void UpdateDashboardStatus()
         {
             if (!Dispatcher.CheckAccess())
@@ -439,21 +471,17 @@ namespace GI_Subtitles.Views
             try
             {
                 RefreshSubtitleReadiness();
-                UpdateDashboardActiveTranslation();
                 StartCardInputs inputs = GatherCardInputs();
                 _cardState = StartCardModel.Compute(inputs);
                 NotifySessionCheckOnCard(_cardState.Kind);
-                ApplyStartCard(_cardState, inputs);
-                ApplyStatusChips(_cardState, inputs);
-                notifyIcon?.SetTrayState(TrayStateFor(_cardState.Kind), DashOcrDetailStatus?.Text);
-                UpdateCardTicker(inputs);
                 UpdateSessionCheckTicker(inputs.Translating);
-                if (DashToggleSubtitleButton != null)
-                {
-                    bool subtitleVis = IsSubtitleVisible?.Invoke() ?? true;
-                    DashToggleSubtitleButton.Content = subtitleVis ? L("Dash_HideSubtitles", "Hide Subtitles") : L("Dash_ShowSubtitles", "Show Subtitles");
-                }
-                RefreshHomeAdvancedDetails();
+                UpdateCardTicker(inputs);
+                notifyIcon?.SetTrayState(TrayStateFor(_cardState.Kind), StateChipStyle(_cardState, L).Text);
+                if (!InView) return;
+                UpdateDashboardActiveTranslation();
+                if (StartPageInView()) ApplyStartCard(_cardState, inputs);
+                ApplyStatusChips(_cardState, inputs);
+                RefreshTechnicalDetails();
             }
             catch (Exception ex)
             {
@@ -481,7 +509,7 @@ namespace GI_Subtitles.Views
                 SessionCheck = AdvanceSessionCheck(translating),
                 FirstLineShown = translating && _firstLineShown,
                 LinesThisSession = _linesThisSession,
-                Downloading = App.StartupStatus == App.InitialStartupStatus.DownloadingTranslations || dl != null || downloadingTab
+                Downloading = (!dictLoaded && (App.StartupStatus == App.InitialStartupStatus.DownloadingTranslations || dl != null)) || downloadingTab
                     || (_packRetryRunning && !dictLoaded && !indexBuilding),
                 DownloadFraction = dl?.Fraction,
                 DownloadBytesTotal = dl?.TotalBytes,
@@ -494,9 +522,9 @@ namespace GI_Subtitles.Views
                 ReaderUsable = state == EngineStatus.Failed && IsEngineReady?.Invoke() == true,
                 ReaderErrorCode = (LastEngineError as GI_Subtitles.Services.OCR.OcrRuntimeUnavailableException)?.ErrorCode,
                 ReaderOnCpu = state == EngineStatus.Ready && engine != null && !engine.IsUsingGpu,
-                Offline = !_online && !_packRetryRunning,   // the player's own try shows that it runs
+                Offline = !_online && !_packRetryRunning,   // Show the player's retry even while connectivity still reports offline.
                 PackOnDisk = dictLoaded || (_packOnDisk && !LocalIndexUnavailable),
-                // What the last load left behind is no news while the next one is at work.
+                // Hide the last failure while a new load is running.
                 PackMissing = !dictLoaded && !indexBuilding && (LocalIndexUnavailable || Matcher?.Loaded == true),
                 PackUnreadable = PackUnreadable && !indexBuilding,
                 PackDamaged = PackDamaged,
@@ -528,28 +556,26 @@ namespace GI_Subtitles.Views
             };
         }
 
+        private static string TranslatingTitle(int lines, Func<string, string, string> L, CultureInfo culture) =>
+            lines > 0
+                ? string.Format(culture, L("shell_Card_Translating_Lines", "Translating · {0}"),
+                    Plural.Format(L("shell_Plural_Lines", "{0:N0} line|{0:N0} lines|{0:N0} lines"), lines, culture))
+                : L("shell_Card_Translating", "Translating");
+
         private void ApplyStartCard(StartCardState s, StartCardInputs i)
         {
             string failure = IsAdvancedMode && LastEngineError != null ? $"{LastEngineError.GetType().Name}: {LastEngineError.Message}" : null;
             ApplyStartCardTo(FindName, s, i, L, CultureInfo.CurrentUICulture, failure);
         }
 
-        /// <summary>
-        /// Fills the state card's named elements. Static so the render tests and the guide screenshots run the same
-        /// code on the window's XAML that the app runs.
-        /// </summary>
-        internal static void ApplyStartCardTo(Func<string, object> find, StartCardState s, StartCardInputs i,
-                                              Func<string, string, string> L, CultureInfo culture, string failureDetail = null)
+        private static (string Title, string Detail) StartCardTexts(StartCardState s, StartCardInputs i,
+                                              Func<string, string, string> L, CultureInfo culture, string failureDetail)
         {
-            if (!(find("StateCardTitle") is TextBlock title)) return;
             string titleText, detail = null;
             switch (s.Kind)
             {
                 case StartCardKind.Translating:
-                    titleText = i.LinesThisSession > 0
-                        ? string.Format(culture, L("shell_Card_Translating_Lines", "Translating · {0}"),
-                            Plural.Format(L("shell_Plural_Lines", "{0:N0} line|{0:N0} lines|{0:N0} lines"), i.LinesThisSession, culture))
-                        : L("shell_Card_Translating", "Translating");
+                    titleText = TranslatingTitle(i.LinesThisSession, L, culture);
                     break;
                 case StartCardKind.SessionFullScreen:
                     titleText = L("shell_Card_FullScreen", "Kaption can't see the game");
@@ -631,16 +657,16 @@ namespace GI_Subtitles.Views
                     break;
                 case StartCardKind.PackMissing:
                     titleText = L("shell_Card_PackMissing", "No subtitles for this game yet");
-                    // Why the last download left nothing (offline, nothing out yet, sign in again); the button says what to do.
                     detail = i.OwnSubtitles
-                        ? L("LocalMap_Unavailable", "Open Game and subtitles and import the files again or return to a Kaption pack.")
+                        ? L("LocalMap_Unavailable", "Open Subtitles and import the files again or return to a Kaption pack.")
                         : i.PackSyncStatus is { } why && Services.Translation.DictionarySyncNotice.For(why, hasPack: false) is { } reason
                             ? Services.Translation.DictionarySyncNotice.Fill(L(reason.Key, reason.Fallback), i.PackMissingBytes)
                             : L("shell_Card_PackMissing_Detail", "Download them here and Kaption starts using them right away.");
                     break;
                 case StartCardKind.PackUnreadable:
                     titleText = L("shell_Card_PackUnreadable", "Kaption couldn't read the subtitles");
-                    // Why the download that was to replace it failed. The Offline line is not used: it says that the subtitles still work.
+                    // The offline message assumes subtitles still work.
+                    // A failed replacement needs its own explanation.
                     detail = i.PackSyncStatus is Services.Translation.DictionarySyncStatus.DiskFull or Services.Translation.DictionarySyncStatus.NotSignedIn
                                  or Services.Translation.DictionarySyncStatus.KeyMissing or Services.Translation.DictionarySyncStatus.NothingListed
                              && Services.Translation.DictionarySyncNotice.For(i.PackSyncStatus.Value) is { } blocked
@@ -671,7 +697,8 @@ namespace GI_Subtitles.Views
                     break;
                 case StartCardKind.GameSwitchPending:
                     titleText = L("Dialog_RestartGame_Title", "Restart to switch games");
-                    // Without this line "Later" looked like nothing happened: say why auto-start waits.
+                    // Without this line "Later" looked like nothing
+                    // happened: say why auto-start waits.
                     if (!string.IsNullOrEmpty(i.LoadedGameName))
                         detail = string.Format(culture, L("shell_Card_GameSwitchPending_Detail_Format",
                             "Subtitles for {0} are still loaded, so auto-start waits for the restart."), i.LoadedGameName);
@@ -684,7 +711,7 @@ namespace GI_Subtitles.Views
                     titleText = L("shell_Card_Stopped", "Stopped · ready to start");
                     break;
             }
-            // Reads wait for a window that cannot carry the frame: say so in place of what would be a wrong hint.
+            // A window that cannot fit the frame needs its own guidance.
             if (s.AreaHold != Services.Detection.AreaHold.None && s.Kind is StartCardKind.Translating or StartCardKind.SessionNoDialogue)
                 detail = AreaHoldText(s.AreaHold, L);
             if (s.ShowRegionAutoSetNote)
@@ -698,7 +725,14 @@ namespace GI_Subtitles.Views
                 };
                 detail = string.IsNullOrEmpty(detail) ? note : detail + "\n" + note;
             }
-            // The note's two answers: keep Kaption's widen or bring the drawing back; use the game's frame or keep mine.
+            return (titleText, detail);
+        }
+
+        internal static void ApplyStartCardTo(Func<string, object> find, StartCardState s, StartCardInputs i,
+                                              Func<string, string, string> L, CultureInfo culture, string failureDetail = null)
+        {
+            if (!(find("StateCardTitle") is TextBlock title)) return;
+            var (titleText, detail) = StartCardTexts(s, i, L, culture, failureDetail);
             var noteActions = s.ShowRegionAutoSetNote ? StartCardModel.NoteActions(s.RegionNote) : null;
             if (find("StateCardNoteActions") is UIElement noteRow)
                 noteRow.Visibility = noteActions != null ? Visibility.Visible : Visibility.Collapsed;
@@ -707,7 +741,7 @@ namespace GI_Subtitles.Views
                 if (find("StateCardNoteFirst") is Button first) FillNoteButton(first, pair.First, L);
                 if (find("StateCardNoteSecond") is Button second) FillNoteButton(second, pair.Second, L);
             }
-            // A new state (not a new line count) fades the hero's text in; the first fill and a repeat stay still.
+            // Animate only state transitions so each translated line cannot restart the fade.
             bool newState = title.Tag is StartCardKind shown && shown != s.Kind;
             title.Tag = s.Kind;
             title.Text = titleText;
@@ -750,7 +784,8 @@ namespace GI_Subtitles.Views
             }
             if (find("DashChangeTranslationButton") is Button secondary)
             {
-                // "Zmień grę" sits under the action, except where a state has a second fix of its own.
+                // "Zmień grę" sits under the action,
+                // except where a state has a second fix of its own.
                 secondary.Content = s.Kind == StartCardKind.ReaderFailed
                         ? s.Action == StartCardAction.RetryReader ? L("shell_Action_RunOnCpu", "Run on the _processor") : L("shell_Action_Retry", "_Try again")
                     : s.OffersStartAnyway ? L("shell_Action_StartAnyway", "Start _anyway")
@@ -782,7 +817,6 @@ namespace GI_Subtitles.Views
             };
         }
 
-        /// <summary>The Start card's sentence while reads wait for the game's window.</summary>
         internal static string AreaHoldText(Services.Detection.AreaHold hold, Func<string, string, string> L) => hold switch
         {
             Services.Detection.AreaHold.TooSmall => L("shell_Card_AreaHeldSmall", "The game's window is too small, so Kaption can't read the dialogue. Make it bigger and subtitles come back."),
@@ -790,7 +824,6 @@ namespace GI_Subtitles.Views
             _ => string.Empty,
         };
 
-        /// <summary>Why auto-start waits, in the words of the Start button's own dialog for that gate.</summary>
         internal static string GateReason(Services.Automation.StartGate gate, Func<string, string, string> L) => gate switch
         {
             Services.Automation.StartGate.Session => L("shell_Blocked_Session", "Your sign-in has expired."),
@@ -803,7 +836,6 @@ namespace GI_Subtitles.Views
             _ => string.Empty,
         };
 
-        /// <summary>The one action that opens what resolves the gate.</summary>
         internal static string GateAction(Services.Automation.StartGate gate, Func<string, string, string> L) => gate switch
         {
             Services.Automation.StartGate.Session => L("shell_Blocked_Action_Session", "_Sign in"),
@@ -813,12 +845,10 @@ namespace GI_Subtitles.Views
             _ => L("shell_Blocked_Action_Details", "Show _details"),
         };
 
-        /// <summary>The status bar's state chip: one word and a coloured dot (grey idle, green translating, amber busy, red problem).</summary>
-        internal static void ApplyStateChipTo(Func<string, object> find, StartCardState s, Func<string, string, string> L)
-        {
-            (string text, string dot) = s.Kind switch
+        private static (string Text, string Dot) StateChipStyle(StartCardState s, Func<string, string, string> L) =>
+            s.Kind switch
             {
-                // No dialogue yet and the first line are still plain translating; the other two need the player.
+                // Waiting for dialogue and confirming the first line require no player action.
                 StartCardKind.Translating or StartCardKind.SessionNoDialogue or StartCardKind.FirstLineWorks
                     => (L("shell_Status_Translating", "Translating"), "SuccessBrush"),
                 StartCardKind.SessionFullScreen or StartCardKind.SessionNoMatch => (L("shell_Status_Problem", "Needs attention"), "WarnBrush"),
@@ -833,9 +863,12 @@ namespace GI_Subtitles.Views
                 StartCardKind.PackComing => (L("shell_Status_Coming", "Coming soon"), "TextTertiaryBrush"),
                 _ => (L("shell_Status_Stopped", "Stopped"), "TextTertiaryBrush"),
             };
+
+        internal static void ApplyStateChipTo(Func<string, object> find, StartCardState s, Func<string, string, string> L)
+        {
+            var (text, dot) = StateChipStyle(s, L);
             if (find("DashOcrDetailStatus") is TextBlock label) label.Text = text;
             if (find("StateChipDot") is Shape dotShape) dotShape.SetResourceReference(Shape.FillProperty, dot);
-            if (find("StateChip") is FrameworkElement chip && find("StateCardTitle") is TextBlock t) chip.ToolTip = t.Text;
         }
 
         private void ApplyStatusChips(StartCardState s, StartCardInputs i)
@@ -844,9 +877,10 @@ namespace GI_Subtitles.Views
             ApplyStateChipTo(FindName, s, L);
 
             var culture = CultureInfo.CurrentUICulture;
+            StateChip.ToolTip = StartCardTexts(s, i, L, culture, failureDetail: null).Title;
             if (i.Reader == ReaderState.Ready)
             {
-                // "GPU" and the card's product name; the model, driver ids and memory stay in the log and Pomoc › Zaawansowane.
+                // Keep driver IDs and memory details in the log and advanced view.
                 DashEngineStatus.Text = EngineLabels.Chip(!i.ReaderOnCpu, L);
                 EngineChip.ToolTip = i.ReaderOnCpu
                     ? string.Format(culture, L("shell_Chip_Cpu_Tip", "The text reader runs on the processor. It works, it is just slower. {0}"), GpuNoteText() ?? string.Empty).Trim()
@@ -863,12 +897,13 @@ namespace GI_Subtitles.Views
             }
             DashEngineStatus.SetResourceReference(TextBlock.ForegroundProperty,
                 i.Reader is ReaderState.Failed or ReaderState.Unavailable ? "ErrorBrush" : "TextSecondaryBrush");
+            EngineChip.Visibility = i.Reader != ReaderState.Ready || i.ReaderOnCpu || IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void RefreshSubtitleReadiness()
         {
             SetupStateChanged?.Invoke();
-            if (DashDictStatus == null) return;
+            if (!InView || DashDictStatus == null) return;
             string game = Config.Get("Game", "Genshin") ?? "Genshin";
             string language = Config.Get("Output", "PL") ?? "PL";
             var state = SubtitleReadiness(game, language);
@@ -884,9 +919,9 @@ namespace GI_Subtitles.Views
                 : null;
             System.Windows.Automation.AutomationProperties.SetHelpText(DashDictStatus, DictChip.ToolTip as string ?? string.Empty);
             DashDictStatus.SetResourceReference(TextBlock.ForegroundProperty, failed && !coming ? "ErrorBrush" : "TextSecondaryBrush");
+            DictChip.Visibility = !loaded || IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        /// <summary>The tray icon's state for the Start card's state: the same groups (and colours) as the status chip.</summary>
         internal static Core.UI.TrayState TrayStateFor(StartCardKind kind) => kind switch
         {
             StartCardKind.Translating or StartCardKind.SessionNoDialogue or StartCardKind.FirstLineWorks => Core.UI.TrayState.Translating,
@@ -899,10 +934,9 @@ namespace GI_Subtitles.Views
             _ => Core.UI.TrayState.Idle,
         };
 
-        // Seconds tick while the index builds; nothing ticks otherwise.
         private void UpdateCardTicker(StartCardInputs i)
         {
-            bool needed = i.IndexBuilding;
+            bool needed = i.IndexBuilding && StartPageInView();
             if (needed && _cardTicker == null)
             {
                 _cardTicker = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
@@ -916,7 +950,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>CheckDataAsync calls this when it starts building or loading the translation index.</summary>
         internal void MarkIndexBuildStarted()
         {
             _indexBuildStartedUtc ??= DateTime.UtcNow;
@@ -941,7 +974,8 @@ namespace GI_Subtitles.Views
                     OnRetryEngineLoad?.Invoke(false);
                     break;
                 case StartCardAction.RestartApp:
-                    // Only a new process can retry the native load or load another game; the click is the decision, so no second confirm.
+                    // Native load failures and game switches need a new process.
+                    // The restart button is already confirmation.
                     Logger.Log.Info(_cardState.Kind switch
                     {
                         StartCardKind.GameSwitchPending => "Restarting from the state card to load the selected game.",
@@ -977,8 +1011,8 @@ namespace GI_Subtitles.Views
             UpdateDashboardStatus();
         }
 
-        // Read once and then kept by the change notice: the card is rebuilt on every translated line, and asking the
-        // network stack each time cost a system call per line.
+        // Cache connectivity between notifications
+        // to avoid a system call on every translated line.
         private volatile bool _online = NetworkInterface.GetIsNetworkAvailable();
 
         private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
@@ -997,25 +1031,24 @@ namespace GI_Subtitles.Views
         private void OnPackDownloadProgress(DictionarySyncService.DownloadProgressInfo info) =>
             Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus), DispatcherPriority.Background);
 
-        // A listing came back: a beta game's empty list turns "download the pack" into "on the way".
+        // A listing came back: a beta game's empty list turns
+        // "download the pack" into "on the way".
         private void OnPackAvailabilityChanged() =>
             Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus), DispatcherPriority.Background);
 
         private void OnThemeChanged(object sender, EventArgs e)
         {
             SyncThemeRadios();
+            UpdateDashboardActiveTranslation();
             CharactersPage?.SyncPaletteWithApp();
             _ = RefreshPacksCardAsync();
             _ = UpdateRegionPreviewAsync();
             UpdateEngineCard();
         }
 
-        // ── Game identity on the card ──────────────────────────────────────
-
-        /// <summary>The speaker line (game), its accent and art, and the language pair under the state.</summary>
         private void UpdateDashboardActiveTranslation()
         {
-            if (DashActiveTranslationText == null) return;
+            if (!InView || DashActiveTranslationText == null) return;
             try
             {
                 string game = Config.Get("Game", "Genshin") ?? "Genshin";
@@ -1028,13 +1061,14 @@ namespace GI_Subtitles.Views
                 StateCardSpeaker.Text = GameRegionProfile.DisplayNameOf(game);
                 DashActiveTranslationText.Text = string.Format(CultureInfo.CurrentUICulture, L("shell_Card_Pair_Format", "{0} → {1}"),
                     HumanLang(local?.Source ?? input), HumanLang(output)) + pending;
+                _ = ApplyCardArtAsync(game);
+                if (_cardAccent == (game, ThemeService.IsDark)) return;
+                _cardAccent = (game, ThemeService.IsDark);
                 var accent = TryFindResource(AccentKeyFor(game)) as Brush;
                 StateCardSpeaker.Foreground = accent;
-                StateCardAccent.Background = accent;
                 StateCardProgress.Foreground = accent;
                 NavRail.UseGameAccent(NavTabs, game);
-                ApplyAtmosphereTo(FindName, game, key => TryFindResource(key));
-                _ = ApplyCardArtAsync(game);
+                ApplyAtmosphereTo(FindName, game);
             }
             catch (Exception ex)
             {
@@ -1042,59 +1076,23 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// The Start hero's atmosphere for a game: the art framed on the scene's landmark and its glow (Genshin warm gold,
-        /// Star Rail blue, ZZZ orange) rising from the lower right, behind the action and away from the text. Static so the
-        /// render tests draw every game.
-        /// </summary>
-        internal static void ApplyAtmosphereTo(Func<string, object> find, string game, Func<string, object> resource)
+        internal static void ApplyAtmosphereTo(Func<string, object> find, string game)
         {
-            string asset = AmbienceArt.ForGame(game);
-            if (find("StateCardArt") is ImageBrush art) art.Viewbox = ArtFrame(asset);
-            if (!(find("StateCardGlow") is Border glowLayer)) return;
-            glowLayer.Background = resource(GI_Subtitles.Themes.GameLook.GlowColorKey(game)) is Color c ? GlowBrush(c) : null;
-        }
-
-        /// <summary>
-        /// The part of a game's art the hero band shows (relative to the image): the band is far wider than the art, so
-        /// only a horizontal strip fits, centred on this frame. Genshin's strip sits higher, on the sunset, the peaks and
-        /// the floating ruins, instead of the dark valley floor; Star Rail and ZZZ keep the middle (the asteroid ring,
-        /// the neon street).
-        /// </summary>
-        internal static Rect ArtFrame(string asset) => asset switch
-        {
-            "genshin" => new Rect(0, 0, 1, 0.8),
-            _ => new Rect(0, 0, 1, 1),
-        };
-
-        internal static Brush GlowBrush(Color c)
-        {
-            var glow = new RadialGradientBrush
-            {
-                Center = new Point(0.9, 1.05),
-                GradientOrigin = new Point(0.9, 1.05),
-                RadiusX = 0.55,
-                RadiusY = 1.25,
-            };
-            glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x80, c.R, c.G, c.B), 0));
-            glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x2E, c.R, c.G, c.B), 0.5));
-            glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1));
-            glow.Freeze();
-            return glow;
+            if (find("NavTabs") is DependencyObject pages) Tile.SetGame(pages, game);
         }
 
         private static string AccentKeyFor(string game) => GI_Subtitles.Themes.GameLook.AccentBrushKey(game);
 
         private async Task ApplyCardArtAsync(string game)
         {
-            string asset = AmbienceArt.ForGame(game);
+            string asset = AmbienceArt.Hero(game, DateTime.Now);
             if (asset == _artAsset) return;
             _artAsset = asset;
             ImageSource art = await AmbienceArt.LoadAsync(asset).ConfigureAwait(true);
-            if (_artAsset == asset && StateCardArt != null) StateCardArt.ImageSource = art;
+            if (_artAsset != asset || StateCardArt == null) return;
+            StateCardArt.ImageSource = art;
+            Motion.Settle(StateCardArt);
         }
-
-        // ── Reader card ─────────────────────────────────────────────────────
 
         private string GpuNoteText()
         {
@@ -1106,16 +1104,13 @@ namespace GI_Subtitles.Views
                 OcrGpuStatus.Ok => null,
                 OcrGpuStatus.Unavailable => L("Dash_GpuUnavailable", "Running on the processor: the graphics card could not be started for translation. Updating the graphics driver usually fixes this; restart Kaption afterwards."),
                 OcrGpuStatus.RetryNextLaunch => L("Dash_GpuRetryNextLaunch", "Running on the processor this time: the graphics card didn't read text reliably. It gets another try at the next launch."),
-                _ => L("Dash_GpuQuarantined", "Running on the processor: the graphics card couldn't read text reliably. Tick “Use GPU acceleration” under Help › Advanced to try it again."),
+                _ => L("Dash_GpuQuarantined", "Running on the processor: the graphics card couldn't read text reliably. Tick “Use GPU acceleration” under More › Help › Advanced to try it again."),
             };
         }
 
         private static string _adapterName;
         private static int _adapterNameIndex = -1;
-        /// <summary>
-        /// The OCR graphics card's full description (with its driver ids and memory); logged once per card. On a hybrid
-        /// laptop that is the discrete GPU, not adapter 0 (see OcrAdapterSelector).
-        /// </summary>
+        // On hybrid laptops the OCR adapter can differ from adapter 0.
         private static string AdapterName()
         {
             int index = OcrAdapterSelector.InUseIndex;
@@ -1133,10 +1128,6 @@ namespace GI_Subtitles.Views
             return _adapterName.Length == 0 ? null : _adapterName;
         }
 
-        /// <summary>
-        /// Pomoc › Zaawansowane: the graphics card with its driver details, for support. Start and the status-bar chip
-        /// show the product name only (the Silnik tile is gone; the chip says "GPU · PP-OCRv6").
-        /// </summary>
         private void UpdateEngineCard()
         {
             if (OcrGpuAdapterText == null) return;
@@ -1147,8 +1138,6 @@ namespace GI_Subtitles.Views
             OcrGpuAdapterText.Visibility = adapter == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        // ── Packs card ──────────────────────────────────────────────────────
-
         public sealed class PackCardRow
         {
             public string Name { get; init; }
@@ -1157,18 +1146,14 @@ namespace GI_Subtitles.Views
             public Brush StatusBrush { get; init; }
             public Brush Accent { get; init; }
             public string Tooltip { get; init; }
-            /// <summary>The status is a "Pobierz 4.6.0-r5" link.</summary>
             public bool IsDownload { get; init; }
             public string GameId { get; init; }
             public string Language { get; init; }
             public bool IsActive { get; init; }
         }
 
-        /// <summary>
-        /// One pack row, one line: game \u00b7 installed version \u00b7 state. Amber only when the game Kaption reads has no pack;
-        /// a newer pack is a quiet "Pobierz 4.6.0-r5" link; another game's missing pack quietly says it arrives when you
-        /// switch. <c>SubLine</c> is the installed version, "" when there is none.
-        /// </summary>
+        // Reserve amber for a missing pack in the active game.
+        // Other games download theirs on selection.
         internal static (string Text, string BrushKey, bool IsDownload, string SubLine) PackRowStatus(PackFreshness fresh,
             bool downloading, bool active, string installed, string latest, Func<string, string, string> L, CultureInfo culture)
         {
@@ -1184,14 +1169,41 @@ namespace GI_Subtitles.Views
             };
         }
 
+        // Large Windows text can push buttons below the copy. Let the card grow to fit.
+        private void FitStateCard()
+        {
+            bool narrow = StateCard.ActualWidth < 620;
+            if (narrow == (Grid.GetRow(StateCardActions) == 1)) return;
+            Grid.SetRow(StateCardActions, narrow ? 1 : 0);
+            Grid.SetColumn(StateCardActions, narrow ? 0 : 1);
+            Grid.SetColumnSpan(StateCardActions, narrow ? 2 : 1);
+            Grid.SetRow(StateCardActionsShade, narrow ? 1 : 0);
+            Grid.SetRowSpan(StateCardActionsShade, narrow ? 1 : 2);
+            Grid.SetColumn(StateCardActionsShade, narrow ? 0 : 1);
+            Grid.SetColumnSpan(StateCardActionsShade, narrow ? 2 : 1);
+            StateCardActionsShade.Margin = narrow ? new Thickness(-22, 0, -22, -22) : new Thickness(-56, -22, -22, -22);
+            StateCardActionsShade.CornerRadius = narrow ? new CornerRadius(0, 0, 11, 11) : new CornerRadius(0, 11, 11, 0);
+            StateCardActionsShade.SetResourceReference(Border.BackgroundProperty, narrow ? "BandActionsBelowScrimBrush" : "BandActionsScrimBrush");
+            Grid.SetColumnSpan(StateCardText, narrow ? 2 : 1);
+            StateCardActions.Margin = new Thickness(0, narrow ? 16 : 0, 0, 0);
+            StateCardRow.Height = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            StateCardRow.MaxHeight = narrow ? double.PositiveInfinity : 232;
+        }
+
+        private int _packsCardRun;
+        private IReadOnlyDictionary<string, DictionarySyncService.ManifestEntry> _packManifest;
+
         private async Task RefreshPacksCardAsync()
         {
-            if (PacksCardList == null) return;
+            if (_gameTiles.Count == 0) return;
+            int run = ++_packsCardRun;
             try
             {
                 string output = (Config.Get("Output", "PL") ?? "PL").ToLowerInvariant();
-                string game = (Config.Get("Game", "Genshin") ?? "Genshin").ToLowerInvariant();
+                string game = GameRegionProfile.Get(Config.Get("Game", "Genshin") ?? "Genshin").GameId.ToLowerInvariant();
                 var manifest = await Task.Run(DictionarySyncService.GetManifestSnapshot).ConfigureAwait(true);
+                if (run != _packsCardRun) return; // another look started meanwhile, maybe for another game
+                _packManifest = manifest;
                 _packOnDisk = manifest.TryGetValue($"{game}/{output}", out var active) && !string.IsNullOrEmpty(active?.FileVersionId);
                 _latestPacks ??= await DashboardFeeds.LatestPacksAsync().ConfigureAwait(true);
                 var downloading = DictionarySyncService.CurrentDownload;
@@ -1209,7 +1221,7 @@ namespace GI_Subtitles.Views
                         sameGame, installed, latest, L, CultureInfo.CurrentUICulture);
                     string tip = isDownload ? L("shell_Packs_Download_Tip", "A newer pack is ready.") : null;
                     if (sameGame && !isCurrent && !isDownloading && string.IsNullOrEmpty(installed))
-                        tip = L("LocalMap_InstallPack", "Open Game and subtitles and choose a Kaption pack, or turn off local subtitles and restart.");
+                        tip = L("LocalMap_InstallPack", "Open Subtitles and choose a Kaption pack, or turn off local subtitles and restart.");
                     if (IsAdvancedMode && e != null) tip = (tip == null ? "" : tip + "\n") + $"{e.FileVersionId} · {e.FileSizeBytes:N0} B";
                     rows.Add(new PackCardRow
                     {
@@ -1225,9 +1237,9 @@ namespace GI_Subtitles.Views
                         IsActive = isCurrent,
                     });
                 }
-                PacksCardList.ItemsSource = rows;
-                PacksCardList.Visibility = Visibility.Visible;
-                PacksCardSkeleton.Visibility = Visibility.Collapsed;
+                if (run != _packsCardRun) return; // another game was picked meanwhile: its own look is on the way
+                GameTiles.ShowPacks(_gameTiles, rows, L);
+                ShowPackUpdate(rows.FirstOrDefault(r => r.IsActive && r.IsDownload));
                 UpdateDashboardStatus();
             }
             catch (Exception ex)
@@ -1236,7 +1248,13 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>"Pobierz 4.6.0-r5" on the Start page: the same download as the pack list on Game and subtitles.</summary>
+        private void ShowPackUpdate(PackCardRow row)
+        {
+            StateCardPackUpdate.Tag = row;
+            StateCardPackUpdate.Content = row?.Status;
+            StateCardPackUpdate.Visibility = row == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private async void PackRowDownload_Click(object sender, RoutedEventArgs e)
         {
             if (!((sender as FrameworkElement)?.Tag is PackCardRow row) || row.GameId == null) return;
@@ -1251,7 +1269,7 @@ namespace GI_Subtitles.Views
                     LanguageDisplayName = HumanLang(row.Language),
                 };
                 bool installed = await DownloadPackCoreAsync(pack);
-                if (installed && _lastPackSyncChangedContent && row.IsActive)
+                if (installed && _lastPackSyncChangedContent && IsPackInUse(row))
                     _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{row.Language} pack downloaded from Start");
             }
             catch (Exception ex)
@@ -1262,10 +1280,15 @@ namespace GI_Subtitles.Views
             {
                 _latestPacks = null;
                 await RefreshPacksCardAsync();
+                if (sender is UIElement again) again.IsEnabled = true;
             }
         }
 
-        // ── Shortcuts card ──────────────────────────────────────────────────
+        // Check the active pack again because the player may have switched during the download.
+        private bool IsPackInUse(PackCardRow row) =>
+            string.Equals(GameRegionProfile.Get(Config.Get("Game", "Genshin") ?? "Genshin").GameId, row.GameId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Config.Get("Output", "PL"), row.Language, StringComparison.OrdinalIgnoreCase)
+            && LocalSubtitlePair.Selected(Game, InputLanguage) == null;
 
         public sealed class HotkeyCardRow
         {
@@ -1274,7 +1297,7 @@ namespace GI_Subtitles.Views
             public string Spoken { get; init; }
         }
 
-        /// <summary>The shortcuts to start with, in the hint card's order: the Start tile and setup's last step show the same four.</summary>
+        // Keep Start and setup in the same order as the hint card.
         internal static readonly int[] CardHotkeyIds = Services.Hints.HintCatalog.SheetRows.Select(r => r.KeyId).ToArray();
 
         private void RefreshHotkeysCard()
@@ -1284,7 +1307,7 @@ namespace GI_Subtitles.Views
             foreach (int id in CardHotkeyIds)
             {
                 var vm = _hotkeys.FirstOrDefault(h => h.Id == id);
-                if (vm == null) continue;
+                if (vm == null || vm.SelectedKey == '\0') continue;
                 string text = vm.DisplayText ?? string.Empty;
                 rows.Add(new HotkeyCardRow
                 {
@@ -1296,7 +1319,6 @@ namespace GI_Subtitles.Views
             HotkeysCardList.ItemsSource = rows;
         }
 
-        /// <summary>Shortcuts Windows refused (another app holds them): a notice on Skróty and a strip on Start.</summary>
         public void SetHotkeyConflicts(IReadOnlyCollection<string> taken)
         {
             if (!Dispatcher.CheckAccess())
@@ -1324,8 +1346,6 @@ namespace GI_Subtitles.Views
             RefreshHotkeysCard();
         }
 
-        // ── What's new ──────────────────────────────────────────────────────
-
         private async Task LoadWhatsNewAsync()
         {
             try
@@ -1333,7 +1353,7 @@ namespace GI_Subtitles.Views
                 ReleaseNote note = await DashboardFeeds.LatestReleaseNoteAsync("pl").ConfigureAwait(true);
                 if (note == null || WhatsNewCard == null) return;
                 if (ApplyWhatsNewTo(FindName, note, Config.Get<string>(WhatsNewSeenKey, null), DateTimeOffset.UtcNow, L,
-                        CultureInfo.CurrentUICulture, key => TryFindResource(key) as Brush))
+                        CultureInfo.CurrentUICulture))
                 {
                     _whatsNew = note;
                     ApplyNewStoryOverWhatsNew();
@@ -1345,12 +1365,9 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Shows the "Co nowego" card for a release note that is newer than two weeks and not dismissed. Static so the
-        /// guide screenshots run the app's code; returns whether the card shows.
-        /// </summary>
+        // Only show undismissed news from the last two weeks.
         internal static bool ApplyWhatsNewTo(Func<string, object> find, ReleaseNote note, string seenReleaseId, DateTimeOffset now,
-                                             Func<string, string, string> L, CultureInfo culture, Func<string, Brush> brush)
+                                             Func<string, string, string> L, CultureInfo culture)
         {
             if (note == null || !(find("WhatsNewCard") is UIElement card)) return false;
             bool fresh = note.PublishedAt > now.AddDays(-14);
@@ -1372,7 +1389,6 @@ namespace GI_Subtitles.Views
                     : date;
             if (note.PartMissing && find("WhatsNewMeta") is TextBlock partMeta)
                 partMeta.Text += " · " + L("shell_WhatsNew_PartMissing", "part of the story is still in English, Polish will follow");
-            if (find("WhatsNewAccent") is Border accent) accent.Background = brush(AccentKeyFor(note.Game));
             card.Visibility = Visibility.Visible;
             return true;
         }
@@ -1390,9 +1406,6 @@ namespace GI_Subtitles.Views
             WhatsNewCard.Visibility = Visibility.Collapsed;
         }
 
-        // ── Dialogue area preview ───────────────────────────────────────────
-
-        /// <summary>The dialogue-area thumbnail and its monitor; on page show and after region changes only.</summary>
         private async Task UpdateRegionPreviewAsync()
         {
             if (RegionPreviewImage == null || _regionPreviewBusy || !IsVisible) return;
@@ -1424,10 +1437,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// The screen rectangle to show around a dialogue area: 16:9 like the thumbnail, a little wider than the
-        /// area, slid back inside the monitor at its edges rather than cut.
-        /// </summary>
+        // Slide the 16:9 preview inside the monitor
+        // so edge selections stay visible without cropping.
         internal static System.Drawing.Rectangle PreviewArea(System.Drawing.Rectangle region, System.Drawing.Rectangle screen)
         {
             double cw = Math.Max(region.Width * 1.12, region.Height * 3.2), ch = cw * 9 / 16;
@@ -1439,7 +1450,6 @@ namespace GI_Subtitles.Views
             return new System.Drawing.Rectangle((int)Math.Round(ax), (int)Math.Round(ay), (int)Math.Round(cw), (int)Math.Round(ch));
         }
 
-        /// <summary>The capture dimmed outside the area, the area outlined; rendered once at 2x the thumbnail.</summary>
         internal static BitmapSource ComposeRegionPreview(BitmapSource shot, Rect region, Brush accent)
         {
             const int W = 544, H = 306;
@@ -1462,18 +1472,13 @@ namespace GI_Subtitles.Views
             return rtb;
         }
 
-        // ── Running game hint ───────────────────────────────────────────────
-
         private string _otherRunningGame;
         private int _otherGameLook;
 
         private static bool IsChosenGame(string game) =>
             string.Equals(GameRegionProfile.Get(game).GameId, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// Start came into view: does another supported game run while the chosen one does not? Off the UI thread, only
-        /// then and never while translating. It only fills the card; the switch is the player's click.
-        /// </summary>
+        // Check only while idle on Start. Switching games requires a click.
         private async void LookForAnotherRunningGame()
         {
             if (Common.E2EMode.IsActive || !StartPageInView() || IsOcrRunning?.Invoke() == true) return;
@@ -1482,13 +1487,13 @@ namespace GI_Subtitles.Views
             try { running = (await Task.Run(() => GameDetection.FindRunningGames(chosen))).Dialogue; }
             catch (Exception ex) { Logger.Log.Info($"Look for another running game skipped: {ex.Message}"); }
             if (look != _otherGameLook) return;
-            string other = running == null || IsChosenGame(running) || GamePillFor(running) == null ? null : running;
+            string other = running == null || IsChosenGame(running) || !IsOffered(running) ? null : running;
             if (other == _otherRunningGame) return;
             _otherRunningGame = other;
             UpdateDashboardStatus();
         }
 
-        /// <summary>Hidden, the card would go stale and the tray icon with it: the next visit looks again.</summary>
+        // Recheck on return so the card and tray icon cannot keep stale game state.
         private void ForgetAnotherRunningGame()
         {
             _otherGameLook++;
@@ -1502,7 +1507,8 @@ namespace GI_Subtitles.Views
         private string _detectedGame;
         private int _gameHintVersion;
 
-        // The process list (tens of milliseconds) is read off the UI thread; a newer visit to the page wins.
+        // Enumerating processes takes tens of milliseconds.
+        // Run off the UI thread and prefer the latest visit.
         private async void UpdateRunningGameHint()
         {
             if (GameDetectedHint == null) return;
@@ -1542,12 +1548,9 @@ namespace GI_Subtitles.Views
         private void GameDetectedSwitch_Click(object sender, RoutedEventArgs e)
         {
             if (_detectedGame == null) return;
-            Button pill = GamePillFor(GameRegionProfile.Get(_detectedGame).GameId);
-            if (pill != null) TranslationsGamePill_Click(pill, new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, pill));
+            SwitchGame(_detectedGame);
             GameDetectedHint.Visibility = Visibility.Collapsed;
         }
-
-        // ── Loading and empty states ────────────────────────────────────────
 
         private void SetTranslationsLoading(bool loading)
         {
@@ -1562,13 +1565,14 @@ namespace GI_Subtitles.Views
             LogsEmptyState.Visibility = LogListView.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // ── Advanced sections and advanced mode ─────────────────────────────
-
         public bool IsAdvancedMode => Config.Get(AdvancedModeKey, false);
 
-        private IEnumerable<Expander> AdvancedExpanders() => new[]
+        // Register each section here for advanced mode and saved expansion state.
+        private IEnumerable<Expander> Sections() => new[]
         {
-            HomeAdvancedExpander, GameAdvancedExpander, LookAdvancedExpander, HotkeysAdvancedExpander, HelpAdvancedExpander,
+            PacksSection, MyFixesSection, AssistCard, GameAdvancedExpander,
+            QuickTranslateSection, RecordingSection, LookAdvancedExpander, HotkeysAdvancedExpander,
+            NoticesSection, PrivacySection, LogCard, HelpAdvancedExpander,
         }.Where(x => x != null);
 
         private void RestoreAdvancedState()
@@ -1578,22 +1582,27 @@ namespace GI_Subtitles.Views
             try
             {
                 if (AdvancedModeToggle != null) AdvancedModeToggle.IsChecked = all;
-                foreach (var ex in AdvancedExpanders())
+                foreach (var ex in Sections())
                     ex.IsExpanded = all || Config.Get(AdvancedSectionKeyPrefix + ex.Name, false);
             }
             finally
             {
                 _bulkExpanding = false;
             }
+            RefreshOpenedSections();
+        }
+
+        private void RefreshOpenedSections()
+        {
+            RefreshTechnicalDetails();
+            if (PrivacySection?.IsExpanded == true) RefreshBuildCardMemory();
         }
 
         private void AdvancedExpander_Changed(object sender, RoutedEventArgs e)
         {
             if (_bulkExpanding || !(sender is Expander ex) || !ReferenceEquals(e.OriginalSource, ex)) return;
             Config.Set(AdvancedSectionKeyPrefix + ex.Name, ex.IsExpanded);
-            if (ex != HomeAdvancedExpander) return;
-            RefreshHomeAdvancedDetails();
-            RefreshBuildCardMemory();
+            RefreshOpenedSections();
         }
 
         private void AdvancedModeToggle_Changed(object sender, RoutedEventArgs e)
@@ -1605,9 +1614,9 @@ namespace GI_Subtitles.Views
             _ = RefreshPacksCardAsync();
         }
 
-        private void RefreshHomeAdvancedDetails()
+        private void RefreshTechnicalDetails()
         {
-            if (HomeAdvancedDetails == null || HomeAdvancedExpander?.IsExpanded != true) return;
+            if (TechnicalDetails?.IsVisible != true) return;
             var lines = new List<string>();
             if (engine != null)
                 lines.Add($"Reader: {engine.ExecutionProvider} · {engine.ModelName} · GPU {(engine.IsUsingGpu ? "on" : "off")}" +
@@ -1616,15 +1625,12 @@ namespace GI_Subtitles.Views
                 lines.Add($"Reader: {Engine}");
             if (Matcher != null)
                 lines.Add($"Index: {Matcher.EntryCount:N0} entries · dictionary {contentDict.Count:N0}");
-            var manifest = DictionarySyncService.GetManifestSnapshot();
-            foreach (var kv in manifest.OrderBy(k => k.Key))
+            foreach (var kv in (_packManifest ?? new Dictionary<string, DictionarySyncService.ManifestEntry>()).OrderBy(k => k.Key))
                 lines.Add($"Pack {kv.Key}: {kv.Value?.Version} ({kv.Value?.FileVersionId})");
-            try { lines.Add(GameOcrTuning.Describe()); } catch { /* best effort */ }
+            try { lines.Add(GameOcrTuning.Describe()); } catch { }
             if (GetSessionEvidence != null) lines.Add(DescribeSessionEvidence(GetSessionEvidence(), _sessionCheck.Kind));
-            HomeAdvancedDetails.Text = string.Join("\n", lines);
+            TechnicalDetails.Text = string.Join("\n", lines);
         }
-
-        // ── Theme ───────────────────────────────────────────────────────────
 
         private bool _syncingTheme;
 
@@ -1650,15 +1656,12 @@ namespace GI_Subtitles.Views
             ThemeService.SetPreference(ThemeService.Parse(tag));
         }
 
-        // ── Links ───────────────────────────────────────────────────────────
-
         private void GuideSetup_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Guide_Setup", "https://kaption.one/setup-guide/"));
         private void GuideRegion_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Guide_Region", "https://kaption.one/how-to/region"));
         private void GuideBorderless_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Guide_Borderless", "https://kaption.one/borderless-mode/"));
         private void GuideSpeed_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Guide_Speed", "https://kaption.one/subtitle-speed/"));
         private void VersionChip_Click(object sender, RoutedEventArgs e) => OpenUrlInBrowser(L("shell_Url_Changelog", "https://kaption.one/changelog/"));
 
-        /// <summary>"Polish subtitles for …": the live games from the manifests, so the list never goes stale again.</summary>
         internal static string AboutBody(Func<string, string, string> L)
         {
             var live = GI_Subtitles.Services.Games.GameRegistry.Current.Listed
@@ -1670,7 +1673,6 @@ namespace GI_Subtitles.Views
         private void BarAbout_Click(object sender, RoutedEventArgs e)
         {
             string v = string.IsNullOrEmpty(AppVersion) ? _version : AppVersion;
-            // Version, credits and licences: the dialog says what Kaption is; its button opens the licences page.
             bool openLicences = ModernDialog.Confirm(this,
                 string.Format(CultureInfo.CurrentUICulture, L("shell_About_Title", "Kaption {0}"), v),
                 AboutBody(L),
@@ -1679,41 +1681,6 @@ namespace GI_Subtitles.Views
                 severity: DialogSeverity.Info,
                 details: L("shell_About_Details", "Licence: kaption.one/legal/eula · Privacy: kaption.one/legal/privacy"));
             if (openLicences) OpenUrlInBrowser(L("shell_Url_Licenses", "https://kaption.one/licenses/"));
-        }
-
-        // ── "Więcej" in the status bar ─────────────────────────────────────
-
-        /// <summary>Opens the overflow menu above the button, right edges aligned, with the interface language ticked.</summary>
-        private void BarMore_Click(object sender, RoutedEventArgs e)
-        {
-            SyncBarLanguageChecks();
-            BarMoreMenu.PlacementTarget = BarMoreButton;
-            BarMoreMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
-            BarMoreMenu.CustomPopupPlacementCallback = AboveRightAligned;
-            BarMoreMenu.IsOpen = true;
-        }
-
-        internal static System.Windows.Controls.Primitives.CustomPopupPlacement[] AboveRightAligned(Size popup, Size target, Point offset) =>
-            new[]
-            {
-                new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(target.Width - popup.Width, -popup.Height),
-                    System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
-            };
-
-        private void SyncBarLanguageChecks()
-        {
-            string current = (UILangCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
-            foreach (var item in new[] { BarLangPl, BarLangEn })
-                item.IsChecked = string.Equals(item.Tag as string, current, StringComparison.OrdinalIgnoreCase);
-        }
-
-        // The menu's language rows drive the same combo as Wygląd napisów › Aplikacja, so one code path applies a language.
-        private void BarLanguage_Click(object sender, RoutedEventArgs e)
-        {
-            if (!((sender as MenuItem)?.Tag is string tag) || UILangCombo == null) return;
-            var item = UILangCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
-            if (item != null && !ReferenceEquals(UILangCombo.SelectedItem, item)) UILangCombo.SelectedItem = item;
-            SyncBarLanguageChecks();
         }
     }
 }

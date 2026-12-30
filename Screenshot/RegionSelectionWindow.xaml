@@ -7,7 +7,7 @@
         >
 
   <Canvas>
-    <Image Name="BackgroundImage" Opacity="0.5" />
+    <Image Name="BackgroundImage" Opacity="0.5" Stretch="Fill" />
     <Border Name="SelectionBorder" Width="0" Height="0" ClipToBounds="True">
       <Grid>
         <Canvas>
@@ -15,7 +15,7 @@
                  Source="{Binding Source, ElementName=BackgroundImage}"
                  Width="{Binding ActualWidth, ElementName=BackgroundImage}"
                  Height="{Binding ActualHeight, ElementName=BackgroundImage}"
-                 Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                 Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" />
         </Canvas>
         <Border Name="InnerBorder" BorderThickness="1" BorderBrush="Red" />
       </Grid>

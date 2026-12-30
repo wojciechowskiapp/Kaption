@@ -7,17 +7,12 @@ using System.Windows.Media.Animation;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The farm card's content (FarmCardWindow hosts it over the game; the render tests host it alone). Raises one
-    /// event per action and leaves what happens to the host.
-    /// </summary>
     public partial class FarmCardView : UserControl
     {
         public event EventHandler CloseRequested;
         public event EventHandler DontShowRequested;
         public event EventHandler AddUidRequested;
         public event EventHandler FullListRequested;
-        /// <summary>A line's link was clicked (an article, the stamina timer): the host opens it.</summary>
         public event Action<string> LinkRequested;
         /// <summary>Any click inside the card but closing: the host pins it.</summary>
         public event EventHandler Interacted;
@@ -28,12 +23,8 @@ namespace GI_Subtitles.Views
             ApplyAccent("Genshin");
         }
 
-        public FarmCardViewModel ViewModel => (DataContext as TodayCardViewModel)?.Farm;
-
-        /// <summary>The farm card alone, as before the other games had a card.</summary>
         public void Show(FarmCardViewModel vm) => Show(vm == null ? null : new TodayCardViewModel(vm));
 
-        /// <summary>Any game's Today card. The farm parts (week strip, books, rows, tip) show only with Genshin's content.</summary>
         public void Show(TodayCardViewModel vm)
         {
             DataContext = vm;
@@ -48,14 +39,13 @@ namespace GI_Subtitles.Views
         private Color _accent = Colors.Goldenrod;
         private bool _dark = true;
 
-        /// <summary>The game's accent (kaption.one) on the eyebrow, today's cell, the top talent and the glow.</summary>
         public void ApplyAccent(string game)
         {
             _accent = GameAccents.For(game);
             RefreshAccent();
         }
 
-        /// <summary>Dark (over the game, the default) or light palette; the tier frames stay the game's own.</summary>
+        // Keep item rarity colours consistent across themes.
         public void UsePalette(bool dark)
         {
             _dark = dark;
@@ -74,7 +64,8 @@ namespace GI_Subtitles.Views
             RefreshAccent();
         }
 
-        // On paper the light palette's own deep amber (4.9:1 on white) stands in for the game's hue in text.
+        // On paper the light palette's own deep amber (4.9:1 on
+        // white) stands in for the game's hue in text.
         private void RefreshAccent()
         {
             if (_dark)
@@ -93,7 +84,7 @@ namespace GI_Subtitles.Views
             Glow.Opacity = _dark ? 0.22 : 0.16;
         }
 
-        /// <summary>0..1 of the reading time left; null hides the bar (pinned).</summary>
+        // Remaining reading time ranges from 0 to 1. Null indicates a pinned card.
         public void SetCountdown(double? fraction)
         {
             if (fraction == null)
@@ -105,7 +96,6 @@ namespace GI_Subtitles.Views
             CountdownBar.Width = Math.Max(0, CountdownTrack.ActualWidth * Math.Clamp(fraction.Value, 0, 1));
         }
 
-        /// <summary>The arrival: header, then the tiles and rows one after another. Skipped when Windows turns animations off.</summary>
         public void PlayEntrance()
         {
             if (!SystemParameters.ClientAreaAnimation) return;
@@ -147,7 +137,6 @@ namespace GI_Subtitles.Views
             AddUidRequested?.Invoke(this, EventArgs.Empty);
         }
 
-        // A line that is a link as a whole (an article): the click pins the card and asks the host to open it.
         private void Line_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if ((sender as FrameworkElement)?.DataContext is not TodayCardViewModel.LineVm { IsLink: true } line) return;

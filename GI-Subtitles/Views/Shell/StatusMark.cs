@@ -5,7 +5,6 @@ namespace GI_Subtitles.Views.Shell
 {
     public enum MarkState { Pending, Working, Done, Warning }
 
-    /// <summary>A 22 px status glyph for checklists: hollow ring, spinning arc, check, or warning. Template: Shell.xaml.</summary>
     public class StatusMark : Control
     {
         public static readonly DependencyProperty StateProperty = DependencyProperty.Register(

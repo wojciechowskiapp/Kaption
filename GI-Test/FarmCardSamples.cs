@@ -9,10 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Shared inputs for the farm card tests: the site's real schedule, a small
-    /// character catalog with the game's real ids, icons and books, and a showcase as the API returns it.
-    /// </summary>
+    // Fixtures use the site's schedule and real in-game character IDs, icons and books.
     internal static class FarmCardSamples
     {
         public static readonly DateTimeOffset Wednesday = DateTimeOffset.Parse("2026-11-04T12:00:00Z");
@@ -71,7 +68,7 @@ namespace GI_Test
             return catalog;
         }
 
-        /// <summary>A roster as GET /api/cards/genshin/&lt;uid&gt; answers, trimmed to the fields the card reads.</summary>
+        // Trim the GET /api/cards/genshin/<uid> response to the fields the card reads.
         public static string RosterJson(bool empty = false)
         {
             object T(string kind, string s, int level, int bonus = 0) => new { kind, label = new { en = kind, pl = kind }, @short = s, level, bonus, icon = (string)null };

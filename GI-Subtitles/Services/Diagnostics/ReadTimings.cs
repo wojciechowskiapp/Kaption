@@ -2,7 +2,6 @@ using System;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    /// <summary>Reads in a stretch of play: counts are exact, times come from the last <see cref="ReadTimings.Capacity"/> reads.</summary>
     public readonly record struct ReadSummary(int Reads, int Timeouts, int WithLine, double MedianMs, double P90Ms, double LongestMs)
     {
         public static readonly ReadSummary Empty = new(0, 0, 0, 0, 0, 0);
@@ -11,11 +10,8 @@ namespace GI_Subtitles.Services.Diagnostics
         public double LineShare => Reads - Timeouts > 0 ? (double)WithLine / (Reads - Timeouts) : 0;
     }
 
-    /// <summary>
-    /// How long each read of the game's text took. The read path only writes a number into a fixed array; medians and
-    /// percentiles are worked out when a summary is asked for (session end, every 30 minutes, every few reads for the
-    /// PC check). A timeout is kept as its limit, negated, so it counts in the median as the slow read it was.
-    /// </summary>
+    // Calculate percentiles only on demand. A negative duration marks a timeout
+    // and its magnitude counts toward the median.
     public sealed class ReadTimings
     {
         /// <summary>About an hour of play at the usual read rate; longer periods keep exact counts and the newest times.</summary>
@@ -31,10 +27,9 @@ namespace GI_Subtitles.Services.Diagnostics
         private int _skip;
         private double _initialMedian;
 
-        /// <summary>Entries ever written; the PC check measures how long slowness lasted in these.</summary>
         public long Written { get { lock (_gate) return _written; } }
 
-        /// <summary>Subtitles started again: the PC check judges only this session's reads (warm-ups are the reader's).</summary>
+        // Judge only this session. Warm-up belongs to the reader and can span session starts.
         public void StartWindow()
         {
             lock (_gate)
@@ -44,7 +39,7 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>A new reader: its first <paramref name="warmUpReads"/> reads build shapes and are not judged.</summary>
+        // Exclude initial reads that build the new reader's shapes.
         public void ReaderBuilt(int warmUpReads)
         {
             lock (_gate)
@@ -55,7 +50,6 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>A finished read. False when it was a warm-up read and was not kept.</summary>
         public bool Record(double ms, bool gaveLine)
         {
             lock (_gate)
@@ -67,7 +61,6 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>A read that hit the live-frame limit.</summary>
         public void RecordTimeout(double limitMs)
         {
             lock (_gate)
@@ -97,13 +90,11 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>The current period (since the last <see cref="StartPeriod"/>).</summary>
         public ReadSummary Period()
         {
             lock (_gate) return SummarizeLocked(_periodStart, _reads, _withLine);
         }
 
-        /// <summary>Starts a new period: the next summary counts from here.</summary>
         public void StartPeriod()
         {
             lock (_gate)
@@ -113,7 +104,6 @@ namespace GI_Subtitles.Services.Diagnostics
             }
         }
 
-        /// <summary>The newest <paramref name="count"/> reads of the current reader, for the PC check.</summary>
         public ReadSummary Recent(int count)
         {
             lock (_gate)

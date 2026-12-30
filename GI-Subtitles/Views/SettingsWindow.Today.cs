@@ -12,14 +12,9 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Start › the Today block: the Today card's model for the selected game, so a player who never sees the card over
-    /// the game still finds today's state in the app. Built again when the window shows, the game or the language
-    /// changes, a stamina reading lands, and every <see cref="TodayBlockRefreshEvery"/> while it is on screen.
-    /// </summary>
     public partial class SettingsWindow
     {
-        /// <summary>Its countdowns are in hours and minutes; ten minutes keeps "in 5 h" honest without any work to speak of.</summary>
+        // Ten minutes keeps hour-based countdowns current without polling continuously.
         private static readonly TimeSpan TodayBlockRefreshEvery = TimeSpan.FromMinutes(10);
 
         private DispatcherTimer _todayBlockClock;
@@ -66,11 +61,11 @@ namespace GI_Subtitles.Views
             }
             else
             {
-                _todayBlockClock?.Stop(); // nobody sees the block; showing the window builds it again
+                _todayBlockClock?.Stop();
             }
         }
 
-        /// <summary>Builds the block again. Safe from any thread; a slower, older build never overwrites a newer one.</summary>
+        // Any thread can request a refresh. Older results must never overwrite newer ones.
         public void RefreshTodayBlock()
         {
             if (Dispatcher.HasShutdownStarted) return;
@@ -95,8 +90,8 @@ namespace GI_Subtitles.Views
                     ? await TodayCardLoader.BuildAsync(request, lang, TodayCardSources.Live)
                     : null;
                 if (build != _todayBlockBuild) return;
-                // The game, the server, the saved UID or the game day changed while it loaded (the server and the UID
-                // are set on the Characters page too): this build is not laid out, a fresh one is.
+                // Discard the build if the game, server,
+                // UID or game day changed during loading.
                 if (!request.StillCurrent(TodayCardSettings.ActiveGame(), TodayCardSettings.ServerId, FarmCardSettings.Uid, DateTimeOffset.UtcNow))
                 {
                     RefreshTodayBlock();
@@ -108,7 +103,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // A block less on Start is the whole cost: never a dialog.
+                // Omit an unavailable block without opening a dialog.
                 Logger.Log.Warn($"Today block not built: {ex.Message}");
                 if (build == _todayBlockBuild) TodayBlock.Apply(null, null);
             }

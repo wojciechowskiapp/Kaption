@@ -7,13 +7,8 @@ using CvRect = OpenCvSharp.Rect;
 
 namespace GI_Subtitles.Services.Stamina
 {
-    /// <summary>
-    /// The testing aid behind <c>Stamina.SaveSamples</c>: keeps small pictures of what the reader saw in
-    /// <c>%APPDATA%\Kaption\&lt;Game&gt;\stamina-samples\</c>, so a wrong or missed read can be sent in. A read or a
-    /// refusal saves the pill (icon and number); a look that found no icon saves the whole strip, at most once per
-    /// <see cref="MissEvery"/>. The folder holds at most the configured number of files, oldest out first. Nothing
-    /// leaves the PC by itself.
-    /// </summary>
+    // Keep diagnostic images local. Save the icon and number on reads or refusals and occasionally the strip on misses.
+    // Discard the oldest files first.
     public sealed class StaminaSampleSaver
     {
         public const string FolderName = "stamina-samples";
@@ -34,12 +29,10 @@ namespace GI_Subtitles.Services.Stamina
             _files = new Assist.AssistSampleSaver(dir, limit, Assist.AssistSettings.SampleBytes);
         }
 
-        /// <summary>The folder a game's stamina pictures go to.</summary>
         public static string FolderFor(string gameId) => Path.Combine(GameDataPaths.GameDir(gameId), FolderName);
 
         public string Folder => _dir;
 
-        /// <summary>Saves what is worth keeping from one look; returns the file written, or null.</summary>
         public string Save(Mat strip, StaminaSample sample, DateTimeOffset now)
         {
             if (strip == null || strip.Empty()) return null;
@@ -75,7 +68,6 @@ namespace GI_Subtitles.Services.Stamina
             }
         }
 
-        /// <summary>The number's box widened to take in the icon on its left and a margin, inside the strip.</summary>
         private static CvRect Around(CvRect line, Mat strip)
         {
             int pad = line.Height;

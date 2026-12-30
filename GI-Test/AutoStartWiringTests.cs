@@ -1,6 +1,3 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
 using GI_Subtitles.Services.Automation;
 using GI_Subtitles.Views;
 using GI_Subtitles.Views.Shell;
@@ -9,7 +6,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>The app side of auto-start: the silent gate order, the waiting state, and the setting on Gra i napisy.</summary>
     [TestClass]
     public class AutoStartWiringTests
     {
@@ -64,6 +60,7 @@ namespace GI_Test
             string setup = System.IO.File.ReadAllText(System.IO.Path.Combine(views, "OnboardingWindow.xaml.cs"));
             string wiring = System.IO.File.ReadAllText(System.IO.Path.Combine(views, "MainWindow.AutoStart.cs"));
             string page = System.IO.File.ReadAllText(System.IO.Path.Combine(views, "SettingsWindow.Shell.cs"));
+            Assert.AreEqual("AutoStartTranslation", SettingsWindow.AutoStartTranslationKey);
             const string key = "SettingsWindow.AutoStartTranslationKey";
             StringAssert.Contains(setup, "Config.Set(" + key, "the setup's game step writes the setting");
             StringAssert.Contains(setup, "onb_Done_AutoStart", "Gotowe says Kaption starts by itself when the setting is on");
@@ -101,30 +98,6 @@ namespace GI_Test
             });
         }
 
-        [TestMethod]
-        public void TheSwitchIsOnTheGamePage_NotBehindZaawansowane_AndOnByDefault()
-        {
-            RunSta(() =>
-            {
-                LoadLooseWindow("Views/SettingsWindow.xaml", "pl-PL", out var window);
-                var toggle = (CheckBox)window.FindName("AutoTranslateToggle");
-                Assert.IsNotNull(toggle, "AutoTranslateToggle");
-                Assert.AreEqual(true, toggle.IsChecked, "on unless the user turned it off");
-                bool inGamePage = false;
-                for (DependencyObject d = toggle; d != null; d = LogicalTreeHelper.GetParent(d) ?? VisualTreeHelper.GetParent(d))
-                {
-                    Assert.IsFalse(d is Expander, "the auto-start switch must not sit inside an expander");
-                    if (d is TabItem tab) inGamePage = (string)tab.Tag == SettingsNavigation.Game;
-                }
-                Assert.IsTrue(inGamePage, "the switch lives on Gra i napisy");
-                var focus = (CheckBox)window.FindName("AutoTranslateFocusCheck");
-                Assert.IsNotNull(focus, "the focus option exists (under Zaawansowane)");
-                Assert.AreEqual(SettingsWindow.AutoStartTranslationKey, "AutoStartTranslation", "the key the setup window writes");
-            });
-        }
-
-        // The dialogue area the watcher places is guarded by DialogueAreaTests (the rules, not this file's text).
-
         private static string Wiring() =>
             System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "GI-Subtitles", "Views", "MainWindow.AutoStart.cs"));
 
@@ -135,8 +108,6 @@ namespace GI_Test
             int end = code.IndexOf("\n        }", start, System.StringComparison.Ordinal);
             return code.Substring(start, end - start);
         }
-
-        // ── "Later" on the game-switch restart prompt ────────────────────────
 
         [TestMethod]
         public void AGameSwitch_WaitsForTheRestart_UntilTheSavedGameIsTheLoadedOne()

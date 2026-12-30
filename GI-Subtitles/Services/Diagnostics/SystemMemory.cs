@@ -3,13 +3,10 @@ using System.Runtime.InteropServices;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    /// <summary>What Windows says about memory right now (GlobalMemoryStatusEx).</summary>
     public readonly record struct MemoryStatus(ulong TotalPhysical, ulong AvailablePhysical, ulong AvailablePageFile, uint LoadPercent);
 
-    /// <summary>The one GlobalMemoryStatusEx shim: the reload guard, the PC check and its reports read memory through it.</summary>
     public static class SystemMemory
     {
-        /// <summary>Null when Windows does not answer.</summary>
         public static MemoryStatus? Read()
         {
             var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };

@@ -11,19 +11,17 @@ namespace GI_Subtitles.Services.Network
 {
     public sealed partial class KaptionApiClient
     {
-        /// <summary>The codes card's read is cosmetic: one try, this long, then the poller's own backoff.</summary>
+        /// <summary>
+        /// The codes card is optional. The poller handles retries and logging.
+        /// </summary>
         public static readonly TimeSpan CodesRequestTimeout = TimeSpan.FromSeconds(10);
         /// <summary>The list is a few KB; an answer past this is not the codes list.</summary>
         public const long MaxCodesBodyBytes = 1024 * 1024;
-        /// <summary>The capped read's buffer: at most this much is read past the cap before an oversized body is refused.</summary>
         public const int CodesReadChunkBytes = 16 * 1024;
 
         /// <summary>
-        /// GET /api/app/codes?game= (public, no session; cached 60 s at the edge): one game's
-        /// active codes. A single attempt with no retries and no logging here; the caller (CodesPoller) logs and backs
-        /// off. Throws <see cref="RateLimitedException"/> for 429, and for 503 with a Retry-After (the server's wait);
-        /// <see cref="ApiUnavailableException"/> for the network, a timeout or another 5xx; <see cref="CodesFormatException"/>
-        /// for a body that is not the list; <see cref="ApiValidationException"/> for any other status.
+        /// Public codes are cached at the edge for 60 seconds.
+        /// Honour Retry-After on 503 as well as 429.
         /// </summary>
         public async Task<RedeemCodeList> GetRedeemCodesAsync(string game, CancellationToken ct)
         {
@@ -73,9 +71,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// The body as UTF-8 text (RFC 8259), never more than <paramref name="maxBytes"/> of it in memory: a declared
-        /// Content-Length past the cap is refused before reading, and a body without one (chunked) is refused as soon as
-        /// the bytes read pass the cap, at most one <see cref="CodesReadChunkBytes"/> buffer later.
+        /// Chunked bodies can omit Content-Length.
+        /// Enforce the UTF-8 byte limit while reading, within one buffer.
         /// </summary>
         public static async Task<string> ReadCappedAsync(HttpContent content, long maxBytes, CancellationToken ct)
         {
@@ -97,8 +94,8 @@ namespace GI_Subtitles.Services.Network
         }
 
         /// <summary>
-        /// A Retry-After header as a wait from <paramref name="now"/>: delta-seconds or an HTTP date (RFC 9110 §10.2.3).
-        /// A date already past is no wait (zero); no header is null.
+        /// RFC 9110 §10.2.3 permits seconds or an HTTP date.
+        /// A past date means zero wait and no header means null.
         /// </summary>
         public static TimeSpan? RetryAfterOf(RetryConditionHeaderValue header, DateTimeOffset now)
         {

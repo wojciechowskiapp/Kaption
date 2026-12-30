@@ -7,10 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The shortcuts stay out of other programs: the game-only ones are held while the game or Kaption is in front,
-    /// quick translate always, and letting a key go is never taken for another program holding it.
-    /// </summary>
+    // Only hold game shortcuts while the game or Kaption has focus. Quick translate stays global.
     [TestClass]
     public class HotkeyScopeTests
     {
@@ -38,7 +35,7 @@ namespace GI_Test
         public void BackInScope_EveryKeyIsRegisteredAgain()
         {
             var held = new HashSet<int> { 9005, 9006 };
-            // 9099 stands for an action a newer build saved: this build cannot run it, so it holds no key for it.
+            // ID 9099 represents an unknown action saved by a newer build.
             var (register, unregister) = HotkeyScope.Plan(Ids.Append(9099), held, inScope: true, chatOn: true);
             Assert.AreEqual(0, unregister.Count);
             CollectionAssert.AreEquivalent(Ids.Where(id => id is not (9005 or 9006)).ToArray(), register);
@@ -47,7 +44,7 @@ namespace GI_Test
         [TestMethod]
         public void ChatOff_CtrlKGoesBackToTheGameAndOtherPrograms()
         {
-            // A player who switched chat off keeps Ctrl+K everywhere, the game included, and gets it back at once.
+            // Players who disable chat get Ctrl+K back immediately.
             const int chat = HotkeySettingsManager.PlayerChatHotkeyId;
             var (register, _) = HotkeyScope.Plan(Ids, new HashSet<int> { 9005, 9006 }, inScope: true, chatOn: false);
             CollectionAssert.DoesNotContain(register, chat);
@@ -58,7 +55,7 @@ namespace GI_Test
         [TestMethod]
         public void RecordingAShortcut_NoOtherShortcutCanFire()
         {
-            // Ctrl+Shift+S pressed into the recording chip used to start translating, Ctrl+Q to read the screen.
+            // Recording a shortcut must not start translation or capture the screen.
             var (register, unregister) = HotkeyScope.Plan(Ids, new HashSet<int>(Ids), inScope: true, chatOn: true, recording: true);
             Assert.AreEqual(0, register.Count);
             CollectionAssert.AreEquivalent(Ids, unregister);
@@ -76,9 +73,7 @@ namespace GI_Test
         public void LettingKeysGo_IsNotARefusal_AndATakenKeyIsTriedAgain()
         {
             var refused = new HashSet<int> { 9001 };
-            // Out of scope: nothing is tried, so what another program held stays as it was.
             Assert.IsTrue(HotkeyScope.Refused(refused, new Dictionary<int, bool>()).SetEquals(refused));
-            // Back in front: Ctrl+Shift+R is free now, Ctrl+Shift+S is taken.
             var after = HotkeyScope.Refused(refused, new Dictionary<int, bool> { [9001] = true, [9000] = false });
             CollectionAssert.AreEquivalent(new[] { 9000 }, after.ToArray());
             // A refused key is not held, so the next plan tries it again.
@@ -86,7 +81,7 @@ namespace GI_Test
             CollectionAssert.Contains(register, 9000);
         }
 
-        /// <summary>Owner, 2026-11-20: no Windows sound for a start, stop, hide or show, by key or on its own.</summary>
+        // Starting, stopping, hiding and showing subtitles should be silent.
         [TestMethod]
         public void TheOverlayPlaysNoWindowsSound()
         {

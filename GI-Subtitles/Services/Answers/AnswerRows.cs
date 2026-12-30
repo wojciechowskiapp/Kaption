@@ -10,38 +10,33 @@ namespace GI_Subtitles.Services.Answers
     /// <summary>A band of letter ink in the menu's text column (screen rows, bottom exclusive).</summary>
     public readonly record struct AnswerInkBand(int Top, int Bottom);
 
-    /// <summary>One option as Kaption sees it. <see cref="Text"/> is null when ink is there but the read missed it.</summary>
+    // Null text means OCR missed visible ink.
     public readonly record struct AnswerRow(Rectangle Bounds, string Text)
     {
         public bool IsUnread => Text == null;
     }
 
-    /// <summary>The options top to bottom, and whether their count is certain enough to show numerals.</summary>
     public sealed record AnswerRowSet(IReadOnlyList<AnswerRow> Rows, bool Numbered)
     {
         public static readonly AnswerRowSet Empty = new(Array.Empty<AnswerRow>(), false);
     }
 
-    /// <summary>
-    /// Read boxes and ink bands to option rows (design section 5). Screen order is the truth; a band no read covers
-    /// becomes a dash row in its place, so a missed option never shifts the numbering. Pure.
-    /// </summary>
+    // Preserve unread rows as dashes so later choices keep their screen numbers.
     public static class AnswerRows
     {
-        // Lines of one option are 4-10 px apart, neighbouring options 22 px and more (Genshin, design px).
+        // In Genshin design pixels, wrapped lines are 4–10 px apart
+        // and separate options at least 22 px apart.
         private const double WrapGapLines = 0.6;
 
-        // Icons the read turns into glyphs in front of an option (the old service's list). '.' stays: "...Fine."
+        // Strip icons misread as letters but keep periods in choices like "...Fine."
         private static readonly char[] LeadingArtefacts =
         {
             '☐', '▸', '●', '○', '■', '□', '•', '‣', '►', '▶',
             '>', '|', '*', '#', '+', '-',
         };
 
-        /// <param name="box">The answers box in screen pixels (AnswerGeometry.TryPlace).</param>
-        /// <param name="lineHeight">desktop.answers ink.lineHeight times the interface scale.</param>
-        /// <param name="pillPad">desktop.answers pillPad times the interface scale.</param>
-        /// <param name="ownPanels">Kaption's own windows on screen, blacked out of every read.</param>
+        // The box and masked panels use screen pixels.
+        // Scale manifest line height and padding by the UI scale.
         public static AnswerRowSet Build(IReadOnlyList<AnswerReadBox> boxes, IReadOnlyList<AnswerInkBand> bands,
             Rectangle box, double lineHeight, double pillPad, IReadOnlyList<Rectangle> ownPanels)
         {
@@ -57,7 +52,6 @@ namespace GI_Subtitles.Services.Answers
             return new AnswerRowSet(rows, IsCountCertain(rows, bands, box, lineHeight, pillPad, ownPanels));
         }
 
-        /// <summary>The option's text without the icon glyphs a read puts in front of it.</summary>
         public static string CleanText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return "";
@@ -103,9 +97,8 @@ namespace GI_Subtitles.Services.Answers
             return lines;
         }
 
-        // A line closer than the wrap gap below the previous one continues that option: a read line when it starts
-        // where the option starts, an unread one always. An option with any line unread is unread as a whole, so a
-        // half-read option stays one row (one numeral) and never shows a translation of half its text.
+        // Merge aligned wraps and nearby unread lines.
+        // If any line is missing, never translate a partial choice.
         private static List<AnswerRow> JoinWrapped(List<AnswerRow> lines, double wrapGap, double lineHeight)
         {
             var rows = new List<AnswerRow>(lines.Count);
@@ -127,7 +120,6 @@ namespace GI_Subtitles.Services.Answers
             return rows;
         }
 
-        // Ink no read line covers is a line the read missed, kept in its place as an unread line across the column.
         private static void AddUnreadBands(List<AnswerRow> lines, IReadOnlyList<AnswerInkBand> bands, Rectangle box)
         {
             if (bands == null || bands.Count == 0) return;
@@ -140,8 +132,7 @@ namespace GI_Subtitles.Services.Answers
             }
         }
 
-        // A read line covers a band when it holds at least half of it: a box's padding reaching a neighbouring line's
-        // band by a few pixels does not make that line read.
+        // Require half the band so padding from a neighbouring OCR box cannot hide a missed line.
         private static bool Covered(AnswerInkBand band, List<AnswerRow> lines, int count)
         {
             for (int i = 0; i < count; i++)
@@ -152,7 +143,6 @@ namespace GI_Subtitles.Services.Answers
             return false;
         }
 
-        // The options' text column: where the read rows are, or the whole box when nothing was read.
         private static (int left, int right) Column(IReadOnlyList<AnswerRow> read, Rectangle box)
         {
             int left = int.MaxValue, right = int.MinValue;
@@ -165,18 +155,13 @@ namespace GI_Subtitles.Services.Answers
             return left <= right ? (left, right) : (box.Left, box.Right);
         }
 
-        /// <summary>
-        /// Numerals only when the count is certain: the box shows blank space above the top row taller than any gap
-        /// between options (else a taller stack may go on above it, cut away cleanly in such a gap), no gap could hold
-        /// a missed option, and none of Kaption's panels crosses the column from that blank space down (a panel there
-        /// may hide an option).
-        /// </summary>
+        // Hide numbers if the menu could extend above the crop, a gap could
+        // hold another option or a panel masks the column.
         private static bool IsCountCertain(List<AnswerRow> rows, IReadOnlyList<AnswerInkBand> bands, Rectangle box,
             double lineHeight, double pillPad, IReadOnlyList<Rectangle> ownPanels)
         {
-            // Measured text gaps between neighbouring options: at most 53 px (Genshin) and about 52 (WuWa); with one
-            // option missing, at least 98 (Genshin) and 130 (WuWa). 2 lines + a pad is 78 and 64 there. The design's
-            // "taller than the tallest row" fired on every menu of one-line options (rows are 26 to 30 px).
+            // Genshin and WuWa gaps reach 53 and 52 px respectively, rising to at least 98 and 130 px with one choice missing.
+            // Two line heights plus padding give thresholds of 78 and 64 px.
             double maxGap = 2 * lineHeight + pillPad;
 
             int top = rows[0].Bounds.Top;

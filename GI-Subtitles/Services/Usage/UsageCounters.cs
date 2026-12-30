@@ -15,13 +15,8 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Usage;
 
-/// <summary>
-/// The usage counts of a player who switched "Send usage counts" on (<see cref="UsageConsent"/>): fixed words from
-/// <see cref="UsageItems"/> and numbers, nothing else. Off, nothing is counted, kept or sent. <see cref="Add"/> is on the
-/// path of every line, so it is a flag check and one interlocked add. LicenseService takes a batch with the hourly
-/// licence call; what is waiting is on disk only between runs. A batch is taken off the disk before it is sent: a crash or
-/// a lost answer loses it, and it is never counted twice.
-/// </summary>
+// With consent, send only counts and fixed labels on the hourly licence call. Otherwise collect and retain nothing.
+// Remove batches from disk before sending to prevent double counting after a crash.
 public sealed class UsageCounters
 {
     /// <summary>The server refuses a longer list whole.</summary>
@@ -33,7 +28,6 @@ public sealed class UsageCounters
         Path.Combine(GameDataPaths.Root, "usage-counts"), GameRegistry.Current.WireIds, UsageConsent.IsOn(ConfigSettingsStore.Instance),
         settingsRead: !Core.Config.Config.SettingsUnreadable));
 
-    /// <summary>The app's own counters.</summary>
     public static UsageCounters Default => Shared.Value;
 
     // The write gate is always taken first, so a slow disk never holds up a caller that only counts.
@@ -53,10 +47,8 @@ public sealed class UsageCounters
     private readonly Dictionary<DateOnly, HashSet<(int Item, int Game)>> _told = new();
     private HashSet<string> _firstRunSteps; // null: this install's setup was not run with the counts on
 
-    /// <param name="settingsRead">
-    /// False when this start could not read Config.json: the player's answer is unknown, so nothing is counted and the
-    /// waiting file stays for the next start.
-    /// </param>
+    // Without readable settings, consent is unknown.
+    // Suspend counting and preserve pending data for the next start.
     public UsageCounters(string folder, IEnumerable<string> games, bool on, Func<DateTime> now = null, bool settingsRead = true)
     {
         _folder = folder;
@@ -108,7 +100,6 @@ public sealed class UsageCounters
         AddFirstRun(UsageItems.FirstRunEula);
     }
 
-    /// <summary>One step of the first run. Nothing for an install that was set up before, or without the counts.</summary>
     public void AddFirstRun(UsageItem step)
     {
         if (!_firstRunOpen || !_on) return;
@@ -142,10 +133,7 @@ public sealed class UsageCounters
         }
     }
 
-    /// <summary>
-    /// The next batch, already off the disk, or null when there is nothing to send. The caller sends it on one transport
-    /// attempt only and says how that went with <see cref="Settle"/>.
-    /// </summary>
+    // Make only one transport attempt per batch and report the outcome to Settle.
     public UsageBatch Take()
     {
         if (!_on) return null;
@@ -176,17 +164,13 @@ public sealed class UsageCounters
         }
     }
 
-    /// <summary>
-    /// What became of a batch. It comes back only when the server said it stored nothing or was never reached
-    /// (<paramref name="notStored"/>); after any other end it may have been stored, and it is forgotten.
-    /// </summary>
+    // Restore a batch only if the server never received it or confirmed nothing was stored.
     public void Settle(UsageBatch batch, bool notStored)
     {
         if (batch == null || !notStored) return;
         PutBack(batch);
     }
 
-    /// <summary>Keeps what is waiting for the next run. Best-effort: what cannot be kept is lost.</summary>
     public void Save()
     {
         if (!_on) return;
@@ -206,8 +190,6 @@ public sealed class UsageCounters
             }
         }
     }
-
-    // ── under _gate ─────────────────────────────────────────────────────
 
     private Dictionary<(int, int), long> Waiting(DateOnly day) =>
         _waiting.TryGetValue(day, out var counts) ? counts : _waiting[day] = new();
@@ -272,8 +254,6 @@ public sealed class UsageCounters
 
     private static string Text(DateOnly day) => day.ToString(DayFormat, CultureInfo.InvariantCulture);
 
-    // ── the waiting file ────────────────────────────────────────────────
-
     private sealed class Stored
     {
         public Dictionary<string, StoredDay> Days { get; set; } = new();
@@ -309,7 +289,7 @@ public sealed class UsageCounters
         {
             if (!File.Exists(FilePath)) return;
             var file = JsonSerializer.Deserialize<Stored>(File.ReadAllText(FilePath), JsonDefaults.Options);
-            // Another version may know other words or games: what this one does not know is dropped.
+            // Discard values outside this build's known games and vocabulary.
             var known = new Dictionary<string, (int, int)>();
             for (int item = 0; item < UsageItems.All.Count; item++)
                 for (int game = 0; game < _games.Length; game++) known[Name((item, game))] = (item, game);
@@ -342,7 +322,6 @@ public sealed class UsageCounters
     }
 }
 
-/// <summary>One batch on its way: what is sent, and what comes back if the server stored nothing.</summary>
 public sealed class UsageBatch
 {
     internal readonly record struct Part(DateOnly Day, (int Item, int Game) Key, long N, bool First);

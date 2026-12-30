@@ -8,10 +8,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Character text reaches the pack exactly, even though the catalog stores it plain: TextMap keys keep the
-    /// game's colour tags and a literal "\n" (Bennett's constellations were showing in English).
-    /// </summary>
     [TestClass]
     public class CharacterTranslationLookupTests
     {
@@ -88,7 +84,7 @@ namespace GI_Test
         [TestMethod]
         public void DeviceWording_AndPlaceholderMark_Resolve()
         {
-            // Chiori's passive: the catalog drops {LAYOUT_PC#Press} (leaving two spaces); the pack keeps it and the '#'.
+            // Chiori's catalog entry drops {LAYOUT_PC#Press}, leaving two spaces. The pack keeps the token.
             var matcher = new OptimizedMatcher(new Dictionary<string, string>
             {
                 ["#If you {LAYOUT_MOBILE#Tap}{LAYOUT_PC#Press}{LAYOUT_PS#Press} the Elemental Skill, you will trigger the <color=#FFD780FF>Tapestry</color> effect."] =
@@ -122,7 +118,6 @@ namespace GI_Test
         [TestMethod]
         public void PunctuationVariants_NeverAnswer()
         {
-            // The markup-free index compares whole strings, so "Grand Expectation?" is not "Grand Expectation".
             var lookup = new MatcherTranslationLookup(() => Pack());
             Assert.IsFalse(lookup.TryTranslateExact("Grand Expectation?", out _));
             Assert.IsFalse(lookup.TryTranslateExact("Fantastic Voyage's ATK increase", out _));

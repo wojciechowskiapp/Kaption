@@ -8,12 +8,8 @@ using GI_Subtitles.Services.Network;
 namespace GI_Subtitles.Services.Translation
 {
     /// <summary>
-    /// What is installed at a pack path, kept in a small file next to it (TextMapPL.gisub.packinfo): the hash of the
-    /// decrypted pack, and the published file it came from (its file_sha256 and size). The record describes one exact
-    /// local file (its size and write time are part of it), so a pack replaced by anything else invalidates it.
-    /// <para>Lets a revision bump that ships the same pack be relabelled instead of downloaded: the server's
-    /// <c>pack_sha256</c> against <see cref="PackSha256"/> (tier 1), or, while servers do not send it, the same published
-    /// file under a new version (tier 2).</para>
+    /// The .packinfo sidecar binds plaintext and published hashes to a local size and write time.
+    /// A changed file invalidates the record so it cannot be relabelled using another pack's hash.
     /// </summary>
     public sealed class PackRecord
     {
@@ -24,13 +20,11 @@ namespace GI_Subtitles.Services.Translation
         /// <summary>The manifest's file_sha256 of the dist file this pack was installed from.</summary>
         public string DistSha256 { get; set; }
         public long DistSize { get; set; }
-        /// <summary>The local file this record describes.</summary>
         public long LocalSize { get; set; }
         public long LocalWriteUtcTicks { get; set; }
 
         public static string PathFor(string packPath) => packPath + Suffix;
 
-        /// <summary>The record for <paramref name="packPath"/>, or null when there is none or it describes another file.</summary>
         public static PackRecord Read(string packPath)
         {
             try
@@ -50,7 +44,6 @@ namespace GI_Subtitles.Services.Translation
             }
         }
 
-        /// <summary>Writes the record for the file now at <paramref name="packPath"/>.</summary>
         public static void Write(string packPath, string packSha256, string distSha256, long distSize)
         {
             try
@@ -71,7 +64,7 @@ namespace GI_Subtitles.Services.Translation
             }
             catch (Exception ex)
             {
-                // Without the record the next revision downloads as before: never worse than today.
+                // A missing record only costs another download.
                 Logger.Log.Warn($"PackRecord: could not write {packPath}{Suffix}: {ex.Message}");
             }
         }
@@ -85,16 +78,14 @@ namespace GI_Subtitles.Services.Translation
         public static string Sha256OfStream(Stream stream) => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
-    /// <summary>What to do with one pack the server lists.</summary>
     public enum PackSyncAction
     {
         UpToDate,
-        /// <summary>Same content under a new version: rewrite the version, keep the file, no download, no index rebuild.</summary>
+        /// <summary>A version change alone requires no download or index rebuild.</summary>
         Relabel,
         Download,
     }
 
-    /// <summary>The decision, pure: the manifest row, the record next to the pack and the server's row.</summary>
     public static class PackSyncDecision
     {
         public static (PackSyncAction Action, string Reason) Decide(
@@ -109,7 +100,7 @@ namespace GI_Subtitles.Services.Translation
                 && string.Equals(existing.FileSha256, meta.Sha256, StringComparison.OrdinalIgnoreCase);
             if (sameVersion && shaMatches) return (PackSyncAction.UpToDate, "up-to-date");
 
-            // Tier 1: the server says what the pack holds.
+            // Prefer the server's plaintext hash when available.
             string serverPack = meta.ContentSha256;
             if (!string.IsNullOrEmpty(serverPack))
             {
@@ -120,7 +111,8 @@ namespace GI_Subtitles.Services.Translation
                 return (PackSyncAction.Download, string.IsNullOrEmpty(local) ? "installed pack unreadable" : "content changed (pack_sha256 differs)");
             }
 
-            // Tier 2: the same published file under a new version (the updater reuses the live object when nothing changed).
+            // Without it, the updater may still reuse the same
+            // published file under a new version.
             if (record != null && !string.IsNullOrEmpty(record.DistSha256)
                 && string.Equals(record.DistSha256, meta.Sha256, StringComparison.OrdinalIgnoreCase) && record.DistSize == meta.Size)
                 return (PackSyncAction.Relabel, "same published file (file_sha256 and size)");

@@ -7,18 +7,11 @@ using System.Windows.Controls;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Start › today in the selected game: the Today card's model as a compact block. It only lays out what
-    /// <see cref="TodayCardViewModel.BlockSections"/> holds; without a section it stays collapsed.
-    /// </summary>
     public partial class TodayBlock : UserControl
     {
-        /// <summary>A line's link (an article on the site).</summary>
         public event Action<string> OpenUrl;
-        /// <summary>"Show the card": the same card the game start shows.</summary>
         public event Action ShowCardRequested;
 
-        /// <summary>The player picked another server (its id); the host saves it and builds the block again.</summary>
         public event Action<string> ServerChanged;
 
         private bool _filling;
@@ -28,7 +21,7 @@ namespace GI_Subtitles.Views
             InitializeComponent();
         }
 
-        /// <summary>The servers of the game's reset data and the chosen one; fewer than two hides the picker.</summary>
+        // Hide the server selector when fewer than two reset schedules are available.
         public void SetServers(IReadOnlyList<TodayServerChoice> servers, string selectedId)
         {
             _filling = true;
@@ -52,7 +45,6 @@ namespace GI_Subtitles.Views
             ServerChanged?.Invoke(chosen.Id);
         }
 
-        /// <summary>Null, or a model without block sections, hides the block.</summary>
         public void Apply(TodayCardViewModel vm, string title)
         {
             if (vm == null || vm.BlockSections.Count == 0)

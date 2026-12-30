@@ -5,23 +5,17 @@ using Microsoft.Win32.SafeHandles;
 using System.Windows.Input;
 
 #if DEBUG
-// What the suite checks before it starts a Kaption.exe: the mode below is compiled into this build.
+// The suite checks this marker before launching Kaption.
 [assembly: System.Reflection.AssemblyMetadata(GI_Subtitles.Common.E2EMode.BuildMarker, "true")]
 #endif
 
 namespace GI_Subtitles.Common
 {
-    /// <summary>
-    /// The desktop end-to-end suite's mode (Kaption.DesktopE2E): set <see cref="DataDirVariable"/> to an absolute folder
-    /// outside the real profile and the app keeps everything there, skips the sign-in and first-run windows, registers
-    /// no global shortcuts and never touches another Kaption. It is compiled into Debug builds only; a shipped build is
-    /// a Release publish and cannot enter it.
-    /// </summary>
+    // Debug-only isolation keeps tests out of the player’s profile, sign-in flow and global shortcuts.
     public static class E2EMode
     {
         public const string DataDirVariable = "KAPTION_E2E_DATA_DIR";
 
-        /// <summary>The AssemblyMetadata key a build carries when the mode is compiled in.</summary>
         public const string BuildMarker = "KaptionE2EMode";
 
 #if DEBUG
@@ -30,10 +24,8 @@ namespace GI_Subtitles.Common
             (DataDir, Refusal) = Decide(Environment.GetEnvironmentVariable(DataDirVariable), LiveProfile());
         }
 
-        /// <summary>The isolated data folder, or null outside the test mode.</summary>
         public static string DataDir { get; }
 
-        /// <summary>Why a set variable was not accepted (the app then quits instead of opening the real profile).</summary>
         public static string Refusal { get; }
 #else
         public static string DataDir => null;
@@ -42,30 +34,21 @@ namespace GI_Subtitles.Common
 
         public static bool IsActive => DataDir != null;
 
-        /// <summary>Set beside <see cref="DataDirVariable"/>: the run's copies keep each other to one, under this name.</summary>
         public const string OneCopyVariable = "KAPTION_E2E_ONE_COPY";
 
-        /// <summary>
-        /// The name the one-copy guard runs under: the player's own, or null in the test mode (the suite runs beside the
-        /// player's Kaption), unless the run asks for a guard among its own copies.
-        /// </summary>
+        // Test instances can share a guard with each other while leaving the player’s instance alone.
         public static string OneCopyName => !IsActive ? Services.Startup.SingleInstance.AppName
             : Environment.GetEnvironmentVariable(OneCopyVariable) is { Length: > 0 } run ? "Kaption-E2E-" + run : null;
 
-        /// <summary>%APPDATA%\Kaption, the profile the suite must never use.</summary>
         internal static string LiveProfile() =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Kaption");
 
-        /// <summary>
-        /// A plain drive-letter folder (<c>X:\...</c>) that is not the real profile or inside it. The two are compared by
-        /// where they are, not how they are spelled: each path's deepest existing folder is opened and asked for its final
-        /// volume path, so links, junctions, <c>subst</c> drives, mount points and short names all lead to one answer.
-        /// Unset: no mode and no refusal. Anything else is refused, so a mistyped variable never falls back to the profile.
-        /// </summary>
+        // Resolve existing ancestors by volume path so junctions, short names
+        // and mapped drives cannot hide the live profile.
         internal static (string DataDir, string Refusal) Decide(string value, string liveProfile)
         {
             if (value == null) return (null, null);
-            // Set but blank is a mistake, not "off": refused like any other unusable folder.
+            // Only an unset variable disables isolation. Refuse blank or invalid paths.
             string trimmed = value.Trim();
             if (!IsPlainDrivePath(trimmed))
                 return (null, $"{DataDirVariable} must be a plain drive folder like C:\\folder, not \"{trimmed}\".");
@@ -89,11 +72,8 @@ namespace GI_Subtitles.Common
             return (dir, null);
         }
 
-        /// <summary>
-        /// <c>X:\...</c> only: no <c>\\?\</c>, <c>\\.\</c> or UNC spellings, no relative or drive-relative path, and no colon
-        /// after the drive letter's. A second colon names an NTFS stream: <c>Kaption::$INDEX_ALLOCATION</c> is the profile
-        /// folder itself, and creating it creates the profile.
-        /// </summary>
+        // A second colon can name an NTFS stream such as Kaption::$INDEX_ALLOCATION
+        // and reach the profile itself.
         internal static bool IsPlainDrivePath(string path) =>
             path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' &&
             (path[2] == Path.DirectorySeparatorChar || path[2] == Path.AltDirectorySeparatorChar) &&
@@ -107,10 +87,7 @@ namespace GI_Subtitles.Common
             return p.Equals(r, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// The final <c>\\?\Volume{guid}\...</c> path of <paramref name="path"/>'s deepest existing folder, with the part
-        /// that does not exist yet appended as written. Only "not found" ends the walk; denied access throws.
-        /// </summary>
+        // Only missing folders may be appended without resolution. Access denied must fail the check.
         internal static string FinalLocation(string path)
         {
             string existing = Path.GetFullPath(path), tail = "";
@@ -157,10 +134,7 @@ namespace GI_Subtitles.Common
         /// <summary>Signalled by the suite to quit the app; per process, in the desktop session's namespace.</summary>
         public static string QuitEventName(int processId) => $@"Local\Kaption-E2E-Quit-{processId}";
 
-        /// <summary>
-        /// UI Automation never types or clicks, so keys and clicks from the desktop are dropped while the suite drives the
-        /// app (as GI-Test's RenderTestKit does for its windows).
-        /// </summary>
+        // UI Automation needs no physical input. Ignore desktop clicks and keys during a run.
         public static void DropDesktopInput(object sender, PreProcessInputEventArgs e)
         {
             if (e.StagingItem.Input is KeyEventArgs or TextCompositionEventArgs or MouseButtonEventArgs or MouseWheelEventArgs)

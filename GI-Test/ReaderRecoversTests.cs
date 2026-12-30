@@ -15,10 +15,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// After a few failed reads Kaption went quiet: the line on screen was never read again, or the reader stayed dead
-    /// until a restart. The real overlay window and the real reader on the processor; only the capture is a picture.
-    /// </summary>
+    // The CPU reader and overlay are real. Only capture is synthetic so an unchanged frame can be retried after failure.
     [TestClass]
     [DoNotParallelize] // one test locks the model files
     public class ReaderRecoversTests
@@ -39,7 +36,7 @@ namespace GI_Test
             var pack = new Dictionary<string, string> { [WholeLine] = Polish };
             var settings = new SettingsWindow("2.5.0", null, 1.0) { contentDict = pack, Matcher = new OptimizedMatcher(pack, "EN") };
             var w = new MainWindow();
-            using var picture = Cv2.ImRead(Path.GetFullPath(Path.Combine(Assets, "..", "..", "..", "docs", "screenshots", "hero-dialog.jpg")));
+            using var picture = Cv2.ImRead(Path.GetFullPath(Path.Combine(Assets, "..", "..", "..", "GI-Test", "Fixtures", "scenes", "linlang-shop.jpg")));
             using var frame = new Mat(picture, new Rect(0, picture.Height * 4 / 5, picture.Width, picture.Height / 5)).Clone();
             try
             {
@@ -68,7 +65,6 @@ namespace GI_Test
             }
         }
 
-        /// <summary>The capture tick's decision on a picture that does not change; true when it started a read.</summary>
         private static bool Tick(MainWindow w, Mat frame, System.Drawing.Bitmap picture = null, bool always = false)
         {
             var gate = Get<OcrTriggerGate>(w, "_ocrGate");
@@ -83,7 +79,7 @@ namespace GI_Test
             if (!decision.ReadyForOcr && !always) return false;
             gate.NotifyOcrStarted();
             typeof(MainWindow).GetMethod("TriggerOcrAsync", Private).Invoke(w,
-                new object[] { frame.Clone(), picture, null, ImageProcessor.PreprocessToBinary(frame) });
+                new object[] { frame.Clone(), picture, ImageProcessor.PreprocessToBinary(frame), true });
             WaitFor(() => !Get<bool>(w, "_isOcrRunning"), "the read ended");
             return true;
         }
@@ -107,8 +103,7 @@ namespace GI_Test
             Assert.AreEqual(Polish, w.SubtitleText.Text);
             Assert.IsFalse(Tick(w, frame) || Tick(w, frame) || Tick(w, frame), "a line that was read is not read again");
 
-            // The picture goes back to the pool exactly once: never means memory lost with each read, twice means the
-            // next read draws over this one.
+            // A missing return leaks the image. A second return lets another read overwrite it.
             var pool = GI_Subtitles.Core.Pooling.BitmapPool.Default;
             var picture = pool.Rent(37, 41);
             Tick(w, frame, picture, always: true);
@@ -279,7 +274,6 @@ namespace GI_Test
             if (GI_Subtitles.Services.Diagnostics.SystemMemory.NearlyFull)
                 Assert.Inconclusive("The PC itself is short of memory, so a CPU switch is not expected.");
 
-            // Exercise the real recovery and replacement without a GPU or exhausting memory.
             var old = settings.engine = SettingsWindow.LoadEngine("EN", false);
             typeof(PaddleOCREngine).GetProperty(nameof(old.IsUsingGpu)).SetValue(old, true);
             var failed = typeof(MainWindow).GetMethod("AfterFailedRead", Private);

@@ -11,12 +11,8 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A beta game whose first pack the server does not list yet: the app says the subtitles are on the way (Start card,
-    /// start gate, setup window) instead of telling players to download a pack that does not exist. A live game with
-    /// nothing listed, or a beta game before any listing, keeps the old wording. WuWa is live now; the beta
-    /// path is still checked on it, marked beta for the test (<see cref="WuWaAsBeta"/>).
-    /// </summary>
+    // Only announce an upcoming pack when a server listing confirms a beta game has none.
+    // Before the first listing the app cannot tell whether a pack exists.
     [TestClass]
     [DoNotParallelize]
     public class PackComingTests
@@ -27,7 +23,7 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup() => PackAvailability.Reset();
 
-        /// <summary>The embedded games with WuWa back at beta, until disposed.</summary>
+        // Use the shipped registry with WuWa temporarily marked beta.
         private static IDisposable WuWaAsBeta()
         {
             var manifests = ShippedGames.Manifests().ToList();
@@ -121,8 +117,7 @@ namespace GI_Test
         [TestMethod]
         public void NoPackMissingMessage_HintsAtAPaidPlan()
         {
-            // Kaption is free: whatever the reason a pack is missing, the message never speaks of tiers, plans or prices,
-            // in the English fallback or in either string dictionary.
+            // Kaption is free. A missing pack must never suggest a paid tier.
             string[] paid = { "tier", "upgrade", "pricing", "plan ", "plans", "premium", "unlock", "subscription", "pakiet", "abonament", "cennik", "wykup" };
             var locked = new DictionaryInventoryResult();
             locked.Packs.Add(new GI_Subtitles.Models.TranslationPackInfo

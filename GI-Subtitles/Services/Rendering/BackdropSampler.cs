@@ -3,12 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// How bright the game is behind the subtitle panel, so the panel can darken over snow, sky and white UI. One GDI
-    /// read of the panel's screen rectangle, shrunk to a few dozen pixels (HALFTONE averages as it shrinks). A plain
-    /// SRCCOPY from the screen leaves out layered windows, and the overlay is one, so the panel never measures itself.
-    /// Not on the capture path: the overlay asks at most about once a second, off the UI thread.
-    /// </summary>
+    // GDI SRCCOPY omits layered windows, so the subtitle panel cannot measure itself. HALFTONE averages the sample.
+    // Sample off the UI thread about once a second, outside the capture path.
     public static class BackdropSampler
     {
         private const int SampleW = 48, SampleH = 12;
@@ -55,10 +51,8 @@ namespace GI_Subtitles.Services.Rendering
             }
         }
 
-        /// <summary>
-        /// Brightness of BGRA pixels for readability: mostly the mean, pulled towards the brightest tenth, because a
-        /// bright patch behind a few letters hurts as much as a bright panel.
-        /// </summary>
+        // Weight the brightest tenth of the BGRA sample because even
+        // a small bright patch can obscure letters.
         public static double Luminance(byte[] bgra)
         {
             if (bgra == null || bgra.Length < 4) return 0;
@@ -86,7 +80,6 @@ namespace GI_Subtitles.Services.Rendering
         private static double Lightness(double y) =>
             (y <= 216.0 / 24389 ? y * 24389 / 27 : 116 * Math.Cbrt(y) - 16) / 100;
 
-        // ── GDI ───────────────────────────────────────────────────────────────
         private const int SRCCOPY = 0x00CC0020;
         private const int HALFTONE = 4;
 

@@ -10,10 +10,7 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Owner (2.5.0): ranked lines read as compact chips in order ("Substaty": A › B › C, the first marked), set counts
-    /// read inline ("4 × A lub B"), and a translation shows only when it translates at least one word.
-    /// </summary>
+    // Show a translation only if at least one word changed.
     [TestClass]
     public class CharacterSubstatsTests
     {

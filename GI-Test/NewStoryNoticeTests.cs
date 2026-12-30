@@ -15,10 +15,6 @@ using ManifestEntry = GI_Subtitles.Services.Translation.DictionarySyncService.Ma
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Genshin Impact 7.2: the new story is in Polish now": what counts as a new game version, the once-only memory,
-    /// the line on Start and its link, and what the pack sync reports. Storage is a dictionary; Config is never touched.
-    /// </summary>
     [TestClass]
     public class NewStoryNoticeTests
     {
@@ -34,8 +30,6 @@ namespace GI_Test
 
         private static PackVersionChange Change(string from, string to, string game = "genshin", string language = "pl") =>
             new(game, language, from, to);
-
-        // ── The game version inside a pack version ──────────────────────────
 
         [TestMethod]
         [DataRow("7.2.0-r10", 7, 2)]
@@ -67,8 +61,6 @@ namespace GI_Test
         [TestMethod]
         public void GameVersion_ReadsAsPlayersNameIt() => Assert.AreEqual("7.2", new GameVersion(7, 2).ToString());
 
-        // ── Is this a new game version ──────────────────────────────────────
-
         [TestMethod]
         [DataRow("7.1.0-r4", "7.2.0", true, DisplayName = "a new minor version")]
         [DataRow("7.1.0", "7.2.0-r3", true, DisplayName = "a new minor, first seen at a later revision")]
@@ -97,8 +89,6 @@ namespace GI_Test
             Assert.IsFalse(NewStoryRules.IsNewGameVersion(null, out _));
         }
 
-        // ── Once per game and version ───────────────────────────────────────
-
         [TestMethod]
         public void Offer_NewVersion_RaisesOneNotice()
         {
@@ -123,9 +113,7 @@ namespace GI_Test
             var notices = new NewStoryNotices(store);
             notices.Offer(new[] { Change("7.1.0-r4", "7.2.0") }, Now);
 
-            // A reinstall, a restored manifest or a second PC profile offering the same step again.
             Assert.AreEqual(0, notices.Offer(new[] { Change("7.1.0-r4", "7.2.0-r2") }, Now.AddDays(1)).Count);
-            // And a fresh instance over the same storage (the next launch).
             Assert.AreEqual(0, new NewStoryNotices(store).Offer(new[] { Change("7.1.0", "7.2.0") }, Now.AddDays(2)).Count);
         }
 
@@ -169,7 +157,7 @@ namespace GI_Test
         [TestMethod]
         public void PartOfTheStoryInEnglish_SaysSo_ThenTheUsualNoticeComesOnce()
         {
-            // Wuthering Waves 4.0 went out with 2,462 lines hidden, and Kaption promised the whole story in Polish.
+            // WuWa 4.0 had 2,462 hidden lines. A partial pack must not promise a fully translated story.
             var partial = Notes(("4.0", 2462), ("3.8", 0));
             var filled = Notes(("4.0", 0), ("4.0", 2462), ("3.8", 0));
             var v40 = new GameVersion(4, 0);
@@ -189,7 +177,7 @@ namespace GI_Test
             queue.Add(notices.TakeUndelivered());
             notices.Dismiss(first);
 
-            // The rest is in: the usual words, also for a player who closed the first line, and never the old balloon.
+            // Completing the story updates the wording without repeating the balloon.
             Assert.AreEqual(v40, notices.VersionToCheck("wuwa", "pl", null), "every later sync looks until the rest is in");
             Assert.IsNotNull(notices.RestArrived("wuwa", Now.AddDays(1)));
             Assert.IsFalse(notices.Current(Now.AddDays(1)).PartMissing);
@@ -319,7 +307,6 @@ namespace GI_Test
                 Assert.AreEqual(1, notices.Offer(new[] { Change($"7.{minor - 1}.0", $"7.{minor}.0") }, Now.AddDays(minor)).Count, $"7.{minor}");
 
             Assert.AreEqual(1, store.Read(NewStoryNotices.NoticedKey).Count, "one mark for the game, not a growing list");
-            // The pack is rolled back and upgraded again to versions announced long ago: nothing is announced twice.
             Assert.AreEqual(0, notices.Offer(new[] { Change("7.80.0", "7.1.0") }, Now.AddDays(100)).Count, "a downgrade");
             Assert.AreEqual(0, notices.Offer(new[] { Change("7.1.0", "7.2.0") }, Now.AddDays(101)).Count, "an old version again");
             Assert.AreEqual(0, notices.Offer(new[] { Change("7.2.0", "7.80.0") }, Now.AddDays(102)).Count, "back to where it was");
@@ -364,8 +351,6 @@ namespace GI_Test
             Assert.IsFalse(notices.IsPending(null, Now));
         }
 
-        // ── The balloons ────────────────────────────────────────────────────
-
         [TestMethod]
         public void Balloons_TwoGames_EachGetsItsOwn_InOrder()
         {
@@ -373,7 +358,7 @@ namespace GI_Test
             notices.Offer(new[] { Change("7.1.0", "7.2.0"), Change("4.5.0", "4.6.0", game: "starrail") }, Now);
             var queue = new NewStoryBalloonQueue();
             queue.Add(notices.TakeUndelivered());
-            queue.Add(notices.TakeUndelivered()); // nothing new: each notice is handed out once
+            queue.Add(notices.TakeUndelivered());
 
             Assert.AreEqual(2, queue.Count);
             Assert.AreEqual("genshin/7.2", queue.TakeNext().Id);
@@ -389,10 +374,10 @@ namespace GI_Test
             var raised = notices.Offer(new[] { Change("7.1.0", "7.2.0"), Change("4.5.0", "4.6.0", game: "starrail") }, Now);
             var queue = new NewStoryBalloonQueue();
             queue.Add(raised);
-            queue.Add(raised); // the same notices again add nothing
+            queue.Add(raised);
             Assert.AreEqual(2, queue.Count);
 
-            notices.Dismiss(raised[1]); // the player closes Star Rail's line
+            notices.Dismiss(raised[1]);
             queue.KeepOnly(n => notices.IsPending(n, Now));
 
             Assert.AreEqual(1, queue.Count);
@@ -406,7 +391,7 @@ namespace GI_Test
             var queue = new NewStoryBalloonQueue();
             queue.Add(notices.Offer(new[] { Change("7.1.0", "7.2.0") }, Now));
 
-            // Delivery was blocked (subtitles running) until the line's fresh window passed: the gate opens on nothing.
+            // A notice can expire while subtitles block delivery.
             var later = Now.AddDays(NewStoryRules.PendingDays).AddHours(1);
             queue.KeepOnly(n => notices.IsPending(n, later));
 
@@ -431,8 +416,7 @@ namespace GI_Test
         [TestMethod]
         public void StoppedBetweenTheTwoWrites_TheLineIsAlreadySafe()
         {
-            // The sync will not offer this step again (the pack is already 7.2 next time), so the line must be the
-            // write that lands first: a mark without a line would lose the notice for good.
+            // Write the notice before its marker. Once the pack is installed, sync may never offer that step again.
             var store = new FailingStore { WritesLeft = 1 };
             var notices = new NewStoryNotices(store);
 
@@ -445,8 +429,7 @@ namespace GI_Test
         [TestMethod]
         public void DismissStoppedBetweenItsTwoWrites_TheLineIsClosedAllTheSame()
         {
-            // The acknowledgement lands first. Without the second write the entry is still in Config, but it is no
-            // longer shown, and the What's new card of the same article stays closed after a restart.
+            // Acknowledge before removing the entry so a failed second write cannot reopen the article.
             var store = new FailingStore();
             var notices = new NewStoryNotices(store);
             var notice = notices.Offer(new[] { Change("7.1.0", "7.2.0") }, Now)[0];
@@ -464,14 +447,12 @@ namespace GI_Test
         [TestMethod]
         public async Task SyncStoppedBeforeTheManifestIsSaved_TheNextSyncReportsTheStepAgain_AndItStaysOneNotice()
         {
-            // The notice is raised before the manifest is saved. A stop between the two leaves the old version in the
-            // manifest with the new pack on disk: the next sync relabels it, reports 7.1 to 7.2 again, and the mark
-            // keeps that to the one notice already raised.
+            // An interrupted manifest save can replay the version change. The marker must prevent a duplicate notice.
             var notices = new NewStoryNotices(new MemoryStore());
             var first = await Sync(Meta("7.2.0", "dist-new", packSha: PackSha), Installed("7.1.0-r4"));
             Assert.AreEqual(1, notices.Offer(first.VersionChanges, Now).Count);
 
-            var again = await Sync(Meta("7.2.0", "dist-new", packSha: PackSha), Installed("7.1.0-r4")); // the manifest never saved
+            var again = await Sync(Meta("7.2.0", "dist-new", packSha: PackSha), Installed("7.1.0-r4"));
             Assert.AreEqual(1, again.VersionChanges.Count, "the step is seen again");
             Assert.AreEqual(0, notices.Offer(again.VersionChanges, Now.AddMinutes(5)).Count, "and raises nothing new");
             Assert.AreEqual("genshin/7.2", notices.Current(Now.AddMinutes(5)).Id, "the line from the first time is still there");
@@ -487,8 +468,6 @@ namespace GI_Test
             store.WritesLeft = int.MaxValue;
             Assert.AreEqual(1, notices.Offer(new[] { Change("7.1.0", "7.2.0") }, Now).Count);
         }
-
-        // ── Opening the page ────────────────────────────────────────────────
 
         [TestMethod]
         public void OpeningThePage_CountsOnlyWhenItReallyOpened()
@@ -506,8 +485,6 @@ namespace GI_Test
             Assert.IsFalse(launched);
         }
 
-        // ── The What's new card next to the notice ──────────────────────────
-
         [TestMethod]
         public void ClosedOrOpenedNotice_IsAcknowledged_WheneverTheFeedLoads()
         {
@@ -516,9 +493,9 @@ namespace GI_Test
             var notice = notices.Offer(new[] { Change("7.1.0", "7.2.0") }, Now)[0];
 
             Assert.IsFalse(notices.Acknowledges("genshin", "7.2", "new_version"), "a line that is still up is not acknowledged");
-            notices.Dismiss(notice); // closed, or its page opened from the line or the tray balloon
+            notices.Dismiss(notice);
 
-            // The release-notes feed answers later (a slow connection): the same article must not pop up now.
+            // Late release notes must not reopen an article the player already saw.
             Assert.IsTrue(notices.Acknowledges("genshin", "7.2", "new_version"));
             Assert.IsTrue(new NewStoryNotices(store).Acknowledges("Genshin", "7.2", "NEW_VERSION"), "also after a restart");
             Assert.IsFalse(notices.Acknowledges("genshin", "7.2", "revision"), "fixes are different news");
@@ -543,13 +520,9 @@ namespace GI_Test
         [TestMethod]
         public void WhatsNewCard_NextToTheNotice()
         {
-            // seen wins: a card the player closed is never touched again.
             Assert.AreEqual(SettingsWindow.WhatsNewFate.Leave, SettingsWindow.WhatsNewUnderNewStory(acknowledged: true, covered: true, seen: true));
-            // The notice was closed or opened: the card for the same article is closed for good.
             Assert.AreEqual(SettingsWindow.WhatsNewFate.MarkSeen, SettingsWindow.WhatsNewUnderNewStory(acknowledged: true, covered: false, seen: false));
-            // The line is up: the card steps aside.
             Assert.AreEqual(SettingsWindow.WhatsNewFate.Hide, SettingsWindow.WhatsNewUnderNewStory(acknowledged: false, covered: true, seen: false));
-            // The line went without being closed (switched off), or was never about this article: the card shows.
             Assert.AreEqual(SettingsWindow.WhatsNewFate.Show, SettingsWindow.WhatsNewUnderNewStory(acknowledged: false, covered: false, seen: false));
         }
 
@@ -569,8 +542,6 @@ namespace GI_Test
             store.Values[NewStoryNotices.PendingKey] = new[] { "nonsense", NewStoryRules.Encode(notice) };
             Assert.AreEqual("starrail/4.6", new NewStoryNotices(store).Current(Now).Id);
         }
-
-        // ── Words and link ──────────────────────────────────────────────────
 
         [TestMethod]
         public void Line_NamesTheGameAndVersion()
@@ -608,8 +579,6 @@ namespace GI_Test
             Assert.IsFalse(NewStoryText.CoversReleaseNote(null, "genshin", "7.2", "new_version"));
         }
 
-        // ── What the pack sync reports ──────────────────────────────────────
-
         private string _dir;
         private string _pack;
 
@@ -624,7 +593,7 @@ namespace GI_Test
         [TestCleanup]
         public void Teardown()
         {
-            try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
+            try { Directory.Delete(_dir, recursive: true); } catch { }
         }
 
         private const string PackSha = "4f6c8e2a0b1d3c5e7f9a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e";
@@ -680,7 +649,7 @@ namespace GI_Test
         [TestMethod]
         public async Task Sync_RelabelledVersion_ReportsTheStep_WithoutADownload()
         {
-            // The same pack under a new game version label: no bytes moved, and the version still changed.
+            // Relabeling can change the game version without downloading a new pack.
             var r = await Sync(Meta("7.2.0", "dist-new", packSha: PackSha), Installed("7.1.0-r4"));
             Assert.AreEqual(1, r.Relabelled);
             Assert.AreEqual(0, r.Downloaded);

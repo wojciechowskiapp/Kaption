@@ -8,20 +8,8 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Modal sign-in window: before <see cref="MainWindow"/> when this PC has no sign-in or the server refused it, and
-    /// from Start while the app runs. There closing it changes nothing, so its buttons do not say "quit".
-    ///
-    /// States (driven by Visibility swaps on three sibling panels):
-    ///   Initial — "Sign in with browser" call-to-action + quit.
-    ///   Loading — spinner + "Waiting for sign-in..." + cancel.
-    ///   Error   — descriptive error + retry + quit.
-    ///
-    /// DialogResult:
-    ///   true  — activation succeeded, app should proceed.
-    ///   false — user closed it. Before the main window App.xaml.cs ends the start.
-    ///   null  — window was closed some other way (treat as quit).
-    /// </summary>
+    // Closing cancels startup when sign-in is required.
+    // During a running session it leaves the app open.
     public partial class LoginWindow : Window
     {
         private readonly LicenseService _licenseService;
@@ -37,10 +25,6 @@ namespace GI_Subtitles.Views
             ShowInitialState();
             Loaded += async (_, __) => Backdrop.Source = await Shell.AmbienceArt.LoadAsync(Shell.AmbienceArt.Welcome);
         }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  State transitions
-        // ───────────────────────────────────────────────────────────────────
 
         private void ShowInitialState()
         {
@@ -69,10 +53,6 @@ namespace GI_Subtitles.Views
             StopSpinner();
         }
 
-        /// <summary>
-        /// Lookup helper for resource-backed strings with a sensible English
-        /// fallback. Keeps the switch below terse.
-        /// </summary>
         private static string L(string key, string fallback)
             => Application.Current?.TryFindResource(key) as string ?? fallback;
 
@@ -102,10 +82,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        //  Button handlers
-        // ───────────────────────────────────────────────────────────────────
-
         private async void SignIn_Click(object sender, RoutedEventArgs e)
         {
             if (_isActivating) return;
@@ -124,8 +100,7 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // LicenseService is supposed to translate to typed result. This catch
-                // handles programmer-error paths only.
+                // LicenseService returns expected failures as typed results.
                 Logger.Log.Error($"LoginWindow: unexpected activation exception: {ex}");
                 _isActivating = false;
                 ShowErrorState(
@@ -139,8 +114,8 @@ namespace GI_Subtitles.Views
             if (result.Success)
             {
                 _succeeded = true;
-                // A new sign-in has no file key yet, and the next pack would say "check your connection". Still loading
-                // on screen; without the key the sign-in counts all the same, and it is asked for again later.
+                // Fetch the file key before the next pack request.
+                // A missing key can be retried without invalidating sign-in.
                 await Shell.DeviceKeyBootstrap.EnsureAsync(_licenseService, TimeSpan.FromSeconds(15));
                 if (!IsLoaded) return;   // closed meanwhile, and that already answered
                 DialogResult = true;
@@ -150,17 +125,16 @@ namespace GI_Subtitles.Views
 
             if (result.FailureReason == ActivationFailureReason.UserCancelled)
             {
-                // User hit Cancel. Drop back to initial so they can retry or quit.
                 ShowInitialState();
                 return;
             }
-            // Always the UI language: the service's own sentences are English and stay in the log.
+            // Always the UI language: the service's own sentences are English
+            // and stay in the log.
             Logger.Log.Info($"LoginWindow: sign-in failed ({result.FailureReason}).");
             var (title, message) = FailureText(result.FailureReason);
             ShowErrorState(L(title.Key, title.Fallback), L(message.Key, message.Fallback));
         }
 
-        /// <summary>The title and sentence for a failed sign-in, as string keys with English fallbacks.</summary>
         internal static ((string Key, string Fallback) Title, (string Key, string Fallback) Message) FailureText(ActivationFailureReason reason) => reason switch
         {
             ActivationFailureReason.Timeout => (("Login_Error_Title_Timeout", "Sign-in timed out"),
@@ -179,7 +153,6 @@ namespace GI_Subtitles.Views
                 ("Login_Error_Generic", "Something went wrong on our end. Please try again in a moment.")),
         };
 
-        /// <summary>The browser did not open: the link to paste by hand, while the sign-in keeps waiting for it.</summary>
         private void ShowManualLink(string url)
         {
             if (!Dispatcher.CheckAccess())
@@ -194,7 +167,7 @@ namespace GI_Subtitles.Views
 
         private void CopyLink_Click(object sender, RoutedEventArgs e) => CopyLink(ManualLinkBox, CopyLinkButton);
 
-        /// <summary>Puts the link on the clipboard and says so on the button; a busy clipboard leaves the box to select by hand.</summary>
+        // Leave the link selectable when another application holds the clipboard.
         internal static void CopyLink(System.Windows.Controls.TextBox box, System.Windows.Controls.Button button)
         {
             try
@@ -214,20 +187,17 @@ namespace GI_Subtitles.Views
         {
             if (_succeeded)
             {
-                // Signed in already, only the file key is on its way: close now, it is stored when it comes.
+                // Closing after sign-in still lets the pending file key be saved.
                 DialogResult = true;
                 return;
             }
             try { _cts?.Cancel(); }
             catch (Exception ex) { Logger.Log.Warn($"LoginWindow: cancel cts failed: {ex.Message}"); }
-            // The awaiting SignIn_Click will observe cancellation, hit the
-            // UserCancelled branch, and restore the initial state.
         }
 
         private void Quit_Click(object sender, RoutedEventArgs e)
         {
-            // Cancel any in-flight activation before closing so we don't leave
-            // a dangling HttpListener on the port.
+            // Cancel first so the HTTP listener releases its port.
             try { _cts?.Cancel(); }
             catch (Exception ex) { Logger.Log.Warn($"LoginWindow: quit cancel failed: {ex.Message}"); }
 
@@ -237,8 +207,6 @@ namespace GI_Subtitles.Views
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
-            // Ensure we cancel outstanding work. If the user hit the X before
-            // success, this is equivalent to Quit.
             try { _cts?.Cancel(); }
             catch (Exception ex) { Logger.Log.Warn($"LoginWindow: closing cancel failed: {ex.Message}"); }
             StopSpinner();

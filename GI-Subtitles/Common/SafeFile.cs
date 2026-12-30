@@ -5,7 +5,6 @@ using System.Threading;
 
 namespace GI_Subtitles.Common
 {
-    /// <summary>Swapping a finished file into place, and telling a full disk or a held file from a broken one.</summary>
     internal static class SafeFile
     {
         private const int SharingViolation = unchecked((int)0x80070020);
@@ -15,7 +14,7 @@ namespace GI_Subtitles.Common
 
         public static bool IsDiskFull(Exception ex) => Any(ex, e => e is IOException && e.HResult is DiskFull or HandleDiskFull);
 
-        /// <summary>Another program holds the file, or Windows refuses it: nothing about the content is known.</summary>
+        // A sharing or access failure says nothing about file corruption.
         public static bool IsHeld(Exception ex) =>
             Any(ex, e => e is UnauthorizedAccessException || (e is IOException && e.HResult is SharingViolation or LockViolation));
 
@@ -26,7 +25,7 @@ namespace GI_Subtitles.Common
             return false;
         }
 
-        /// <summary>How much more free space <paramref name="needed"/> bytes in <paramref name="dir"/> take; 0 when they fit or nobody can tell.</summary>
+        // Zero also means the available space could not be determined.
         public static long MissingBytes(string dir, long needed)
         {
             while (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) dir = Path.GetDirectoryName(dir);
@@ -34,7 +33,7 @@ namespace GI_Subtitles.Common
                 ? Math.Max(0, needed - (long)Math.Min(free, long.MaxValue)) : 0;
         }
 
-        /// <summary>Asks about the folder, not its drive letter: a data folder moved through a junction is on another disk.</summary>
+        // Query the folder because a junction can point to another disk.
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetDiskFreeSpaceExW(string folder, out ulong freeToCaller, IntPtr total, IntPtr free);
@@ -45,7 +44,6 @@ namespace GI_Subtitles.Common
             if (missing > 0) throw new NoRoomException(missing);
         }
 
-        /// <summary>What a full disk still needs: the check's own figure, else measured now, else <paramref name="atLeast"/>.</summary>
         public static long MissingOr(Exception ex, string dir, long needed, long atLeast)
         {
             for (Exception cur = ex; cur != null; cur = cur.InnerException)
@@ -60,7 +58,7 @@ namespace GI_Subtitles.Common
             public long Missing { get; }
         }
 
-        /// <summary>One rename over the old file, so a crash leaves the old or the new one, never neither. Retries a scanner's short hold.</summary>
+        /// <summary>One rename over the old file, so a crash leaves the old or the new one, never neither. Waits up to six seconds for a reader or a virus scanner: Windows refuses to replace an open file. A read-only file fails at once.</summary>
         public static void Replace(string tmp, string final)
         {
             for (int attempt = 0; ; attempt++)
@@ -70,14 +68,15 @@ namespace GI_Subtitles.Common
                     File.Move(tmp, final, overwrite: true);
                     return;
                 }
-                catch (Exception ex) when (attempt < 3 && IsHeld(ex))
+                catch (Exception ex) when (attempt < 6 && IsHeld(ex) && !IsReadOnly(final))
                 {
                     Thread.Sleep(100 << attempt);
                 }
             }
         }
 
-        /// <summary>Writes text beside <paramref name="path"/>, on the disk itself, then swaps it in.</summary>
+        private static bool IsReadOnly(string path) => new FileInfo(path) is { Exists: true, IsReadOnly: true };
+
         public static void WriteAllText(string path, string text)
         {
             string tmp = path + ".tmp";
@@ -89,7 +88,7 @@ namespace GI_Subtitles.Common
             Replace(tmp, path);
         }
 
-        /// <summary>Waits up to about two seconds for a file another program holds. The caller's own read reports what is left.</summary>
+        // The caller's read reports any error that persists after the wait.
         public static void WaitUntilReadable(string path)
         {
             for (int waited = 0; waited < 2000; waited += 200)

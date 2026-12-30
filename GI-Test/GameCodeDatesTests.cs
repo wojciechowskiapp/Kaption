@@ -6,11 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The dates on the Start page's codes card (Services/Codes/CodeDates.cs): which codes are new or ending soon, their
-    /// order, the wording in English and Polish in a given time zone, the honest line of a code without an end date,
-    /// and when the card has to redraw itself. The rules are the site's.
-    /// </summary>
+    // Code freshness and expiry follow the site's rules.
     [TestClass]
     public class CodeDatesTests
     {
@@ -26,7 +22,7 @@ namespace GI_Test
         private static RedeemCode Code(string name, TimeSpan seenAgo, TimeSpan? endsIn = null) =>
             new(name, new[] { new CodeReward("Primogem", 60) }, Now - seenAgo, endsIn.HasValue ? Now + endsIn.Value : null);
 
-        /// <summary>Whatever space the culture's time pattern uses (a narrow no-break one before "PM" on some systems).</summary>
+        // Some Windows locales use a narrow no-break space before PM.
         private static string Plain(string s) => string.Join(" ", s.Split(new[] { ' ', '\u00a0', '\u202f' }, StringSplitOptions.RemoveEmptyEntries));
 
         [TestMethod]
@@ -38,7 +34,6 @@ namespace GI_Test
             Assert.IsFalse(CodeDates.IsNew(Code("C", CodeDates.FreshFor), Now, since), "two days old is no longer new");
             Assert.IsFalse(CodeDates.IsNew(Code("D", TimeSpan.FromHours(-1)), Now, since), "a time ahead of the clock is not new");
             Assert.IsFalse(CodeDates.IsNew(new RedeemCode("E", Array.Empty<CodeReward>(), null, null), Now, since), "no first-seen time");
-            // The list began an hour ago: what it found then was out before it.
             DateTimeOffset young = Now.AddHours(-1);
             Assert.IsFalse(CodeDates.IsNew(Code("F", TimeSpan.FromHours(1)), Now, young));
             Assert.IsTrue(CodeDates.IsNew(Code("G", TimeSpan.Zero), Now, young),
@@ -137,7 +132,7 @@ namespace GI_Test
             var parsed = RedeemCodeList.Parse("""{"game":"zzz","checkedAt":"2026-11-09T11:00:00Z","listedSince":"2026-11-04T03:24:56Z","active":[],"expired":[]}""", "zzz");
             Assert.AreEqual(new DateTimeOffset(2026, 11, 4, 3, 24, 56, TimeSpan.Zero), parsed.ListedSince);
             Assert.AreEqual(new DateTimeOffset(2026, 11, 3, 7, 0, 42, TimeSpan.Zero), RedeemCodeList.Parse(CodesSamples.Genshin, "genshin").ListedSince);
-            // A Worker from before listedSince: the list is read as before, and the oldest code at hand stands in.
+            // When listedSince is absent, use the oldest known code as the baseline.
             var older = RedeemCodeList.Parse("""{"game":"zzz","checkedAt":"2026-11-09T11:00:00Z","active":[{"code":"OLDSHAPE1","rewards":[],"source":"secondary","sourceUrl":null,"firstSeen":"2026-11-04T03:24:56Z","expiresAt":null}],"expired":[],"program":null}""", "zzz");
             Assert.IsNull(older.ListedSince, "an older server sends none");
             Assert.AreEqual(1, older.Active.Count);
@@ -165,7 +160,6 @@ namespace GI_Test
             Assert.IsNull(view.Rows[1].EndsIn);
             Assert.AreEqual("Dodany 10 listopada · bez podanej daty końca", view.Rows[1].Dates);
             Assert.AreEqual("Dodany 6 listopada · ważny do 19 listopada, 09:00", Plain(view.Rows[2].Dates));
-            // Without words or a zone the card still says its dates, in English and the machine's own zone.
             var plain = CodesCardModel.Build(game, list, Now.AddMinutes(-1), Now, Stale, "en-US", En);
             StringAssert.StartsWith(plain.Rows[0].EndsIn, "Ends in ");
             StringAssert.Contains(plain.Rows[1].Dates, "no end date announced");
@@ -177,16 +171,14 @@ namespace GI_Test
             var game = CodesSamples.Game("genshin");
             DateTimeOffset readAt = Now.AddMinutes(-1);
             RedeemCodeList One(RedeemCode c) => new("genshin", readAt, new[] { c }, 0, Now.AddDays(-30));
-            // Ending soon: when its time left reads differently. Hours until the last hour, then each minute.
             Assert.AreEqual(Now.AddMinutes(14).AddTicks(1), CodesCardModel.NextChangeAt(game, One(Code("A", TimeSpan.FromDays(3), new TimeSpan(5, 14, 0))), readAt, Now, Stale),
                 "5 h 14 min left reads \"5 h\" until just under 5 h are left");
-            // With exactly 5 h left the text is \"5 h\" and turns to \"4 h\" at once, not an hour later.
+            // Exactly five hours displays as 5 h but drops to 4 h immediately.
             Assert.AreEqual(Now.AddTicks(1), CodeDates.NextChange(Code("A", TimeSpan.FromDays(3), TimeSpan.FromHours(5)), Now, Now.AddDays(-30)));
             Assert.AreEqual(Now.AddSeconds(30), CodesCardModel.NextChangeAt(game, One(Code("B", TimeSpan.FromDays(3), new TimeSpan(0, 20, 30))), readAt, Now, Stale));
             Assert.AreEqual(Now.AddMinutes(1), CodesCardModel.NextChangeAt(game, One(Code("B", TimeSpan.FromDays(3), TimeSpan.FromMinutes(20))), readAt, Now, Stale));
-            // At exactly one hour the text is "1 h"; just under it the minutes take over.
+            // Switch to minutes just below one hour.
             Assert.AreEqual(Now.AddTicks(1), CodeDates.NextChange(Code("B", TimeSpan.FromDays(3), TimeSpan.FromHours(1)), Now, Now.AddDays(-30)));
-            // Whatever the time left, the scheduled moment is the first at which the text differs, and the one before it is not.
             foreach (var left in new[] { new TimeSpan(47, 59, 59), new TimeSpan(5, 0, 0), new TimeSpan(4, 59, 59), new TimeSpan(1, 0, 0), new TimeSpan(0, 59, 30), new TimeSpan(0, 20, 0), new TimeSpan(0, 0, 40) })
             {
                 RedeemCode c = Code("T", TimeSpan.FromDays(3), left);
@@ -195,19 +187,16 @@ namespace GI_Test
                 Assert.AreEqual(before, CodeDates.EndsIn(c, next.AddTicks(-1), null, En), $"{left}: unchanged until the scheduled moment");
                 Assert.AreNotEqual(before, CodeDates.EndsIn(c, next, null, En) ?? "over", $"{left}: changed at the scheduled moment");
             }
-            // A clock set back: a code first seen ten minutes ahead of it is not new yet, and the card redraws when it is.
+            // After a clock rollback, defer the “new” label until the first-seen time arrives.
             RedeemCode ahead = Code("F", TimeSpan.FromMinutes(-10));
             Assert.IsFalse(CodeDates.IsNew(ahead, Now, Now.AddDays(-30)));
             Assert.AreEqual(Now.AddMinutes(10), CodeDates.NextChange(ahead, Now, Now.AddDays(-30)));
             Assert.IsTrue(CodeDates.IsNew(ahead, Now.AddMinutes(10), Now.AddDays(-30)));
             Assert.IsNull(CodeDates.NextChange(ahead, Now, ahead.FirstSeen), "one the first check found never turns new");
-            // New for ten more minutes; then it is an ordinary code.
             Assert.AreEqual(Now.AddMinutes(10), CodesCardModel.NextChangeAt(game, One(Code("C", CodeDates.FreshFor - TimeSpan.FromMinutes(10))), readAt, Now, Stale));
-            // Starts ending soon in twenty minutes.
             Assert.AreEqual(Now.AddMinutes(20),
                 CodesCardModel.NextChangeAt(game, One(Code("D", TimeSpan.FromDays(5), CodeDates.EndsSoonWithin + TimeSpan.FromMinutes(20))), readAt, Now, Stale));
-            // Codes past the three shown do not wake the card for their own countdown: only for their expiry, or when
-            // they start ending soon and move up into view.
+            // Hidden codes only need redraws at expiry or when moving into the visible rows.
             var crowded = new RedeemCodeList("genshin", readAt, new[]
             {
                 Code("S1", TimeSpan.FromDays(3), new TimeSpan(0, 20, 50)), Code("S2", TimeSpan.FromDays(3), new TimeSpan(0, 30, 50)),
@@ -220,7 +209,6 @@ namespace GI_Test
                 Code("RISES", TimeSpan.FromDays(9), CodeDates.EndsSoonWithin + TimeSpan.FromMinutes(7)),
             }, 0, Now.AddDays(-30));
             Assert.AreEqual(Now.AddMinutes(7), CodesCardModel.NextChangeAt(game, rising, readAt, Now, Stale), "a hidden code that starts ending soon moves up");
-            // Nothing moves with the clock: only the stale deadline is left.
             Assert.AreEqual(readAt + Stale, CodesCardModel.NextChangeAt(game, One(Code("E", TimeSpan.FromDays(5))), readAt, Now, Stale));
             Assert.IsNull(CodeDates.NextChange(Code("E", TimeSpan.FromDays(5)), Now, Now.AddDays(-30)));
             Assert.IsNull(CodeDates.NextChange(null, Now, null));

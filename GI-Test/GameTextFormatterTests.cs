@@ -3,10 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// HSR text keeps `#1[i]%`-style tokens; merge-textmap strips the '#', so packs carry "1[i]%".
-    /// These tests pin how the numbers come back.
-    /// </summary>
+    // HSR uses #1[i]% placeholders but merge-textmap strips the # from pack keys.
     [TestClass]
     public class GameTextFormatterTests
     {

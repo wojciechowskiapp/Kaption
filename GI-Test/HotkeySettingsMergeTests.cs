@@ -30,11 +30,22 @@ namespace GI_Test
             return new HotkeySettings { Hotkeys = list };
         }
 
-        /// <summary>"Resetuj skróty" reloaded the saved file, so the player's own keys came straight back.</summary>
+        [TestMethod]
+        public void GlobalShortcutsReleaseTypingKeysButKeepFunctionKeysAndInGameBindings()
+        {
+            var saved = OldSave(Key(9000, false, false, 'A'), Key(9005, false, false, 'W'),
+                Key(9006, false, false, HotkeyScope.FirstFunctionKey));
+            var keys = HotkeySettingsManager.MergeMissingDefaults(saved, HotkeySettingsManager.GetDefaultSettings()).Hotkeys;
+            Assert.AreEqual("Ctrl+Q", HotkeySettingsManager.Describe(keys.Single(h => h.Id == 9005)));
+            Assert.AreEqual("F1", HotkeySettingsManager.Describe(keys.Single(h => h.Id == 9006)));
+            Assert.AreEqual("A", HotkeySettingsManager.Describe(keys.Single(h => h.Id == 9000)));
+        }
+
+        // Reloading saved bindings during reset would restore the player's overrides.
         [TestMethod, DoNotParallelize] // the shortcuts file is one per test process
         public void ResetToDefaults_ReplacesTheSavedShortcuts()
         {
-            // The data folder exists only once something has written to it: alone, this test saved into nothing.
+            // The data folder may not exist when this test runs alone.
             System.IO.Directory.CreateDirectory(GI_Subtitles.Services.Data.GameDataPaths.Root);
             var own = OldSave(Key(9000, false, true, 'K'));
             HotkeySettingsManager.SaveSettings(own);
@@ -82,19 +93,17 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void Merge_SkipsWhenComboTaken()
+        [DataRow('Q')]
+        [DataRow('q')]
+        public void Merge_WhenTheComboIsTaken_TheActionStaysWithoutKeysUntilItIsFree(char key)
         {
-            var merged = HotkeySettingsManager.MergeMissingDefaults(
-                OldSave(Key(9001, true, true, 'Q')), HotkeySettingsManager.GetDefaultSettings());
-            Assert.IsFalse(merged.Hotkeys.Any(h => h.Id == 9006));
-        }
+            var defaults = HotkeySettingsManager.GetDefaultSettings();
+            var merged = HotkeySettingsManager.MergeMissingDefaults(OldSave(Key(9001, true, true, key)), defaults);
+            Assert.AreEqual('\0', merged.EditableHotkeys().Single(h => h.Id == 9006).SelectedKey);
 
-        [TestMethod]
-        public void Merge_ComboCompareIgnoresCase()
-        {
-            var merged = HotkeySettingsManager.MergeMissingDefaults(
-                OldSave(Key(9001, true, true, 'q')), HotkeySettingsManager.GetDefaultSettings());
-            Assert.IsFalse(merged.Hotkeys.Any(h => h.Id == 9006));
+            merged.Hotkeys.Single(h => h.Id == 9001).SelectedKey = 'R';
+            Assert.AreEqual("Ctrl+Shift+Q", HotkeySettingsManager.Describe(
+                HotkeySettingsManager.MergeMissingDefaults(merged, defaults).Hotkeys.Single(h => h.Id == 9006)));
         }
 
         [TestMethod]

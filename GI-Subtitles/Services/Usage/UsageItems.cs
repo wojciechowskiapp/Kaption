@@ -4,26 +4,20 @@ using System.Linq;
 
 namespace GI_Subtitles.Services.Usage;
 
-/// <summary>Whether a count names the game it happened in.</summary>
 public enum UsageGame { None, Optional, Required }
 
-/// <summary>One thing that may be counted: an event of the server's allow-list and, where it has them, its fixed word.</summary>
 public sealed class UsageItem
 {
     internal UsageItem(int index, string e, string word, UsageGame game) { Index = index; Event = e; Word = word; Game = game; }
 
-    /// <summary>Its row in the counters' table.</summary>
     internal int Index { get; }
     public string Event { get; }
     public string Word { get; }
     public UsageGame Game { get; }
 }
 
-/// <summary>
-/// Everything the app can count. The names and words are the server's allow-list
-/// (contracts/api/license-heartbeat-request.schema.json, backend/src/lib/app-usage.ts): there is no way to count free
-/// text. A new entry needs the contract and the server first, and the privacy policy when it is a new kind of thing.
-/// </summary>
+// Only count fixed events and labels allowed by contracts/api/license-heartbeat-request.schema.json and backend/src/lib/app-usage.ts.
+// Update the server and contract first, and the privacy policy for new kinds of data.
 public static class UsageItems
 {
     private static readonly List<UsageItem> Items = new();
@@ -85,6 +79,13 @@ public static class UsageItems
     public static readonly UsageItem CodeUsed = One("code_used", UsageGame.Optional);
     public static readonly UsageItem LinkLibrary = One("start_link", UsageGame.Optional, "library");
     public static readonly UsageItem LinkQuests = One("start_link", UsageGame.Optional, "quests");
+    public static readonly UsageItem LinkBuilds = One("start_link", UsageGame.Optional, "builds");
+    public static readonly UsageItem LinkEndgame = One("start_link", UsageGame.Optional, "endgame");
+    public static readonly UsageItem LinkTierList = One("start_link", UsageGame.Optional, "tier_list");
+    public static readonly UsageItem LinkGuess = One("start_link", UsageGame.Optional, "guess");
+    public static readonly UsageItem LinkBanners = One("start_link", UsageGame.Optional, "banners");
+    public static readonly UsageItem LinkTools = One("start_link", UsageGame.Optional, "tools");
+    public static readonly UsageItem LinkCharacters = One("start_link", UsageGame.Optional, "characters");
     public static readonly UsageItem LinkOther = One("start_link", UsageGame.Optional, "other");
     public static readonly UsageItem BuildCard = One("build_card", UsageGame.Optional);
     public static readonly UsageItem FarmCard = One("farm_card", UsageGame.Optional);
@@ -95,8 +96,6 @@ public static class UsageItems
     public static readonly UsageItem SlowPcHint = One("slow_pc_notice", UsageGame.Optional, "hint");
     public static readonly UsageItem SlowPcCannotKeepUp = One("slow_pc_notice", UsageGame.Optional, "cannot_keep_up");
 
-    private static readonly UsageItem[] Hours =
-        Enumerable.Range(0, 24).Select(h => One("play_hour", UsageGame.None, h.ToString("00"))).ToArray();
     private static readonly (int Gb, UsageItem Item)[] Memory =
         new[] { 4, 8, 16, 32, 64 }.Select(gb => (gb, One("pc_memory", UsageGame.None, gb.ToString()))).ToArray();
     private static readonly UsageItem Cores4 = One("pc_cores", UsageGame.None, "4");
@@ -109,8 +108,6 @@ public static class UsageItems
     private static readonly UsageItem SpeedTooSlow = One("read_speed", UsageGame.Optional, "too_slow");
 
     public static IReadOnlyList<UsageItem> All => Items;
-
-    public static UsageItem PlayHour(DateTime localTime) => Hours[localTime.Hour];
 
     /// <summary>Installed memory as the nearest size on the list; null when Windows did not say.</summary>
     public static UsageItem PcMemory(ulong bytes)

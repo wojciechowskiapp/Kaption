@@ -1,16 +1,13 @@
 namespace GI_Subtitles.Core.Settings
 {
-    /// <summary>
-    /// Saved settings as a view model or a settings reader sees them: <see cref="Config.Config"/> in the app, a
-    /// dictionary in tests. Same contract as Config: Get gives the fallback for a missing value, Set saves at once.
-    /// </summary>
+    // Missing keys return the fallback. Set persists the value immediately.
     public interface ISettingsStore
     {
         T Get<T>(string key, T fallback);
         void Set<T>(string key, T value);
+        void SetDeferred<T>(string key, T value) => Set(key, value);
     }
 
-    /// <summary>The app's settings file (%APPDATA%\Kaption\Config.json).</summary>
     public sealed class ConfigSettingsStore : ISettingsStore
     {
         public static ConfigSettingsStore Instance { get; } = new();
@@ -20,5 +17,6 @@ namespace GI_Subtitles.Core.Settings
         public T Get<T>(string key, T fallback) => Config.Config.Get(key, fallback);
 
         public void Set<T>(string key, T value) => Config.Config.Set(key, value);
+        public void SetDeferred<T>(string key, T value) => Config.Config.SetDeferred(key, value);
     }
 }

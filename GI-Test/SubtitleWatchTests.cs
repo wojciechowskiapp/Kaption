@@ -16,14 +16,13 @@ using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>Kaption left open gets the subtitles published meanwhile, and never at a moment the player would notice.</summary>
     [TestClass]
     [DoNotParallelize]
     public class SubtitleWatchTests
     {
         public TestContext TestContext { get; set; }
 
-        /// <summary>A start that got no answer heals within minutes, not at the next look hours later, but not while the player reads.</summary>
+        // Retry a failed startup check within minutes but avoid interrupting active reading.
         [TestMethod]
         [Timeout(30_000, CooperativeCancellation = true)]
         public async Task AFailedStart_IsTriedAgainSoon_AndNeverWhileReading()
@@ -44,7 +43,6 @@ namespace GI_Test
             await Task.Delay(200);
             Assert.AreEqual(0, passes.Count, "the player reads");
             reading = false;
-            // A look that failed its own check ends the run, and the assertion below shows why.
             while (!healed.Task.IsCompleted && !run.IsCompleted)
             {
                 await Task.Delay(5, TestContext.CancellationToken);
@@ -57,9 +55,9 @@ namespace GI_Test
             await Assert.ThrowsAsync<OperationCanceledException>(() => run);
         }
 
-        /// <summary>A pack that came while its bundle did not is used once the bundle answers, not after the next restart.</summary>
+        // The new translations must not wait for the dialogue order, which only predicts the next line.
         [TestMethod]
-        public async Task APackWhoseBundleFailed_IsReportedByTheNextLook()
+        public async Task ANewPack_IsUsedEvenWhenItsBundleFails()
         {
             using var fake = TestProtection.UseFakeLicense();
             var license = GI_Subtitles.App.LicenseService;
@@ -95,18 +93,21 @@ namespace GI_Test
                 Publish("4.0.0-r1");
                 bundleAnswers = false;
                 var failed = await Look();
-                Assert.AreEqual(0, failed.Updated.Count, "the pack's ids belong to a bundle that is not here yet");
-                Assert.IsFalse(failed.Complete);
+                CollectionAssert.AreEqual(new[] { ("WuWa", "PL") }, failed.Updated.ToArray());
+                Assert.IsTrue(failed.NewGameVersion);
+                Assert.IsFalse(failed.Complete, "the bundle is asked for again soon");
 
+                int BundleRequests() => server.Paths.Count(path => path.Contains("/gamedata"));
+                int beforeRetry = BundleRequests();
                 bundleAnswers = true;
                 var healed = await Look();
-                CollectionAssert.AreEqual(new[] { ("WuWa", "PL") }, healed.Updated.ToArray());
-                Assert.IsTrue(healed.Complete && healed.NewGameVersion);
-                Assert.AreEqual(0, (await Look()).Updated.Count, "told once");
+                Assert.IsTrue(BundleRequests() > beforeRetry);
+                Assert.IsTrue(healed.Complete);
+                Assert.AreEqual(0, healed.Updated.Count, "told once");
             }
             finally
             {
-                AppConfig.Remove("ApiUrl");
+                TestEnvironment.NoServer();
                 try { Clear(); } catch { /* best-effort */ }
             }
         }
@@ -178,7 +179,7 @@ namespace GI_Test
                         Assert.IsTrue(check.Result);
                         Assert.AreEqual("nowy", w.contentDict[line]);
 
-                        // A small PC: no second index beside the running one, and no question about a restart for a fix.
+                        // Low-memory PCs cannot hold two indexes. A fix should not trigger a restart prompt.
                         memory = 0;
                         Publish("4.0.0-r3", "najnowszy");
                         Pump(w.CheckForNewSubtitlesAsync(false, CancellationToken.None));
@@ -193,9 +194,9 @@ namespace GI_Test
                 }
                 finally
                 {
-                    AppConfig.Remove("ApiUrl");
+                    TestEnvironment.NoServer();
                     AppConfig.Set("Game", "Genshin");
-                    try { Clear(); } catch { /* best-effort */ }
+                    try { Clear(); } catch { }
                 }
             });
         }

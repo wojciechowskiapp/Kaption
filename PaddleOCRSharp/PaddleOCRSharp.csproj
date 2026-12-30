@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- net48 → net8.0-windows on 2026-04-23 → net10.0-windows on 2026-04-24 → net11.0-windows on 2026-11-12. -->
     <TargetFramework>net11.0-windows</TargetFramework>
     <OutputType>Library</OutputType>
     <RootNamespace>PaddleOCRSharp</RootNamespace>
@@ -11,30 +10,22 @@
     <Deterministic>true</Deterministic>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-    <!-- Preserve the sln ProjectGuid so .sln project-config entries still
-         resolve to this project under SDK-style. -->
+    <!-- The solution maps project configurations by this GUID. -->
     <ProjectGuid>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</ProjectGuid>
 
-    <!-- Hand-written Properties\AssemblyInfo.cs — block the SDK from
-         auto-generating a duplicate set of [assembly: ...] attributes. -->
+    <!-- AssemblyInfo.cs already supplies the assembly attributes. -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
 
-    <!-- Keep flat bin\Release\ layout (no net8.0-windows\ subfolder). -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
 
     <!-- Bindings are hand-tuned; don't let the SDK rewrite. -->
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
 
-    <!-- The OnnxRuntime.DirectML .props gates its native-DLL copy on
-         PlatformTarget=x64 OR (AnyCPU AND Prefer32Bit!=true). SDK-style
-         class libs default to Prefer32Bit=true, which would silently drop
-         the x64 natives when and if they are ever exercised here. Mirror
-         the old csproj to be safe. -->
+    <!-- DirectML copies x64 native libraries only for x64 or AnyCPU without Prefer32Bit. -->
     <Prefer32Bit>false</Prefer32Bit>
 
-    <!-- Windows-only library by design (OpenCvSharp native + ONNX DirectML)
-         — same rationale as GI-Subtitles.csproj. Suppress CA1416 noise. -->
+    <!-- CA1416 is redundant because OpenCvSharp and DirectML restrict this build to Windows. -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
@@ -47,14 +38,8 @@
     <DebugType>pdbonly</DebugType>
   </PropertyGroup>
 
-  <!-- PaddleOCR inference models. These live next to the program at runtime
-       (the engine resolves model paths from AppContext.BaseDirectory),
-       so they ride along every time this project is copied to a consumer's
-       output directory. The reviewed PP-OCRv6 Small, en_PP-OCRv5 and PP-OCRv4
-       Mobile weights are versioned so a clean checkout has both the recommended
-       model and its compatibility fallback. `Condition="Exists(...)"` keeps the
-       build from failing hard when the models are genuinely absent (early
-       dev-machine setup). -->
+  <!-- The engine resolves models from AppContext.BaseDirectory. Copy both recommended and compatibility models beside the host. -->
+  <!-- Allow builds without local weights during setup. -->
   <ItemGroup>
     <Content Include="inference\**\*"
              Condition="Exists('inference')"
@@ -69,18 +54,11 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.Extensions" Version="4.14.0.20261127" />
-    <!-- The slim runtime, as in GI-Subtitles.csproj (why: there). -->
+    <!-- Match the app's slim runtime to avoid conflicting OpenCvSharpExtern.dll files. -->
     <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />
-    <!-- TensorPrimitives.IndexOfMax in the recogniser's decode (MIT). ONNX Runtime Managed 1.24.4 asks for 9.0.0 or
-         newer; this takes the copy every project ships to the newest stable. -->
+    <!-- TensorPrimitives.IndexOfMax (MIT) handles recognition decoding. ONNX Runtime Managed 1.24.4 requires at least 9.0.0. -->
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.1" />
-    <!-- System.Drawing.Common dropped: in-box on net10. -->
 
-    <!-- DROPPED (in-box on net8):
-         - System.Buffers, System.Memory, System.Numerics.Vectors,
-           System.Runtime.CompilerServices.Unsafe, System.ValueTuple
-         - System.Web framework reference (only the using was needed for
-           HttpUtility — not actually used in this project) -->
   </ItemGroup>
 
 </Project>

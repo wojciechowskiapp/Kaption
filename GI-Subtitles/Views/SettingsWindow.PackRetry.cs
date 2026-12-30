@@ -11,32 +11,22 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>The Start card's way out of "no subtitles": the start's own download and load, run again without a restart.</summary>
     public partial class SettingsWindow
     {
         /// <summary>The connection is announced before names resolve.</summary>
         internal TimeSpan NetworkSettle { get; init; } = TimeSpan.FromSeconds(4);
 
-        /// <summary>Fetches the selected game's missing files. A test gives its own: the app's asks the server.</summary>
         internal Func<Task> FetchGameData { get; init; }
 
-        /// <summary>
-        /// The files the last load could not read: the pack, or the game's own text. Empty when it failed for another
-        /// reason, null when it did not fail. UI thread.
-        /// </summary>
+        // UI thread only. Null means success,
+        // an empty list means the load failed for another reason.
         private IReadOnlyList<string> _unreadableFiles;
         private bool _packRetryRunning;
-        /// <summary>Completes when the start's own load is over, whatever came of it; null before it began.</summary>
         private volatile TaskCompletionSource _firstLoad;
 
         internal bool PackUnreadable => _unreadableFiles != null && !IsMatcherReady;
-        /// <summary>With <see cref="PackUnreadable"/>: a file is damaged, so downloading it again is what helps.</summary>
         internal bool PackDamaged => PackUnreadable && _unreadableFiles.Count > 0;
 
-        /// <summary>
-        /// The load that was to bring the subtitles failed: the card says so instead of "loading" for ever. False when
-        /// <paramref name="onlyDamaged"/> and every file reads well.
-        /// </summary>
         private async Task<bool> ShowLoadFailedAsync(TranslationStackRequest request, Func<bool> isCurrent, bool onlyDamaged = false)
         {
             var unreadable = await Task.Run(() => TranslationStackBuilder.UnreadableFiles(request));
@@ -53,10 +43,8 @@ namespace GI_Subtitles.Views
             return true;
         }
 
-        /// <summary>
-        /// Downloads what is missing and loads it. One run at a time (UI thread); a file that cannot be read makes room
-        /// for a new one, but only online, and comes back when none arrived.
-        /// </summary>
+        // Serialize retries on the UI thread.
+        // Only move unreadable files while online and restore them if replacement fails.
         internal async Task RetryPackAsync()
         {
             if (_packRetryRunning) return;
@@ -76,7 +64,8 @@ namespace GI_Subtitles.Views
                     bool replaced = false;
                     try { await (FetchGameData ?? EnsureGameDataReadyAsync)(); }
                     finally { replaced = DropOrPutBack(aside); }
-                    // The download has just been tried: a file that still cannot be read gets the card, not a second one.
+                    // A fresh download that still fails needs a visible
+                    // error instead of another automatic download.
                     await CheckDataAsync(repair: broken.Count == 0 ? RepairStage.Allowed : replaced ? RepairStage.Done : RepairStage.Failed);
                 });
             }
@@ -92,22 +81,32 @@ namespace GI_Subtitles.Views
             await RefreshTranslationsAsync();
         }
 
-        /// <summary>The connection came back and there is nothing to translate with: one try without a click.</summary>
+        // Retry once on reconnect if there are still no subtitles.
         internal async Task RetryPackWhenBackOnlineAsync()
         {
             await Task.Delay(NetworkSettle);
-            if (!_online || IsMatcherReady || GameSwitchAwaitsRestart?.Invoke() == true || Dispatcher.HasShutdownStarted) return;
+            if (!_online || IsMatcherReady || LoadingWaits?.Invoke() == true || GameSwitchAwaitsRestart?.Invoke() == true
+                || Dispatcher.HasShutdownStarted) return;
             Logger.Log.Info("The connection is back and no subtitles are loaded: trying the download once.");
             await RetryPackAsync();
         }
 
-        /// <summary>What was built from the game's files: merged text, dictionary cache, the matcher's indexes. The load builds them again.</summary>
+        // Delete only derived files that the next load rebuilds.
         private void DeleteBuiltFiles()
         {
             string dir = Path.Combine(dataDir, Game);
             if (!Directory.Exists(dir)) return;
-            foreach (string pattern in new[] { $"TextMap{InputLanguage}_TextMap*", $"TextMap{OutputLanguage}_TextMap*" })
-                foreach (string file in Directory.GetFiles(dir, pattern)) TryDeleteFile(file);
+            try
+            {
+                foreach (string pattern in new[] { $"TextMap{InputLanguage}_TextMap*", $"TextMap{OutputLanguage}_TextMap*" })
+                    foreach (string file in Directory.GetFiles(dir, pattern))
+                        if (Services.Data.GameDataPaths.IsBuiltFromMaps(Path.GetFileName(file))) TryDeleteFile(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The files are read by name: the retry goes on without the clean-up.
+                Logger.Log.Warn($"Could not list {dir}, built files stay: {ex.Message}");
+            }
         }
 
         /// <summary>The download step skips a file that is there, so a damaged one is renamed first.</summary>
@@ -131,7 +130,7 @@ namespace GI_Subtitles.Views
             return moved;
         }
 
-        /// <summary>A file with a replacement goes; the others come back, since a read that failed once may work later.</summary>
+        // Restore files that received no replacement because a read failure can be temporary.
         private bool DropOrPutBack(List<(string File, string Aside)> moved)
         {
             var replaced = moved.FindAll(m => _protectionHelper.FileExists(Path.ChangeExtension(m.File, ".json")));
@@ -144,25 +143,21 @@ namespace GI_Subtitles.Views
             return moved.Count > 0 && replaced.Count == moved.Count;
         }
 
-        /// <summary>What a load may do about a pack it cannot read.</summary>
         public enum RepairStage
         {
-            /// <summary>Download it again.</summary>
             Allowed,
-            /// <summary>It was replaced a moment ago: still unreadable is a fault to look at.</summary>
+            // A freshly replaced file that still fails warrants an error report.
             Done,
-            /// <summary>The download brought nothing (no internet, no room): the card says so, and nobody has to look.</summary>
+            // Missing connectivity or disk space calls for player guidance,
+            // not an error report.
             Failed,
         }
 
-        /// <summary>
-        /// Downloads the packs a load could not read and loads again. Each old file stays until its new one is in place,
-        /// so a repair without internet loses nothing, and the next sync finishes it. No time limit: the player has no
-        /// subtitles until this is done.
-        /// </summary>
+        // Preserve each pack until its replacement arrives so an interrupted repair can resume without data loss.
+        // There is no overall timeout because the player has no working subtitles.
         private async Task RepairPacksAsync(TranslationStackRequest request, bool renew, IReadOnlyList<UnreadablePack> packs, int generation)
         {
-            // Only a newer load that brought subtitles: one that read the old file meanwhile has failed.
+            // Defer only to a newer load that actually produced subtitles.
             bool TakenOver() => _appliedGeneration > generation && IsMatcherReady;
             bool StillWanted() => !TakenOver() && MatchesStackSelection(request);
             string names = packs.Count == 0 ? "only what was built from the packs" : string.Join(", ", packs);
@@ -185,7 +180,7 @@ namespace GI_Subtitles.Views
                 await ShowLoadFailedAsync(request, StillWanted);
                 return;
             }
-            // One that still runs keeps the work, and what it is building.
+            // Never remove files while another load is building them.
             await NewerLoadsOverAsync(generation);
             bool takenOver = false, wanted = false;
             if (!await TryInvokeAsyncUnlessClosing(() => (takenOver, wanted) = (TakenOver(), StillWanted()))) return;
@@ -194,7 +189,7 @@ namespace GI_Subtitles.Views
                 Logger.Log.Info("A newer load brought the subtitles while the repair ran.");
                 return;
             }
-            // Another selection by now: the built files on the disk are its own, and it may still need a repair of its own.
+            // A new selection owns its built files and may need a separate repair.
             if (wanted) await Task.Run(DeleteBuiltFiles);
             await CheckDataAsync(renew && wanted, wanted ? RepairStage.Done : RepairStage.Allowed);
         }

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using GI_Subtitles.Services.Community;
 using Logger = GI_Subtitles.Common.Logger;
 
@@ -14,13 +15,17 @@ namespace GI_Subtitles.Services.Usage;
 internal sealed record SubtitleDay(DateOnly Day, string Game, int Seconds, int Lines = 0);
 internal sealed record SubtitleYear(int Year, int Days, long Seconds, IReadOnlyDictionary<string, long> ByGame, long Lines);
 
-internal sealed class SubtitleUsage(string folder)
+/// <param name="sent">The days that go to the player's account, counted beside this history. Null keeps them out.</param>
+internal sealed class SubtitleUsage(string folder, AccountDays sent = null)
 {
     private readonly Dictionary<(DateOnly Day, string Game), (int Seconds, int Lines)> _days = new();
     private string _account, _file;
-    private (string Game, long Millis, DateTime At)? _last;
+    private (string Game, long Millis, DateTime At, bool Sent)? _last;
     private int _unsaved;
     private bool _changed;
+    private readonly System.Threading.Lock _gate = new();
+    private SubtitleDay[] _pending;
+    private Task<Exception> _writer;
     private long _retryWriteAt;
 
     internal void Tick(string account, string activeGame, DateTime localNow, long millis)
@@ -43,12 +48,11 @@ internal sealed class SubtitleUsage(string folder)
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                // A new account has no samples yet.
             }
             catch (JsonException)
             {
-                // Keep the original for recovery. A failed move, like a failed read, must stop
-                // this sample before we bind the account to a file we might overwrite.
+                // Stop if the original cannot be read or moved.
+                // Never bind an account to a file we might overwrite.
                 File.Move(file, file + "." + Guid.NewGuid().ToString("N") + ".corrupt");
             }
             _account = account;
@@ -61,38 +65,85 @@ internal sealed class SubtitleUsage(string folder)
             return;
         }
         var previous = _last;
-        _last = (activeGame, millis, localNow);
+        bool allowed = sent?.Allows(account) == true;
+        _last = (activeGame, millis, localNow, allowed);
         if (previous is not { } last || last.Game != activeGame) return;
         long elapsed = millis - last.Millis;
         // A suspended PC or a blocked UI thread cannot attest that the game stayed in front.
         if (elapsed < 1000 || elapsed > 20000) return;
         int seconds = (int)(elapsed / 1000);
-        _last = (activeGame, millis - elapsed % 1000, localNow);
+        _last = (activeGame, millis - elapsed % 1000, localNow, allowed);
         var dayKey = DateOnly.FromDateTime(localNow);
-        int today = Math.Min(seconds, (int)localNow.TimeOfDay.TotalSeconds);
-        if (today < seconds) Add(DateOnly.FromDateTime(last.At), activeGame, seconds - today);
-        Add(dayKey, activeGame, today);
+        int thisHour = Math.Min(seconds, localNow.Minute * 60 + localNow.Second);
+        Played(DateOnly.FromDateTime(last.At), last.At.Hour, seconds - thisHour);
+        Played(dayKey, localNow.Hour, thisHour);
         _unsaved += seconds;
         if (_unsaved >= 60) TrySave(millis);
+
+        void Played(DateOnly day, int hour, int time)
+        {
+            if (time <= 0) return;
+            Add(day, activeGame, time);
+            // An interval that began before the player was told is not the account's.
+            if (last.Sent) sent.Played(account, activeGame, day, hour, time);
+        }
     }
 
-    // Only defer writes. Once an account is loaded, samples still belong to its in-memory totals.
-    // Switching accounts and exiting call Flush directly so pending rows cannot be silently discarded.
     private void TrySave(long millis)
     {
-        if (millis < _retryWriteAt) return;
-        try { Flush(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        lock (_gate)
         {
-            _retryWriteAt = millis + 60_000;
-            Logger.Log.Warn($"Local usage save deferred ({error.GetType().Name}).");
+            if (millis < _retryWriteAt) return;
+            QueueSave();
+        }
+    }
+
+    private void QueueSave()
+    {
+        if (_changed)
+        {
+            _pending = _days.Select(p => new SubtitleDay(p.Key.Day, p.Key.Game, p.Value.Seconds, p.Value.Lines)).ToArray();
+            _unsaved = 0;
+            _changed = false;
+        }
+        if (_pending != null && _writer is not { IsCompleted: false }) _writer = Task.Run(WritePending);
+    }
+
+    private Exception WritePending()
+    {
+        while (true)
+        {
+            SubtitleDay[] rows;
+            lock (_gate) rows = _pending;
+            try
+            {
+                AtomicFile.WriteAllText(_file, JsonSerializer.Serialize(rows));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                lock (_gate) _retryWriteAt = Environment.TickCount64 + 60_000;
+                Logger.Log.Warn($"Local usage save deferred ({error.GetType().Name}).");
+                return error;
+            }
+            lock (_gate)
+            {
+                _retryWriteAt = 0;
+                if (rows != _pending) continue;
+                _pending = null;
+                _writer = null;
+                return null;
+            }
         }
     }
 
     /// <summary>A new translated line on screen. In memory only: the next save by <see cref="Tick"/> writes it.</summary>
-    internal void Line(string account, string game, DateTime localNow)
+    /// <param name="character">The speaker's id in the game's character data, null when the app does not know them.</param>
+    internal void Line(string account, string game, DateTime localNow, string character = null)
     {
-        if (_file != null && _account == account && !string.IsNullOrEmpty(game)) Add(DateOnly.FromDateTime(localNow), game, 0, lines: 1);
+        if (_file == null || _account != account || string.IsNullOrEmpty(game)) return;
+        var day = DateOnly.FromDateTime(localNow);
+        Add(day, game, 0, lines: 1);
+        sent?.Line(account, game, day, character);
     }
 
     private void Add(DateOnly day, string game, int seconds, int lines = 0)
@@ -114,11 +165,15 @@ internal sealed class SubtitleUsage(string folder)
 
     internal void Flush()
     {
-        if (_file == null || !_changed) return;
-        var rows = _days.Select(p => new SubtitleDay(p.Key.Day, p.Key.Game, p.Value.Seconds, p.Value.Lines));
-        AtomicFile.WriteAllText(_file, JsonSerializer.Serialize(rows));
-        _unsaved = 0;
-        _changed = false;
-        _retryWriteAt = 0;
+        // Finish the old account before clearing its totals. Retry a failed periodic save here.
+        Task<Exception> writing;
+        lock (_gate) writing = _writer;
+        writing?.GetAwaiter().GetResult();
+        lock (_gate)
+        {
+            QueueSave();
+            writing = _writer;
+        }
+        if (writing?.GetAwaiter().GetResult() is { } error) throw error;
     }
 }

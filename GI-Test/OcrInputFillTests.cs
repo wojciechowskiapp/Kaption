@@ -8,15 +8,12 @@ using PaddleOCRSharp;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The OCR input fills that replaced CvDnn.BlobFromImage (not in the slim runtime). At 08c6b511b they equalled it to the
-    /// bit on the full runtime; pinned here: the recogniser's values by hash, the detector's planes around OpenCV's ConvertTo.
-    /// </summary>
+    // The slim OpenCV runtime omits BlobFromImage. Its full-runtime output is the reference.
     [TestClass]
     public class OcrInputFillTests
     {
-        // SHA-256 of CvDnn.BlobFromImage(Ramp(16, 16), 2.0 / 255.0, default, Scalar.All(127.5), false, false) on the
-        // full OpenCV 4.14 runtime (GI-Test at 08c6b511b); numpy's float32 (b - 127.5) * (2/255) gives the same.
+        // SHA-256 from OpenCV 4.14 CvDnn.BlobFromImage(Ramp(16, 16), 2.0 / 255.0, default, Scalar.All(127.5), false, false).
+        // NumPy float32 (b - 127.5) * (2/255) gives the same result.
         private const string RecognitionRampGolden = "3bcc965bb0c2f1c8af8426b24e03a092b2c9934744c4af8028f65eb625183e1a";
 
         [TestMethod]
@@ -69,7 +66,7 @@ namespace GI_Test
                     {
                         for (int i = 0; i < 3; i++)
                         {
-                            // The engine's normalisation before the change, word for word: in place on the split channel.
+                            // Match the engine's in-place normalization on each split channel.
                             channels[i].ConvertTo(channels[i], MatType.CV_32FC1, scale / std[i], -mean[i] / std[i]);
                             var expected = new float[plane];
                             Marshal.Copy(channels[i].Data, expected, 0, plane);
@@ -96,7 +93,6 @@ namespace GI_Test
             Assert.ThrowsExactly<ArgumentException>(() => PaddleOCREngine.FillDetectionInput(gray, new float[48]));
         }
 
-        // The recogniser's float for each byte value, read from a ramp whose hash is the golden one.
         private static float[] RecognitionValueOfEveryByte()
         {
             using Mat ramp = Ramp(16, 16);
@@ -159,8 +155,8 @@ namespace GI_Test
         {
             string assemblyRoot = Path.GetDirectoryName(typeof(OCRModelConfig).Assembly.Location);
             string repoRoot = Path.GetFullPath(Path.Combine(assemblyRoot, "..", "..", ".."));
-            using Mat screenshot = Cv2.ImRead(Path.Combine(repoRoot, "docs", "screenshots", "hero-dialog.jpg"));
-            Assert.IsFalse(screenshot.Empty(), "docs/screenshots/hero-dialog.jpg could not be read");
+            using Mat screenshot = Cv2.ImRead(Path.Combine(repoRoot, "GI-Test", "Fixtures", "scenes", "linlang-shop.jpg"));
+            Assert.IsFalse(screenshot.Empty(), "GI-Test/Fixtures/scenes/linlang-shop.jpg could not be read");
             using var area = new Mat(screenshot, new Rect(0, screenshot.Height * 3 / 4, screenshot.Width, screenshot.Height / 4));
             return area.Clone();
         }

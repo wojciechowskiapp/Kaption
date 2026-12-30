@@ -1,5 +1,4 @@
-// The managed PBKDF2 fallback for machines whose Windows key derivation fails (KAPTION-DESKTOP-3).
-// It must give the OS call's exact bytes, or the files a player already has stop decrypting.
+// The managed fallback must match Windows byte for byte so existing files remain readable.
 
 using System;
 using System.IO;
@@ -46,7 +45,7 @@ namespace GI_Test
         [TestCategory("Security")]
         public void Managed_MatchesOs_PasswordAroundTheHmacBlockSize()
         {
-            // HMAC hashes a key longer than its 64-byte block first; ours is exactly 64 (secret 32 + fingerprint 32).
+            // HMAC hashes keys longer than 64 bytes. The device secret and fingerprint together are exactly 64.
             byte[] salt = Bytes(32, 3);
             AssertMatchesOs(Bytes(63, 1), salt, 1000, 32);
             AssertMatchesOs(Bytes(64, 1), salt, 1000, 32);
@@ -58,8 +57,8 @@ namespace GI_Test
         [TestCategory("Security")]
         public void Managed_MatchesOs_RealKeyShapeAtServerIterations()
         {
-            // The production call: password = device secret || fingerprint (64 B), salt = fingerprint (32 B) for
-            // the AES key and fingerprint || "hmac-salt-v2" (44 B) for the HMAC key, the Worker's 100,000 rounds.
+            // Production uses the Worker's 100,000 rounds with secret + fingerprint as password.
+            // The AES salt is the 32-byte fingerprint. The HMAC salt appends hmac-salt-v2 (44 bytes total).
             byte[] password = Bytes(64, 11);
             byte[] fingerprint = SHA256.HashData(Bytes(40, 12));
             byte[] hmacSalt = new byte[44];
@@ -98,7 +97,7 @@ namespace GI_Test
         [TestCategory("Security")]
         public void Derive_OsCallThrowsSomethingElse_Propagates()
         {
-            // Only a CryptographicException means the OS derivation is broken; anything else is a real bug.
+            // Only CryptographicException signals an OS derivation failure. Other errors must surface.
             var kdf = new Pbkdf2Sha256((_, _, _, _) => throw new ArgumentException("bad input"));
             Assert.ThrowsExactly<ArgumentException>(() => kdf.Derive(Bytes(64, 1), Bytes(32, 2), 1000, 32));
             Assert.IsFalse(kdf.UsesManagedFallback);
@@ -108,8 +107,7 @@ namespace GI_Test
         [TestCategory("Security")]
         public void Service_OsDerivationBroken_ReadsFilesWrittenWithTheOsKeys()
         {
-            // A pack written while Windows' derivation worked must still open once the fallback takes over,
-            // and a pack written under the fallback must open on a healthy machine.
+            // Files must remain readable in both directions as Windows derivation becomes unavailable or recovers.
             string dir = Path.Combine(Path.GetTempPath(), "kaption-pbkdf2-tests-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(dir);
             try
@@ -150,7 +148,7 @@ namespace GI_Test
             }
             finally
             {
-                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+                try { Directory.Delete(dir, recursive: true); } catch { }
             }
         }
     }

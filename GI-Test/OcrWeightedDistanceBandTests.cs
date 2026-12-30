@@ -4,11 +4,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The weighted distance computes only the diagonal band the threshold allows.
-    /// A full-matrix reference must agree exactly whenever the true distance is within
-    /// the threshold, and both must report "over" otherwise.
-    /// </summary>
     [TestClass]
     public class OcrWeightedDistanceBandTests
     {

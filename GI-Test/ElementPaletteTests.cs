@@ -4,10 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The games' own text can spell an element with a no-break space ("Auric Ink" in Zenless Zone Zero);
-    /// the hue tables are keyed with plain spaces, so the lookup must treat both spellings as one element.
-    /// </summary>
+    // ZZZ can use a nonbreaking space in “Auric Ink”. Palette keys use ordinary spaces.
     [TestClass]
     public class ElementPaletteTests
     {

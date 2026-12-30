@@ -2,6 +2,190 @@
   "schema": 1,
   "entries": [
     {
+      "id": "nte-silver-palace-2.9.3",
+      "since": "2.9.3",
+      "order": 2,
+      "kind": "info",
+      "picture": "news/new-games",
+      "action": "open:Game",
+      "en": {
+        "title": "Two new games: NTE and Silver Palace",
+        "body": "Kaption now shows Polish subtitles in Neverness to Everness and Silver Palace. Both are in beta: the story is translated, the answers you choose from are not yet, and 16:9 screens work best. Something looks wrong? Click Report a problem and tell us what you see.",
+        "action": "Choose a game"
+      },
+      "pl": {
+        "title": "Dwie nowe gry: NTE i Silver Palace",
+        "body": "Kaption pokazuje już polskie napisy w Neverness to Everness i Silver Palace. Obie gry są w becie: fabuła jest przetłumaczona, odpowiedzi do wyboru jeszcze nie, a najlepiej działa to na ekranie 16:9. Coś wygląda źle? Kliknij „Zgłoś problem” i napisz, co widzisz.",
+        "action": "Wybierz grę"
+      }
+    },
+    {
+      "id": "simpler-app-2.9.3",
+      "since": "2.9.3",
+      "order": 4,
+      "kind": "info",
+      "en": {
+        "title": "Codes and guides on Home, a shorter menu",
+        "body": "Home now shows the newest characters of your game, codes that work, endgame teams and other pages. Click a character to open the guide with builds and teams. Shortcuts, Tavern and Help are under More. Your settings stay as they were."
+      },
+      "pl": {
+        "title": "Kody i poradniki na Starcie, krótsze menu",
+        "body": "Na Starcie znajdziesz najnowsze postacie ze swojej gry, działające kody, składy na endgame i inne strony. Kliknij postać, a zobaczysz poradnik z buildem i drużynami. Skróty, Tawerna i Pomoc są w zakładce Więcej. Twoje ustawienia zostają bez zmian."
+      }
+    },
+    {
+      "id": "game-switch-2.9.3",
+      "since": "2.9.3",
+      "order": 5,
+      "kind": "info",
+      "en": {
+        "title": "Open another game, get its subtitles",
+        "body": "When you open another supported game, Kaption restarts in the tray and loads its subtitles by itself. You can turn this off under Subtitles › Game."
+      },
+      "pl": {
+        "title": "Włącz inną grę, a napisy same się zmienią",
+        "body": "Gdy włączysz inną obsługiwaną grę, Kaption uruchomi się ponownie w zasobniku i sam wczyta jej napisy. Wyłączysz to w Napisy › Gra."
+      }
+    },
+    {
+      "id": "game-look-2.9.3",
+      "since": "2.9.3",
+      "order": 9,
+      "kind": "info",
+      "en": {
+        "title": "Your game, right on Home",
+        "body": "Home and More now show the characters and places of the game you picked. Each tile has a sign that says where it leads."
+      },
+      "pl": {
+        "title": "Twoja gra od razu na Starcie",
+        "body": "Na Starcie i w zakładce Więcej zobaczysz bohaterów i miejsca z wybranej gry. Każdy kafelek ma teraz znak, który mówi, dokąd prowadzi."
+      }
+    },
+    {
+      "id": "faster-start-2.9.3",
+      "since": "2.9.3",
+      "order": 6,
+      "kind": "info",
+      "en": {
+        "title": "Subtitles are ready sooner",
+        "body": "Kaption now loads the subtitles already on your PC first and checks for newer ones in the background. When a demanding game takes the whole processor, it also reads the dialogue faster than before."
+      },
+      "pl": {
+        "title": "Napisy są gotowe szybciej",
+        "body": "Kaption najpierw wczytuje napisy, które masz już na komputerze, a nowszych szuka w tle. Szybciej też czyta dialogi, gdy wymagająca gra zajmuje cały procesor."
+      }
+    },
+    {
+      "id": "lighter-2.9.3",
+      "since": "2.9.3",
+      "order": 7,
+      "kind": "info",
+      "en": {
+        "title": "Easier on your PC",
+        "body": "When you aren't playing, Kaption waits next to the clock with about 120 MB of memory instead of over 1 GB. In Genshin Impact it needs about 340 MB less while you play, and a subtitle that stays on the screen no longer keeps your processor busy."
+      },
+      "pl": {
+        "title": "Mniej obciąża komputer",
+        "body": "Gdy nie grasz, Kaption czeka obok zegara i zajmuje około 120 MB pamięci zamiast ponad 1 GB. W Genshin Impact potrzebuje w grze około 340 MB mniej, a napis, który zostaje na ekranie, nie zajmuje już procesora."
+      }
+    },
+    {
+      "id": "feedback-files-2.9.3",
+      "since": "2.9.3",
+      "order": 11,
+      "kind": "info",
+      "en": {
+        "title": "Show us what went wrong",
+        "body": "In Send feedback you can now add a screenshot or another file. Kaption also adds its settings, your PC's details and how reading went, so we can find the cause sooner. The window lists what goes with your note."
+      },
+      "pl": {
+        "title": "Pokaż nam, co nie działa",
+        "body": "W oknie „Wyślij opinię” dodasz teraz zrzut ekranu albo inny plik. Kaption dołączy też swoje ustawienia, dane o komputerze i to, jak szło czytanie, żebyśmy szybciej znaleźli przyczynę. W oknie zobaczysz, co do nas trafi."
+      }
+    },
+    {
+      "id": "build-guides-2.9.3",
+      "since": "2.9.3",
+      "order": 8,
+      "kind": "info",
+      "games": [
+        "genshin",
+        "starrail",
+        "zzz"
+      ],
+      "action": "open:Characters",
+      "en": {
+        "title": "Why this weapon, and what to use instead",
+        "body": "A character's guide now says why we put a set and a weapon first and what works instead. You also get a budget build, the upgrades worth having and tips for each team.",
+        "action": "Open Characters"
+      },
+      "pl": {
+        "title": "Dlaczego ta broń i co zamiast niej",
+        "body": "Poradnik postaci mówi teraz, dlaczego dany set i broń są u nas pierwsze i co założyć zamiast nich. Znajdziesz tam też budżetowy build, ulepszenia, które warto mieć, i wskazówki do drużyn.",
+        "action": "Otwórz Postacie"
+      }
+    },
+    {
+      "id": "translation-on-dialogue-2.9.3",
+      "since": "2.9.3",
+      "order": 1,
+      "kind": "info",
+      "picture": "news/translation-on-dialogue",
+      "action": "open:Appearance",
+      "en": {
+        "title": "The translation now lies on the dialogue",
+        "body": "It takes the place of the English lines, keeps still from one line to the next and takes its background from the scene. Want it the old way? Drag it off the dialogue, or choose In your own place under Subtitles › Look. If this can't work on your PC, the subtitles stay where you had them.",
+        "action": "Change the place"
+      },
+      "pl": {
+        "title": "Tłumaczenie leży teraz prosto na dialogu",
+        "body": "Zajmuje miejsce angielskich linii, nie skacze między kwestiami, a tło bierze kolory ze sceny. Wolisz po staremu? Odciągnij je od dialogu albo w Napisy › Wygląd wybierz „W wybranym miejscu”. Jeśli na Twoim komputerze to nie zadziała, napisy zostaną tam, gdzie były.",
+        "action": "Zmień miejsce"
+      }
+    },
+    {
+      "id": "play-stats-2.9.3",
+      "since": "2.9.3",
+      "order": 3,
+      "kind": "info",
+      "en": {
+        "title": "Your play statistics, on your account",
+        "body": "From this version on, Kaption adds up your time with subtitles, the lines they showed, quick translations, the hours you play and which characters spoke, and sends the numbers for each day and game to your account. Nothing you read is sent. It's on by default. To switch it off, go to More › Help › Privacy. You can delete the numbers on your account page."
+      },
+      "pl": {
+        "title": "Statystyki gry na Twoim koncie",
+        "body": "Od tej wersji Kaption liczy czas z napisami, pokazane linijki, szybkie tłumaczenia, pory, o których grasz, i to, które postacie mówiły, a same liczby z każdego dnia i gry wysyła na Twoje konto. Nic z tego, co czytasz, nie jest wysyłane. Domyślnie jest to włączone. Wyłączysz to w Więcej › Pomoc › Prywatność, a liczby usuniesz na stronie konta."
+      }
+    },
+    {
+      "id": "poe2-items-2.9.3",
+      "since": "2.9.3",
+      "order": 12,
+      "kind": "info",
+      "en": {
+        "title": "Path of Exile 2: far more item texts",
+        "body": "Ctrl+Q now explains most modifiers on weapons, armour, flasks and jewels in Path of Exile 2."
+      },
+      "pl": {
+        "title": "Path of Exile 2: dużo więcej opisów przedmiotów",
+        "body": "Ctrl+Q wyjaśnia teraz po polsku większość właściwości broni, pancerzy, flaszek i klejnotów w Path of Exile 2."
+      }
+    },
+    {
+      "id": "fixes-2.9.3",
+      "since": "2.9.3",
+      "order": 10,
+      "kind": "info",
+      "en": {
+        "title": "Marking the frame works on two screens",
+        "body": "With two screens of different scale, the picture for marking the dialogue frame no longer moves, and the frame stays where you put it. A character's page also stays where you are reading while it loads new data."
+      },
+      "pl": {
+        "title": "Zaznaczanie ramki działa na dwóch ekranach",
+        "body": "Przy dwóch ekranach o różnym skalowaniu obraz do zaznaczania ramki dialogu już się nie przesuwa, a ramka zostaje tam, gdzie ją narysujesz. Strona postaci też nie przeskakuje, gdy wczytuje nowe dane."
+      }
+    },
+    {
       "id": "reader-recovery-2.9.2",
       "since": "2.9.2",
       "order": 1,
@@ -76,7 +260,11 @@
       "since": "2.9.0",
       "order": 0,
       "kind": "info",
-      "games": ["genshin", "starrail", "zzz"],
+      "games": [
+        "genshin",
+        "starrail",
+        "zzz"
+      ],
       "action": "open:Learn",
       "en": {
         "title": "A lesson from your last game",
@@ -108,7 +296,10 @@
       "since": "2.8.0",
       "order": 5,
       "kind": "info",
-      "games": ["genshin", "endfield"],
+      "games": [
+        "genshin",
+        "endfield"
+      ],
       "en": {
         "title": "Short replies get their line too",
         "body": "In Arknights: Endfield, a short “Yes.” or “Got it.” under a character's name now has its Polish line. In Genshin Impact, Kaption no longer skips the first row of a line when it has a coloured word."
@@ -151,7 +342,9 @@
       "since": "2.8.0",
       "order": 20,
       "kind": "info",
-      "games": ["genshin"],
+      "games": [
+        "genshin"
+      ],
       "en": {
         "title": "Genshin subtitles survive patch day",
         "body": "After a game update, Kaption swaps its copy of the game's text only once all of it has arrived. If the download breaks off, the old text stays and Kaption tries again."
@@ -182,11 +375,11 @@
       "kind": "info",
       "en": {
         "title": "Read dialogue in a second language",
-        "body": "For Genshin Impact or Honkai: Star Rail, open Game and subtitles → Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version."
+        "body": "For Genshin Impact or Honkai: Star Rail, open Subtitles › Game › Subtitle packs › Subtitles from local files. Pick the language to show above the game dialogue and choose a folder with matching TextMap files from the same game version."
       },
       "pl": {
         "title": "Drugi język nad napisami z gry",
-        "body": "W Genshin Impact lub Honkai: Star Rail otwórz „Gra i napisy” → „Napisy z własnych plików”. Wybierz język, który chcesz widzieć nad dialogiem, i wskaż folder z plikami TextMap z tej samej wersji gry."
+        "body": "W Genshin Impact lub Honkai: Star Rail otwórz Napisy › Gra › Paczki napisów › „Napisy z własnych plików”. Wybierz język, który chcesz widzieć nad dialogiem, i wskaż folder z plikami TextMap z tej samej wersji gry."
       }
     },
     {
@@ -225,13 +418,13 @@
       "action": "open:Chat",
       "en": {
         "title": "New messages in the Tavern",
-        "body": "In Chat settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.",
-        "action": "Chat settings"
+        "body": "In Tavern settings, you can have Kaption check for new messages while the Tavern is closed. You can turn on sound separately. Both options are off by default.",
+        "action": "Tavern settings"
       },
       "pl": {
         "title": "Nowe wiadomości w Tawernie",
-        "body": "W ustawieniach czatu możesz włączyć sprawdzanie nowych wiadomości po zamknięciu Tawerny. Osobno włączysz dźwięk. Obie opcje są domyślnie wyłączone.",
-        "action": "Ustawienia czatu"
+        "body": "W ustawieniach Tawerny możesz włączyć sprawdzanie nowych wiadomości po zamknięciu Tawerny. Osobno włączysz dźwięk. Obie opcje są domyślnie wyłączone.",
+        "action": "Ustawienia Tawerny"
       }
     },
     {
@@ -297,11 +490,11 @@
       "kind": "info",
       "en": {
         "title": "Practise English in the Night Archive",
-        "body": "On Home, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish."
+        "body": "In the menu, select Learn to open four free scenes in your browser. Read the dialogue, choose what fits and try missed questions again. Your browser remembers the scenes you finish."
       },
       "pl": {
         "title": "Poćwicz angielski w Nocnym Archiwum",
-        "body": "Na ekranie Start wybierz „Nauka”. W przeglądarce czekają cztery darmowe sceny. Przeczytaj dialog, dobierz wypowiedzi i powtórz pytania, które sprawiły Ci trudność. Przeglądarka zapamięta ukończone sceny."
+        "body": "W menu wybierz „Nauka”. W przeglądarce czekają cztery darmowe sceny. Przeczytaj dialog, dobierz wypowiedzi i powtórz pytania, które sprawiły Ci trudność. Przeglądarka zapamięta ukończone sceny."
       }
     },
     {
@@ -326,13 +519,13 @@
       "action": "open:Chat",
       "en": {
         "title": "The Tavern, one click away",
-        "body": "Tavern now sits in the menu on the left, under Help, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Switch chat off in Chat settings: that also frees its shortcut.",
-        "action": "Chat settings"
+        "body": "Tavern now sits under More, and the bar at the bottom of Kaption says Tavern beside its icon. Ctrl+K in the game still works too. Rather not? Turn chat off in Tavern settings to free up the shortcut.",
+        "action": "Tavern settings"
       },
       "pl": {
         "title": "Tawerna na jedno kliknięcie",
-        "body": "Tawerna jest teraz w menu po lewej, pod Pomocą, a dolny pasek Kaption ma przy ikonie czatu podpis Tawerna. Ctrl+K w grze działa jak dotąd. Wolisz nie? Wyłącz czat w Ustawieniach czatu, to zwolni też jego skrót.",
-        "action": "Ustawienia czatu"
+        "body": "Tawerna jest teraz pod Więcej, a dolny pasek Kaption ma przy ikonie czatu podpis Tawerna. Ctrl+K w grze działa jak dotąd. Wolisz nie? Wyłącz czat w ustawieniach Tawerny, a zwolnisz też jego skrót.",
+        "action": "Ustawienia Tawerny"
       }
     },
     {
@@ -371,13 +564,13 @@
       "action": "open:Chat",
       "en": {
         "title": "The Tavern, right over your game",
-        "body": "Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Switch it off in Chat settings, or with the Chat switch at the top of the chat window.",
-        "action": "Chat settings"
+        "body": "Chat with other players in General, or find teammates in Party, without leaving the game: press Ctrl+K (by default) in the game, or use the chat button on the bar at the bottom of Kaption or the tray icon's menu. Chat is on by default, but nothing connects until you open its window. You need a Kaption account, and a verified email address to write. Rather not? Turn chat off under More › Tavern › Tavern settings.",
+        "action": "Tavern settings"
       },
       "pl": {
         "title": "Tawerna nad Twoją grą",
-        "body": "Pogadaj z innymi graczami na kanale Ogólny albo znajdź drużynę w Party, bez wychodzenia z gry: naciśnij Ctrl+K (domyślnie) w grze albo użyj przycisku czatu na dolnym pasku Kaption lub menu ikony przy zegarze. Czat jest domyślnie włączony, ale nic się nie łączy, dopóki nie otworzysz jego okna. Potrzebujesz konta Kaption, a do pisania także potwierdzonego adresu e-mail. Wolisz nie? Wyłączysz go w Ustawieniach czatu albo przełącznikiem Czat u góry okna czatu.",
-        "action": "Ustawienia czatu"
+        "body": "Pogadaj z innymi graczami na kanale Ogólny albo znajdź drużynę w Party, bez wychodzenia z gry: naciśnij Ctrl+K (domyślnie) w grze albo użyj przycisku czatu na dolnym pasku Kaption lub menu ikony przy zegarze. Czat jest domyślnie włączony, ale nic się nie łączy, dopóki nie otworzysz jego okna. Potrzebujesz konta Kaption, a do pisania także potwierdzonego adresu e-mail. Wolisz nie? Wyłączysz go w Więcej › Tawerna › Ustawienia Tawerny.",
+        "action": "Ustawienia Tawerny"
       }
     },
     {
@@ -388,11 +581,11 @@
       "icon": "hourglass",
       "en": {
         "title": "Your subtitle time, counted on this PC",
-        "body": "Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. The totals stay on this PC, nothing is sent, and only you see them, in your Tavern profile. Rather not? Switch off “Track subtitle time on this PC” under Help › Privacy."
+        "body": "Kaption now keeps a running total of how long subtitles ran while your game was in front, and on how many days this year. You see the totals in your Tavern profile. Since 2.9.3 Kaption also sends play statistics to your account. Rather not? Switch off “Play statistics on my account” under More › Help › Privacy: Kaption then stops counting and sending."
       },
       "pl": {
         "title": "Twój czas z napisami, liczony na tym komputerze",
-        "body": "Kaption liczy teraz, jak długo działały napisy, gdy gra była na pierwszym planie, i przez ile dni w tym roku. Wyniki zostają na tym komputerze, nic nie jest wysyłane, a widzisz je tylko Ty, w swoim profilu w Tawernie. Wolisz nie? Wyłącz „Licz czas z napisami na tym PC” w Pomoc › Prywatność."
+        "body": "Kaption liczy teraz, jak długo działały napisy, gdy gra była na pierwszym planie, i przez ile dni w tym roku. Wyniki widzisz w swoim profilu w Tawernie. Od 2.9.3 Kaption wysyła też statystyki gry na Twoje konto. Wolisz nie? Wyłącz „Statystyki gry na moim koncie” w Więcej › Pomoc › Prywatność, a Kaption przestanie liczyć i wysyłać."
       }
     },
     {
@@ -414,7 +607,11 @@
       "since": "2.6.5",
       "order": 5,
       "kind": "info",
-      "games": ["genshin", "starrail", "zzz"],
+      "games": [
+        "genshin",
+        "starrail",
+        "zzz"
+      ],
       "en": {
         "title": "Teams from the characters you have",
         "body": "In a character's guide, open Teams and pick “Match my roster”. Tick who you have and the teams you can build come first, each with who is still missing. Your picks stay on this PC."
@@ -434,15 +631,15 @@
       "action": "start-with-windows-off",
       "en": {
         "title": "Start with Windows",
-        "body": "From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under Game and subtitles › Advanced › Startup.",
+        "body": "From this version Kaption starts with Windows by default and waits quietly in the tray by the clock: no window opens when you sign in. It is already running when you start the game, and the notice of the day, if you keep it on, reaches you without opening anything. Rather not? Switch it off here, in the menu of the tray icon by the clock (Start with Windows), or under More › App.",
         "action": "Switch off start with Windows",
-        "done": "Switched off: Kaption will not start with Windows. You can turn it back on in the menu of the tray icon by the clock, or under Game and subtitles › Advanced › Startup."
+        "done": "Switched off: Kaption will not start with Windows. You can turn it back on in the menu of the tray icon by the clock, or under More › App."
       },
       "pl": {
         "title": "Start z Windows",
-        "body": "Od tej wersji Kaption domyślnie startuje razem z Windows i czeka po cichu w zasobniku przy zegarze: przy logowaniu nie otwiera się żadne okno. Działa już, gdy włączasz grę, a powiadomienie dnia, jeśli je zostawisz, dociera bez otwierania czegokolwiek. Wolisz nie? Wyłączysz to tutaj, w menu ikony przy zegarze (Uruchamiaj z systemem Windows) albo w Gra i napisy › Zaawansowane › Uruchamianie.",
+        "body": "Od tej wersji Kaption domyślnie startuje razem z Windows i czeka po cichu w zasobniku przy zegarze: przy logowaniu nie otwiera się żadne okno. Działa już, gdy włączasz grę, a powiadomienie dnia, jeśli je zostawisz, dociera bez otwierania czegokolwiek. Wolisz nie? Wyłączysz to tutaj, w menu ikony przy zegarze (Uruchamiaj z systemem Windows) albo w Więcej › Aplikacja.",
         "action": "Wyłącz start z Windows",
-        "done": "Wyłączone: Kaption nie będzie startował z Windows. Włączysz to z powrotem w menu ikony przy zegarze albo w Gra i napisy › Zaawansowane › Uruchamianie."
+        "done": "Wyłączone: Kaption nie będzie startował z Windows. Włączysz to z powrotem w menu ikony przy zegarze albo w Więcej › Aplikacja."
       }
     },
     {
@@ -453,11 +650,11 @@
       "icon": "frame",
       "en": {
         "title": "Read game screen, in Experiments",
-        "body": "Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in Help › Experiments and its button shows up on Characters."
+        "body": "Kaption can read the character names on your game screen and add them to your roster, and in Genshin Impact find the guide for the quest you have open. It is an experiment, so it starts off: switch it on in More › Help › Experiments and its button shows up on Characters."
       },
       "pl": {
         "title": "Odczyt ekranu gry w Eksperymentach",
-        "body": "Kaption potrafi odczytać imiona postaci z ekranu gry i dodać je do Twojej listy, a w Genshin Impact znaleźć poradnik do otwartego zadania. To eksperyment, więc na start jest wyłączony: włączysz go w Pomoc › Eksperymenty, a jego przycisk pojawi się w Postaciach."
+        "body": "Kaption potrafi odczytać imiona postaci z ekranu gry i dodać je do Twojej listy, a w Genshin Impact znaleźć poradnik do otwartego zadania. To eksperyment, więc na start jest wyłączony: włączysz go w Więcej › Pomoc › Eksperymenty, a jego przycisk pojawi się w Postaciach."
       }
     },
     {
@@ -468,11 +665,11 @@
       "icon": "keys",
       "en": {
         "title": "Quick translate opens the character's guide",
-        "body": "Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitle style."
+        "body": "Mark a character's name or a skill's title with quick translate (Ctrl+Q by default) and the guide opens by itself, a skill right at its description, with the translation still underneath. “Back to the translation” closes the guide. Rather open it with a click? Untick “Open the guide when a character or skill is recognized” under Subtitles › Look › Quick translate popup."
       },
       "pl": {
         "title": "Szybkie tłumaczenie otwiera poradnik postaci",
-        "body": "Zaznacz szybkim tłumaczeniem (domyślnie Ctrl+Q) imię postaci albo nazwę umiejętności, a poradnik otworzy się sam, przy umiejętności od razu na jej opisie, z tłumaczeniem pod spodem. „Wróć do tłumaczenia” zamyka poradnik. Wolisz otwierać go kliknięciem? Odznacz „Otwórz poradnik po rozpoznaniu postaci lub umiejętności” w zakładce Wygląd napisów."
+        "body": "Zaznacz szybkim tłumaczeniem (domyślnie Ctrl+Q) imię postaci albo nazwę umiejętności, a poradnik otworzy się sam, przy umiejętności od razu na jej opisie, z tłumaczeniem pod spodem. „Wróć do tłumaczenia” zamyka poradnik. Wolisz otwierać go kliknięciem? Odznacz „Otwórz poradnik po rozpoznaniu postaci lub umiejętności” w Napisy › Wygląd › Okienko szybkiego tłumaczenia."
       }
     },
     {
@@ -494,7 +691,9 @@
       "since": "2.6.5",
       "order": 35,
       "kind": "info",
-      "games": ["genshin"],
+      "games": [
+        "genshin"
+      ],
       "en": {
         "title": "Genshin Impact: endgame teams from your characters",
         "body": "“Endgame teams” on Characters shows this season's Spiral Abyss, Imaginarium Theater and Stygian Onslaught: what the season asks for, the Primogems to earn, and the guide teams sorted by who you are still missing."
@@ -611,11 +810,11 @@
       "icon": "frame",
       "en": {
         "title": "The dialogue frame sets itself",
-        "body": "Kaption places it on the game's window and moves it along with the window. A frame you drew stays yours. If it cuts long lines Kaption widens it, and you choose: “Keep it” or “Keep exactly my frame”. “Set automatically” on Game and subtitles hands the frame back to Kaption."
+        "body": "Kaption places it on the game's window and moves it along with the window. A frame you drew stays yours. If it cuts long lines Kaption widens it, and you choose: “Keep it” or “Keep exactly my frame”. “Set automatically” under Subtitles › Game hands the frame back to Kaption."
       },
       "pl": {
         "title": "Ramka dialogu ustawia się sama",
-        "body": "Kaption ustawia ją na oknie gry i przesuwa razem z nim. Ramka, którą zaznaczysz ręcznie, zostaje Twoja. Jeśli ucina długie kwestie, Kaption ją poszerzy, a Ty wybierasz: „Zostaw tak” albo „Chcę dokładnie moją ramkę”. „Ustaw automatycznie” w zakładce Gra i napisy oddaje ramkę z powrotem Kaptionowi."
+        "body": "Kaption ustawia ją na oknie gry i przesuwa razem z nim. Ramka, którą zaznaczysz ręcznie, zostaje Twoja. Jeśli ucina długie kwestie, Kaption ją poszerzy, a Ty wybierasz: „Zostaw tak” albo „Chcę dokładnie moją ramkę”. „Ustaw automatycznie” w Napisy › Gra oddaje ramkę z powrotem Kaptionowi."
       }
     },
     {
@@ -627,11 +826,11 @@
       "icon": "keys",
       "en": {
         "title": "Shortcuts at hand, in the game",
-        "body": "A small card over the game lists the four shortcuts you need most. Press one by accident and it says in a sentence what just happened; when no subtitle shows, it says why, right in the game. It never takes a click from the game. Ctrl+Shift+D (the default shortcut) brings it back, and the “In-game hints” switch on the Shortcuts tab turns it off."
+        "body": "A small card over the game lists the four shortcuts you need most. Press one by accident and it says in a sentence what just happened; when no subtitle shows, it says why, right in the game. It never takes a click from the game. Ctrl+Shift+D (the default shortcut) brings it back, and the “In-game hints” switch under More › Shortcuts turns it off."
       },
       "pl": {
         "title": "Skróty pod ręką, w grze",
-        "body": "Mała karta nad grą pokazuje cztery najważniejsze skróty. Gdy wciśniesz któryś przez przypadek, powie jednym zdaniem, co się stało, a gdy napisy się nie pojawiają, podpowie od razu w grze dlaczego. Nie zabiera grze żadnego kliknięcia. Wróci po Ctrl+Shift+D (domyślny skrót), a wyłączysz ją w zakładce Skróty, przełącznikiem „Podpowiedzi w grze”."
+        "body": "Mała karta nad grą pokazuje cztery najważniejsze skróty. Gdy wciśniesz któryś przez przypadek, powie jednym zdaniem, co się stało, a gdy napisy się nie pojawiają, podpowie od razu w grze dlaczego. Nie zabiera grze żadnego kliknięcia. Wróci po Ctrl+Shift+D (domyślny skrót), a wyłączysz ją w Więcej › Skróty przełącznikiem „Podpowiedzi w grze”."
       }
     },
     {
@@ -639,7 +838,9 @@
       "since": "2.6.3",
       "order": 15,
       "kind": "info",
-      "games": ["starrail"],
+      "games": [
+        "starrail"
+      ],
       "icon": "frame",
       "en": {
         "title": "Star Rail: long lines read whole",
@@ -690,7 +891,9 @@
       "kind": "info",
       "feature": "day-notice",
       "requires": "today-card",
-      "games": ["genshin"],
+      "games": [
+        "genshin"
+      ],
       "icon": "calendar",
       "action": "today-card",
       "en": {
@@ -711,7 +914,11 @@
       "kind": "info",
       "feature": "day-notice",
       "requires": "today-card",
-      "games": ["starrail", "zzz", "wuwa"],
+      "games": [
+        "starrail",
+        "zzz",
+        "wuwa"
+      ],
       "icon": "calendar",
       "action": "today-card",
       "en": {

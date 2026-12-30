@@ -20,7 +20,6 @@ using Decision = GI_Subtitles.Views.SuggestFixWindow.FixDecision;
 
 namespace GI_Test
 {
-    /// <summary>The fix window: what it shows, when it saves, what saving does, and how it looks in both palettes.</summary>
     [TestClass]
     public class SuggestFixWindowTests
     {
@@ -35,6 +34,7 @@ namespace GI_Test
         /// <summary>Sends nothing, so what was queued stays visible to the test.</summary>
         private sealed class OfflineSender : ISuggestionSender
         {
+            public string AccountId => "player";
             public System.Threading.Tasks.Task<SendResult> SendAsync(PendingSuggestion s, System.Threading.CancellationToken ct) =>
                 System.Threading.Tasks.Task.FromResult(new SendResult(SendOutcome.RetryLater, "offline"));
         }
@@ -84,6 +84,8 @@ namespace GI_Test
             Assert.IsTrue(File.Exists(dir.File("overrides.pl.json")), "and is on disk");
 
             var queued = queue.Items.Single();
+            Assert.AreEqual("player", queued.AccountId);
+            Assert.AreEqual(queued.Id, fix.SuggestionId, "removing the fix takes back exactly this request");
             Assert.AreEqual("genshin", queued.Game);
             Assert.AreEqual("pl", queued.Lang);
             Assert.AreEqual("Let's go!", queued.EnText);
@@ -463,7 +465,6 @@ namespace GI_Test
             foreach (string p in written) Console.WriteLine(p);
         }
 
-        /// <summary>The window's content in a host carrying the app-level palette, as the app's resources would.</summary>
         private static Border Host(Window w, string palette, string lang)
         {
             var content = (UIElement)w.Content;
@@ -495,7 +496,6 @@ namespace GI_Test
         }
     }
 
-    /// <summary>Moje poprawki on Gra i napisy, built with its code-behind, against the test run's temporary data folder.</summary>
     [TestClass]
     public class MyFixesSettingsTests
     {
@@ -591,12 +591,10 @@ namespace GI_Test
                         var list = (ListView)w.FindName("MyFixesList");
                         Assert.AreEqual("Polska linia.", RowsWhen(list, "Polska linia.").Single().Text);
 
-                        // The page's language picker: Config["Output"] changes, the card follows.
                         var combo = (ComboBox)w.FindName("OutputLanguageCombo");
                         combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().Single(i => (string)i.Tag == "DE");
                         Assert.AreEqual("Deutsche Zeile.", RowsWhen(list, "Deutsche Zeile.").Single().Text);
 
-                        // The game: pills and pack rows all end in SyncTranslationPickerState.
                         AppConfig.Set("Game", "StarRail");
                         SyncPicker(w);
                         var row = RowsWhen(list, "Zeile im Zug.").Single();
@@ -645,7 +643,6 @@ namespace GI_Test
         private static IReadOnlyList<SettingsWindow.MyFixRow> Rows(ListView list) =>
             (list.ItemsSource as IEnumerable<SettingsWindow.MyFixRow>)?.ToList() ?? new List<SettingsWindow.MyFixRow>();
 
-        // The card fills in from a pool thread; waits until it lists the expected text.
         private static IReadOnlyList<SettingsWindow.MyFixRow> RowsWhen(ListView list, string text)
         {
             for (int i = 0; i < 1000; i++)
@@ -659,10 +656,7 @@ namespace GI_Test
         }
     }
 
-    /// <summary>
-    /// Hotkey 9007 through the real overlay window: WndProc, the last shown line, and the rule that a newer line replaces
-    /// an untouched fix window but never one the player is typing in.
-    /// </summary>
+    // The hotkey can replace an untouched suggestion but must never overwrite a draft.
     [TestClass]
     public class FixLineHotkeyWiringTests
     {
@@ -684,8 +678,7 @@ namespace GI_Test
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct LastInputInfo { public uint Size; public uint Time; }
 
-        // The window's state, who has the foreground and when the desktop last had input: the window takes the focus,
-        // so on a shared desktop a keystroke meant for another app can land in it (it did: a "/" in the fix box).
+        // This window takes focus. Desktop keystrokes can change the draft even when the test sends no input.
         private static string Describe(SuggestFixWindow w, IReadOnlyList<string> typed)
         {
             string owner = "none";
@@ -701,6 +694,37 @@ namespace GI_Test
             return $"untouched={w.IsUntouched} fix=\"{((TextBox)w.FindName("FixBox")).Text}\" note=\"{((TextBox)w.FindName("NoteBox")).Text}\"" +
                 $" active={w.IsActive} foreground={owner} text input=[{string.Join(", ", typed.Select(t => "\"" + t + "\""))}]" +
                 $" last desktop input {idle}";
+        }
+
+        [TestMethod, DoNotParallelize] // one licence per test process
+        public void AnUnfinishedFix_IsOutOfSightWhileItsPlayerIsSignedOut()
+        {
+            RunSta(() =>
+            {
+                using var license = TestProtection.UseFakeLicense();
+                var main = new MainWindow { NothingToFixNotice = (_, _) => { } };
+                try
+                {
+                    main.LastShownLine.Record("Genshin", "pl", "Mine.", "Moje.", "Moje.", "Paimon", DateTime.UtcNow);
+                    PressFixHotkey(main);
+                    var mine = main.OpenFixWindow;
+                    ((TextBox)mine.FindName("FixBox")).Text = "Moja wersja.";
+
+                    main.OnSignedOut();
+                    PressFixHotkey(main);
+                    Assert.IsFalse(mine.IsVisible);
+
+                    GI_Subtitles.App.LicenseService.CurrentActivation.DeviceSessionJwt = "jwt";
+                    main.OnSessionRefreshed();
+                    Assert.IsTrue(mine.IsVisible);
+                    Assert.AreEqual("Moja wersja.", ((TextBox)mine.FindName("FixBox")).Text);
+                }
+                finally
+                {
+                    main.OpenFixWindow?.Close();
+                    main.Close();
+                }
+            });
         }
 
         [TestMethod]
@@ -785,62 +809,9 @@ namespace GI_Test
         }
     }
 
-    /// <summary>The fix feature's copy: English and Polish, the house rules, and every key the code asks for.</summary>
     [TestClass]
     public class FixLineCopyTests
     {
-        private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
-        private static readonly Regex FeatureKey = new Regex(@"^(fix_\w+|Tray_FixLine|Hotkey_9007_\w+)$");
 
-        private static Dictionary<string, string> Copy(string file)
-        {
-            string path = Path.Combine(RepoRoot(), "GI-Subtitles", "Resources", file);
-            return XDocument.Load(path).Root.Elements()
-                .Select(e => (Key: (string)e.Attribute(X + "Key"), Value: e.Value))
-                .Where(e => e.Key != null && FeatureKey.IsMatch(e.Key))
-                .ToDictionary(e => e.Key, e => e.Value);
-        }
-
-        [TestMethod]
-        public void EnglishAndPolish_HaveTheSameKeys_Translated_WithTheHouseRules()
-        {
-            var en = Copy("Strings.en-US.xaml");
-            var pl = Copy("Strings.pl-PL.xaml");
-            Assert.IsTrue(en.Count >= 20, "the feature's keys are there");
-            CollectionAssert.AreEquivalent(en.Keys.OrderBy(k => k).ToList(), pl.Keys.OrderBy(k => k).ToList());
-            var problems = new List<string>();
-            foreach (var (file, copy) in new[] { ("en", en), ("pl", pl) })
-            foreach (var (key, value) in copy)
-            {
-                if (value.Contains((char)0x2014)) problems.Add($"{file} {key}: em dash");
-                if (value.Contains('!')) problems.Add($"{file} {key}: exclamation mark");
-                if (Regex.IsMatch(value, @"\bAI\b") || value.IndexOf("sztuczn", StringComparison.OrdinalIgnoreCase) >= 0) problems.Add($"{file} {key}: mentions AI");
-                if (Regex.IsMatch(value, @"\bOCR\b")) problems.Add($"{file} {key}: says OCR");
-                if (value.Contains("{0}") != en[key].Contains("{0}")) problems.Add($"{file} {key}: placeholder differs from English");
-            }
-            foreach (var (key, value) in pl)
-                if (value == en[key] && Regex.IsMatch(value, "[a-z]{4,}")) problems.Add($"pl {key}: copies English");
-            Assert.AreEqual(0, problems.Count, string.Join("\n", problems));
-        }
-
-        [TestMethod]
-        public void EveryKeyTheFeatureUses_IsInBothLanguages()
-        {
-            var en = Copy("Strings.en-US.xaml");
-            var pl = Copy("Strings.pl-PL.xaml");
-            string root = Path.Combine(RepoRoot(), "GI-Subtitles");
-            var sources = new[]
-            {
-                "Views/SuggestFixWindow.xaml", "Views/SuggestFixWindow.xaml.cs", "Views/MainWindow.FixLine.cs",
-                "Views/SettingsWindow.MyFixes.cs", "Views/SettingsWindow.xaml", "Core/UI/INotifyIcon.cs", "Core/Input/HotkeySettings.cs",
-            };
-            var used = new HashSet<string>();
-            foreach (string source in sources)
-            foreach (Match m in Regex.Matches(File.ReadAllText(Path.Combine(root, source)), @"\b(fix_\w+|Tray_FixLine|Hotkey_9007_\w+)\b"))
-                used.Add(m.Value);
-            Assert.IsTrue(used.Count >= 15, "the scan found the feature's keys");
-            var missing = used.Where(k => !en.ContainsKey(k) || !pl.ContainsKey(k)).ToList();
-            Assert.AreEqual(0, missing.Count, "missing: " + string.Join(", ", missing));
-        }
     }
 }

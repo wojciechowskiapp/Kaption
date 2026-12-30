@@ -4,35 +4,25 @@ using GI_Subtitles.Services.Translation;
 
 namespace GI_Subtitles.Services.Answers
 {
-    /// <summary>Which rule found an option's line (design section 5); <see cref="None"/> shows a dash.</summary>
     public enum AnswerTier
     {
         None,
-        /// <summary>One of the few options the dialogue graph expects after the current line.</summary>
         Graph,
-        /// <summary>Exactly an option line elsewhere in the graph, all such lines with one Polish.</summary>
+        // All matching option lines must agree on one Polish translation.
         OptionExact,
-        /// <summary>Exactly a pack key, for a game whose graph marks no options.</summary>
         PackExact,
     }
 
-    /// <summary>
-    /// An option's match. <see cref="Key"/> identifies the option for the display (the graph node, else the English
-    /// line); <see cref="Translation"/> is null when the row shows a dash.
-    /// </summary>
+    // Use the graph node or English line as the display key. A missing translation displays a dash.
     public readonly record struct AnswerMatch(AnswerTier Tier, string Key, string EnText, string Translation)
     {
-        public bool IsDash => string.IsNullOrEmpty(Translation);
     }
 
-    /// <summary>
-    /// Matches the player's dialogue choices exactly or not at all: fuzzy only against the handful of options the
-    /// graph expects for the current line, otherwise exact, otherwise a dash. Never the English, never the nearest
-    /// line of the whole pack. Runs on the answers read, off the UI thread; its candidate loop does not allocate.
-    /// </summary>
+    // On the reader thread, allow fuzzy matches only among options expected at this point in the dialogue.
+    // Otherwise require an exact match or show a dash, never the closest pack entry or English text.
     public sealed class AnswerMatcher
     {
-        // Fuzzy acceptance (design section 5): at most 15% of the option's length, and the next option 3 further.
+        // Allow 15% errors only if the runner-up is at least three edits farther away.
         private const float FuzzyShare = 0.15f;
         private const float RunnerUpMargin = 3f;
         // Up to this many letters an option is "short": one misread letter at most, every other option 3 away.
@@ -44,8 +34,7 @@ namespace GI_Subtitles.Services.Answers
         private readonly Dictionary<string, string> _translations;
         private readonly OptimizedMatcher _pack;
 
-        /// <param name="optionRoles">desktop.answers optionRoles. Empty: the graph marks no options, so the pack's
-        /// exact keys are the only source (tier 3).</param>
+        // Without option roles in the manifest, only exact pack keys are safe.
         public AnswerMatcher(IGameDialogueContext context, IReadOnlyList<string> optionRoles,
             Dictionary<string, string> translations, OptimizedMatcher pack)
         {
@@ -55,10 +44,8 @@ namespace GI_Subtitles.Services.Answers
             _pack = pack;
         }
 
-        /// <summary>
-        /// One match per row, in the rows' order; an unread row is a dash. Two rows that land on one option both
-        /// become dashes: one of the reads is wrong (a lost "?" reads "Okay?" as "Okay") and nothing says which.
-        /// </summary>
+        // Reject both rows if they match one option.
+        // OCR can drop the question mark in “Okay?” and leave two identical rows.
         public AnswerMatch[] MatchAll(AnswerRowSet rows, IReadOnlyList<AnswerCandidate> candidates)
         {
             var list = rows?.Rows ?? Array.Empty<AnswerRow>();
@@ -79,7 +66,6 @@ namespace GI_Subtitles.Services.Answers
             return matches;
         }
 
-        /// <summary>The line of one option read as <paramref name="rowText"/>, or a dash.</summary>
         public AnswerMatch Match(string rowText, IReadOnlyList<AnswerCandidate> candidates)
         {
             string text = AnswerRows.CleanText(rowText);
@@ -116,7 +102,7 @@ namespace GI_Subtitles.Services.Answers
                 if (string.Equals(c, norm, StringComparison.Ordinal)) anyEqual = true;
                 if (c.Length > longest) longest = c.Length;
             }
-            // Equal text decides alone: alike options ("Okay", "Okay?") are told apart by their marks, or not at all.
+            // Exact punctuation distinguishes otherwise identical choices.
             if (anyEqual) return TryPickAlike(text, norm, candidates, out pick);
             if (longest == 0) return false;
 
@@ -142,10 +128,7 @@ namespace GI_Subtitles.Services.Answers
             return accept;
         }
 
-        /// <summary>
-        /// Among lines that normalise like the row: those whose own text is the row's, else all of them; they must
-        /// carry one Polish (a line repeated in the graph does), or the row is a dash.
-        /// </summary>
+        // Prefer exact text. If normalized matches disagree on the translation, show a dash.
         private static bool TryPickAlike(string text, string norm, IReadOnlyList<AnswerCandidate> lines, out AnswerCandidate pick)
         {
             pick = default;

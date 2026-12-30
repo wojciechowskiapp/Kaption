@@ -1,14 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  TestProtection.cs
-//  ---------------------------------------------------------------------------
-//  Single-line factory that hands tests an IFileProtectionService backed by
-//  the production ServerKeyFileProtectionService with a synthetic
-//  ActivationData.
-//
-//  The synthetic activation is deterministic — the secret bytes are computed
-//  from a fixed seed so two runs of the same test on the same machine derive
-//  identical AES + HMAC keys (machine fingerprint is the only varying input).
-// ─────────────────────────────────────────────────────────────────────────────
+// The synthetic activation uses a fixed seed so services derive the same keys on the same machine.
+// Only the machine fingerprint varies.
 
 using System;
 using System.Reflection;
@@ -19,15 +10,9 @@ namespace GI_Test
 {
     internal static class TestProtection
     {
-        /// <summary>
-        /// Build an in-memory <see cref="ActivationData"/> with a usable
-        /// 32-byte file-protection secret. Uses a deterministic seed so
-        /// failures are reproducible across runs on the same machine.
-        /// </summary>
         public static ActivationData FakeActivation(int seed = 0xA17C6)
         {
             byte[] secret = new byte[32];
-            // Linear congruence — good enough for "non-zero, varied" bytes.
             int s = seed;
             for (int i = 0; i < secret.Length; i++)
             {
@@ -52,28 +37,14 @@ namespace GI_Test
             };
         }
 
-        /// <summary>
-        /// Convenience: hand a ready-to-use <see cref="IFileProtectionService"/>
-        /// to a test. The service uses a fresh deterministic secret per call
-        /// so two services in the same test produce identical keys.
-        /// </summary>
         public static IFileProtectionService Create(int seed = 0xA17C6)
         {
             ActivationData act = FakeActivation(seed);
             return new ServerKeyFileProtectionService(() => act);
         }
 
-        /// <summary>
-        /// Puts a <see cref="LicenseService"/> holding a fake activation into <c>App.LicenseService</c> until the
-        /// returned scope is disposed, then puts back what was there. A window that builds its file protection while
-        /// it is constructed (SettingsWindow calls <see cref="FileProtectionFactory.Create"/> in a field initializer)
-        /// then never falls back to the activation on disk: a developer machine has the user's, a fresh CI runner has
-        /// none, and the test must not depend on which one it runs on.
-        ///
-        /// The activation carries the file-protection secret but no session token, so nothing the window starts
-        /// (its Translations scan) calls the API with it. The service is also marked disposed, so a revocation path
-        /// (<see cref="LicenseService.ReportRemoteRevocation"/>) returns before it could clear the real activation file.
-        /// </summary>
+        // Install the fake before SettingsWindow field initializers can read the user's activation.
+        // Omit the session token to prevent API calls and mark the service disposed so revocation cannot delete real credentials.
         public static IDisposable UseFakeLicense(int seed = 0xA17C6)
         {
             ActivationData activation = FakeActivation(seed);

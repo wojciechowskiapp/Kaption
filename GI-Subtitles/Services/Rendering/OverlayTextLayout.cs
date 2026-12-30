@@ -22,25 +22,14 @@ namespace GI_Subtitles.Services.Rendering
         }
 
         public Geometry Geometry { get; }
-        /// <summary>The widest line, trailing spaces excluded.</summary>
         public double Width { get; }
         public double Height { get; }
         public int Lines { get; }
         public IReadOnlyList<double> LineWidths { get; }
     }
 
-    /// <summary>
-    /// Lays out subtitle text the way the overlay draws it. WPF shapes the text (kerning, ligatures, marks, font fallback
-    /// for scripts the face lacks) through <see cref="FormattedText"/>; this class then takes the shaped glyph runs and
-    /// <list type="bullet">
-    /// <item>adds letter spacing (WPF text has none) by widening each glyph's advance,</item>
-    /// <item>balances the lines: a two-line subtitle gets two lines of near equal length instead of a full first line and
-    /// a stub, by finding the narrowest wrap width that keeps the same number of lines,</item>
-    /// <item>aligns each line itself, so centred text is centred in the box the control reports.</item>
-    /// </list>
-    /// Pure WPF media calls, no visual tree: safe on any STA thread, and what the layout engine measures is exactly what
-    /// the control draws.
-    /// </summary>
+    // Let WPF shape glyphs before adding spacing through their advances. Align each line in the measured box.
+    // Measurement and drawing share this layout on any STA thread without a visual tree.
     public static class OverlayTextLayout
     {
         private const int BalanceSteps = 9;
@@ -77,8 +66,6 @@ namespace GI_Subtitles.Services.Rendering
             return Draw(chosen, alignment);
         }
 
-        // ── Layout at one wrap width ─────────────────────────────────────────────
-
         private sealed class Line
         {
             public double Baseline;
@@ -96,7 +83,7 @@ namespace GI_Subtitles.Services.Rendering
             public double Tracking;
         }
 
-        /// <summary>Wraps at <paramref name="width"/>; with letter spacing, narrows the wrap until every spaced line fits.</summary>
+        // Letter spacing can push a shaped line beyond the wrap width.
         private static Laid Fit(string text, Typeface tf, double em, double width, double tracking, double ppd, CultureInfo culture)
         {
             double wrap = width;
@@ -190,7 +177,7 @@ namespace GI_Subtitles.Services.Rendering
             return new OverlayTextBlockLayout(group, laid.MaxWidth, laid.Height, laid.Lines.Count, widths);
         }
 
-        /// <summary>The same glyphs with <paramref name="tracking"/> added after every glyph but the line's last visible one.</summary>
+        // Leave the last visible glyph untracked.
         private static GlyphRun Respace(GlyphRun run, double tracking, int glyphsBefore, int visibleOnLine)
         {
             var advances = new double[run.AdvanceWidths.Count];

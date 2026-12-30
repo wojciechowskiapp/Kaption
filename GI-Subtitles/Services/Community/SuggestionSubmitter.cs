@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,10 +12,9 @@ namespace GI_Subtitles.Services.Community
     public enum SendOutcome
     {
         Sent,
-        /// <summary>Offline, server trouble, not signed in, or the route is not live yet: try again later.</summary>
         RetryLater,
-        /// <summary>The server refused the content itself; sending it again cannot help.</summary>
         Rejected,
+        OtherAccount,
     }
 
     public readonly struct SendResult
@@ -35,24 +35,27 @@ namespace GI_Subtitles.Services.Community
 
     public interface ISuggestionSender
     {
+        string AccountId => "";
         Task<SendResult> SendAsync(PendingSuggestion suggestion, CancellationToken ct);
     }
 
-    /// <summary>Sends through <see cref="ICommunityApi"/> with the current device session.</summary>
     public sealed class ApiSuggestionSender : ISuggestionSender
     {
         private readonly ICommunityApi _api;
-        private readonly Func<string> _session;
+        private readonly Func<(string Account, string Jwt)> _session;
 
-        public ApiSuggestionSender(ICommunityApi api, Func<string> session)
+        public ApiSuggestionSender(ICommunityApi api, Func<(string Account, string Jwt)> session)
         {
             _api = api ?? throw new ArgumentNullException(nameof(api));
             _session = session ?? throw new ArgumentNullException(nameof(session));
         }
 
+        public string AccountId => _session().Account is { Length: > 0 } id ? id : null;
+
         public async Task<SendResult> SendAsync(PendingSuggestion suggestion, CancellationToken ct)
         {
-            string jwt = _session();
+            var (account, jwt) = _session();
+            if (!suggestion.ForAccount(account)) return new(SendOutcome.OtherAccount);
             if (string.IsNullOrEmpty(jwt)) return new SendResult(SendOutcome.RetryLater, "not signed in");
             try
             {
@@ -69,10 +72,8 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        /// <summary>
-        /// 409 means the server already has it. 400, 403, 413 and 422 refuse the content or the account, so the item
-        /// is dropped. 401, 404 (route not deployed yet), 408, 429, 5xx and network errors retry later.
-        /// </summary>
+        // Treat 409 as delivered. Drop 400, 403, 413 and 422 refusals.
+        // Retry session, rollout (404), timeout, rate limit, network and server failures.
         public static SendResult Classify(Exception ex)
         {
             switch (ex)
@@ -99,20 +100,25 @@ namespace GI_Subtitles.Services.Community
         }
     }
 
-    /// <summary>
-    /// Sends queued fixes in the background, oldest first. One failure that is worth retrying pauses the rest until
-    /// the same time, so an offline machine makes one attempt per back-off step, not one per item.
-    /// </summary>
+    // Pause this account after one retryable failure so an offline client tries only once per delay.
     public sealed class SuggestionSubmitter
     {
         private static readonly Lazy<SuggestionSubmitter> SharedValue = new Lazy<SuggestionSubmitter>(() =>
             new SuggestionSubmitter(
                 new SuggestionQueue(Path.Combine(TranslationLayerRegistry.DataRoot, "community-queue.json")),
-                new ApiSuggestionSender(new KaptionApiClient(), () => App.LicenseService?.CurrentActivation?.DeviceSessionJwt),
-                scheduleRetries: true));
+                new ApiSuggestionSender(new KaptionApiClient(), () =>
+                {
+                    var activation = App.LicenseService?.CurrentActivation;
+                    return (activation?.UserId, activation?.DeviceSessionJwt);
+                }),
+                scheduleRetries: true, lastAccount: () => App.LicenseService?.LastUserId));
 
-        /// <summary>The app's submitter (queue file in <c>%APPDATA%\Kaption</c>).</summary>
         public static SuggestionSubmitter Shared => SharedValue.Value;
+
+        internal static void SaveAtExit()
+        {
+            if (SharedValue.IsValueCreated) Shared._queue.SaveIfOwed();
+        }
 
         private static readonly TimeSpan MinTimer = TimeSpan.FromSeconds(5);
 
@@ -120,13 +126,16 @@ namespace GI_Subtitles.Services.Community
         private readonly ISuggestionSender _sender;
         private readonly Func<DateTimeOffset> _clock;
         private readonly bool _scheduleRetries;
+        private readonly Func<string> _lastAccount;
         private readonly SemaphoreSlim _flushGate = new SemaphoreSlim(1, 1);
         private readonly object _timerGate = new object();
         private Timer _timer;
         private int _again;
 
-        public SuggestionSubmitter(SuggestionQueue queue, ISuggestionSender sender, bool scheduleRetries, Func<DateTimeOffset> clock = null)
+        public SuggestionSubmitter(SuggestionQueue queue, ISuggestionSender sender, bool scheduleRetries,
+            Func<DateTimeOffset> clock = null, Func<string> lastAccount = null)
         {
+            _lastAccount = lastAccount;
             _queue = queue ?? throw new ArgumentNullException(nameof(queue));
             _sender = sender ?? throw new ArgumentNullException(nameof(sender));
             _scheduleRetries = scheduleRetries;
@@ -134,6 +143,10 @@ namespace GI_Subtitles.Services.Community
         }
 
         public SuggestionQueue Queue => _queue;
+        internal string AccountId => _sender.AccountId;
+
+        /// <summary>Whose fixes are written here now: after the server ended a session, still its player's, until somebody signs in.</summary>
+        internal string Author => AccountId is { Length: > 0 } id ? id : _lastAccount?.Invoke() ?? "";
 
         /// <summary>Raised after a pass that changed the queue (any thread).</summary>
         public event EventHandler QueueChanged;
@@ -141,18 +154,23 @@ namespace GI_Subtitles.Services.Community
         /// <summary>Queues the fix (on disk first) and starts a send in the background. Never blocks on the network.</summary>
         public void Submit(PendingSuggestion suggestion)
         {
+            if (string.IsNullOrEmpty(suggestion.AccountId)) suggestion = suggestion with { AccountId = Author };
             _queue.Enqueue(suggestion);
             OnQueueChanged();
             Kick();
         }
 
-        /// <summary>Takes back a waiting suggestion for a line whose fix was removed.</summary>
-        public void Withdraw(string game, string lang, string enText)
+        /// <summary>Removes the player's own version of a line and takes back its suggestion if it still waits.</summary>
+        internal static void RemoveFix(TranslationLayers layers, SuggestionSubmitter submitter, string enKey)
         {
-            if (_queue.Withdraw(game, lang, enText)) OnQueueChanged();
+            layers.EnsureLoaded();
+            var fix = layers.UserFixes.FirstOrDefault(f => f.En == (enKey ?? "").Trim());
+            // First the queue: a fix the player no longer sees must not be sent after all.
+            if (fix?.SuggestionId.Length > 0 && submitter?._queue.Withdraw(fix.SuggestionId) == true) submitter.OnQueueChanged();
+            layers.RemoveUserFix(enKey);
         }
 
-        /// <summary>Starts a send pass unless one is running, in which case that pass runs once more.</summary>
+        // Coalesce concurrent requests into one extra pass.
         public void Kick()
         {
             _ = Task.Run(async () =>
@@ -162,13 +180,11 @@ namespace GI_Subtitles.Services.Community
             });
         }
 
-        /// <summary>Sends everything due; returns how many reached the server.</summary>
         public async Task<int> FlushAsync(CancellationToken ct)
         {
             int sent = 0;
             while (true)
             {
-                // A pass is running: it runs once more for this request.
                 if (!await _flushGate.WaitAsync(0, ct).ConfigureAwait(false))
                 {
                     Interlocked.Exchange(ref _again, 1);
@@ -197,6 +213,8 @@ namespace GI_Subtitles.Services.Community
             foreach (var item in _queue.Due())
             {
                 ct.ThrowIfCancellationRequested();
+                string account = AccountId;
+                if (!item.ForAccount(account) || !_queue.Contains(item.Id)) continue;
                 SendResult result;
                 try
                 {
@@ -211,6 +229,7 @@ namespace GI_Subtitles.Services.Community
                     result = ApiSuggestionSender.Classify(ex);
                 }
 
+                if (result.Outcome == SendOutcome.OtherAccount) continue;
                 changed = true;
                 if (result.Outcome == SendOutcome.Sent)
                 {
@@ -224,7 +243,7 @@ namespace GI_Subtitles.Services.Community
                 else
                 {
                     var next = _queue.Retry(item.Id, result.Error, result.NotBefore);
-                    _queue.DeferAll(next);
+                    _queue.DeferAll(next, account);
                     Logger.Log.Info($"Fix suggestions: will try again at {next.ToLocalTime():HH:mm} ({result.Error}).");
                     break;
                 }
@@ -238,7 +257,7 @@ namespace GI_Subtitles.Services.Community
         private void ScheduleNext()
         {
             if (!_scheduleRetries) return;
-            var due = _queue.NextDue();
+            var due = _queue.NextDue(AccountId);
             if (due == null) return;
             var delay = due.Value - _clock();
             if (delay < MinTimer) delay = MinTimer;

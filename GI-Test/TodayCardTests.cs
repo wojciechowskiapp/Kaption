@@ -11,11 +11,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The Today card's sections, one pure builder each (Services/Today/TodayCardModel): reset rules read from the
-    /// manifests, the stamina estimate and how it is worded when the reading is old, the reserve pool, what ends soon,
-    /// what was seen on this PC, a game with nothing to show, the week file, and where the card goes.
-    /// </summary>
     [TestClass]
     public class TodayCardTests
     {
@@ -29,8 +24,6 @@ namespace GI_Test
         private static TodayInputs Inputs(string game, DateTimeOffset? now = null, string server = "europe", bool staminaOn = true, StaminaReading reading = null,
             DateTimeOffset? seenAt = null, IReadOnlyList<WeekPeriod> periods = null, IReadOnlyList<AssistStoredReading> read = null, FarmCardModel farm = null) =>
             new(Game(game), now ?? Now, server, staminaOn, reading, seenAt, periods, read, farm, "en-US");
-
-        // ── Resets as data ───────────────────────────────────────────────
 
         [TestMethod]
         public void Resets_ComeFromTheManifests_AndWutheringWavesHasNoneYet()
@@ -79,9 +72,7 @@ namespace GI_Test
         {
             // Monday 02:59 UTC on Europe is 03:59 server time: the week turns in a minute.
             Assert.AreEqual(Utc("2026-11-16T03:00:00Z"), ServerDay.NextWeekly(Utc("2026-11-16T02:59:00Z"), 1, 4, 1));
-            // A minute later it has turned: the next one is a week away.
             Assert.AreEqual(Utc("2026-11-23T03:00:00Z"), ServerDay.NextWeekly(Utc("2026-11-16T03:00:00Z"), 1, 4, 1));
-            // Sunday evening: tomorrow.
             Assert.AreEqual(Utc("2026-11-16T03:00:00Z"), ServerDay.NextWeekly(Utc("2026-11-15T20:00:00Z"), 1, 4, 1));
         }
 
@@ -103,12 +94,10 @@ namespace GI_Test
             Assert.AreEqual("2026-11-10", TodayCardSettings.DayKey(zzz, Utc("2026-11-11T02:59:00Z"), "europe"), "before 04:00 it is still yesterday's game day");
             // A game without reset data counts local days.
             Assert.AreEqual(evening.ToLocalTime().ToString("yyyy-MM-dd"), TodayCardSettings.DayKey(Game("wuwa"), evening, "europe"));
-            // Genshin's key is the farm card's own, so a card shown before this change is not shown twice.
+            // Reuse the farm card's Genshin key to avoid showing the card twice.
             var day = ServerDay.At(evening, FarmServer.Europe);
             Assert.AreEqual(day.Key(FarmServer.Europe), TodayCardSettings.DayKey(Game("genshin"), evening, "europe"));
         }
-
-        // ── Stamina ──────────────────────────────────────────────────────
 
         [TestMethod]
         public void Stamina_NoReading_NoSection()
@@ -117,7 +106,7 @@ namespace GI_Test
             Assert.IsNull(TodayCardBuilder.Stamina(null, new StaminaReading(10, Now, 100), null, Now, "en-US"));
             // Switched off: an old reading is not shown either.
             Assert.IsNull(TodayCardBuilder.Build(Inputs("genshin", staminaOn: false, reading: new StaminaReading(143, Now.AddMinutes(-5), 310))).Stamina);
-            // A reading dated after the clock is a clock that moved: refused, not guessed.
+            // A future reading means the clock moved. Ignore it.
             Assert.IsNull(TodayCardBuilder.Stamina(Game("genshin"), new StaminaReading(143, Now.AddHours(2), 310), null, Now, "en-US"));
         }
 
@@ -140,7 +129,6 @@ namespace GI_Test
             // The number on screen agreed with the timer later: the read is that fresh.
             var seen = Now.AddMinutes(-2);
             Assert.AreEqual(seen, TodayCardBuilder.Stamina(g, reading, seen, Now, "en-US").ReadAt);
-            // A "seen" from before the reading, or from the future, is not used.
             Assert.AreEqual(reading.At, TodayCardBuilder.Stamina(g, reading, Now.AddHours(-5), Now, "en-US").ReadAt);
             Assert.AreEqual(reading.At, TodayCardBuilder.Stamina(g, reading, Now.AddHours(5), Now, "en-US").ReadAt);
         }
@@ -158,7 +146,7 @@ namespace GI_Test
             Assert.AreEqual(TodayStaminaState.FullLongAgo, stale.State);
             Assert.AreEqual(200, stale.Value);
 
-            // The words: never "it is full", only since about when, and always when it was read.
+            // Give the approximate fill time and last observation so estimates cannot be mistaken for live values.
             var model = TodayCardBuilder.Build(Inputs("genshin", reading: new StaminaReading(100, Now.AddHours(-30), 240)));
             var line = new TodayCardViewModel(model, "en-US", En).Sections[0].Lines[0];
             Assert.AreEqual("200/200", line.Lead);
@@ -185,22 +173,18 @@ namespace GI_Test
             Assert.IsTrue(s.Reserve.Gained is > 25 and < 35);
             Assert.IsFalse(s.Reserve.AtCap);
 
-            // Still filling: nothing goes to the reserve yet.
             Assert.IsNull(TodayCardBuilder.Stamina(hsr, new StaminaReading(100, Now.AddMinutes(-30), 360), null, Now, "en-US").Reserve);
-            // Weeks ago: the rule alone has filled the reserve; the number is capped, never invented past it.
+            // Even a weeks-old reading cannot put the reserve beyond its cap.
             TodayStamina old = TodayCardBuilder.Stamina(hsr, new StaminaReading(290, Now.AddDays(-40), 360), null, Now, "en-US");
             Assert.AreEqual(hsr.Stamina.Reserve.Max, old.Reserve.Gained);
             Assert.IsTrue(old.Reserve.AtCap);
             Assert.AreEqual(TodayStaminaState.FullLongAgo, old.State);
-            // A game without a reserve never has one.
             Assert.IsNull(TodayCardBuilder.Stamina(Game("genshin"), new StaminaReading(190, Now.AddDays(-2), 240), null, Now, "en-US").Reserve);
 
             var lines = new TodayCardViewModel(TodayCardBuilder.Build(Inputs("starrail", reading: reading)), "en-US", En).Sections[0].Lines;
             Assert.AreEqual(2, lines.Count);
             StringAssert.StartsWith(lines[1].Text, "Reserved Trailblaze Power: about +");
         }
-
-        // ── Ending soon ──────────────────────────────────────────────────
 
         private static WeekPeriod Period(string title, string ends, string starts = null, string game = "starrail", string path = "/news/some-article/") =>
             new(game, "banner", title, null, starts == null ? null : Utc(starts), Utc(ends), path);
@@ -231,7 +215,6 @@ namespace GI_Test
             Assert.AreEqual("ends in 2 d", section.Lines[1].Note);
             Assert.IsTrue(section.Lines[0].IsLink, "the line opens its article");
 
-            // More than fit: the rest is a count.
             var many = Enumerable.Range(1, 5).Select(i => Period($"p{i}", $"2026-11-12T0{i}:00:00Z")).ToArray();
             var (shown, rest) = TodayCardBuilder.Ending(many, "starrail", Now);
             Assert.AreEqual(TodayCardBuilder.MaxEnding, shown.Count);
@@ -269,7 +252,7 @@ namespace GI_Test
 
             Assert.IsNull(TodayWeek.Parse("{\"schema\":2,\"en\":[]}"), "a schema this build does not know");
             Assert.IsNull(TodayWeek.Parse("not json"));
-            // A list of another shape, or a missing one, is not a file to replace the last good copy with.
+            // Never replace the last valid file with a missing or malformed list.
             Assert.IsNull(TodayWeek.Parse("{\"schema\":1,\"en\":{},\"pl\":[]}"));
             Assert.IsNull(TodayWeek.Parse("{\"schema\":1,\"en\":[]}"));
             Assert.IsNotNull(TodayWeek.Parse("{\"schema\":1,\"en\":[],\"pl\":[]}"), "two empty lists are a quiet week");
@@ -292,8 +275,6 @@ namespace GI_Test
             Assert.IsFalse(TodayWeekData.IsFresh(null, now));
         }
 
-        // ── Seen on this PC ──────────────────────────────────────────────
-
         [TestMethod]
         public void Seen_OtherReadersLines_EachWithItsTime_AndNothingMeansNoSection()
         {
@@ -314,12 +295,9 @@ namespace GI_Test
             Assert.AreEqual("Seen on this PC", section.Title);
             StringAssert.StartsWith(section.Lines[0].Sub, "Seen ");
 
-            // The empty state is no section at all: only the stamina reader exists today, and it is not listed here.
             Assert.AreEqual(0, TodayCardBuilder.Seen(readings.Take(1).ToList(), Now).Count);
             Assert.AreEqual(0, TodayCardBuilder.Seen(null, Now).Count);
         }
-
-        // ── A game with nothing ──────────────────────────────────────────
 
         [TestMethod]
         public void AGameWithNoSections_GetsNoCard_AndResetsAloneAreNotWorthAnInterruption()
@@ -336,8 +314,7 @@ namespace GI_Test
             Assert.IsTrue(TodayCardBuilder.Build(Inputs("wuwa", reading: new StaminaReading(100, Now.AddMinutes(-10), 180))).WorthShowing);
             Assert.IsTrue(TodayCardBuilder.Build(Inputs("starrail", periods: new[] { Period("x", "2026-11-12T00:00:00Z") })).WorthShowing);
 
-            // A card needs stamina or reset data, whatever the status: Endfield is live with neither, so it has none yet;
-            // the trigger watches a game only while today's has not shown.
+            // A live game still needs stamina or reset data to offer a card. Endfield has neither.
             foreach (GameManifest g in GameRegistry.Current.Listed)
                 Assert.AreEqual(g.Resets != null || g.Stamina != null, TodayCardSettings.HasCard(g), g.Id);
             Assert.IsFalse(TodayCardSettings.HasCard(null));
@@ -345,8 +322,6 @@ namespace GI_Test
             Assert.IsFalse(FarmCardTrigger.ShouldWatch(true, false, null, "2026-11-11"), "a game without a card is never probed");
             Assert.IsFalse(FarmCardTrigger.ShouldWatch(true, true, "2026-11-11", "2026-11-11"));
         }
-
-        // ── The card and the block read one model ────────────────────────
 
         [TestMethod]
         public void TheCardAndTheStartBlock_AreTheSameModel()
@@ -359,7 +334,6 @@ namespace GI_Test
             StringAssert.StartsWith(vm.ResetText, "Resets in ");
             Assert.IsFalse(vm.HasFarm);
             CollectionAssert.AreEqual(new[] { "Trailblaze Power", "This week", "Ending soon" }, vm.Sections.Select(s => s.Title).ToArray());
-            // The card keeps the daily reset in its header; the weekly one is the section's line.
             Assert.AreEqual(1, vm.Sections[1].Lines.Count);
             Assert.AreEqual("Weekly reset, Monday", vm.Sections[1].Lines[0].Text);
 
@@ -368,7 +342,6 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { "Daily reset", "Weekly reset, Monday" }, vm.BlockSections[0].Lines.Select(l => l.Text).ToArray());
             Assert.AreEqual("in 15 h", vm.BlockSections[0].Lines[0].Note);
 
-            // A game without reset data has no reset chip to show.
             var wuwa = new TodayCardViewModel(TodayCardBuilder.Build(Inputs("wuwa", reading: new StaminaReading(100, Now.AddMinutes(-10), 180))), "en-US", En);
             Assert.IsFalse(wuwa.HasReset);
             Assert.AreEqual("Waveplates", wuwa.Sections.Single().Title);
@@ -383,7 +356,6 @@ namespace GI_Test
             Assert.IsTrue(model.WorthShowing);
             var vm = new TodayCardViewModel(model, "en-US", En);
             var alone = new FarmCardViewModel(farm, "en-US", En);
-            // The farm content is the farm card's own view model, word for word.
             Assert.AreEqual("What to farm today", vm.Eyebrow);
             Assert.AreEqual(alone.DayTitle, vm.DayTitle);
             Assert.AreEqual(alone.ResetText, vm.ResetText);
@@ -400,18 +372,14 @@ namespace GI_Test
             Assert.AreEqual("+1 more on the site", ending.Lines.Last().Text);
             Assert.IsTrue(ending.Lines.Last().IsLink && ending.Lines.Last().HasText, "a link the card and the Start block both draw as one");
             Assert.AreEqual(3, crowded.BlockSections.Single(s => s.Title == "Ending soon").Lines.Count, "Start has room for all three");
-            // On Start the books and who can level come down to one section.
             Assert.AreEqual(alone.BooksLabel, vm.BlockSections.Last().Title);
 
-            // The farm card alone, as the render tests show it: no sections, so nothing new is laid out.
             var wrapped = new TodayCardViewModel(alone);
             Assert.AreEqual(0, wrapped.Sections.Count);
             Assert.IsFalse(wrapped.HasSections);
             Assert.IsNull(wrapped.Eyebrow, "the view keeps its own header text");
             Assert.AreSame(alone, wrapped.Farm);
         }
-
-        // ── Where the card goes ──────────────────────────────────────────
 
         [TestMethod]
         public void Placement_StaysOffTheGamesTopBar_WhereTheStaminaNumberSits()

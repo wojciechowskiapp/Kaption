@@ -12,13 +12,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The in-game hint card drawn through its own window's content, never shown on screen: the sheet, the short
-    /// sheet, an echo, a tip and the strip, in every listed game's accent, in Polish, and in English for the first
-    /// game. Output: %TEMP%\kaption-render\hint-card-*.png, for the reviewer and the owner to look at. It also
-    /// holds the two things a picture cannot be trusted to show: no label is cut off, and every sentence fits in
-    /// two lines.
-    /// </summary>
     [TestClass]
     public class HintCardRenderTests
     {
@@ -41,7 +34,6 @@ namespace GI_Test
             return (key, fallback) => dictionaries.Select(d => d[key] as string).FirstOrDefault(s => s != null) ?? fallback;
         }
 
-        /// <summary>A window's content on a backdrop, with what the app gives it at run time: tokens and strings.</summary>
         private static Border Lift(Window window, string lang)
         {
             var chrome = (FrameworkElement)window.Content;
@@ -104,7 +96,6 @@ namespace GI_Test
                     TextOptions.SetTextFormattingMode(page, TextFormattingMode.Display);
                     Layout(page, 480);
 
-                    // No label is cut off: the sheet is as wide as its longest row needs, in both languages.
                     var rows = (ItemsControl)sheet.FindName("RowList");
                     var labels = Descendants<TextBlock>(rows).Where(t => t.TextTrimming == TextTrimming.CharacterEllipsis).ToList();
                     Assert.AreEqual(HintCatalog.SheetRows.Count, labels.Count, name);
@@ -113,7 +104,6 @@ namespace GI_Test
                         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                         Assert.IsTrue(label.DesiredSize.Width <= label.ActualWidth + 0.5, $"{name}: \"{label.Text}\" is cut off ({label.DesiredSize.Width:0} in {label.ActualWidth:0})");
                     }
-                    // Every sentence is one or two lines.
                     foreach (var (entry, window) in lines)
                     {
                         var message = (TextBlock)window.FindName("MessageText");
@@ -127,16 +117,12 @@ namespace GI_Test
             foreach (string path in written) Console.WriteLine(path);
         }
 
-        /// <summary>
-        /// The shortcuts sheet over a real Honkai: Star Rail dialogue, as a player first meets it in the game, for the site's
-        /// setup guide (KAPTION_RENDER_GUIDES=1; the site's build makes the WebP). The card is drawn through its
-        /// own window's content like the renders above, over the scene's picture; nothing is shown on screen.
-        /// </summary>
+        // The setup guide uses a real Honkai: Star Rail dialogue scene as the backdrop.
         [TestMethod]
         public void RendersTheSheetOverAScene_ForTheGuides()
         {
             if (!GuideShotTests.PublishRequested) Assert.Inconclusive("Set KAPTION_RENDER_GUIDES=1 for the guides' publishing renders.");
-            string scenePath = RenderFixtures.Scene("honkai.jpg"); // a real Star Rail dialogue with the Polish line above it
+            string scenePath = RenderFixtures.Scene("honkai.jpg");
             var written = new List<string>();
             RunSta(() =>
             {
@@ -169,10 +155,7 @@ namespace GI_Test
             foreach (string path in written) Console.WriteLine(path);
         }
 
-        /// <summary>
-        /// The size the window is placed by is the size of the card being placed, not of the one that was on it:
-        /// a sheet that was just pinned has no clock bar, an echo has none either.
-        /// </summary>
+        // Measure the incoming card because pinned sheets and echoes omit the clock bar.
         [TestMethod]
         public void TheSizeMeasuredForACard_IsItsOwn_WhateverWasOnTheWindowBefore()
         {
@@ -204,11 +187,7 @@ namespace GI_Test
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
-        /// <summary>
-        /// The promise the card stands on, read back from Windows: the card passes every click on, the strip takes
-        /// its own, and showing either never makes it the window in front, also the second time it is shown. Shows
-        /// both windows in the top left corner for well under a second.
-        /// </summary>
+        // This check briefly shows both windows. Neither may steal focus from the game.
         [TestMethod]
         public void TheCardPassesClicksOn_AndNeitherWindowEverComesToTheFront()
         {

@@ -11,12 +11,8 @@ using ManifestEntry = GI_Subtitles.Services.Translation.DictionarySyncService.Ma
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A revision bump that ships the same pack (7.2.0 → 7.2.0-r2) relabels the installed pack: no download, no
-    /// decrypt-and-verify, no index rebuild, no restart prompt. Tier 1 compares the server's pack_sha256 with the installed
-    /// pack's hash, tier 2 the very same published file (file_sha256 and size) under a new version. Without either signal
-    /// the sync does what it always did.
-    /// </summary>
+    // A revision can reuse a pack. Relabel without a download or restart only when pack_sha256 matches
+    // or the published file has the same file_sha256 and size.
     [TestClass]
     public class PackRelabelTests
     {
@@ -38,7 +34,7 @@ namespace GI_Test
         [TestCleanup]
         public void Teardown()
         {
-            try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
+            try { Directory.Delete(_dir, recursive: true); } catch { }
         }
 
         private static FileMetadata Meta(string version, string distSha, long size, string packSha = null, string plaintextSha = null, string id = null)
@@ -62,7 +58,6 @@ namespace GI_Test
             },
         };
 
-        /// <summary>Counts every side effect; the download writes a plaintext pack whose hash is <paramref name="plaintext"/>'s.</summary>
         private sealed class Spy
         {
             public int Downloads, Encrypts, Hashes, Invalidations;
@@ -106,8 +101,6 @@ namespace GI_Test
             Assert.AreEqual(1, spy.Encrypts);
             Assert.AreEqual(1, spy.Invalidations, "a new pack rebuilds the index, as before");
         }
-
-        // ── Tier 1: pack_sha256 ────────────────────────────────────────────────
 
         [TestMethod]
         public async Task Tier1_SamePackHash_Relabels_WithoutDownloadOrRebuild()
@@ -161,8 +154,6 @@ namespace GI_Test
             var r = await Sync(Meta("7.2.0-r2", "dist-r2", 103_809_040, packSha: PackSha), Installed(), spy);
             AssertDownloaded(r, spy);
         }
-
-        // ── Tier 2: the same published file under a new version ────────────────
 
         [TestMethod]
         public async Task Tier2_SameFileShaAndSize_Relabels()

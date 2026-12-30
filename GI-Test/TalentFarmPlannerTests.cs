@@ -9,10 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The site/desktop contract for "talents worth levelling today": shared cases, run here
-    /// through TalentFarmPlanner and ServerDay and on the site through its own test of the same cases.
-    /// </summary>
+    // The site runs the same talent and server-day fixtures to keep recommendations consistent.
     [TestClass]
     public class TalentFarmPlannerTests
     {

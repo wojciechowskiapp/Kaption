@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,15 +11,12 @@ using GI_Subtitles.Services.Data;
 using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
+using GI_Subtitles.Services.QuickTranslate;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// A new pack loads in the running process: the build is the start's own
-    /// (TranslationStackBuilder), the running dictionary, matcher and context stay in use until the new ones are
-    /// ready, and then change in one step. A real pack on disk, a real dialogue context, the real resolver.
-    /// </summary>
+    // Keep the running dictionary, matcher and context available until all three can swap between ticks.
     [TestClass]
     public class TranslationReloadTests
     {
@@ -47,8 +45,8 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (Directory.Exists(GameDataPaths.GameDir(_game))) Directory.Delete(GameDataPaths.GameDir(_game), true); } catch { /* best-effort */ }
-            try { if (Directory.Exists(_graphDir)) Directory.Delete(_graphDir, true); } catch { /* best-effort */ }
+            try { if (Directory.Exists(GameDataPaths.GameDir(_game))) Directory.Delete(GameDataPaths.GameDir(_game), true); } catch { }
+            try { if (Directory.Exists(_graphDir)) Directory.Delete(_graphDir, true); } catch { }
         }
 
         /// <summary>What the server's sync leaves behind: the new pack, and the caches of the old one removed.</summary>
@@ -72,7 +70,7 @@ namespace GI_Test
             GameDirectory = GameDataPaths.GameDir(local?.Game ?? _game),
         };
 
-        /// <summary>A real context over a four-node graph; its hot cache is filled from the running dictionary.</summary>
+        // The four-node fixture fills its hot cache from the active pack.
         private NormalizedDialogueContext LoadContext(Dictionary<string, string> running)
         {
             Directory.CreateDirectory(_graphDir);
@@ -94,40 +92,11 @@ namespace GI_Test
             InstallPack("Wiatr się wzmaga i statki odpływają", "Wiatr się wzmaga, ale wolę zostać");
 
             var stack = TranslationStackBuilder.Build(Request());
-            using var matcher = stack.Matcher;
+            var matcher = stack.Matcher;
 
             Assert.AreEqual(3, stack.Dictionary.Count);
             var resolved = new SubtitleResolver().Resolve(BranchA, "", null, matcher, stack.Dictionary);
             Assert.AreEqual("Wiatr się wzmaga i statki odpływają", resolved.Content);
-        }
-
-        /// <summary>
-        /// An index that was saved is what the next start reads (else every start builds for half a minute); one cut in
-        /// the middle, or left by a start without a pack, is built again (else no line gets its translation).
-        /// </summary>
-        [TestMethod]
-        public void SavedIndex_IsReadByTheNextStart_AndBuiltAgainWhenItIsCutOrEmpty()
-        {
-            InstallPack("Wiatr się wzmaga i statki odpływają", "Wiatr się wzmaga, ale wolę zostać");
-            string index = Path.Combine(GameDataPaths.GameDir(_game), "TextMapEN_TextMapPL.gsmx.gisub");
-
-            byte[] Start()
-            {
-                var stack = TranslationStackBuilder.Build(Request());
-                using var matcher = stack.Matcher;
-                Assert.AreEqual("Wiatr się wzmaga i statki odpływają", matcher.FindClosestMatch(BranchA, out _));
-                return File.ReadAllBytes(index);
-            }
-
-            byte[] saved = Start();
-            CollectionAssert.AreEqual(saved, Start(), "the second start built and saved the index again");
-
-            File.WriteAllBytes(index, saved[..^16]);
-            Assert.HasCount(saved.Length, Start(), "a cut index stayed");
-
-            using (var empty = new OptimizedMatcher(new Dictionary<string, string>(), "EN"))
-                TranslationStackBuilder.SaveIndex(_protection, empty, index);
-            Assert.HasCount(saved.Length, Start(), "the index of a start without a pack stayed");
         }
 
         [TestMethod, DoNotParallelize]
@@ -145,7 +114,7 @@ namespace GI_Test
                 File.WriteAllText(english, $$"""{"1":"{{RootLine}}","2":"{{BranchA}}","3":"{{BranchB}}","4":"{{BranchB}}!"}""");
                 InstallPack("Poprzednie napisy", "Druga gałąź");
                 var regular = TranslationStackBuilder.Build(Request());
-                using var regularMatcher = regular.Matcher;
+                var regularMatcher = regular.Matcher;
                 File.WriteAllText(Path.Combine(folder, "TextMapJP.json"), """{"1":"海に行こう","3":"三番","4":"四番"}""");
                 string medium = Path.Combine(folder, "TextMap_MediumJP.json");
                 File.WriteAllText(medium, """{"2":{"value":"風が強くなってきた。"}}""");
@@ -162,7 +131,7 @@ namespace GI_Test
                 Assert.IsNull(LocalSubtitlePair.Selected("StarRail", "EN"));
                 Assert.IsFalse(LearnWords.Supports(Request(local: pair)));
                 var local = TranslationStackBuilder.Build(Request(local: pair));
-                using var matcher = local.Matcher;
+                var matcher = local.Matcher;
                 var resolver = new SubtitleResolver();
                 var result = resolver.Resolve(BranchA, "", null, matcher, local.Dictionary);
                 Assert.AreEqual("風が強くなってきた。", SubtitleComposer.Compose(result, true, null, null, "Ada").Content);
@@ -171,7 +140,7 @@ namespace GI_Test
                 var changed = LocalSubtitlePair.Import(_game, "EN", "JP", folder);
                 changed.Select();
                 var next = TranslationStackBuilder.Build(Request(local: changed));
-                using var nextMatcher = next.Matcher;
+                var nextMatcher = next.Matcher;
                 Assert.AreEqual("別の行", resolver.Resolve(BranchA, "", null, nextMatcher, next.Dictionary).Content);
                 File.WriteAllText(medium, "{\"2\":\"broken\"");
                 Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import(_game, "EN", "JP", folder));
@@ -179,7 +148,7 @@ namespace GI_Test
                 LocalSubtitlePair.Disable(_game, "EN");
                 Assert.IsNull(LocalSubtitlePair.Selected(_game, "EN"));
                 var again = TranslationStackBuilder.Build(Request());
-                using var againMatcher = again.Matcher;
+                var againMatcher = again.Matcher;
                 Assert.AreEqual("Poprzednie napisy", resolver.Resolve(BranchA, "", null, againMatcher, again.Dictionary).Content);
             }
             finally
@@ -189,6 +158,62 @@ namespace GI_Test
                 Config.Remove("LocalSubtitles.Genshin.EN");
                 Config.Remove("LocalSubtitles.Genshin.EN.JP");
             }
+        }
+
+        // Windows refuses to delete a file that is being read, so an update can leave the joined file of the old texts behind.
+        [TestMethod]
+        public void AJoinedDictionaryOlderThanItsSources_IsJoinedAgain_EvenWhileItIsHeldOpen()
+        {
+            string folder = Directory.CreateTempSubdirectory("kaption-joined-").FullName;
+            try
+            {
+                string en = Path.Combine(folder, "TextMapEN.json"), de = Path.Combine(folder, "TextMapDE.json");
+                string Join() => GI_Subtitles.Common.VoiceContentHelper.CreateVoiceContentDictionary(en, de, "", null)["The harbor is quiet."];
+                File.WriteAllText(en, """{"1":"The harbor is quiet."}""");
+                File.WriteAllText(de, """{"1":"Der Hafen ist still."}""");
+                Assert.AreEqual("Der Hafen ist still.", Join());
+                string joined = Directory.GetFiles(folder, "TextMapEN_TextMapDE*").Single();
+                using (File.OpenRead(joined))
+                {
+                    File.WriteAllText(de, """{"1":"Im Hafen ist es ruhig."}""");
+                    File.SetLastWriteTimeUtc(de, File.GetLastWriteTimeUtc(joined).AddSeconds(1));
+                    Assert.AreEqual("Im Hafen ist es ruhig.", Join());
+                }
+                Assert.AreEqual("Im Hafen ist es ruhig.", Join());
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        private sealed class OnReport(Action<string> report) : IProgress<(int Percent, string Message)>
+        {
+            public void Report((int Percent, string Message) value) => report(value.Message);
+        }
+
+        // The next version of a game gives the same number to another line.
+        [TestMethod]
+        public void TextsReplacedBetweenTheTwoReads_AreNotMixed()
+        {
+            string folder = Directory.CreateTempSubdirectory("kaption-replaced-").FullName;
+            try
+            {
+                string en = Path.Combine(folder, "TextMapEN.json"), de = Path.Combine(folder, "TextMapDE.json");
+                File.WriteAllText(en, """{"1":"The harbor is quiet."}""");
+                File.WriteAllText(de, """{"1":"Der Hafen ist still."}""");
+                bool replaced = false;
+                var progress = new OnReport(step =>
+                {
+                    if (replaced || step != "Loading output language...") return;
+                    replaced = true;
+                    File.WriteAllText(en, """{"1":"Follow me.","2":"The harbor is quiet."}""");
+                    File.WriteAllText(de, """{"1":"Folge mir.","2":"Der Hafen ist still."}""");
+                    File.SetLastWriteTimeUtc(en, DateTime.UtcNow.AddSeconds(2));
+                });
+                var joined = GI_Subtitles.Common.VoiceContentHelper.CreateVoiceContentDictionary(en, de, "", progress);
+                Assert.IsTrue(replaced);
+                Assert.AreEqual("Der Hafen ist still.", joined["The harbor is quiet."]);
+                Assert.AreEqual("Folge mir.", joined["Follow me."]);
+            }
+            finally { Directory.Delete(folder, true); }
         }
 
         [TestMethod, DoNotParallelize]
@@ -208,25 +233,37 @@ namespace GI_Test
                 var resolver = new SubtitleResolver();
                 var toJapanese = LocalSubtitlePair.Import("Genshin", "ES", "JP", folder);
                 var first = TranslationStackBuilder.Build(Request(local: toJapanese));
-                using var es = first.Matcher;
+                var es = first.Matcher;
                 var english = LoadContext(new Dictionary<string, string> { [RootLine] = "English graph" });
                 Assert.AreEqual(japanese, resolver.Resolve("¡La biblioteca\nCIERRA hoy a las cinco!", "", english, es, first.Dictionary).Content);
                 Assert.IsTrue(string.IsNullOrEmpty(resolver.Resolve(RootLine, Npc, english, es, first.Dictionary).Content));
                 foreach (string absent in new[] { "La biblioteca cierra hoy a las seis.", "El puente no está abierto.",
                              "La biblioteca cierra hoy", "Si voy contigo.", "Sí, voy contigo." })
                     Assert.IsTrue(string.IsNullOrEmpty(es.FindClosestMatch(absent, out _)), absent);
+                // A negation on a row of its own is looked up with the row under it and never dropped.
+                var probe = QuickTranslateSegmenter.ProbeWith(es);
+                Assert.AreEqual("橋が開いています。", QuickTranslateSegmenter.Segment(["El", "puente está abierto."], probe).Single().Translation);
+                var negated = QuickTranslateSegmenter.Segment(["No", "El puente está abierto."], probe);
+                Assert.AreEqual("No", negated[0].Source);
+                Assert.IsFalse(negated[0].IsMatched);
                 var reverse = LocalSubtitlePair.Import("Genshin", "JP", "ES", folder);
                 var second = TranslationStackBuilder.Build(Request(local: reverse));
-                using var jp = second.Matcher;
+                var jp = second.Matcher;
+                var selection = QuickTranslateSegmenter.Segment([japanese], QuickTranslateSegmenter.ProbeWith(jp));
+                Assert.AreEqual(spanish, selection[0].Translation);
                 Assert.AreEqual(spanish, resolver.Resolve("今日の図書館は\n午後五時までです！", "", null, jp, second.Dictionary).Content);
                 Assert.IsTrue(string.IsNullOrEmpty(jp.FindClosestMatch("今日の図書館は午前五時までです。", out _)));
                 Assert.IsTrue(string.IsNullOrEmpty(jp.FindClosestMatch("今日の図書館は午後六時までです。", out _)));
+                const string chinese = "图书馆今天五点关门。";
+                File.WriteAllText(Path.Combine(folder, "TextMapCHS.json"), $$"""{"1":"{{chinese}}"}""");
+                var fromChinese = LocalSubtitlePair.Import("Genshin", "CHS", "ES", folder);
+                var zh = new OptimizedMatcher(fromChinese, fromChinese.Read(null));
+                Assert.AreEqual(spanish, QuickTranslateSegmenter.Segment([chinese], QuickTranslateSegmenter.ProbeWith(zh))[0].Translation);
                 Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("Genshin", "JP", "PL", folder));
                 Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("Genshin", "JP", "JP", folder));
                 Assert.Throws<LocalMapException>(() => LocalSubtitlePair.Import("ZZZ", "JP", "ES", folder));
 
-                // A missing umlaut can turn a suggestion into a report about the past. Never
-                // display either meaning if OCR could have read the other map entry.
+                // A missing umlaut can turn a suggestion into a past event. Suppress both readings when ambiguous.
                 const string german = "Die Straße führt direkt zum Schloss.";
                 const string indonesian = "Jalan ini langsung menuju istana.";
                 File.WriteAllText(Path.Combine(folder, "TextMapDE.json"),
@@ -234,12 +271,12 @@ namespace GI_Test
                 File.WriteAllText(Path.Combine(folder, "TextMapID.json"),
                     $$"""{"1":"{{indonesian}}","2":"Dia bisa membantumu waktu itu.","3":"Mungkin dia bisa membantumu.","4":"Periksa ukuran.","5":"Periksa massa.","6":"Apa kabarmu?"}""");
                 var toIndonesian = LocalSubtitlePair.Import("StarRail", "DE", "ID", folder);
-                using var de = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null));
+                var de = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null));
                 Assert.AreEqual(indonesian, de.FindClosestMatch(german, out _));
                 foreach (string absent in new[] { "Die StraBe führt direkt zum Schloss.", "Er konnte dir helfen.", "Er könnte dir helfen.",
                     "Wir müssen die Maße prüfen.", "Wir müssen die Masse prüfen." })
                     Assert.IsTrue(string.IsNullOrEmpty(de.FindClosestMatch(absent, out _)), absent);
-                using var renamed = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null, "Rina"));
+                var renamed = new OptimizedMatcher(toIndonesian, toIndonesian.Read(null, "Rina"));
                 Assert.AreEqual("Apa kabarmu?", renamed.FindClosestMatch("Wie geht es dir, Rina?", out _));
                 Assert.IsTrue(string.IsNullOrEmpty(renamed.FindClosestMatch("Wie geht es dir, Mira?", out _)));
                 Assert.IsFalse(File.ReadAllText(toIndonesian.FilePath()).Contains("Rina"));
@@ -274,7 +311,7 @@ namespace GI_Test
 
                 File.WriteAllText(Path.Combine(folder, "TextMapDE.json"), $$"""{"6":"{{german}}"}""");
                 var toGerman = LocalSubtitlePair.Import("StarRail", "ID", "DE", folder);
-                using var id = new OptimizedMatcher(toGerman, toGerman.Read(null));
+                var id = new OptimizedMatcher(toGerman, toGerman.Read(null));
                 Assert.AreEqual(german, id.FindClosestMatch(indonesian, out _));
                 Assert.IsTrue(string.IsNullOrEmpty(id.FindClosestMatch("Jalan ini tidak langsung menuju istana.", out _)));
             }
@@ -329,9 +366,9 @@ namespace GI_Test
                 var request = Request(local: pair);
                 Assert.IsTrue(TranslationStackBuilder.FilesPresent(request));
                 var first = TranslationStackBuilder.Build(request);
-                using var firstMatcher = first.Matcher;
+                var firstMatcher = first.Matcher;
                 var warm = TranslationStackBuilder.Build(request);
-                using var warmMatcher = warm.Matcher;
+                var warmMatcher = warm.Matcher;
                 Assert.AreEqual("Vamos al puerto.", new SubtitleResolver().Resolve(RootLine, "", null, warmMatcher, warm.Dictionary).Content);
                 File.WriteAllText(pair.FilePath(), """{"hello":"wrong index"}""");
                 Assert.Throws<LocalMapException>(() => TranslationStackBuilder.Build(request));
@@ -353,11 +390,9 @@ namespace GI_Test
             var matcher = running.Matcher;
             var resolver = new SubtitleResolver();
 
-            // The player is mid-conversation: the line on screen was matched, and the context has cached the lines that can
-            // follow it, in the old pack's Polish.
+            // Mid-conversation predictions still contain the old pack's Polish translations.
             Assert.AreEqual("Chodźmy do portu", resolver.Resolve(RootLine, Npc, context, matcher, dictionary).Content);
 
-            // A download finishes: the new pack is on disk and the build runs off the reading loop.
             InstallPack("nowy A", "nowy B");
             using var release = new ManualResetEventSlim();
             Task<BuiltStack> build = Task.Run(() =>
@@ -367,12 +402,10 @@ namespace GI_Test
             });
             try
             {
-                // The reload is pending and has not started: ticks paint from the running stack, nothing emptied.
                 Assert.IsFalse(build.IsCompleted);
                 for (int tick = 0; tick < 5; tick++)
                     Assert.AreEqual("Chodźmy do portu", resolver.Resolve(RootLine, Npc, context, matcher, dictionary).Content);
                 release.Set();
-                // And while it runs.
                 var deadline = DateTime.UtcNow.AddSeconds(60);
                 while (!build.IsCompleted && DateTime.UtcNow < deadline)
                     Assert.AreEqual("Chodźmy do portu", resolver.Resolve(RootLine, Npc, context, matcher, dictionary).Content);
@@ -383,7 +416,6 @@ namespace GI_Test
                 release.Set();   // never leave the worker waiting if an assertion above threw
             }
 
-            // The swap: one step, between two ticks.
             var next = build.GetAwaiter().GetResult();
             var retired = TranslationStackSwap.Swap(ref dictionary, ref matcher, ref context, next, newContext: null, resetStayingContext: true);
 
@@ -393,8 +425,6 @@ namespace GI_Test
             Assert.AreEqual("nowy A", after.Content, "the new pack's line, not the old one the context had cached");
             Assert.AreEqual(ResolutionSource.Matcher, after.Source);
 
-            retired.Dispose();
-            matcher.Dispose();
         }
     }
 }

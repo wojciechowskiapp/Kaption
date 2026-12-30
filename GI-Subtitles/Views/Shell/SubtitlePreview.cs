@@ -8,16 +8,8 @@ using GI_Subtitles.Services.Rendering;
 
 namespace GI_Subtitles.Views.Shell
 {
-    /// <summary>
-    /// Wygląd napisów's miniature: the user's real screen (the game window when it is open, else the monitor holding the
-    /// dialogue area) shrunk to 640 px wide, the game's art muted behind it, the saved dialogue area outlined where it is,
-    /// and the overlay's own <see cref="SubtitleCard"/> exactly where and as large as the app draws it, times the same
-    /// scale. Dragging the subtitle (or the arrow keys, Shift for bigger steps) moves it; <see cref="PositionChanged"/>
-    /// reports the new offsets. The type is too small here to judge, so <see cref="SubtitleTrueSize"/> shows the same
-    /// panel at 1:1 next to it.
-    /// <para>Works without the Settings code-behind (the render tests load the page loose): everything comes from its
-    /// properties.</para>
-    /// </summary>
+    // Scale the game window or monitor and the subtitle together
+    // so drag placement matches the live overlay.
     public class SubtitlePreview : Border
     {
         public const double FrameWidth = 640;
@@ -32,10 +24,8 @@ namespace GI_Subtitles.Views.Shell
             typeof(SubtitlePreview), new FrameworkPropertyMetadata("Ej, poczekaj!", (d, _) => ((SubtitlePreview)d).ApplySample()));
         public static readonly DependencyProperty SceneProperty = DependencyProperty.Register(nameof(Scene), typeof(LookScene),
             typeof(SubtitlePreview), new FrameworkPropertyMetadata(LookScene.Fallback("Genshin"), (d, _) => ((SubtitlePreview)d).ApplyScene()));
-        /// <summary>The vertical offset used when nothing is saved (the game's default).</summary>
         public static readonly DependencyProperty DefaultPadProperty = DependencyProperty.Register(nameof(DefaultPad), typeof(int),
             typeof(SubtitlePreview), new FrameworkPropertyMetadata(-140, (d, _) => ((SubtitlePreview)d).ApplyLook()));
-        /// <summary>The width the app lets the subtitle text take (MaxOverlayWidth and the dialogue area's width).</summary>
         public static readonly DependencyProperty TextWidthProperty = DependencyProperty.Register(nameof(TextWidth), typeof(double),
             typeof(SubtitlePreview), new FrameworkPropertyMetadata(900.0, (d, _) => ((SubtitlePreview)d).ApplyLook()));
 
@@ -47,12 +37,11 @@ namespace GI_Subtitles.Views.Shell
         public int DefaultPad { get => (int)GetValue(DefaultPadProperty); set => SetValue(DefaultPadProperty, value); }
         public double TextWidth { get => (double)GetValue(TextWidthProperty); set => SetValue(TextWidthProperty, value); }
 
-        /// <summary>The user moved the subtitle: new vertical and horizontal offsets (DIPs, as Config "Pad" stores them).</summary>
-        public event Action<int, int> PositionChanged;
+        // Vertical and horizontal offsets use DIPs, matching the saved Pad values.
+        public event Action<int, int, bool> PositionChanged;
 
-        /// <summary>The overlay's panel, drawn at its real size and shrunk with the frame.</summary>
         public SubtitleCard Card { get; }
-        /// <summary>Where the panel sits in the frame now (frame pixels), for tests and hit checks.</summary>
+        // Hit testing uses preview pixels.
         public Rect PanelInFrame { get; private set; }
         /// <summary>Screen DIPs to frame pixels.</summary>
         public double FrameScale { get; private set; } = 1;
@@ -62,7 +51,12 @@ namespace GI_Subtitles.Views.Shell
         private readonly Border _area;
         private readonly TextBlock _label;
         private Point? _dragStart;
-        private int _dragPadV, _dragPadH, _livePadV, _livePadH;
+        private int _dragPadV, _dragPadH, _livePadV, _livePadH, _dialoguePadV, _dialoguePadH;
+        private bool _onDialogue;
+        private const double WidestLine = 0.46;
+        private (ImageSource, System.Drawing.Rectangle, double) _coloursOf;
+        private OpenCvSharp.Mat _behind;
+        private ImageSource _behindArt;
 
         public SubtitlePreview()
         {
@@ -82,12 +76,10 @@ namespace GI_Subtitles.Views.Shell
             var root = new Grid();
             RenderOptions.SetBitmapScalingMode(_art, BitmapScalingMode.HighQuality);
             root.Children.Add(_art);
-            // Darkened: the art stands in for the game without competing with the subtitle.
             root.Children.Add(new Border { Background = Scrim() });
 
-            // The saved dialogue area: a faint outline with two short lines for the game's own text.
             var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            foreach (double fraction in new[] { 0.46, 0.3 })
+            foreach (double fraction in new[] { WidestLine, 0.3 })
                 lines.Children.Add(new Border
                 {
                     Height = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 2.5, 0, 2.5),
@@ -108,7 +100,6 @@ namespace GI_Subtitles.Views.Shell
             _stage.Children.Add(Card);
             root.Children.Add(_stage);
 
-            // Which screen this is: the monitor (name and resolution) or the open game window.
             _label = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             _label.SetResourceReference(TextBlock.ForegroundProperty, "BandDetailBrush");
             var chip = new Border
@@ -160,6 +151,7 @@ namespace GI_Subtitles.Views.Shell
             Card.HeaderText.MaxTextWidth = Card.SubtitleText.MaxTextWidth;
             _livePadV = look.PadVertical ?? DefaultPad;
             _livePadH = look.PadHorizontal;
+            _onDialogue = look.OnDialogue && !Services.Capture.CaptureVisibility.ShowInRecordings;
             InvalidateArrange();
         }
 
@@ -179,7 +171,6 @@ namespace GI_Subtitles.Views.Shell
             return size;
         }
 
-        /// <summary>The screen at one scale: frame width over the frame's width in DIPs.</summary>
         private void Place(Size frame)
         {
             var scene = Scene ?? LookScene.Fallback("Genshin");
@@ -196,25 +187,71 @@ namespace GI_Subtitles.Views.Shell
             if (_area.Child is StackPanel lines)
                 foreach (Border line in lines.Children) line.Width = Math.Max(8, _area.Width * (double)line.Tag);
 
-            // The panel at its real size, placed as the app places it, then shrunk by the same scale.
+            Card.MinWidth = _onDialogue ? a.Width * WidestLine + Card.Padding.Left + Card.Padding.Right : 0;
             Card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var panel = Card.DesiredSize;
             double reference = SubtitleCard.ReferenceHeight(look) + OverlayStyle.WindowMargin * 2;
             var rect = LookGeometry.PanelRect(scene, _livePadV, _livePadH, panel, reference);
-            Card.GrowsUpward = OverlayPlacement.GrowsUpward(a.Top, a.Height, _livePadV, reference);
+            if (_onDialogue)
+            {
+                rect = new Rect(a.X + (a.Width - panel.Width) / 2, a.Y + (a.Height - panel.Height) / 2, panel.Width, panel.Height);
+                // A drag starts from here.
+                double centred = LookGeometry.PanelRect(scene, 0, 0, panel, reference).X;
+                _dialoguePadV = OverlayPlacement.PadFor(rect.Y - OverlayStyle.WindowMargin, panel.Height + OverlayStyle.WindowMargin * 2, a.Y, reference);
+                _dialoguePadH = (int)Math.Round(rect.X - centred);
+            }
+            Card.GrowsUpward = !_onDialogue && OverlayPlacement.GrowsUpward(_livePadV, reference);
+            Card.CoversGameText = !Services.Capture.CaptureVisibility.ShowInRecordings
+                && Services.Validation.OverlayRegionValidator.Check(rect, a, Rect.Empty, overlayIsProjected: false).HasOverlap;
             Card.RenderTransform = new ScaleTransform(s, s);
             Canvas.SetLeft(Card, (rect.X - scene.Frame.X) * s);
             Canvas.SetTop(Card, (rect.Y - scene.Frame.Y) * s);
+            if (Card.CoversGameText) ShowSceneColours(frame, (rect.X - scene.Frame.X) * s, (rect.Y - scene.Frame.Y) * s, rect.Width * s, rect.Height * s);
             PanelInFrame = new Rect((rect.X - scene.Frame.X) * s, (rect.Y - scene.Frame.Y) * s, rect.Width * s, rect.Height * s);
         }
 
-        // ── Moving the subtitle ───────────────────────────────────────────────
+        // In the game the panel takes its colours from the scene, so the picture behind it is read the same way here.
+        private void ShowSceneColours(Size frame, double x, double y, double width, double height)
+        {
+            if (Art == null) return;
+            const int across = 320;
+            double k = across / frame.Width;
+            int down = Math.Max(1, (int)(frame.Height * k));
+            var at = new System.Drawing.Rectangle((int)(x * k), (int)(y * k), Math.Max(1, (int)(width * k)), Math.Max(1, (int)(height * k)));
+            if ((Art, at, Card.BrightestScene) == _coloursOf) return;
+            _coloursOf = (Art, at, Card.BrightestScene);
+            if (_behind == null || _behindArt != Art || _behind.Rows != down)
+            {
+                _behind?.Dispose();
+                (_behind, _behindArt) = (Picture(across, down), Art);
+            }
+            var cells = new byte[SceneBackdrop.Bytes];
+            SceneBackdrop.Read(_behind, Card.SceneArea(at, k * FrameScale), 1, Card.BrightestScene, cells);
+            Card.ShowScene(cells);
+        }
+
+        private OpenCvSharp.Mat Picture(int across, int down)
+        {
+            var picture = new DrawingVisual();
+            using (var dc = picture.RenderOpen())
+            {
+                var all = new Rect(0, 0, across, down);
+                dc.DrawRectangle(new ImageBrush(Art) { Stretch = Stretch.UniformToFill }, null, all);
+                dc.DrawRectangle(Scrim(), null, all);
+            }
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(across, down, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(picture);
+            var pixels = new OpenCvSharp.Mat(down, across, OpenCvSharp.MatType.CV_8UC4);
+            bitmap.CopyPixels(new Int32Rect(0, 0, across, down), pixels.Data, (int)(pixels.Step() * down), (int)pixels.Step());
+            return pixels;
+        }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             base.OnMouseLeftButtonDown(e);
             Focus();
             _dragStart = e.GetPosition(this);
+            TakeOffTheDialogue();
             _dragPadV = _livePadV;
             _dragPadH = _livePadH;
             CaptureMouse();
@@ -238,7 +275,21 @@ namespace GI_Subtitles.Views.Shell
             if (!_dragStart.HasValue) return;
             _dragStart = null;
             ReleaseMouseCapture();
-            if (_livePadV != _dragPadV || _livePadH != _dragPadH) PositionChanged?.Invoke(_livePadV, _livePadH);
+            if (_livePadV != _dragPadV || _livePadH != _dragPadH) Moved();
+            else ApplyLook();
+        }
+
+        // Moving it starts where it is seen, also when that is the dialogue and not the player's own place.
+        private void TakeOffTheDialogue()
+        {
+            if (!_onDialogue) return;
+            (_livePadV, _livePadH, _onDialogue) = (Clamp(_dialoguePadV, OverlayStyle.MinPad, OverlayStyle.MaxPad), Clamp(_dialoguePadH, OverlayStyle.MinPad, OverlayStyle.MaxPad), false);
+        }
+
+        private void Moved()
+        {
+            Place(new Size(ActualWidth, ActualHeight));
+            PositionChanged?.Invoke(_livePadV, _livePadH, Card.CoversGameText);
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -254,20 +305,32 @@ namespace GI_Subtitles.Views.Shell
             int dv = e.Key switch { Key.Up => -step, Key.Down => step, _ => 0 };
             int dh = e.Key switch { Key.Left => -step, Key.Right => step, _ => 0 };
             if (dv == 0 && dh == 0) return;
-            _livePadV = Clamp(_livePadV + dv, OverlayStyle.MinPad, OverlayStyle.MaxPad);
-            _livePadH = Clamp(_livePadH + dh, OverlayStyle.MinPad, OverlayStyle.MaxPad);
-            InvalidateArrange();
-            PositionChanged?.Invoke(_livePadV, _livePadH);
+            Step(dv, dh);
             e.Handled = true;
+        }
+
+        // On the dialogue it always stands in the middle, so one step up or down leads to the first place beside it.
+        internal void Step(int down, int right)
+        {
+            bool leaving = _onDialogue;
+            if (leaving && down == 0) return;
+            TakeOffTheDialogue();
+            do
+            {
+                _livePadV = Clamp(_livePadV + down, OverlayStyle.MinPad, OverlayStyle.MaxPad);
+                _livePadH = Clamp(_livePadH + right, OverlayStyle.MinPad, OverlayStyle.MaxPad);
+                Place(new Size(ActualWidth, ActualHeight));
+            }
+            while (leaving && Card.CoversGameText && _livePadV > OverlayStyle.MinPad && _livePadV < OverlayStyle.MaxPad);
+            InvalidateArrange();
+            Moved();
         }
 
         private static int Clamp(int v, int min, int max) => Math.Max(min, Math.Min(max, v));
     }
 
-    /// <summary>
-    /// "Podgląd 1:1": the same panel at its true size over a strip of the game's art, for judging size, face and look
-    /// (the miniature above is to scale and too small for that). The looks apply to both.
-    /// </summary>
+    // Use the 1:1 strip to judge typography
+    // because the miniature shrinks text with the rest of the screen.
     public class SubtitleTrueSize : Border
     {
         public static readonly DependencyProperty LookProperty = DependencyProperty.Register(nameof(Look), typeof(OverlayStyle),

@@ -1,34 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  DictionaryInventoryService.cs
-//  ---------------------------------------------------------------------------
-//  Builds the list that powers the Translations tab.
-//
-//  Three data sources are merged into one list of TranslationPackInfo:
-//
-//    1. Per-game folder       — %APPDATA%\Kaption\<Game>\TextMap<Lang>.*.gisub
-//                              (v2.0.0+: single unified location for both
-//                              locally-built caches and DictionarySync
-//                              downloads; provenance determined by the
-//                              manifest overlay in step 2).
-//    2. Manifest overlay      — %APPDATA%\Kaption\manifest.json
-//                              (written by DictionarySyncService; any pack
-//                              whose key appears here is PaidCached).
-//    3. Backend catalog       — GET /api/license/files (no filter). Lists
-//                              every (game, language) pack the server knows
-//                              about, with min_tier for gating.
-//
-//  Merge rule: PaidCached > LocalBuilt > RemoteAvailable > RemoteLocked. When
-//  the same (game, lang) appears in multiple sources, we pick the "most
-//  installed" representation but still attach the remote metadata (version,
-//  min_tier) so the row can show "update available" style info later.
-//
-//  The service also writes a one-line "inventory summary" to the log at the
-//  end of each scan — this is the log line that was missing and made users
-//  think no cache existed when it clearly did on disk.
-//
-//  Threading: ScanAsync kicks off a background Task. Safe to call from UI.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -44,49 +13,32 @@ using GI_Subtitles.Services.Security;
 
 namespace GI_Subtitles.Services.Translation
 {
-    /// <summary>
-    /// One pass of inventory scanning returns this. Holds the merged pack
-    /// list plus a machine-readable summary so UI code doesn't have to
-    /// re-count categories itself.
-    /// </summary>
     public sealed class DictionaryInventoryResult
     {
         public List<TranslationPackInfo> Packs { get; } = new List<TranslationPackInfo>();
 
-        /// <summary>Local-cache packs that still have a source file on disk — strong provenance.</summary>
         public int InstalledLocalCacheWithSource { get; internal set; }
 
-        /// <summary>Local-cache packs with no detectable source — orphan caches.</summary>
         public int InstalledLocalCacheOrphan { get; internal set; }
 
-        /// <summary>Convenience: all local-cache packs regardless of source presence.</summary>
         public int InstalledLocalCache => InstalledLocalCacheWithSource + InstalledLocalCacheOrphan;
 
         public int InstalledPaidCached { get; internal set; }
         public int RemoteAvailable { get; internal set; }
         public int RemoteLocked { get; internal set; }
         public bool RemoteQueryOk { get; internal set; }
-        /// <summary>English, for the log. The banner shows the localized line for <see cref="RemoteStatus"/>.</summary>
+        /// <summary>
+        /// Keep English diagnostics in the log. The banner localizes RemoteStatus.
+        /// </summary>
         public string RemoteQueryError { get; internal set; }
-        /// <summary>Why the remote catalog is missing; Ok when it loaded.</summary>
         public DictionarySyncStatus RemoteStatus { get; internal set; }
     }
 
-    /// <summary>
-    /// Stateless scanner. Instantiate per scan — no persistent state; no IO
-    /// side effects beyond (optional) HTTP GET to /api/license/files.
-    /// </summary>
+    // Scan off the UI thread. Prefer installed downloads over local builds, then available packs over locked ones.
+    // Keep remote metadata on installed rows so the UI can still offer updates.
     public sealed partial class DictionaryInventoryService
     {
-        // Canonical game tags, matching Config["Game"] values — derived from
-        // GameRegionProfile rather than duplicated here. Adding a new game is
-        // one manifest (games/<id>.json) plus backend file_versions rows;
-        // this list and the Settings UI both follow.
-        //
-        // Built once into a field (not a computed property): ScanAsync walks
-        // this per game folder and the manifest/catalog loops used to scan it
-        // per row, so a re-allocating property would be a needless per-pack
-        // allocation on a path that already touches the filesystem.
+        // Reuse manifest game tags across scans to avoid allocating a list per catalogue row.
         private static readonly (string Tag, string Display)[] KnownGames = BuildKnownGames();
 
         private static (string Tag, string Display)[] BuildKnownGames()
@@ -98,9 +50,7 @@ namespace GI_Subtitles.Services.Translation
             return arr;
         }
 
-        // Matches "Polski" / "English" / etc. for display. Ordered deliberately
-        // — the list in the UI follows this order when we can't source
-        // language display names from elsewhere.
+        // This order determines the fallback language list in the UI.
         private static readonly Dictionary<string, string> LangDisplay = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "PL",  "Polski" },
@@ -119,22 +69,14 @@ namespace GI_Subtitles.Services.Translation
             { "CHT", "繁體中文" },
         };
 
-        /// <summary>
-        /// File name like "TextMap<code>PL</code>.gisub" or
-        /// "TextMapEN_TextMap<code>PL</code>.v2.gisub" — we want the *target*
-        /// language, which is the second TextMap in the concatenated names
-        /// (paired form) and the only TextMap in the solo form.
-        ///
-        /// Net8: RegexOptions.Compiled → [GeneratedRegex]. Cold path (dictionary
-        /// inventory enumeration), but convert for consistency + AOT-readiness.
-        /// </summary>
+        // Use the last TextMap code as the target language in both single and paired filenames.
         [GeneratedRegex(
-            @"^TextMap[A-Z]+_TextMap(?<lang>[A-Z]+)(?:\.v\d+)?\.gisub$",
+            @"^TextMap[A-Z]+_TextMap(?<lang>[A-Z]+)(?:\.v\d+)?\.(gisub|json)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex PairedTargetRegex();
 
         [GeneratedRegex(
-            @"^TextMap(?<lang>[A-Z]+)\.gisub$",
+            @"^TextMap(?<lang>[A-Z]+)\.(gisub|json)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex SoloLangRegex();
 
@@ -143,63 +85,56 @@ namespace GI_Subtitles.Services.Translation
         private readonly KaptionApiClient _api;
         private readonly LicenseService _license;
 
-        /// <param name="api">API client for the remote catalog. Null skips remote.</param>
-        /// <param name="license">License service; scan uses its session JWT + effective_tier.</param>
         public DictionaryInventoryService(KaptionApiClient api, LicenseService license)
         {
             _api = api;
             _license = license;
         }
 
-        /// <summary>
-        /// Scan both local folders and (if a session is available) the backend
-        /// catalog. Never throws — any failure downgrades to "local-only"
-        /// results with <see cref="DictionaryInventoryResult.RemoteQueryOk"/>
-        /// reporting false.
-        /// </summary>
+        // A start scans three times within seconds (the page, the finished sync, the check for the chosen language).
+        // Refresh and a finished download ask again at once.
+        private static readonly TimeSpan CatalogReuse = TimeSpan.FromSeconds(30);
+
+        private static readonly Lock CatalogLock = new();
+        private static string _loggedOrigins;
+        private static (string Session, long At, Task<IReadOnlyList<FileMetadata>> Files) _catalog;
+
+        private Task<IReadOnlyList<FileMetadata>> CatalogAsync(string session, CancellationToken ct)
+        {
+            lock (CatalogLock)
+            {
+                if (_catalog.Session != session || _catalog.Files is null or { IsCompleted: true, IsCompletedSuccessfully: false }
+                    || Environment.TickCount64 - _catalog.At > CatalogReuse.TotalMilliseconds)
+                    _catalog = (session, Environment.TickCount64, _api.GetFilesAsync(session, null, null, CancellationToken.None));
+                return _catalog.Files.WaitAsync(ct);
+            }
+        }
+
+        internal static void ForgetCatalog()
+        {
+            lock (CatalogLock) _catalog = default;
+        }
+
+        /// <summary>Remote failure must leave local packs visible.</summary>
         public async Task<DictionaryInventoryResult> ScanAsync(CancellationToken ct)
         {
             var result = new DictionaryInventoryResult();
-            // Key = (Game, Language) lowercase-invariant — collisions collapse.
+            // Merge rows by case-insensitive game and language.
             var byKey = new Dictionary<string, TranslationPackInfo>(StringComparer.OrdinalIgnoreCase);
 
-            // ── 1. Local legacy folder (VoiceContentHelper writes caches here) ──
-            //
-            // For each (game, lang) we want to answer two questions:
-            //   (a) Is there a usable matcher cache for this language pair?
-            //   (b) If so, is the SOURCE that cache was built from also on disk?
-            //
-            // Answering (b) requires sniffing sibling files — a `TextMap<Lang>.json`
-            // or `TextMap<Lang>.gisub` in the same folder is strong evidence of
-            // a local build (either a dev-run translation script or a
-            // successful `DownloadButton` flow that landed a plaintext JSON).
-            // No sibling → the cache is "orphaned" (migrated from an older
-            // install, hand-placed, or the source was pruned) and we say so.
+            // A sibling language map identifies the source of a local cache.
+            // Missing sources leave an orphan cache.
             foreach (var (gameTag, gameDisplay) in KnownGames)
             {
                 var dir = Path.Combine(KaptionRoot, gameTag);
                 if (!Directory.Exists(dir)) continue;
 
-                // Enumerate once so we can cross-reference siblings without
-                // hitting the filesystem twice per file.
+                // Enumerate once so sibling checks do not repeat disk I/O.
                 var gisubFiles = Directory.EnumerateFiles(dir, "*.gisub").ToList();
                 var jsonFiles  = Directory.EnumerateFiles(dir, "*.json").ToList();
 
-                // Detect packs from BOTH .gisub and plaintext .json. The
-                // previous .gisub-only sweep missed packs that were hand-
-                // placed by a local install script (dev testing) or
-                // that existed briefly during the startup migration window
-                // — FileProtectionHelper.MigrateExistingFiles runs *after*
-                // the first RefreshTranslationsAsync on launch, so a fresh
-                // install appeared as zero packs until the next user-
-                // triggered refresh. Including .json here closes that gap.
-                //
-                // Guardrails that stop TextMap{Input}.json from showing up
-                // as a spurious target-language pack:
-                //   1. A .json whose language equals Config["Input"] is
-                //      skipped — it's the input mirror, not a target.
-                //   2. A .json whose .gisub sibling already exists is
-                //      skipped — the .gisub pass already counted it.
+                // The first scan can precede encryption.
+                // Include plaintext maps but skip the input language and protected duplicates.
                 string inputLang = (Config.Get("Input", "EN") ?? "EN").ToUpperInvariant();
                 var candidates = new List<string>(gisubFiles.Count + jsonFiles.Count);
                 candidates.AddRange(gisubFiles);
@@ -218,20 +153,11 @@ namespace GI_Subtitles.Services.Translation
                     if (lang == null) continue;
 
                     var pack = EnsurePack(byKey, gameTag, gameDisplay, lang);
-                    // LocalCache "wins" over nothing but loses to PaidCached later.
                     if (pack.Source != TranslationPackSource.PaidCached)
                         pack.Source = TranslationPackSource.LocalCache;
 
-                    // Pick the biggest file for this (game, lang) — that's the
-                    // dictionary proper. Smaller .gisubs in the same folder
-                    // are supporting indexes (NpcNames, QuestInfo, etc.) and
-                    // don't represent the language pack itself.
-                    //
-                    // FileInfo.Length throws if the file was deleted between
-                    // EnumerateFiles and here (the narrow window during which
-                    // migration is nuking .json after encrypting it). Treat
-                    // that as "file gone, skip it" — the next scan will pick
-                    // up the new .gisub.
+                    // The dictionary usually outweighs supporting indexes. Migration may remove a file during the scan,
+                    // so let the next pass find its protected replacement.
                     long length;
                     DateTime lastWrite;
                     string fullName;
@@ -253,9 +179,7 @@ namespace GI_Subtitles.Services.Translation
                     }
                 }
 
-                // Second pass: fill in provenance for each pack in this game
-                // folder. Done after the .gisub loop so we work with the final
-                // chosen LocalPath for each (game, lang).
+                // Determine provenance only after choosing the final local path.
                 foreach (var pack in byKey.Values.Where(p => p.Game.Equals(gameTag, StringComparison.OrdinalIgnoreCase)
                                                           && p.Source == TranslationPackSource.LocalCache))
                 {
@@ -263,14 +187,8 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            // ── 2. Paid-download provenance overlay ──
-            //
-            // v2.0.0+: DictionarySync writes into the same per-game folder we
-            // just scanned (no dedicated `paid-dicts\` sibling anymore). The
-            // manifest.json at the Kaption root is the single source of
-            // truth for "this file came from our backend, not from a local
-            // build". Cross-reference so the Translations tab can still
-            // show "downloaded 2 h ago · v6.5".
+            // Local builds and downloads share a folder.
+            // The manifest identifies which files came from the server.
             var manifest = DictionarySyncService.GetManifestSnapshot();
             foreach (var entry in manifest.Values)
             {
@@ -290,9 +208,8 @@ namespace GI_Subtitles.Services.Translation
                 pack.LocalSize = fi.Length;
                 pack.LocalModifiedAt = fi.LastWriteTime;
 
-                // LOCAL manifest version — what's actually on disk. The real
-                // remote-latest version is filled in below from the /files
-                // endpoint; comparing the two drives CanUpdate on the row.
+                // Compare the installed manifest version with the catalogue
+                // version to decide whether to offer an update.
                 pack.LocalVersion = entry.Version;
                 pack.RemoteFileVersionId = entry.FileVersionId;
                 pack.SourceFilePath = $"r2://kaption-files/dict/{gameTag.ToLowerInvariant()}/{lang.ToLowerInvariant()}/{entry.Version}.gisub-dist";
@@ -300,17 +217,14 @@ namespace GI_Subtitles.Services.Translation
                 pack.SourceModifiedAt = DateTimeOffset.FromUnixTimeSeconds(entry.DownloadedAtUnix).LocalDateTime;
             }
 
-            // ── 3. Remote catalog (requires an active session) ──
             var session = _license?.CurrentActivation;
             if (_api != null && session != null && !string.IsNullOrEmpty(session.DeviceSessionJwt))
             {
                 try
                 {
-                    // Server defaults `game`/`language` to undefined when the
-                    // query params are empty, so this returns the whole
-                    // latest-per-(game, lang) catalog in one call.
-                    var remote = await _api.GetFilesAsync(session.DeviceSessionJwt, null, null, ct)
-                        .ConfigureAwait(false);
+                    // Omitting both filters requests the latest version
+                    // of every game and language pair.
+                    var remote = await CatalogAsync(session.DeviceSessionJwt, ct).ConfigureAwait(false);
 
                     string userTier = session.EffectiveTier ?? "free_beta";
 
@@ -327,9 +241,7 @@ namespace GI_Subtitles.Services.Translation
                         pack.RemoteMinTier = meta.MinTier;
                         pack.RemoteUnlocked = TierAtLeast(userTier, meta.MinTier);
 
-                        // Only set Source = Remote* if we don't already have
-                        // a local copy. Installed files always keep their
-                        // installed-from-X source.
+                        // Remote metadata must preserve the installed source.
                         if (!pack.IsInstalled)
                         {
                             pack.Source = pack.RemoteUnlocked
@@ -341,18 +253,15 @@ namespace GI_Subtitles.Services.Translation
                 }
                 catch (UnauthorizedException ex)
                 {
-                    // Caller shows a "sign in again" banner instead of the list.
                     result.RemoteQueryError = "Session expired — sign in again to see the full catalog.";
                     result.RemoteStatus = DictionarySyncStatus.NotSignedIn;
                     Logger.Log.Warn($"Inventory: /files returned 401 — {ex.Message}");
-                    // As in DictionarySyncService: the app must not go on asking with a refused sign-in.
-                    try { _license?.ReportRemoteRevocation($"Inventory /files 401: {ex.Message}", session.DeviceSessionJwt); } catch { /* best-effort */ }
+                    // Stop using a session the server has rejected.
+                    try { _license?.ReportRemoteRevocation($"Inventory /files 401: {ex.Message}", session.DeviceSessionJwt); } catch { }
                 }
                 catch (ForbiddenException ex)
                 {
-                    // 403 = session is fine, tier just doesn't cover the catalog
-                    // query. Show the catalog in "signed-in but no remote packs"
-                    // mode so the user still sees their locally-built packs.
+                    // A 403 leaves the session valid. Keep local packs visible.
                     result.RemoteQueryError = "Listing returned 403: no remote packs for this account.";
                     result.RemoteStatus = DictionarySyncStatus.NothingListed;
                     Logger.Log.Info($"Inventory: /files returned 403 — tier-gated. {ex.Message}");
@@ -366,7 +275,8 @@ namespace GI_Subtitles.Services.Translation
                 catch (Exception ex)
                 {
                     result.RemoteQueryError = "Server temporarily unavailable.";
-                    // A read-only scan downloaded nothing, so "can't reach Kaption" is the honest line, not "download failed".
+                    // A catalogue lookup transfers no pack, so report connectivity
+                    // trouble without implying a failed download.
                     result.RemoteStatus = DictionarySyncStatus.Offline;
                     Logger.Log.Warn($"Inventory: unexpected remote error: {ex.Message}");
                 }
@@ -377,10 +287,8 @@ namespace GI_Subtitles.Services.Translation
                 result.RemoteStatus = DictionarySyncStatus.NotSignedIn;
             }
 
-            // ── Finalize: order + counters + log summary ──
             foreach (var pack in byKey.Values.OrderBy(p => p.Game).ThenBy(p => p.Language))
             {
-                // Back-fill display names if missing (e.g. local-only lang not in KnownGames display map).
                 if (string.IsNullOrEmpty(pack.LanguageDisplayName))
                     pack.LanguageDisplayName = BuildLanguageDisplay(pack.Language);
 
@@ -406,21 +314,8 @@ namespace GI_Subtitles.Services.Translation
                 $"{result.RemoteLocked} remote-locked. " +
                 $"Remote catalog: {(result.RemoteQueryOk ? "ok" : (result.RemoteQueryError ?? "skipped"))}.");
 
-            // Per-pack provenance log so a support ticket can reconstruct
-            // "where did this translation come from?" in one glance.
-            //
-            // Output format per installed pack, multi-line to stay readable
-            // when grep'd from app.log:
-            //
-            //   Provenance: Genshin/PL [LocalCache]
-            //     cache : %APPDATA%\Kaption\Genshin\TextMapEN_TextMapPL.v2.gisub (84.5 MB, 2026-04-13 19:52)
-            //     source: %APPDATA%\Kaption\Genshin\TextMapPL.gisub (67.9 MB, 2026-03-16 14:10)
-            //     origin: built locally (source file present alongside cache)
-            //
-            //   Provenance: Genshin/PL [PaidCached]
-            //     cache : %APPDATA%\Kaption\paid-dicts\Genshin\TextMapPL.gisub (68.0 MB, 2026-05-12 10:04)
-            //     source: r2://kaption-files/dict/genshin/pl/6.5.gisub-dist
-            //     origin: downloaded via DictionarySync (manifest version 6.5)
+            // Log installed sources only when they change.
+            var origins = new System.Text.StringBuilder();
             foreach (var pack in result.Packs.Where(p => p.IsInstalled))
             {
                 string origin;
@@ -442,28 +337,18 @@ namespace GI_Subtitles.Services.Translation
                         break;
                 }
 
-                Logger.Log.Info(
+                origins.Append(origins.Length > 0 ? "\n" : "").Append(
                     $"Provenance: {pack.Game}/{pack.Language} [{pack.Source}]\n" +
                     $"    cache : {pack.LocalPath} ({pack.SizeLabel}, {pack.LocalModifiedAt:yyyy-MM-dd HH:mm})\n" +
                     $"    source: {(string.IsNullOrEmpty(pack.SourceFilePath) ? "(none on disk)" : $"{pack.SourceFilePath}{(pack.SourceFileSize > 0 ? $" ({FormatBytes(pack.SourceFileSize)}, {pack.SourceModifiedAt:yyyy-MM-dd HH:mm})" : "")}")}\n" +
                     $"    origin: {origin}");
             }
+            string installed = origins.ToString();
+            if (installed != _loggedOrigins && installed.Length > 0) Logger.Log.Info(_loggedOrigins = installed);
 
             return result;
         }
 
-        /// <summary>
-        /// After the scan, answer "does the user have a usable pack for the
-        /// configured target language, and if not, why?" Language-agnostic:
-        /// the same code path will fire for Korean, Arabic, or any future
-        /// target once Config["Output"] is set to that code.
-        ///
-        /// Returns null when the pack is ready to use (either a local cache
-        /// is present OR a remote pack is available to this tier — which
-        /// DictionarySync will pull on its own). Returns a non-null string
-        /// describing WHY no pack is available so the caller can surface it
-        /// verbatim in a ModernDialog.
-        /// </summary>
         public static string ExplainMissingPack(
             DictionaryInventoryResult scan, string configuredGame, string configuredLang,
             bool isSignedIn, bool remoteCatalogOk)
@@ -476,90 +361,71 @@ namespace GI_Subtitles.Services.Translation
                 p.Game.Equals(configuredGame, StringComparison.OrdinalIgnoreCase) &&
                 p.Language.Equals(configuredLang, StringComparison.OrdinalIgnoreCase));
 
-            // Locally installed — nothing to warn about, even if it's an
-            // orphan cache. The user has bytes on disk that the matcher can
-            // load, which is what they care about right now.
+            // An orphan cache can still provide translations.
             if (pack != null && pack.IsInstalled) return null;
 
-            // Not locally installed but remote pack is available to this tier.
-            // DictionarySync's background task will download it within ~10 s of
-            // Loaded; no warning needed, the sync log will speak for itself.
+            // Background sync will fetch an available pack. Avoid warning before it finishes.
             if (pack != null && pack.Source == TranslationPackSource.RemoteAvailable) return null;
 
             string langDisplay = BuildLanguageDisplay(configuredLang);
             string gameDisplay = Detection.GameRegionProfile.DisplayNameOf(configuredGame);
 
-            // The server lists the pack but this account cannot download it yet. Kaption is free: the message says how
-            // to get it, never that it costs anything.
+            // Kaption is free. Explain how to obtain access without implying a price.
             if (pack != null && pack.Source == TranslationPackSource.RemoteLocked)
                 return Format("Dialog_PackMissing_Locked",
                     "{0} subtitles for {1} are on Kaption's server, but this account can't download them yet. Sign out and back in, or ask on the Discord.",
                     langDisplay, gameDisplay);
 
-            // Nothing local, nothing remote, not signed in: the catalog a signed-out app sees says nothing about what an
-            // account gets, so the message asks the player to sign in and see, never promises a pack.
+            // A signed-out catalogue cannot establish account access.
+            // Ask for sign-in without promising a pack.
             if (!isSignedIn)
                 return Format("Dialog_PackMissing_SignIn",
                     "No {0} subtitles for {1} are installed, and Kaption isn't signed in. Sign in to check what's available.",
                     langDisplay, gameDisplay);
 
-            // Nothing local, catalog offline.
             if (!remoteCatalogOk)
                 return Format("Dialog_PackMissing_Offline",
                     "No {0} subtitles for {1} are installed, and Kaption couldn't reach the server to check what's available. Check your internet connection and try again.",
                     langDisplay, gameDisplay);
 
-            // A beta game (games/<id>.json) with nothing offered: its first pack is on the way, and the Start card
-            // says so (PackAvailability). No warning dialog on top of it.
+            // The Start card already explains when a beta game's first pack is pending.
             if (Games.GameRegistry.IsBeta(configuredGame)) return null;
 
-            // Nothing local, catalog accessible, nothing offered → we just
-            // haven't published this pack yet. Be honest about it.
+            // An empty successful catalogue means the pack has not been published.
             return Format("Dialog_PackMissing_NotPublished",
                 "No {0} subtitles for {1} are installed, and Kaption hasn't published them yet. Until it does, you'll see the game's English text. Ask on the Discord if you'd like to know when.",
                 langDisplay, gameDisplay);
         }
 
-        // The message's text from the string dictionaries (English when they are not loaded, as in the tests). Call it on
-        // the UI thread: TryFindResource is the application's, so MainWindow asks for the message inside its dispatcher.
+        // TryFindResource needs the UI thread.
+        // Fall back to English when dictionaries are unavailable.
         private static string Format(string key, string fallback, string language, string game)
         {
             string text = System.Windows.Application.Current?.TryFindResource(key) as string ?? fallback;
             return string.Format(System.Globalization.CultureInfo.CurrentCulture, text, language, game);
         }
 
-        /// <summary>
-        /// For a LocalCache pack, find the most plausible source file on disk
-        /// and attach its metadata. Preference order:
-        ///   1. `TextMap{Lang}.json`           (plaintext — a translation script's output)
-        ///   2. `TextMap{Lang}.gisub`          (machine-bound encrypted — VoiceContentHelper wrote it)
-        ///   3. No sibling → leave SourceFilePath null (orphan cache).
-        /// The "biggest sibling" rule would misfire here because the merged
-        /// cache is itself huge; we want the SMALLER per-language file.
-        /// </summary>
+        // Look for a language-specific source.
+        // The largest sibling may be the merged cache itself.
         private static void FillLocalSourceFor(
             TranslationPackInfo pack, string gameDir,
             IReadOnlyList<string> jsonFiles, IReadOnlyList<string> gisubFiles)
         {
             if (pack == null || string.IsNullOrEmpty(pack.LocalPath)) return;
-            if (!string.IsNullOrEmpty(pack.SourceFilePath)) return; // already set
+            if (!string.IsNullOrEmpty(pack.SourceFilePath)) return;
 
             string jsonName  = $"TextMap{pack.Language}.json";
             string gisubName = $"TextMap{pack.Language}.gisub";
             string cacheName = Path.GetFileName(pack.LocalPath);
 
-            // JSON source beats .gisub source because it's the thing the
-            // translator script produces — seeing it on disk is a clear
-            // "someone built this locally" signal.
+            // Plain JSON is stronger evidence of a local build because
+            // translation scripts produce it directly.
             string match = jsonFiles.FirstOrDefault(f =>
                 string.Equals(Path.GetFileName(f), jsonName, StringComparison.OrdinalIgnoreCase));
 
             if (match == null)
             {
-                // .gisub source is fine too (the JSON may have been encrypted
-                // and removed). Avoid self-matching when the cache IS named
-                // TextMap<Lang>.gisub — no useful "source vs cache" distinction
-                // in that degenerate case.
+                // Encryption may have removed the JSON. A cache cannot serve as its own source.
                 match = gisubFiles.FirstOrDefault(f =>
                 {
                     string name = Path.GetFileName(f);
@@ -579,13 +445,10 @@ namespace GI_Subtitles.Services.Translation
             }
             catch
             {
-                // File vanished between enumeration and FileInfo. Fine —
-                // treat as no-source; the caller's worst case is a missing
-                // tooltip, not a crash.
+                // A disappearing source should cost only a tooltip.
             }
         }
 
-        /// <summary>Byte size formatter local to this service — the UI model has its own.</summary>
         private static string FormatBytes(long bytes)
         {
             const long KB = 1024, MB = KB * 1024, GB = MB * 1024;
@@ -594,10 +457,6 @@ namespace GI_Subtitles.Services.Translation
             if (bytes >= KB) return $"{bytes / (double)KB:0.#} KB";
             return $"{bytes} B";
         }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  Helpers
-        // ───────────────────────────────────────────────────────────────────
 
         private static TranslationPackInfo EnsurePack(
             Dictionary<string, TranslationPackInfo> byKey,
@@ -627,11 +486,6 @@ namespace GI_Subtitles.Services.Translation
             return code;
         }
 
-        /// <summary>
-        /// Extract the *target* language tag from a GSMX / legacy filename.
-        /// Returns null when the file doesn't look like a language pack
-        /// (e.g. NpcNames.gisub, QuestInfo.gisub, TextMapEN.json).
-        /// </summary>
         private static string InferTargetLanguageFromFilename(string fileName)
         {
             if (string.IsNullOrEmpty(fileName)) return null;
@@ -645,12 +499,7 @@ namespace GI_Subtitles.Services.Translation
             return null;
         }
 
-        /// <summary>
-        /// Tier rank matching the server's TIER_RANK. Kept local so
-        /// a backend rank reshuffle doesn't silently alter client gating —
-        /// if ranks diverge we prefer to show "locked" and let server 403 be
-        /// authoritative than to mislead users.
-        /// </summary>
+        // Mirror the server's TIER_RANK for display. A server 403 remains authoritative.
         private static bool TierAtLeast(string current, string required)
         {
             if (string.IsNullOrEmpty(required)) return true;

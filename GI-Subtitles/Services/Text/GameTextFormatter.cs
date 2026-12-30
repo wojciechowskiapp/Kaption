@@ -6,10 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.Text
 {
-    /// <summary>
-    /// Fills HSR-style number tokens ("1[i]%", "2[f1]") left in pack strings after merge-textmap
-    /// strips the '#'. Values come either from data params or from the numbers on screen.
-    /// </summary>
+    // merge-textmap strips # but keeps Star Rail tokens such as 1[i]% and 2[f1].
     public static class GameTextFormatter
     {
         private const string Unknown = "?";
@@ -25,8 +22,7 @@ namespace GI_Subtitles.Services.Text
         private static readonly Regex NumberRegex =
             new Regex(@"\d+(?:[.,]\d+)?", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        // Inline game markup that pack values keep: HSR <u>/<icon>, Genshin <i>, link tags (some broken
-        // by translation), colour tags missing their '>'. Same rules as the site's character pages.
+        // Match the site's markup cleanup, including tags damaged by translation.
         private static readonly Regex MarkupRegex = new Regex(
             @"</?(?:i|u|b)>|<icon\b[^<>]*>|</?link[^<>]*>|\{/?link[^{}<>\s]*[}>]|</color>?|<color=[^<>\s]*>?|</?(?:size|sprite|unbreak|ruby)\b[^<>]*>",
             RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -59,10 +55,7 @@ namespace GI_Subtitles.Services.Text
             });
         }
 
-        /// <summary>
-        /// Fills tokens with the numbers OCR read, aligned by position against the English key.
-        /// Any doubt about the alignment yields "?" rather than a number from the wrong slot.
-        /// </summary>
+        // Show ? if OCR numbers cannot be aligned to the English key. Never fill the wrong slot.
         public static string FillFromSource(string englishKey, string target, string sourceText)
         {
             if (string.IsNullOrEmpty(target)) return target ?? "";

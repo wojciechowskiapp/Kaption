@@ -8,11 +8,7 @@ namespace GI_Subtitles.Views.Shell
 {
     public enum StateTone { Neutral, Problem }
 
-    /// <summary>
-    /// The one empty or error state of the app: an icon on a soft disc, one sentence, one action. Neutral states (nothing
-    /// here yet, nothing matches) use the accent; problems use the error colour. The same component on every page, so a
-    /// state reads the same wherever it shows (Characters, packs, the log).
-    /// </summary>
+    // Reserve the error colour for failures. Empty results use the normal accent.
     public sealed class StateMessage : StackPanel
     {
         public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
@@ -26,12 +22,9 @@ namespace GI_Subtitles.Views.Shell
 
         public Geometry Icon { get => (Geometry)GetValue(IconProperty); set => SetValue(IconProperty, value); }
         public StateTone Tone { get => (StateTone)GetValue(ToneProperty); set => SetValue(ToneProperty, value); }
-        /// <summary>The one sentence.</summary>
         public string Text { get => (string)GetValue(TextProperty); set => SetValue(TextProperty, value); }
-        /// <summary>The one action's label; the button hides without it.</summary>
         public string ActionText { get => (string)GetValue(ActionTextProperty); set => SetValue(ActionTextProperty, value); }
 
-        /// <summary>The action was taken (the button's Click).</summary>
         public event RoutedEventHandler ActionClick;
 
         private readonly Ellipse _disc = new() { Width = 48, Height = 48 };

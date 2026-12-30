@@ -12,22 +12,16 @@ using GI_Subtitles.Services.Characters;
 using GI_Subtitles.Views;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static GI_Test.RenderTestKit;
-// GI_Test has a Config of its own; the build card reads and writes the app's.
+// The build card and these tests share the isolated test Config.
 using AppConfig = GI_Subtitles.Core.Config.Config;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Karta buildu": the maker's URL (game and language, the UID only when there is one), the UID kept per game in
-    /// Config.json, the click's flow (remembered, read off the screen, or none) and the Characters header button.
-    /// </summary>
     [TestClass]
     public class BuildCardTests
     {
         [TestCleanup]
         public void ForgetEverything() => BuildCardMemory.ForgetAll();
-
-        // ── the URL ───────────────────────────────────────────────────────
 
         [TestMethod]
         [DataRow("genshin", "735366201", "pl", "https://kaption.one/pl/moj-build/?game=genshin&uid=735366201")]
@@ -77,8 +71,6 @@ namespace GI_Test
                 Assert.IsFalse(BuildCardLink.IsUid(bad), bad ?? "null");
         }
 
-        // ── Config.json ───────────────────────────────────────────────────
-
         private static JsonObject SavedFile() =>
             JsonNode.Parse(File.ReadAllText(Path.Combine(TestEnvironment.ConfigDir, "Config.json"))) as JsonObject;
 
@@ -99,11 +91,10 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { ("Genshin", "735366201"), ("StarRail", "809162009"), ("ZZZ", "1300025292") },
                 BuildCardMemory.All().ToArray(), "every game's, in the app's order");
 
-            // A newer read replaces the old one.
             Assert.IsTrue(BuildCardMemory.Remember("Genshin", "618285856"));
             Assert.AreEqual("618285856", (string)SavedFile()["BuildCard.Uid.Genshin"]);
 
-            // "Zapomnij UID" forgets all three, keys and all.
+            // Forgetting a UID must remove the keys for all three games.
             Assert.AreEqual(3, BuildCardMemory.ForgetAll());
             var after = SavedFile();
             Assert.IsFalse(after.ContainsKey("BuildCard.Uid.Genshin") || after.ContainsKey("BuildCard.Uid.StarRail")
@@ -127,9 +118,6 @@ namespace GI_Test
             Assert.AreEqual(1, BuildCardMemory.ForgetAll(), "but still forgotten");
         }
 
-        // ── the click ─────────────────────────────────────────────────────
-
-        /// <summary>A read off the screen that found <paramref name="uid"/> (null: none), ending as <paramref name="outcome"/>.</summary>
         internal static Task<UidReadResult> OnScreen(string uid, UidReadOutcome? outcome = null) => Task.FromResult(
             new UidReadResult(uid, outcome ?? (uid == null ? UidReadOutcome.NotFound : UidReadOutcome.Read),
                 uid == null ? UidCorner.None : UidCorner.BottomRight, TimeSpan.FromMilliseconds(40)));
@@ -192,13 +180,8 @@ namespace GI_Test
             Assert.AreEqual(0, reads);
         }
 
-        // ── what the read blacks out ──────────────────────────────────────
-
-        /// <summary>
-        /// The overlay window is the dialogue area's width plus 200 DIP and see-through beside its panel, so the UID read
-        /// blacks out the panel it draws, not the whole window: beside a short line the game (and its UID) stays readable,
-        /// a long line is covered whole, and so is a panel still shrinking from a longer one.
-        /// </summary>
+        // The window extends 200 DIPs beyond the dialogue area.
+        // Masking transparent space could hide the game's UID.
         [TestMethod]
         public void TheOverlaysMaskedArea_IsItsPanel_NotTheWholeWindow()
         {
@@ -206,8 +189,7 @@ namespace GI_Test
             {
                 var card = new GI_Subtitles.Services.Rendering.SubtitleCard { SmoothResize = false };
                 card.SubtitleText.Text = "Hej.";
-                // As MainWindow is built: a see-through strip of a window with the panel centred in it. Opacity 0 and never
-                // activated, so nothing shows on the screen of whoever runs the tests.
+                // Keep the test window transparent and inactive so it never interrupts the desktop.
                 var window = new Window
                 {
                     WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0, ShowInTaskbar = false,
@@ -237,8 +219,7 @@ namespace GI_Test
                     var longLine = MainWindow.PanelScreenArea(window, card);
                     Assert.IsTrue(longLine.Width > shortLine.Width * 4 && longLine.Contains(Box(card)), $"a long line: {longLine}");
 
-                    // Right after a long line the panel shrinks to the short one over SubtitleOverlayDefaults.ResizeMs, drawn
-                    // wider than the control (PanelWidth): the mask follows what is drawn.
+                    // During the shrink animation the drawn panel is wider than PanelWidth. Mask its visible width.
                     card.SubtitleText.Text = "Hej.";
                     DoEvents();
                     card.PanelWidth = 1500;
@@ -253,9 +234,6 @@ namespace GI_Test
             });
         }
 
-        // ── the line under the entry ──────────────────────────────────────
-
-        /// <summary>The app's string lookup for a language: its dictionary over the English one.</summary>
         private static Func<string, string, string> Lookup(string lang)
         {
             var host = new Border();
@@ -275,23 +253,20 @@ namespace GI_Test
                 const string menu = "W Star Rail i ZZZ otwórz menu gry (Esc), tam widać UID.";
                 const string loading = "Czytnik tekstu jeszcze się ładuje. Spróbuj za chwilę.";
 
-                // Genshin prints the UID the whole time: the plain line.
+                // Genshin always displays the UID. Star Rail and ZZZ show it in menus.
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NotFound), "Genshin", false, pl));
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.TimedOut), "Genshin", false, pl));
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoGameWindow), "Genshin", false, pl));
-                // Star Rail and ZZZ show it in their menus: the line says so.
                 Assert.AreEqual(notRead + " " + menu, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NotFound), "StarRail", false, pl));
                 Assert.AreEqual(notRead + " " + menu, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.TimedOut), "ZZZ", false, pl));
                 Assert.AreEqual(notRead + " " + menu, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoGameWindow), "Zenless", false, pl));
-                // The text reader still loading (the first start): its own line, for every game.
                 Assert.AreEqual(loading, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "Genshin", false, pl));
                 Assert.AreEqual(loading, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "StarRail", false, pl));
-                // A reader that failed to start is not loading: the plain line is the true one.
+                // A failed reader must not leave the player waiting for it to load.
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "Genshin", true, pl));
                 Assert.AreEqual(notRead + " " + menu, SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "ZZZ", true, pl));
-                // No read at all (a game the maker has no cards for): the plain line, nothing about menus.
                 Assert.AreEqual(notRead, SettingsWindow.BuildCardLine(NoUid(null), "WutheringWaves", false, pl));
-                // With a UID, read now or kept from before: which one, so a misread one is seen.
+                // Show the actual UID so players can spot a misread.
                 var opened = new BuildCardTarget("https://kaption.one/pl/moj-build/?game=starrail&uid=809162009", "809162009", UidSource.Screen, UidReadOutcome.Read);
                 StringAssert.Contains(SettingsWindow.BuildCardLine(opened, "StarRail", false, pl), opened.Uid);
                 StringAssert.Contains(SettingsWindow.BuildCardLine(opened with { Source = UidSource.Remembered, ReadOutcome = null }, "StarRail", false, pl), opened.Uid);
@@ -304,8 +279,6 @@ namespace GI_Test
                     SettingsWindow.BuildCardLine(NoUid(UidReadOutcome.NoReader), "ZZZ", false, en));
             });
         }
-
-        // ── the Characters header ─────────────────────────────────────────
 
         private static (CharacterOverviewView View, Border Host) Hero(string lang = "pl-PL")
         {
@@ -377,7 +350,6 @@ namespace GI_Test
                     GameSource = () => "StarRail", PackSource = () => null, PackReady = () => true, FetchImages = false,
                     BuildCardSource = showNote => { opened++; showNote("line"); return Task.CompletedTask; },
                 };
-                // As in Settings: the app palette, the control styles and the strings come from the host.
                 var host = new Border();
                 host.Resources.MergedDictionaries.Add(Dictionary("Themes/Palette.Light.xaml"));
                 host.Resources.MergedDictionaries.Add(Dictionary("Resources/ModernStyles.xaml"));
@@ -398,7 +370,6 @@ namespace GI_Test
                 Assert.AreEqual(1, opened);
                 Assert.AreEqual("line", ((TextBlock)first.FindName("BuildCardNote")).Text);
 
-                // Another character: a new page, the same line under its buttons.
                 var list = (ListBox)page.FindName("CharacterList");
                 var shownName = ((CharacterOverviewViewModel)first.DataContext).Name;
                 list.SelectedItem = list.Items.Cast<CharacterListItem>().First(i => i.Name != shownName);
@@ -410,7 +381,6 @@ namespace GI_Test
                 Assert.AreEqual("line", note.Text);
                 Assert.AreEqual(Visibility.Visible, ((Button)second.FindName("BuildCardButton")).Visibility);
 
-                // A theme change redraws the page through the same path: the button and the line stay.
                 page.UsePalette(dark: true);
                 DoEvents();
                 var redrawn = (CharacterOverviewView)overview.Content;

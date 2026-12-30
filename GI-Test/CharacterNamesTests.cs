@@ -7,10 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test;
 
-/// <summary>
-/// Character names are proper names: the pack's machine translations ("Brzytwa" for Razor,
-/// "Świetlik" for Firefly) must never replace them. Only the protagonist title gets a Polish gloss.
-/// </summary>
+// Keep proper names like Razor and Firefly in English. Only the protagonist title gets a Polish gloss.
 [TestClass]
 public class CharacterNamesTests
 {

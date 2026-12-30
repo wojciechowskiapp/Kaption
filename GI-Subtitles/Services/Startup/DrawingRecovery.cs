@@ -3,12 +3,8 @@ using System.Collections.Generic;
 
 namespace GI_Subtitles.Services.Startup
 {
-    /// <summary>
-    /// Windows can stop drawing a process's windows for good (KAPTION-DESKTOP-8/9): WPF's render thread ends, the overlay keeps
-    /// its last line on the game and every new window is empty. Nothing in the same process brings it back, software
-    /// drawing included; a new process draws at once (tried, .plan/in-progress/APP-WINDOWS-TROUBLE.md). So Kaption starts
-    /// itself again, once: the copy it starts carries <see cref="StartupArguments.DrawingStopped"/> and only tells the player.
-    /// </summary>
+    // Once WPF's render thread dies, even software drawing leaves new windows blank and the last subtitle frozen.
+    // Restart once with DrawingStopped to prevent a loop.
     public sealed class DrawingRecovery
     {
         // UCEERR_RENDERTHREADFAILURE (dotnet/wpf, wgx_error.h).
@@ -19,10 +15,6 @@ namespace GI_Subtitles.Services.Startup
         private readonly Func<bool> _tray;
         private readonly bool _secondTime;
 
-        /// <param name="args">What this copy was started with.</param>
-        /// <param name="startAgain">Starts a copy with these arguments and closes this one; false when it could not be started.</param>
-        /// <param name="tellPlayer">Kaption stays as it is: say so.</param>
-        /// <param name="tray">The new copy opens no app window.</param>
         public DrawingRecovery(IEnumerable<string> args, Func<string, Exception, bool> startAgain, Action<Exception> tellPlayer,
             Func<bool> tray = null)
         {
@@ -32,10 +24,9 @@ namespace GI_Subtitles.Services.Startup
             _tray = tray;
         }
 
-        /// <summary>This copy's windows have stopped for good.</summary>
         public bool Stopped { get; private set; }
 
-        /// <summary>True when <paramref name="error"/> is this fault, dealt with here; one fault throws from every window.</summary>
+        // A single rendering failure can surface in every window.
         public bool Handle(Exception error)
         {
             if (!IsDrawingStopped(error)) return false;
@@ -45,11 +36,8 @@ namespace GI_Subtitles.Services.Startup
             return true;
         }
 
-        /// <summary>
-        /// The code, or MediaContext.NotifyPartitionIsZombie (dotnet/wpf 11.0.1), which says the same thing as a plain
-        /// OutOfMemoryException or InvalidOperationException: only the method that threw tells those apart. Called through
-        /// NotifySyncChannelMessage it is about a picture drawn off screen, which gets a new connection by itself.
-        /// </summary>
+        // NotifyPartitionIsZombie can throw ordinary memory or operation exceptions. Check the throwing method.
+        // NotifySyncChannelMessage indicates offscreen drawing, which reconnects automatically.
         private static bool IsDrawingStopped(Exception error) =>
             error != null && (error.HResult == RenderThreadFailure
                 || (error is OutOfMemoryException or InvalidOperationException

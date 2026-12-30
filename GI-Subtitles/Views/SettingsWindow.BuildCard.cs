@@ -16,43 +16,27 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// "Karta buildu": Start's Skróty tile and the Characters header open the build card maker on kaption.one with the
-    /// player's UID, read off the game screen (Services/Cards/UidReader) or remembered from the last read. No message
-    /// box: one quiet line under the entry while it reads, then with which UID the page opened, or that none could be read
-    /// (the page then asks for it) or that the text reader is still loading. Start › Zaawansowane shows what is remembered and forgets it.
-    /// </summary>
+    // The build page uses a screen reading or the last saved UID.
+    // Players can review and forget it in Privacy.
     public partial class SettingsWindow
     {
         private bool _buildCardBusy;
 
-        /// <summary>Opens a URL in the browser; tests put a recorder here.</summary>
         internal Action<string> OpenUrl { get; set; } = OpenUrlInBrowser;
 
-        /// <summary>Reads the selected game's UID off the screen; tests replace the screen and the reader.</summary>
         internal Func<string, Task<UidReadResult>> ReadUidFromScreen { get; set; }
 
-        /// <summary>
-        /// The screen read under the app's own reader: the game, the text reader (null while it is not ready), the screen
-        /// rectangles to black out and the time budget go in, the result comes back. Tests put a recorder here.
-        /// </summary>
         internal Func<string, PaddleOCRSharp.PaddleOCREngine, IReadOnlyList<System.Drawing.Rectangle>, TimeSpan, UidReadResult> ReadGameScreen { get; set; }
             = (game, reader, exclude, budget) => UidReader.ReadFromGame(game, reader, exclude, budget);
 
-        /// <summary>
-        /// Where Kaption draws over the game besides this window, in screen pixels: the subtitle panel while it shows and
-        /// the Ctrl+Q popup while it is open. MainWindow sets this; the UID read blacks them out with this window.
-        /// </summary>
+        // Mask overlay bounds in physical screen pixels along with this window.
         internal Func<IReadOnlyList<System.Drawing.Rectangle>> OverlayScreenAreas { get; set; }
 
-        private async void BuildCard_Click(object sender, RoutedEventArgs e) => await OpenBuildCardAsync(ShowStartBuildCardNote);
+        private async void OpenBuildCardFromStart() => await OpenBuildCardAsync(ShowStartBuildCardNote);
 
         Task ICharacterPageHost.OpenBuildCardAsync(Action<string> showNote) => OpenBuildCardAsync(showNote);
 
-        /// <summary>
-        /// Opens the maker for the selected game. <paramref name="showNote"/> gets the line to show under the entry, or
-        /// null to hide it. A second click while the first one still reads is ignored.
-        /// </summary>
+        // Ignore repeat clicks while reading the UID.
         internal async Task OpenBuildCardAsync(Action<string> showNote)
         {
             if (_buildCardBusy) return;
@@ -88,17 +72,12 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// The line under the entry once the page is open: with a UID, which one and where to forget a misread one, since it
-        /// is kept for the next time. When the text reader was not
-        /// ready because it is still loading, that is what the line says (after a failed start the plain line is the true
-        /// one). Otherwise the plain line, which for Star Rail and ZZZ adds that those games show the UID in their menu.
-        /// Static so the tests run the app's own choice.
-        /// </summary>
+        // Tell players which UID was saved and how to forget it.
+        // Star Rail and ZZZ show the UID in their menus.
         internal static string BuildCardLine(BuildCardTarget target, string gameId, bool readerFailed, Func<string, string, string> L)
         {
             if (target.Uid != null)
-                return string.Format(CultureInfo.CurrentCulture, L("card_Opened_Format", "Opened with UID {0}. Not yours? Forget it on Start, under Advanced."), target.Uid);
+                return string.Format(CultureInfo.CurrentCulture, L("card_Opened_Format", "Opened with UID {0}. Not yours? Forget it under More › Help › Privacy."), target.Uid);
             if (target.ReadOutcome == UidReadOutcome.NoReader && !readerFailed)
                 return L("card_Reader_Loading", "The text reader is still loading. Try again in a moment.");
             string line = L("card_Uid_NotRead", "Couldn't read the UID from the game screen. Type it on the page.");
@@ -110,11 +89,8 @@ namespace GI_Subtitles.Views
         // The page's language follows the strings in use, like the Characters page's own link.
         private string SiteLanguage() => TryFindResource("Char_SiteLocale") as string ?? UiLanguage.Current;
 
-        /// <summary>
-        /// The app's reader: the shared engine once it is ready. Kaption's own windows over the game are blacked out of the
-        /// capture (this one, the subtitle panel, the Ctrl+Q popup), and while translating the read gets the longer budget,
-        /// because the dialogue pass under way when the click came may still hold the reader.
-        /// </summary>
+        // Allow more time during translation
+        // because a dialogue pass may still hold the shared reader.
         private Task<UidReadResult> ReadUidOffTheScreenAsync(string game)
         {
             var reader = Engine == EngineStatus.Ready ? engine : null;
@@ -133,7 +109,6 @@ namespace GI_Subtitles.Views
             });
         }
 
-        /// <summary>This window's rectangle and the overlay's (the subtitle panel, the Ctrl+Q popup), in one list.</summary>
         private IReadOnlyList<System.Drawing.Rectangle> CaptureExclusions()
         {
             var areas = new List<System.Drawing.Rectangle>(OwnWindowArea());
@@ -158,7 +133,7 @@ namespace GI_Subtitles.Views
         [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr hWnd, out WindowBounds rect);
 
-        /// <summary>This window in screen pixels when it is on screen (it may sit over the game's corner).</summary>
+        // Include this window in the mask because it can cover the UID.
         private IReadOnlyList<System.Drawing.Rectangle> OwnWindowArea()
         {
             try
@@ -175,7 +150,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The line under the Start tile: reading, the UID could not be read, or nothing (null).</summary>
         private void ShowStartBuildCardNote(string text)
         {
             if (BuildCardNote == null) return;
@@ -183,15 +157,10 @@ namespace GI_Subtitles.Views
             BuildCardNote.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        // ── Start › Zaawansowane: what is remembered, and "Zapomnij UID" ──
-
         private void RefreshBuildCardMemory() =>
             ApplyBuildCardMemoryTo(FindName, BuildCardMemory.All(), L, CultureInfo.CurrentUICulture, BuildCardMemory.RemovalOwed);
 
-        /// <summary>
-        /// Fills the build card row under Start › Zaawansowane: the remembered UIDs by game, and "Zapomnij UID" enabled
-        /// only when there is one, or when an earlier removal is still owed (then the line says so). Static so the render tests run the app's code.
-        /// </summary>
+        // Keep removal available after a failed attempt even if there is no visible UID.
         internal static void ApplyBuildCardMemoryTo(Func<string, object> find, IReadOnlyList<(string GameId, string Uid)> remembered,
             Func<string, string, string> L, CultureInfo culture, bool removalOwed = false)
         {

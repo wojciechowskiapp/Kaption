@@ -9,11 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The stamina timer's rules without a screen: the clock (the site's timer maths, case
-    /// for case), what text counts as a value, when a value read off the screen is believed, the one notice per fill,
-    /// the stored reading, the link to the site's timer and the Start card's texts in both languages.
-    /// </summary>
+    // Timer cases follow the site's stamina calculator.
     [TestClass]
     public class StaminaLogicTests
     {
@@ -24,8 +20,6 @@ namespace GI_Test
 
         private static StaminaReading At(int value, double nextIn = 480) => new(value, T0, nextIn);
         private static string En(string key, string fallback) => fallback;
-
-        // ── the clock ────────────────────────────────────────────────────
 
         [TestMethod]
         public void Clock_ReachesAValueOnePointPerInterval_TheFirstAfterTheCountdown()
@@ -69,8 +63,6 @@ namespace GI_Test
             Assert.AreEqual(240.0, StaminaClock.UnknownPhase(Resin));
         }
 
-        // ── what text is a value ─────────────────────────────────────────
-
         [TestMethod]
         [DataRow("121/200", 121)]
         [DataRow("93 / 200", 93)]
@@ -101,9 +93,9 @@ namespace GI_Test
         [DataRow("12l/200")]
         [DataRow("121l200")]
         [DataRow("1211200")]               // the slash read as a one
-        [DataRow("12121/200")]             // five digits
+        [DataRow("12121/200")]
         [DataRow("2001/200")]              // over what a player can hold
-        [DataRow("C121/200")]              // something before the number
+        [DataRow("C121/200")]
         [DataRow("121/200/3")]             // only the button or the divider may follow the cap
         [DataRow("121/200O")]              // 121/2000 with its last zero read as a letter
         [DataRow("121/200 0")]             // the cap going on after a space
@@ -123,8 +115,6 @@ namespace GI_Test
             Assert.IsFalse(StaminaTextParser.TryParse("121/200", Power, out _), "another game's cap");
             Assert.IsFalse(StaminaTextParser.TryParse("121/200", null, out _));
         }
-
-        // ── when a value is believed ─────────────────────────────────────
 
         private static StaminaTracker Tracker(StaminaReading known = null) => new(Resin, 2, 3, TimeSpan.FromSeconds(12), known);
 
@@ -167,7 +157,7 @@ namespace GI_Test
             Assert.AreEqual(StaminaVerdict.Waiting, t.Offer(180, T0.AddSeconds(63)));
             Assert.AreEqual(StaminaVerdict.Accepted, t.Offer(180, T0.AddSeconds(66)));
 
-            // One point more than expected is the unknown moment within the interval, not a refill: two samples.
+            // An unknown point within the regeneration interval allows one extra point. Confirm with two samples.
             StaminaTracker u = Tracker(known);
             Assert.AreEqual(160, StaminaClock.ValueAt(Resin, known, T0.AddSeconds(200)));
             Assert.AreEqual(StaminaVerdict.Waiting, u.Offer(161, T0.AddSeconds(200)));
@@ -188,14 +178,12 @@ namespace GI_Test
             Assert.AreEqual(StaminaChange.Corrected, t.LastChange);
             Assert.AreEqual(T0.AddSeconds(106), t.LastSeenAt);
 
-            // A single look that shows one more and is gone again was a misread: the timer does not move.
             StaminaTracker u = Tracker(known);
             Assert.AreEqual(StaminaVerdict.AsExpected, u.Offer(160, T0.AddSeconds(100)));
             Assert.AreEqual(StaminaVerdict.Waiting, u.Offer(161, T0.AddSeconds(103)));
             Assert.AreEqual(StaminaVerdict.AsExpected, u.Offer(160, T0.AddSeconds(106)));
             Assert.AreEqual(known, u.Reading);
             Assert.AreEqual(StaminaChange.None, u.LastChange);
-            // Not past the cap, and not across a long gap.
             StaminaTracker full = Tracker(new StaminaReading(200, T0, 240));
             Assert.AreEqual(StaminaVerdict.AsExpected, full.Offer(200, T0.AddSeconds(3)));
             Assert.AreEqual(StaminaVerdict.Waiting, full.Offer(201, T0.AddSeconds(6)));
@@ -211,7 +199,6 @@ namespace GI_Test
             Assert.AreEqual(StaminaVerdict.Waiting, t.Offer(182, T0.AddSeconds(66)));
             Assert.AreEqual(StaminaVerdict.Waiting, t.Offer(183, T0.AddSeconds(69)));
             Assert.AreEqual(160, t.Reading.Value);
-            // A value going down in between starts again too.
             Assert.AreEqual(StaminaVerdict.Waiting, t.Offer(182, T0.AddSeconds(72)));
             Assert.AreEqual(160, t.Reading.Value);
             // One point arriving while a refill is being confirmed is fine: 180, 181, 181.
@@ -237,15 +224,13 @@ namespace GI_Test
             t.Offer(121, T0.AddSeconds(63));
             Assert.AreEqual(StaminaChange.Corrected, t.LastChange, "one point off: the same fill");
 
-            // One point under what the timer expected is the same thing the other way round (the timer ran from an
-            // unknown moment within the interval), not spending: nothing costs one point.
+            // Nothing costs a single point. One less than expected may reflect the unknown start of the interval.
             StaminaTracker u = Tracker(new StaminaReading(190, T0, 240));
             DateTimeOffset later = T0.AddMinutes(52);
             Assert.AreEqual(197, StaminaClock.ValueAt(Resin, u.Reading, later));
             Assert.AreEqual(StaminaVerdict.Waiting, u.Offer(196, later));
             Assert.AreEqual(StaminaVerdict.Accepted, u.Offer(196, later.AddSeconds(3)));
             Assert.AreEqual(StaminaChange.Corrected, u.LastChange);
-            // Two under is spending.
             StaminaTracker v = Tracker(new StaminaReading(190, T0, 240));
             v.Offer(195, later);
             v.Offer(195, later.AddSeconds(3));
@@ -259,8 +244,6 @@ namespace GI_Test
             Assert.AreEqual(StaminaVerdict.AsExpected, t.Offer(200, T0.AddDays(3)), "filled up while away");
             Assert.AreEqual(10, t.Reading.Value, "the reading the timer runs from is unchanged");
         }
-
-        // ── one notice per fill ──────────────────────────────────────────
 
         [TestMethod]
         public void Notice_ArmsOnlyWithMoreThanTheLeadLeft_AndShowsOnceWhenDue()
@@ -317,8 +300,6 @@ namespace GI_Test
             });
         }
 
-        // ── storage, link, card ──────────────────────────────────────────
-
         [TestMethod]
         public void StoredReading_RoundTrips_AndABrokenOneIsNoReading()
         {
@@ -338,12 +319,11 @@ namespace GI_Test
             Assert.AreEqual("https://kaption.one/tools/stamina-timer/genshin-impact/", StaminaLinks.TimerUrl(genshin, "en-US"));
             Assert.AreEqual("https://kaption.one/pl/narzedzia/licznik-energii/genshin-impact/#v=143&t=1794225600&n=187",
                 StaminaLinks.TimerUrl(genshin, "pl-PL", r));
-            // Nothing of the reading is in the path or the query: only the part a browser keeps to itself.
+            // Keep readings in the URL fragment so the browser never sends them to the server.
             var uri = new Uri(StaminaLinks.TimerUrl(genshin, "en-US", r));
             Assert.AreEqual(string.Empty, uri.Query);
             Assert.AreEqual("#v=143&t=1794225600&n=187", uri.Fragment);
             Assert.IsNull(StaminaLinks.TimerUrl(new GameManifest { Id = "x", GameId = "X" }, "en-US", r));
-            // The number seen to agree later than the reading goes along; an earlier or equal moment adds nothing.
             StringAssert.EndsWith(StaminaLinks.TimerUrl(genshin, "en-US", r, r.At.AddHours(5)), "#v=143&t=1794225600&n=187&s=1794243600");
             StringAssert.EndsWith(StaminaLinks.TimerUrl(genshin, "en-US", r, r.At), "#v=143&t=1794225600&n=187");
             StringAssert.EndsWith(StaminaLinks.TimerUrl(genshin, "en-US", r, r.At.AddHours(-1)), "#v=143&t=1794225600&n=187");
@@ -384,8 +364,7 @@ namespace GI_Test
             StaminaCardView fresh = StaminaCardModel.Build(genshin, true, true, lead, reading, null, T0.AddSeconds(20), "en-US", En, culture);
             Assert.AreEqual("Read from the game just now.", fresh.Fresh);
 
-            // The number seen again later, as the timer expected: "read" follows the sighting, the timer does not move.
-            // A full pool seen at 23:00 still filled when it filled.
+            // A confirming sighting updates the read time without shifting when the pool filled.
             StaminaCardView seen = StaminaCardModel.Build(genshin, true, true, lead, reading, T0.AddMinutes(18), T0.AddMinutes(20), "en-US", En, culture);
             Assert.AreEqual("Read from the game 2 min ago.", seen.Fresh);
             StringAssert.EndsWith(seen.TimerUrl, "&n=240&s=" + T0.AddMinutes(18).ToUnixTimeSeconds());
@@ -436,7 +415,6 @@ namespace GI_Test
                     {
                         string text = host.TryFindResource(key) as string;
                         Assert.IsFalse(string.IsNullOrWhiteSpace(text), $"{lang}: {key}");
-                        // The words a player must never read here.
                         foreach (string banned in new[] { "OCR", "AI", "model" })
                             Assert.IsFalse(text.Split(' ', '.', ',', ':').Contains(banned), $"{lang}: {key} says {banned}");
                     }

@@ -11,12 +11,11 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test;
 
-/// <summary>The first-visit card on Characters, for whom and how often. The one on Learn: StudyLessonTests.</summary>
 [TestClass]
 [DoNotParallelize] // builds the real windows
 public class PageIntroTests
 {
-    // Without this a tip the player has read or closed greets them every evening, or lands between them and a build.
+    // A dismissed tip must not return on every visit or interrupt a build.
     [TestMethod]
     [DataRow("EnterDone", DisplayName = "the setup's last step")]
     [DataRow("OnClosing", DisplayName = "the setup closed early")]
@@ -64,7 +63,7 @@ public class PageIntroTests
         });
     }
 
-    /// <summary>The real setup window, with the settings it writes put back.</summary>
+    // Restore settings written by the real setup window.
     private static void FinishFirstSetup(string how)
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;

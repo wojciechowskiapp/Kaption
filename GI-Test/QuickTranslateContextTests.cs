@@ -10,7 +10,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The Ctrl+Q popup's one view: the recognised character's strip, the inline page, and Esc.</summary>
     [TestClass]
     public class QuickTranslateContextTests
     {

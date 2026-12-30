@@ -14,10 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.IO;
 using System.Threading.Tasks;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Window;
 using System.Net.Http;
-using System.Windows.Forms;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.StartPanel;
 using System.Collections.ObjectModel;
 using PaddleOCRSharp;
 using System.Drawing;
@@ -37,83 +34,49 @@ using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Translation;
 using GI_Subtitles.Common;
 using GI_Subtitles.Core.Logging;
+using GI_Subtitles.Core.Monitors;
+using GI_Subtitles.Services.Validation;
 using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Startup;
 using GI_Subtitles.Services.Usage;
 using static GI_Subtitles.Core.Config.Config;
-// Explicit alias: PaddleOCRSharp also exports a `Logger`, so a bare `Logger` is ambiguous here.
+// PaddleOCRSharp also defines Logger.
 using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// SettingsWindow.xaml interaction logic
-    /// </summary>
     public partial class SettingsWindow : Window
     {
         string Game = Config.Get<string>("Game") ?? "Genshin";
-        // Read the OCR source language from config (persisted by the Dashboard's
-        // InputLanguageCombo). Default "EN" — the English PaddleOCR model is the
-        // one every build ships by default.
+        // Every build ships the English OCR model.
         string InputLanguage = Config.Get("Input", "EN") ?? "EN";
-        // Read the translation-target language from config (persisted by the
-        // Dashboard's OutputLanguageCombo). Default "PL" matches the Polish
-        // localisation that's the headline target for v2.0.
         string OutputLanguage = Config.Get("Output", "PL") ?? "PL";
-        string OutputLanguage2 = null;
-        private const int MaxRetries = 1; // Maximum number of retries
-        // Net8 migration: SocketsHttpHandler with PooledConnectionLifetime +
-        // HTTP/2 multiplexing + Brotli. Same rationale as KaptionApiClient.
-        private static readonly HttpClient client = new HttpClient(new SocketsHttpHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            EnableMultipleHttp2Connections = true,
-        }) { Timeout = TimeSpan.FromSeconds(30) };
         public Dictionary<string, string> contentDict = new Dictionary<string, string>();
 
-        // File protection: machine-bound AES-256 encryption for proprietary data.
-        // The factory chooses between the legacy embedded-AppSecret service and
-        // the server-issued-key service per Config["UseServerFileProtectionKey"]
-        // — see FileProtectionFactory for the selection rules.
+        // FileProtectionFactory selects the key source for machine-bound AES-256 files.
         private readonly IFileProtectionService _protectionService = FileProtectionFactory.Create();
         private readonly FileProtectionHelper _protectionHelper;
 
-        readonly Dictionary<string, string> OutputLanguages = new Dictionary<string, string>() { { "简体中文", "CHS" }, { "English", "EN" }, { "日本語", "JP" }, { "繁體中文", "CHT" }, { "Deutsch", "DE" }, { "Español", "ES" }, { "Français", "FR" }, { "Bahasa Indonesia", "ID" }, { "한국어", "KR" }, { "Português", "PT" }, { "Русский", "RU" }, { "ไทย", "TH" }, { "Tiếng Việt", "VI" }, { "Polski", "PL" } };
         readonly Dictionary<string, string> InputLanguages = new Dictionary<string, string>()
             {
                 { "简体中文", "CHS"},
                 { "English", "EN"},
                 { "日本語", "JP"}
             };
-        // Display name → canonical Config["Game"] tag, derived from
-        // GameRegionProfile so it can't drift from the region/pacing registry
-        // the way the hardcoded copy did.
-        //
-        // NOTE: this currently has no callers anywhere in the solution — it
-        // survives only because it's cheap and matches the InputLanguages /
-        // OutputLanguages fields next to it. If it's still unused the next time
-        // someone works in this file, delete it.
-        readonly Dictionary<string, string> GameDict =
-            Services.Detection.GameRegionProfile.RegisteredProfiles
-                .ToDictionary(p => p.DisplayName ?? p.GameId, p => p.GameId);
         readonly Stopwatch sw = new Stopwatch();
         readonly static string dataDir = Services.Data.GameDataPaths.Root;
-        readonly string outpath = Path.Combine(dataDir, "out");
         public PaddleOCREngine engine;
         private readonly object _engineLoadLock = new object();
         double Scale = 1;
         INotifyIcon notifyIcon;
         private readonly string _version;
-        // Windows API functions for registering and unregistering hotkeys
         [DllImport("user32.dll")]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
         [DllImport("user32.dll")]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        // Hotkey constants
         private const int HOTKEY_ID_1 = 9000;
         private const int HOTKEY_ID_2 = 9001;
         private const int HOTKEY_ID_3 = 9002;
@@ -130,8 +93,19 @@ namespace GI_Subtitles.Views
         private ObservableCollection<HotkeyViewModel> _hotkeys;
         private bool REAL_CLOSE = false;
         public OptimizedMatcher Matcher;
-        internal bool IsMatcherReady => Matcher?.Loaded == true && Matcher.EntryCount > 0 && !LocalReaderMismatch;
+        private readonly string _startedGame;
+        private bool MatchesLoadedGame(string game) =>
+            !Shell.GameSwitchHold.AwaitsRestart(LoadedGame?.Invoke() ?? _startedGame, game);
+
+        /// <summary>The subtitles of the game Kaption was started for, also while another game waits for a restart.</summary>
+        internal bool LoadedMatcherReady => Matcher?.Loaded == true && Matcher.EntryCount > 0 && !LocalReaderMismatch
+            && MatchesLoadedGame(_appliedSelection.Game);
+
+        internal bool IsMatcherReady => LoadedMatcherReady && MatchesLoadedGame(Game);
         private bool _translationRestartPending;
+
+        /// <summary>Another game was chosen: reading ends, without the pause a player's own stop asks for.</summary>
+        internal Action OnLeaveGame { get; set; }
 
         private void MarkTranslationRestartPending()
         {
@@ -148,108 +122,62 @@ namespace GI_Subtitles.Views
         }
 
         public Services.Translation.IGameDialogueContext ContextEngine;
-        // Used to suppress initial UILangSelector SelectionChanged events triggered by XAML default selection
+        // Used to suppress initial UILangSelector SelectionChanged
+        // events triggered by XAML default selection
         private bool _uiLangInitialized = false;
 
-        // Dashboard action delegates — MainWindow subscribes to these
         public Action OnToggleOCR;
         public Action OnSelectRegion;
         public Action OnShowRegion;
         public Action OnToggleSubtitles;
         public Action OnOpenSetupWizard;
-        /// <summary>Invoked after code paths that change the capture region
-        /// via Config.Set (auto-detect, wizard completion). MainWindow wires
-        /// this to clear the overlap session-override and surface a warning
-        /// dialog if the new region overlaps the overlay position. Nullable
-        /// because callers in pre-MainWindow startup paths may fire before
-        /// the delegate is wired.</summary>
+        // A new region invalidates the overlap override.
+        // Startup can run before MainWindow subscribes.
         public Action OnCaptureRegionUserChanged;
 
-        /// <summary>Invoked after the user commits a value that changes the
-        /// subtitle overlay's size or vertical position — MaxOverlayHeight,
-        /// MaxOverlayWidth, Pad (vertical/horizontal). MainWindow wires this
-        /// to the overlap validator so editing the overlay into a region
-        /// surfaces the same warning as editing the region itself. Fires on
-        /// LostFocus (not on slider-drag ticks) so sliders don't spam the
-        /// dialog during drag.</summary>
+        // Recheck overlap on focus loss so dragging a slider cannot open repeated dialogs.
         public Action OnOverlaySizeUserChanged;
-        // Dashboard state queries — MainWindow sets these
         public Func<bool> IsOcrRunning;
         /// <summary>The game watcher's last probe: null before the first one.</summary>
         public Func<bool?> IsGameRunning;
         public Func<bool> IsSubtitleVisible;
         public Func<bool> IsEngineReady;
 
-        /// <summary>Invoked by the Dashboard when the user clicks "Retry" on the
-        /// engine-load failure banner. The handler (wired in MainWindow) reruns
-        /// the background engine init with the existing Config settings. If
-        /// <c>forceCpu</c> is <c>true</c> it first flips <c>UseGpuOcr=false</c>
-        /// so a broken DirectML install doesn't re-fail the same way.</summary>
+        // A CPU retry disables GPU OCR first to avoid repeating the same DirectML failure.
         public Action<bool> OnRetryEngineLoad;
 
-        // ── Engine status (L vs R design) ─────────────────────
-        // Engine init happens on a background Task.Run kicked off from
-        // MainWindow_Loaded. The Dashboard + overlay both need to know where
-        // it's at: amber "Loading" while the ONNX sessions spin up, green
-        // "Ready" once inference is live, red "Failed" on a DirectML/model
-        // error. The flag is backed by a volatile int (enum-int round-trip
-        // is lossless; C# rejects enum-typed volatile) so cross-thread reads
-        // see the current value without a lock.
+        // Background initialization publishes status to the dashboard
+        // and overlay through a volatile field.
         public enum EngineStatus
         {
-            /// <summary>Background init still running. The Start button stays
-            /// disabled and the Dashboard shows an amber "Loading…" pill.</summary>
             Loading,
-            /// <summary>Engine's InferenceSessions are live and OCR can run.</summary>
             Ready,
-            /// <summary>Init threw — DirectML missing, model file corrupt, etc.
-            /// Dashboard shows a retry/CPU-fallback banner and Start stays
-            /// blocked by <see cref="MainWindow.TryGateEngineReady"/>.</summary>
             Failed,
         }
 
         private volatile int _engineStatus = (int)EngineStatus.Loading;
 
-        /// <summary>Current engine-init progress state. Safe to read from any
-        /// thread.</summary>
         public EngineStatus Engine => (EngineStatus)_engineStatus;
 
-        /// <summary>Last exception thrown by engine init. Populated only when
-        /// <see cref="Engine"/> is <see cref="EngineStatus.Failed"/>; read by
-        /// the Dashboard banner to surface a short technical-details line.
-        /// Volatile via the enclosing property lock isn't needed here — the
-        /// event fires AFTER the field is assigned, and subscribers run on
-        /// the UI thread (<see cref="SetEngineStatus"/> marshals).</summary>
+        // Assign the error before notifying UI subscribers and clear it on a successful retry.
         public Exception LastEngineError { get; private set; }
 
-        /// <summary>Fires on the UI thread whenever <see cref="Engine"/>
-        /// changes. MainWindow subscribes to flip the overlay loading hint;
-        /// SettingsWindow handles it internally to refresh the Dashboard.</summary>
+        // Subscribers run on the UI thread.
         public event EventHandler EngineStatusChanged;
 
-        /// <summary>Transition the engine status and marshal the event to
-        /// the UI thread. No-op when the new value matches the current one
-        /// so subscribers don't redraw on idempotent writes. The exception
-        /// argument is retained for the Failed state and cleared otherwise
-        /// — subscribers never see a stale error on a successful retry.</summary>
         public void SetEngineStatus(EngineStatus next, Exception error = null)
         {
             int prev = System.Threading.Interlocked.Exchange(ref _engineStatus, (int)next);
             LastEngineError = next == EngineStatus.Failed ? error : null;
             if (prev == (int)next) return;
 
-            void Fire() { try { EngineStatusChanged?.Invoke(this, EventArgs.Empty); } catch { /* subscriber bug — not ours */ } }
+            void Fire() { try { EngineStatusChanged?.Invoke(this, EventArgs.Empty); } catch { } }
             if (Dispatcher.CheckAccess()) Fire();
             else try { Dispatcher.BeginInvoke(new Action(Fire)); } catch (Exception ex) { Logger.Log.Warn($"EngineStatusChanged marshal failed: {ex.Message}"); }
         }
 
-        /// <summary>
-        /// Capture-region size for OCR warm-up, or null when no region is set
-        /// yet. DirectML compiles a fast path for only the first input shape a
-        /// session runs, so warming the shape this region actually produces is
-        /// what decides whether every later frame takes the fast or the slow
-        /// path (a DirectML shape bug).
-        /// </summary>
+        // DirectML optimizes only the first input shape.
+        // Warm up with the actual capture dimensions.
         private static OpenCvSharp.Size? GetConfiguredCaptureSize()
         {
             try
@@ -269,31 +197,25 @@ namespace GI_Subtitles.Views
 
         public SettingsWindow(string version, INotifyIcon notify, double scale = 1)
         {
+            _startedGame = Game;
             _protectionHelper = new FileProtectionHelper(_protectionService);
             _reloader = new TranslationReloader(RunReloadAsync);
             _version = version;
             InitializeComponent();
             InitGamePickers();
+            StartOnceCards.Changed += () => { CountSpotlight(); CountPcHint(); };
             RefreshPlayerChatPrivacy();
             Activated += (_, __) => RefreshPlayerChatPrivacy();
-            // Keep the Dashboard reactive to the initial dictionary sync kicked
-            // off from App.OnStartup. While it's running the Start button shows
-            // a "Downloading translations…" status and stays disabled; the moment
-            // the task finishes the button flips back to "Start". We also run
-            // UpdateDashboardStatus once at Loaded: the initial Idle→Downloading
-            // status change was fired by App.OnStartup BEFORE this window existed,
-            // so the subscription alone would miss the very first render. The
-            // explicit Loaded call closes that gap. Loaded is a non-reentrant
-            // routed event on a single Window instance, so no unsubscribe dance
-            // is needed.
+            EventHandler sayUnreadAgain = (_, _) => ShowTavernUnread(_tavernUnread); // its words are read out in the app's language
+            GI_Subtitles.Views.Shell.UiLanguage.Changed += sayUnreadAgain;
+            Closed += (_, _) => GI_Subtitles.Views.Shell.UiLanguage.Changed -= sayUnreadAgain;
+            // Startup sync can publish its first status before this window exists.
+            // Refresh again on Loaded.
             App.StartupStatusChanged += OnAppStartupStatusChanged;
-            // A restart request raised while a game was in front shows on the Start card, and its dialog opens the
-            // first time a Kaption window is in front again.
+            // Defer restart dialogs until Kaption regains focus
+            // so they cannot interrupt the game.
             AppRestartPrompt.Router.Changed += OnRestartRequestChanged;
             Activated += OnActivatedOwedRestartPrompt;
-            // Local engine-status event — SettingsWindow is both publisher
-            // and subscriber so the Dashboard pill flips the moment the
-            // background Task.Run in MainWindow completes/fails.
             EngineStatusChanged += OnEngineStatusChanged;
             Loaded += (_, __) =>
             {
@@ -306,12 +228,10 @@ namespace GI_Subtitles.Views
                 catch (Exception ex) { Logger.Log.Warn($"Initial Dashboard refresh failed: {ex.Message}"); }
             };
             Scale = scale;
-            // Load UI language from config (Polish or English)
-            // Normalized: a profile that still says zh-CN or ja-JP (ConfigMigrations v5 not yet run) reads as English.
+            // Profiles still set to zh-CN or ja-JP use English.
             string uiLang = GI_Subtitles.Views.Shell.UiLanguage.Normalize(Config.Get("UILang", "en-US"));
             ApplyLanguage(uiLang);
 
-            // Sync UI language selector without triggering extra logic
             try
             {
                 UILangSelector.SelectionChanged -= UILangSelector_SelectionChanged;
@@ -319,7 +239,6 @@ namespace GI_Subtitles.Views
                     .FirstOrDefault(i => i.Tag is string tag && tag == uiLang);
                 if (uiItem != null)
                 {
-                    // This may raise SelectionChanged again, but we will suppress it via _uiLangInitialized flag
                     UILangSelector.SelectedItem = uiItem;
                 }
                 UILangSelector.SelectionChanged += UILangSelector_SelectionChanged;
@@ -329,10 +248,6 @@ namespace GI_Subtitles.Views
                 Logger.Log.Error($"Failed to sync UI language selector: {ex.Message}");
             }
 
-            // Seed the visible Appearance-tab dropdown with the saved culture. Handler
-            // still early-outs on !_uiLangInitialized, but setting SelectedItem before
-            // the flag flips keeps the UI visibly in-sync from first paint and matches
-            // the hidden UILangSelector's initialization path.
             try
             {
                 if (UILangCombo != null)
@@ -351,42 +266,16 @@ namespace GI_Subtitles.Views
             {
                 Logger.Log.Error($"Failed to sync UI language combo: {ex.Message}");
             }
-            // From this point on, UILangSelector_SelectionChanged should start updating config
             _uiLangInitialized = true;
 
-            // Initialize window title with current language and version
             UpdateWindowTitle();
-            // Refresh prediction stats on Dashboard every 3 seconds
-            var statsTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(3)
-            };
-            statsTimer.Tick += (s, args) =>
-            {
-                if (DashPredictionStatus != null && ContextEngine?.IsLoaded == true)
-                {
-                    DashPredictionStatus.Text = ContextEngine.GetStats();
-                    DashPredictionStatus.Foreground = new SolidColorBrush(
-                        System.Windows.Media.Color.FromRgb(0x05, 0x96, 0x69));
-                }
-            };
-            statsTimer.Start();
-
             GameSelector.SelectionChanged += OnGameSelectorChanged;
-            InputSelector.SelectionChanged += OnInputSelectorChanged;
-            // OutputSelector uses multi-select with explicit confirm, handled by OutputSelector_SelectionChanged + OutputConfirmButton_Click
-            OutputSelector.SelectionChanged += OutputSelector_SelectionChanged;
-            Dictionary<string, string> InputNames = InputLanguages.ToDictionary(x => x.Value, x => x.Key);
-            Dictionary<string, string> OutputNames = OutputLanguages.ToDictionary(x => x.Value, x => x.Key);
             var item = GameSelector.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag?.ToString() == Game);
             if (item != null)
             {
                 GameSelector.SelectedItem = item;
             }
-            // Seed the visible input/output language combos from saved config.
-            // Detach handlers first so the programmatic SelectedItem assignments
-            // don't look like user-initiated changes (which would flip the
-            // "Restart to apply" hint on first paint).
+            // Ignore programmatic selections so first paint cannot trigger a restart prompt.
             try
             {
                 if (InputLanguageCombo != null)
@@ -413,49 +302,12 @@ namespace GI_Subtitles.Views
                     if (outputItem != null)
                         OutputLanguageCombo.SelectedItem = outputItem;
                     OutputLanguageCombo.SelectionChanged += OutputLanguageCombo_SelectionChanged;
-                    UpdateTranslationDirectionText(OutputLanguage);
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log.Error($"Failed to init OutputLanguageCombo: {ex.Message}");
             }
-            item = InputSelector.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Content.ToString() == InputNames[InputLanguage]);
-            if (item != null)
-            {
-                InputSelector.SelectedItem = item;
-            }
-            // Initialize output language selection (support up to 2 outputs)
-            var outputItems = OutputSelector.Items.Cast<ListBoxItem>().ToList();
-            if (OutputNames.TryGetValue(OutputLanguage, out var primaryName))
-            {
-                var primaryItem = outputItems.FirstOrDefault(i => i.Content.ToString() == primaryName);
-                if (primaryItem != null)
-                {
-                    primaryItem.IsSelected = true;
-                }
-            }
-            if (!string.IsNullOrEmpty(OutputLanguage2) && OutputNames.TryGetValue(OutputLanguage2, out var secondName))
-            {
-                var secondItem = outputItems.FirstOrDefault(i => i.Content.ToString() == secondName);
-                if (secondItem != null)
-                {
-                    secondItem.IsSelected = true;
-                }
-            }
-            DisplayLocalFileDates();
-            // Net10 (SYSLIB0014): ServicePointManager.SecurityProtocol setting
-            // no longer affects HttpClient on net5+. Removed. TLS 1.2+ is the
-            // default negotiation on net8/net10 SocketsHttpHandler + Windows
-            // Schannel. Keeping the old line was a no-op at best, and net10
-            // started flagging it as obsolete.
-            //
-            // A review fix: previously `ServerCertificateValidationCallback += (...) => true;`
-            // which disabled TLS validation process-wide. That MITM'd every subsequent
-            // KaptionApiClient/UpdateService/R2 call once SettingsWindow was constructed.
-            // Removed. If any legacy feature needs a self-signed mirror, scope the
-            // exception to a single HttpClientHandler bound to that hostname.
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3");
             if (contentDict.Count > 100)
             {
                 Status.Content = $"Loaded {contentDict.Count} key-values";
@@ -467,21 +319,11 @@ namespace GI_Subtitles.Views
             notifyIcon = notify;
             DataContext = this;
 
-            // Initialize hotkey list
             InitializeHotkeys();
             Logger.Log.Debug("InitializeHotkeys");
 
-            // Fire-and-forget: fetch admin announcements and render banners
-            // at the top of the Dashboard. Non-critical — failures are
-            // swallowed silently; the user still has a working Dashboard.
             _ = LoadAnnouncementsAsync();
-            // Bind button events. saveButton is kept in the tree (x:Name
-            // reference for legacy code paths) but Visibility=Collapsed --
-            // auto-save fires inline from HotkeyChip_PreviewKeyDown now, so
-            // an explicit Save click is no longer required.
-            saveButton.Click += SaveButton_Click;
             resetButton.Click += ResetButton_Click;
-            // Pad - set text and slider values
             int pad = Config.GetPad(DefaultPadVertical);
             int padHorizontal = Config.GetPadHorizontal(0);
             _suppressSliderUpdate = true;
@@ -491,14 +333,12 @@ namespace GI_Subtitles.Views
             PadHorizontalSlider.Value = Math.Max(PadHorizontalSlider.Minimum, Math.Min(PadHorizontalSlider.Maximum, padHorizontal));
             _suppressSliderUpdate = false;
 
-            // OCR Speed
             SeedOcrPacingBoxes();
             UiRefreshTextBox.Text = Config.Get<int>("UiRefreshInterval", 150).ToString();
             InitializeOcrModelSelector();
 
             ShowFrameBoxes();
 
-            // Display Zone settings
             int maxHeight = Config.Get<int>("MaxOverlayHeight", 0);
             int maxWidth = Config.Get<int>("MaxOverlayWidth", 900);
             _suppressSliderUpdate = true;
@@ -524,11 +364,10 @@ namespace GI_Subtitles.Views
             }
             AutoShrinkCheckBox.IsChecked = Config.Get<bool>("AutoShrinkText", true);
 
-            // Font settings
             int fontSize = Config.Get<int>("Size", 22);
             FontSizeSlider.Value = Math.Max(FontSizeSlider.Minimum, Math.Min(FontSizeSlider.Maximum, fontSize));
             FontSizeTextBox.Text = fontSize.ToString();
-            // 2.6: the saved face as the overlay reads it ("Segoe UI" from a 2.5 launch means the default face).
+            // A stored Segoe UI value can mean the default overlay face.
             string fontFamily = Services.Rendering.OverlayStyle.FromConfig().FontFamily;
             foreach (ComboBoxItem fontItem in FontFamilyComboBox.Items)
             {
@@ -536,44 +375,20 @@ namespace GI_Subtitles.Views
             }
             _suppressSliderUpdate = false;
 
-            // Boolean flags
-            EnableAnswerTranslationCheckBox.IsChecked = Config.Get("EnableAnswerTranslation", false);
             SyncCrashCheckBox();
             PlayerNameTextBox.Text = Config.Get<string>("PlayerName", "");
             InitializeQuickTranslateCard();
 
-            // Initialize logs tab
             InitializeLogTab();
 
-            // Initialize the Translations tab. Scan is deferred to when the
-            // tab is first shown so startup stays fast; we only wire up the
-            // placeholder summary here.
+            // Defer the inventory scan until the tab opens to keep startup quick.
             InitializeTranslationsTab();
 
-            // Theme, advanced sections, Start cards and status bar (SettingsWindow.Shell.cs).
             InitializeShell();
-        }
-
-        private void ResetLocation_Click(object sender, RoutedEventArgs e)
-        {
-            Config.Set("Pad", new int[] { -175, 0 });
-            _suppressSliderUpdate = true;
-            PadTextBox.Text = "-175";
-            PadHorizontalTextBox.Text = "0";
-            PadVerticalSlider.Value = -175;
-            PadHorizontalSlider.Value = 0;
-            _suppressSliderUpdate = false;
-            UpdateMainWindowPosition();
-        }
-
-        private void SecondRegion_Click(object sender, RoutedEventArgs e)
-        {
-            notifyIcon.ChooseRegion2();
         }
 
         private void UILangSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // Ignore initial SelectionChanged events fired during window construction
             if (!_uiLangInitialized)
             {
                 return;
@@ -581,25 +396,14 @@ namespace GI_Subtitles.Views
 
             if (UILangSelector.SelectedItem is ComboBoxItem item && item.Tag is string tag)
             {
-                // Delegate to unified language setter so that tray and config stay in sync
                 SetUILanguage(tag);
             }
         }
 
-        /// <summary>
-        /// Visible UI-language dropdown in the Appearance tab. Mirrors the hidden
-        /// <c>UILangSelector</c> combo — both funnel through <see cref="SetUILanguage"/>
-        /// so the tray menu, hotkey labels and the window title stay in lockstep.
-        /// After the user picks a new culture we offer an immediate restart, because
-        /// a handful of cached strings (DynamicResource bindings that resolved during
-        /// window construction, plus any RenderTransform/size values baked into the
-        /// layout) only refresh cleanly on a fresh process.
-        /// </summary>
         private void UILangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // Suppress the initial selection event that fires while we're still wiring
-            // up the window in the constructor — SetUILanguage would clobber the saved
-            // Config value with the default-selected combo entry otherwise.
+            // XAML raises SelectionChanged during construction.
+            // Do not overwrite the saved language with the default.
             if (!_uiLangInitialized)
             {
                 return;
@@ -613,12 +417,9 @@ namespace GI_Subtitles.Views
             string currentLang = Config.Get("UILang", "en-US");
             if (string.Equals(tag, currentLang, StringComparison.OrdinalIgnoreCase))
             {
-                // No-op — user reselected the culture already in effect.
                 return;
             }
 
-            // Apply live (best-effort: resource dictionaries swap immediately, so most
-            // DynamicResource bindings repaint without a restart).
             try
             {
                 SetUILanguage(tag);
@@ -628,12 +429,8 @@ namespace GI_Subtitles.Views
                 Logger.Log.Error($"UILangCombo: failed to apply '{tag}': {ex.Message}");
             }
 
-            // Offer a restart so any strings that were resolved once at window-build
-            // time (tab headers read as StaticResource in some styles, cached tooltips,
-            // etc.) get refreshed. If the user says no, the change persists across
-            // restarts anyway because SetUILanguage already wrote UILang to Config.
-            // Queued, not inline: the selection (and its dropdown) completes first, and a UI Automation
-            // Select call returns instead of blocking until the modal prompt is answered.
+            // Some strings are cached at construction.
+            // Queue the restart offer so the dropdown and UI Automation can finish.
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 try
@@ -653,24 +450,17 @@ namespace GI_Subtitles.Views
             }));
         }
 
-        /// <summary>
-        /// Set UI language from any caller (tray menu or settings window).
-        /// Keeps Config, resources, tray text, hotkeys and selector in sync.
-        /// </summary>
-        /// <param name="cultureTag">pl-PL or en-US; anything else is treated as en-US.</param>
+        // Unsupported cultures fall back to en-US.
         public void SetUILanguage(string cultureTag)
         {
             cultureTag = Shell.UiLanguage.Normalize(cultureTag);
             try
             {
-                // Temporarily suppress SelectionChanged side effects
                 _uiLangInitialized = false;
 
-                // Apply language resources and persist configuration
                 ApplyLanguage(cultureTag);
                 Config.Set("UILang", cultureTag);
 
-                // Sync combo box selection if it exists (even if hidden)
                 if (UILangSelector != null)
                 {
                     UILangSelector.SelectionChanged -= UILangSelector_SelectionChanged;
@@ -683,9 +473,7 @@ namespace GI_Subtitles.Views
                     UILangSelector.SelectionChanged += UILangSelector_SelectionChanged;
                 }
 
-                // Sync the visible Appearance-tab dropdown (introduced with pl-PL).
-                // Unsubscribe/resubscribe mirrors the hidden selector so the programmatic
-                // update doesn't round-trip back through the restart-prompt handler.
+                // A programmatic change must not prompt for a second restart.
                 if (UILangCombo != null)
                 {
                     UILangCombo.SelectionChanged -= UILangCombo_SelectionChanged;
@@ -698,28 +486,21 @@ namespace GI_Subtitles.Views
                     UILangCombo.SelectionChanged += UILangCombo_SelectionChanged;
                 }
 
-                // Refresh tray menu texts
                 if (notifyIcon != null)
                 {
                     notifyIcon.RefreshMenuTexts();
                 }
 
-                // Re-initialize hotkeys to update descriptions with new language
                 InitializeHotkeys();
 
-                // Update window title so that it reflects the new language
                 UpdateWindowTitle();
             }
             finally
             {
-                // Re-enable SelectionChanged handling
                 _uiLangInitialized = true;
             }
         }
 
-        /// <summary>
-        /// Update the Settings window title based on current language resources and version.
-        /// </summary>
         private void UpdateWindowTitle()
         {
             string page = L("App_Settings", "Settings");
@@ -729,7 +510,6 @@ namespace GI_Subtitles.Views
 
         private void ApplyLanguage(string cultureTag)
         {
-            // Optional: set the thread culture (if you need it elsewhere)
             try
             {
                 var culture = new CultureInfo(cultureTag);
@@ -738,29 +518,25 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex) { Logger.Log.Error($"Invalid culture '{cultureTag}': {ex.Message}"); }
 
-            // The strings live in the app's resources. A test that builds this window has no app: nothing to merge into.
+            // The strings live in the app's resources.
+            // A test that builds this window has no app: nothing to merge into.
             var appResources = System.Windows.Application.Current?.Resources;
             if (appResources == null) return;
 
-            // First remove the old language resources
             var oldLangs = appResources.MergedDictionaries
                 .Where(d => d.Source != null && d.Source.OriginalString.Contains("Resources/Strings"))
                 .ToList();
             foreach (var d in oldLangs)
                 appResources.MergedDictionaries.Remove(d);
 
-            // Merge the new language resources. Load en-US first as the BASE dictionary so
-            // that any keys missing from the selected locale fall back to English instead
-            // of rendering raw resource keys (WPF merged-dict lookup walks in reverse order,
-            // so the overlay culture wins when present and en-US fills every gap).
+            // WPF searches merged dictionaries in reverse.
+            // Load English first to fill gaps in the selected locale.
             var enBase = new ResourceDictionary
             {
                 Source = new Uri("pack://application:,,,/Resources/Strings.en-US.xaml", UriKind.Absolute)
             };
             appResources.MergedDictionaries.Add(enBase);
 
-            // Only layer a second dictionary on top when the requested culture is something
-            // other than en-US — loading en-US twice would be wasteful.
             if (!string.Equals(cultureTag, "en-US", StringComparison.OrdinalIgnoreCase))
             {
                 var rd = new ResourceDictionary();
@@ -770,7 +546,6 @@ namespace GI_Subtitles.Views
                         rd.Source = new Uri("pack://application:,,,/Resources/Strings.pl-PL.xaml", UriKind.Absolute);
                         break;
                     default:
-                        // Unknown culture — en-US base is already loaded, nothing to overlay.
                         rd = null;
                         break;
                 }
@@ -780,47 +555,65 @@ namespace GI_Subtitles.Views
                 }
             }
 
-            // Force refresh the bindings on the window
             this.InvalidateVisual();
         }
 
         public async Task Load()
         {
-            // App startup owns the update probe. Wait for it before bootstrap
-            // or matcher construction so no reader races an atomic TextMap swap.
             var over = _firstLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var initialSync = App.InitialSyncTask;
-            _loadAwaitedSync = initialSync;
-            if (initialSync != null)
-            {
-                try { await initialSync.ConfigureAwait(false); }
-                catch (Exception ex) { Logger.Log.Warn($"Initial language update failed (non-fatal): {ex.Message}"); }
-            }
-
-            // v2.0.0+: run the bootstrap orchestrator first so missing files
-            // (TextMap{Input}.json from GitHub, TextMap{Output}.gisub from R2)
-            // are fetched BEFORE CheckDataAsync tries to build a matcher.
-            // The previous flow bailed out silently on fresh installs
-            // (FileExists()==false → no matcher → infinite "Matcher not
-            // loaded yet" warnings).
+            var initialSync = _loadAwaitedSync = App.InitialSyncTask;
+            TranslationStackRequest installed = null;
+            (string Pack, string Dialogue) before = default;
             try
             {
-                await (FetchGameData ?? EnsureGameDataReadyAsync)();
-                await CheckDataAsync();
+                try
+                {
+                    var request = CreateStackRequest(renew: false, live: false, null, null);
+                    // Plain files of an old version are sealed by the load: beside a running sync that could undo its new pack.
+                    if (request.LocalPair == null && TranslationStackBuilder.FilesPresent(request) && HasLocalDialogueFiles(request.GameDirectory)
+                        && request.ProtectionHelper.FilesToMigrate(request.GameDirectory, request.OutputLanguage).Count == 0)
+                    {
+                        before = TranslationStackBuilder.FileStamps(request);
+                        installed = request;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Logger.Log.Warn($"The installed subtitles could not be checked, loading them after the sync: {ex.Message}");
+                }
+
+                // Installed subtitles start at once, whatever the network does.
+                // A newer pack takes their place while they run.
+                if (installed != null) await CheckDataAsync();
+                else
+                {
+                    await InitialSyncOverAsync(initialSync);
+                    await (FetchGameData ?? EnsureGameDataReadyAsync)();
+                    await CheckDataAsync();
+                }
             }
             finally
             {
                 over.TrySetResult();
+                if (!Dispatcher.HasShutdownStarted) _ = Dispatcher.BeginInvoke(new Action(TryReloadAfterStartupUpdate));
                 ShowPackUseSoon(); // The last index update can reach setup before the first load settles.
             }
+            if (installed == null) return;
+            await InitialSyncOverAsync(initialSync);
+            await (FetchGameData ?? EnsureGameDataReadyAsync)();
+            if (!MatchesStackSelection(installed) || TranslationStackBuilder.FileStamps(installed) is var now && now == before) return;
+            await ReloadTranslationAsync(now.Dialogue == before.Dialogue ? TranslationReloadScope.Pack : TranslationReloadScope.PackAndDialogue,
+                "the start's check brought newer files");
         }
 
-        /// <summary>
-        /// First-run bootstrap hook. Idempotent: a cached install sees this
-        /// resolve instantly (everything already on disk). Never throws —
-        /// surfaces failures via the status bar + log. Runs before the
-        /// matcher build path in <see cref="CheckDataAsync"/>.
-        /// </summary>
+        private static async Task InitialSyncOverAsync(Task sync)
+        {
+            if (sync == null) return;
+            try { await sync.ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log.Warn($"Initial language update failed (non-fatal): {ex.Message}"); }
+        }
+
+        // Bootstrap missing files before building the matcher.
         private async Task EnsureGameDataReadyAsync()
         {
             if (LocalSubtitlePair.Selected(Game, InputLanguage) != null) return;
@@ -829,15 +622,11 @@ namespace GI_Subtitles.Views
                 var license = App.LicenseService;
                 if (license == null)
                 {
-                    // Pre-activation — activation gate hasn't run yet. The
-                    // License service is initialised in App.OnStartup before
-                    // MainWindow loads, so this should be impossible; guard
-                    // defensively for safety.
                     Logger.Log.Warn("EnsureGameDataReady: LicenseService not initialised yet — skipping bootstrap.");
                     return;
                 }
 
-                var progress = new Progress<(int percent, string message)>(p =>
+                var progress = _firstLoad is { Task.IsCompleted: true } ? null : new Progress<(int percent, string message)>(p =>
                 {
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
@@ -854,8 +643,8 @@ namespace GI_Subtitles.Views
                     license,
                     GI_Subtitles.Services.Security.FileProtectionFactory.Create());
 
-                // The game can change while Load waits for the initial sync. Show the pair this bootstrap actually
-                // requests until Load settles, so clearing download progress doesn't trigger an early file check.
+                // Show the requested language pair until loading settles.
+                // A game switch during sync can trigger a premature file check.
                 var (game, input, output) = (Game, InputLanguage, OutputLanguage);
                 if (_firstLoad is { Task.IsCompleted: false } && !Dispatcher.HasShutdownStarted)
                     _ = Dispatcher.BeginInvoke(new Action(() =>
@@ -864,8 +653,8 @@ namespace GI_Subtitles.Views
                         SetupStateChanged?.Invoke();
                     }));
 
-                // No total time cap: the pack download has its own 30-second stall watchdog and the mirror steps their
-                // own budget inside the bootstrap. A 10-minute cap here cut slow downloads off (KAPTION-DESKTOP-6).
+                // The 30-second stall watchdog and mirror budgets allow slow downloads
+                // that a total timeout cut off (KAPTION-DESKTOP-6).
                 var result = await bootstrap.EnsureReadyAsync(
                     game, input, output, progress, CancellationToken.None).ConfigureAwait(false);
 
@@ -874,7 +663,6 @@ namespace GI_Subtitles.Views
                     Logger.Log.Warn($"Bootstrap: not ready — {result.FailureReason ?? "(no reason given)"}");
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        // Where the player looks: the Start card's "no subtitles" state and the banner on Gra i napisy.
                         _bootstrapPackStatus = result.PackStatus;
                         _missingBytes = result.MissingBytes;
                         _pendingSyncStatus ??= result.PackStatus;
@@ -901,57 +689,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        public void RefreshUrl()
-        {
-            InputLangDownloadUrl.Text = $"https://gitlab.com/Dimbreath/animegamedata2/-/raw/main/TextMap/TextMap{InputLanguage}.json";
-            OutputLangDownloadUrl.Text = $"https://gitlab.com/Dimbreath/animegamedata2/-/raw/main/TextMap/TextMap{OutputLanguage}.json";
-            // Second output language download url (if configured)
-            if (!string.IsNullOrEmpty(OutputLanguage2))
-            {
-                OutputLangDownloadUrl2.Text = $"https://gitlab.com/Dimbreath/animegamedata2/-/raw/main/TextMap/TextMap{OutputLanguage2}.json";
-            }
-            else
-            {
-                OutputLangDownloadUrl2.Text = string.Empty;
-            }
-            if (Game == "StarRail")
-            {
-                InputLangDownloadUrl.Text = $"https://gitlab.com/Dimbreath/turnbasedgamedata/-/raw/main/TextMap/TextMap{InputLanguage}.json?inline=false";
-                OutputLangDownloadUrl.Text = $"https://gitlab.com/Dimbreath/turnbasedgamedata/-/raw/main/TextMap/TextMap{OutputLanguage}.json?inline=false";
-                if (!string.IsNullOrEmpty(OutputLanguage2))
-                {
-                    OutputLangDownloadUrl2.Text = $"https://gitlab.com/Dimbreath/turnbasedgamedata/-/raw/main/TextMap/TextMap{OutputLanguage2}.json?inline=false";
-                }
-                else
-                {
-                    OutputLangDownloadUrl2.Text = string.Empty;
-                }
-            }
-            else if (Game == "ZZZ")
-            {
-                // Deliberately blank. ZZZ's on-disk TextMaps are keyed by ids
-                // that the gamedata builder mints; they arrive in the
-                // gamedata bundle's `textmap_en` section, not from any mirror.
-                // The upstream ZenlessData TextMap is string-keyed, so pasting
-                // it into %APPDATA%\Kaption\ZZZ\ (which is exactly what the
-                // DownloadButton1/2 handlers below do with these URLs) yields a
-                // dialogue engine that loads cleanly and resolves nothing.
-                // GameDataUpdateService.IsUpstreamMirrored says the same thing
-                // for the automatic path; this is the manual one.
-                InputLangDownloadUrl.Text = string.Empty;
-                OutputLangDownloadUrl.Text = string.Empty;
-                OutputLangDownloadUrl2.Text = string.Empty;
-            }
-            else if (Services.Games.GameRegistry.Current.Find(Game)?.Desktop?.UpstreamTextMap == Services.Games.GameDesktop.MirrorNone)
-            {
-                // Any other minted-key game (WuWa): as for ZZZ, TextMapEN.json comes only from the gamedata bundle.
-                // Left alone, these URLs stay Genshin's and the Download buttons would write Genshin data into its folder.
-                InputLangDownloadUrl.Text = string.Empty;
-                OutputLangDownloadUrl.Text = string.Empty;
-                OutputLangDownloadUrl2.Text = string.Empty;
-            }
-        }
-
         private async void OnGameSelectorChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!(sender is System.Windows.Controls.ComboBox comboBox))
@@ -965,65 +702,33 @@ namespace GI_Subtitles.Views
                 if (Game != newValue)
                 {
                     string previousGame = Game;
+                    if (!MatchesLoadedGame(newValue)) OnLeaveGame?.Invoke(); // the question below leaves the reading timer running
                     Game = newValue;
                     if (!Directory.Exists(Path.Combine(dataDir, Game)))
                     {
                         Directory.CreateDirectory(Path.Combine(dataDir, Game));
                     }
-                    DisplayLocalFileDates();
                     _pendingPackChoice = null;
                     Config.Set("Game", newValue);
 
-                    // Pacing is per-game, and these boxes are seeded with the
-                    // RESOLVED value. Leaving the old game's number on screen
-                    // would let the next focus visit pin it globally.
+                    // Reseed after a switch or the old game's pacing
+                    // could become a global override.
                     SeedOcrPacingBoxes();
 
-                    // Prompt before the heavy CheckDataAsync rebuild — if the
-                    // user picks Restart we skip the work that a fresh launch
-                    // will redo anyway.
+                    // A restart would repeat the expensive rebuild.
                     PromptRestartForGameChange(previousGame, newValue);
 
-                    await CheckDataAsync(true);
+                    if (MatchesLoadedGame(Game)) await CheckDataAsync(true);
 
-                    // Retarget the Translations tab at the newly-selected
-                    // game. Two steps: refresh the existing filtered view
-                    // immediately (so Genshin rows vanish the instant the
-                    // user picks Star Rail) and kick off a fresh scan so
-                    // the remote catalog / pack list is actually current
-                    // for this game.
+                    // Filter immediately so the old game's rows disappear
+                    // while the new inventory loads.
                     _translationsView?.Refresh();
                     _ = RefreshTranslationsAsync();
                 }
             }
         }
 
-        private async void OnInputSelectorChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!(sender is System.Windows.Controls.ComboBox comboBox))
-            {
-                return;
-            }
-
-            if (comboBox.SelectedItem is ComboBoxItem selectedItem)
-            {
-                string newValue = InputLanguages[selectedItem.Content.ToString()];
-                if (InputLanguage != newValue)
-                {
-                    InputLanguage = newValue;
-                    DisplayLocalFileDates();
-                    Config.Set("Input", InputLanguage);
-                    await CheckDataAsync(true);
-                }
-            }
-        }
-
-        /// <summary>
-        /// OCR source language selector. Persists the chosen Tag to
-        /// <c>Config["Input"]</c>. MainWindow reads <c>InputLanguage</c> once
-        /// at construction and the PaddleOCR recognizer model is loaded for
-        /// it, so a live swap needs a restart — we surface a shared hint.
-        /// </summary>
+        // The recognizer loads its input model at startup.
         private void InputLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!(InputLanguageCombo?.SelectedItem is ComboBoxItem selected)) return;
@@ -1031,10 +736,6 @@ namespace GI_Subtitles.Views
             if (string.IsNullOrEmpty(tag)) return;
 
             string previous = Config.Get("Input", "EN") ?? "EN";
-            // Keep direction badge in sync regardless of whether the value
-            // actually changed — covers edge cases like programmatic reseeds.
-            UpdateTranslationDirectionText(OutputLanguage);
-
             if (string.Equals(previous, tag, StringComparison.OrdinalIgnoreCase))
                 return;
 
@@ -1045,14 +746,7 @@ namespace GI_Subtitles.Views
                 OutputLangRestartHint.Visibility = Visibility.Visible;
         }
 
-        /// <summary>
-        /// Translation-target selector. Persists the chosen Tag to
-        /// <c>Config["Output"]</c>. Because MainWindow reads
-        /// <c>OutputLanguage</c> once at construction and the matcher/dict
-        /// caches are rebuilt around it, a live swap requires an app restart
-        /// — we surface a shared "Restart to apply" hint rather than silently
-        /// lying about the current state.
-        /// </summary>
+        // The matcher and dictionary caches depend on the target language.
         private void OutputLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!(OutputLanguageCombo?.SelectedItem is ComboBoxItem selected)) return;
@@ -1060,8 +754,6 @@ namespace GI_Subtitles.Views
             if (string.IsNullOrEmpty(tag)) return;
 
             string previous = Config.Get("Output", "PL") ?? "PL";
-            UpdateTranslationDirectionText(tag);
-
             if (string.Equals(previous, tag, StringComparison.OrdinalIgnoreCase))
                 return;
 
@@ -1074,60 +766,17 @@ namespace GI_Subtitles.Views
                 OutputLangRestartHint.Visibility = Visibility.Visible;
         }
 
-        /// <summary>Refresh the hidden compatibility direction badge. Kept
-        /// for any external code that still reads it; the visible UX is the
-        /// two combos themselves with an arrow between them.</summary>
-        private void UpdateTranslationDirectionText(string outputTag)
-        {
-            if (TranslationDirectionText == null) return;
-            string safeOut = string.IsNullOrEmpty(outputTag) ? "PL" : outputTag;
-            TranslationDirectionText.Text = $"{InputLanguage} \u2192 {safeOut}";
-        }
-
-        private void OutputSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            // Enable confirm button when selection changes
-            if (OutputConfirmButton != null)
-            {
-                OutputConfirmButton.IsEnabled = true;
-            }
-
-            // Enforce max 2 selected languages
-            var listBox = sender as System.Windows.Controls.ListBox;
-            if (listBox == null)
-            {
-                return;
-            }
-
-            if (listBox.SelectedItems.Count > 2)
-            {
-                // Deselect the last added item to keep max 2
-                if (e.AddedItems != null && e.AddedItems.Count > 0)
-                {
-                    foreach (var added in e.AddedItems)
-                    {
-                        listBox.SelectedItems.Remove(added);
-                        break;
-                    }
-                }
-            }
-        }
         public bool FileExists() =>
             TranslationStackBuilder.FilesPresent(CreateStackRequest(false, false, null, null));
 
-        /// <summary>
-        /// Counts every writer of the translation stack (this method, the live reload): each takes a number when it
-        /// starts. A result is applied unless a writer that started later has already applied its own
-        /// (<see cref="_appliedGeneration"/>), so a late finisher never overwrites a newer stack, and a newer writer
-        /// that fails never takes an older one's result away.
-        /// </summary>
+        // Only a newer successful load supersedes this one.
+        // A failed reload must leave a usable result in place.
         private int _stackGeneration;
-        /// <summary>The newest generation that applied a stack; only touched on the UI thread.</summary>
+        // Only the UI thread updates the latest applied generation.
         private int _appliedGeneration;
-        /// <summary>The writers at work now, by generation. A repair waits here for the newer ones.</summary>
+        // A repair waits for newer loads that are still running.
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource> _runningLoads = new();
 
-        /// <summary>One writer's number, and its place in <see cref="_runningLoads"/> until it is disposed.</summary>
         internal readonly struct RunningLoad(SettingsWindow window, int generation) : IDisposable
         {
             public int Generation => generation;
@@ -1146,7 +795,7 @@ namespace GI_Subtitles.Views
             return new RunningLoad(this, generation);
         }
 
-        /// <summary>Until no writer that started after <paramref name="generation"/> is at work. Only an older one ever waits for a newer.</summary>
+        // Only older writers may wait for newer ones.
         private async Task NewerLoadsOverAsync(int generation)
         {
             while (_runningLoads.FirstOrDefault(l => l.Key > generation).Value is { } newer) await newer.Task;
@@ -1158,10 +807,7 @@ namespace GI_Subtitles.Views
             int generation = load.Generation;
             bool IsCurrent() => generation == Volatile.Read(ref _stackGeneration);
 
-            // Create progress handler that updates UI.
-            // Must use Dispatcher explicitly because CheckDataAsync may be called from a background
-            // thread (e.g. Task.Run(() => Load())), so Progress<T> would capture a ThreadPool
-            // SynchronizationContext and fire callbacks off the UI thread.
+            // Load can start on a worker, where Progress<T> would miss the UI context.
             var progress = new Progress<(int percent, string message)>(p =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -1175,7 +821,7 @@ namespace GI_Subtitles.Views
                 }));
             });
 
-            // Matcher build or load: 50-98%. Same Dispatcher marshaling, CheckDataAsync may run off the UI thread.
+            // Matcher progress covers 50–98% and can arrive off the UI thread.
             var matcherProgress = new Progress<(int percent, string message)>(p =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -1195,7 +841,8 @@ namespace GI_Subtitles.Views
 
             var request = CreateStackRequest(renew, live: false, progress, matcherProgress);
 
-            // The dictionary the running reader uses stays in place until the new one replaces it below.
+            // The dictionary the running reader uses stays in place
+            // until the new one replaces it below.
             var dictionary = new TranslationDictionary();
             if (request.LocalPair != null || TranslationStackBuilder.FilesPresent(request))
             {
@@ -1217,22 +864,21 @@ namespace GI_Subtitles.Views
                 catch (TranslationDictionaryException failure)
                 {
                     var ex = failure.InnerException ?? failure;
-                    // A pack sealed under another device key (new hardware, a copied or restored profile) or broken on disk
-                    // (a power cut) fails like this on every start, so it is downloaded again, once. A file another
-                    // program holds is neither: nothing is known about its content.
+                    // Retry once for a damaged file or a changed device key.
+                    // A locked file tells us nothing about its contents.
                     bool held = SafeFile.IsHeld(ex);
                     IReadOnlyList<UnreadablePack> packs = null;
                     if (repair == RepairStage.Allowed && !held && (CryptoFailure.IsCryptographic(ex) || CryptoFailure.IsDamaged(ex)))
                         packs = await Task.Run(() => TranslationStackBuilder.PacksToRepair(request));
 
-                    // Error, so Sentry, only when nothing here is going to mend it.
+                    // Report to Sentry only after recovery options run out.
                     if (packs != null || held || repair == RepairStage.Failed) Logger.Log.Warn($"Failed to load dictionary: {ex.Message}", ex);
                     else Logger.Log.Error($"Failed to load dictionary: {ex.Message}", ex);
 
                     if (packs != null)
                     {
-                        // A newer writer started meanwhile (a download may have replaced the very file that failed): it
-                        // reads what is on disk now.
+                        // A newer load may already be reading a
+                        // replacement for the failed file.
                         if (!IsCurrent())
                         {
                             Logger.Log.Info("Dictionary read failed for a build that a newer load superseded: no recovery from it.");
@@ -1251,29 +897,18 @@ namespace GI_Subtitles.Views
                     await ShowLoadFailedAsync(request, IsCurrent);
                     return;
                 }
-                // Files that are there and give nothing: a cut-off one reads as empty.
+                // A truncated file can appear empty.
                 if (dictionary.Entries.Count == 0 && request.LocalPair == null && await ShowLoadFailedAsync(request, IsCurrent, onlyDamaged: true)) return;
             }
 
             var newDictionary = dictionary.Entries;
             await Dispatcher.InvokeAsync(() =>
             {
-                if (request.LocalPair != null || string.IsNullOrEmpty(OutputLanguage2))
-                {
-                    Status.Content = $"Loaded {newDictionary.Count} key-values, {request.Source} -> {request.Target}";
-                }
-                else
-                {
-                    Status.Content = $"Loaded {newDictionary.Count} key-values, {InputLanguage} -> {OutputLanguage}+{OutputLanguage2}";
-                }
+                Status.Content = $"Loaded {newDictionary.Count} key-values, {request.Source} -> {request.Target}";
                 Logger.Log.Debug(Status.Content);
             });
 
-            // One-shot sanity log — helps diagnose "did I upload the wrong
-            // translation pack?" mix-ups. Dumps three sample keys so the
-            // user can eyeball whether the values look like their game's
-            // content. If the user swapped Honkai ↔ Genshin files, the
-            // samples here will be obviously wrong.
+            // A few nontrivial samples help identify a pack from the wrong game.
             try
             {
                 if (newDictionary.Count > 0 && request.LocalPair == null)
@@ -1282,7 +917,6 @@ namespace GI_Subtitles.Views
                     foreach (var kv in newDictionary)
                     {
                         if (samples.Count >= 3) break;
-                        // Skip trivial entries so samples are informative.
                         if (string.IsNullOrWhiteSpace(kv.Key) || kv.Key.Length < 8) continue;
                         if (string.IsNullOrWhiteSpace(kv.Value) || kv.Value.Length < 4) continue;
                         string k = kv.Key.Length > 60 ? kv.Key.Substring(0, 60) + "…" : kv.Key;
@@ -1305,7 +939,6 @@ namespace GI_Subtitles.Views
 
             _ = Dispatcher.BeginInvoke(new Action(MarkIndexBuildStarted));
 
-            // The matcher from the cached index when there is one (much faster than rebuilding), else built and saved.
             OptimizedMatcher newMatcher;
             try { newMatcher = await Task.Run(() => TranslationStackBuilder.BuildMatcher(request, newDictionary)); }
             catch (Exception ex) when (request.LocalPair == null)
@@ -1328,10 +961,10 @@ namespace GI_Subtitles.Views
             if (!statusShown || !applied)
                 return; // app is closing, or a newer load took over
 
-            // Load DialogueContextEngine on background thread (non-blocking)
-            // This downloads/builds the dialogue graph on first run, then loads it.
-            // Always use TextMapEN — dialog graph hashes reference EN text regardless of InputLanguage.
-            // The previous engine was dropped with the swap (games and languages differ).
+            GI_Subtitles.Core.Runtime.RamDiag.SweepAfterLoading();
+            _ = Task.Run(() => Leftovers.Remove(GameDataPaths.Root, DateTime.Now));
+
+            // Dialogue graph hashes always reference English, regardless of OCR language.
             string gameDataDir = request.GameDirectory;
             string textMapEnPath = $"{gameDataDir}\\TextMapEN.json";
             if (request.LocalPair != null && (request.LocalPair.ExactOnly || !HasLocalDialogueFiles(gameDataDir)))
@@ -1359,7 +992,7 @@ namespace GI_Subtitles.Views
                     });
 
                     string engineGame = request.Game;
-                    var engine = await PrepareContextAsync(engineGame, gameDataDir, textMapEnPath, engineProgress,
+                    var engine = await PrepareContextAsync(engineGame, gameDataDir, textMapEnPath, newDictionary, engineProgress,
                         allowDownload: request.LocalPair == null);
                     if (engine == null)
                         return;
@@ -1368,7 +1001,6 @@ namespace GI_Subtitles.Views
                         return;
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        // A newer load (another game or language) took over while this engine was being prepared.
                         if (generation < _appliedGeneration)
                         {
                             DownloadProgressBar.Visibility = Visibility.Collapsed;
@@ -1379,12 +1011,8 @@ namespace GI_Subtitles.Views
                         if (engine.IsLoaded)
                         {
                             Status.Content = $"Ready - {contentDict.Count:N0} entries, prediction enabled";
-                            // Post-lazy-init refactor: "IsLoaded == true" at
-                            // this point means the engine is primed for
-                            // on-demand materialisation — the ~200k node
-                            // graph doesn't hit RAM until the first OCR
-                            // match against dialogue. See
-                            // DialogueContextBase.EnsureLoadedCore.
+                            // IsLoaded means ready for lazy loading.
+                            // The roughly 200,000 nodes can still be on disk.
                             Logger.Log.Info("DialogueContextEngine prepared — HOT CACHE will materialise on first OCR match (deferred load).");
                         }
                         else
@@ -1394,7 +1022,6 @@ namespace GI_Subtitles.Views
                         }
                         UpdateDashboardStatus();
                     });
-                    // Only a log line: the load and the build of the index have cleaned up on their own thread.
                     GI_Subtitles.Core.Runtime.RamDiag.LogCheckpoint("startup complete");
                 }
                 catch (Exception ex) when (DispatcherShutdown.IsShutdownCancellation(ex, Dispatcher.HasShutdownStarted))
@@ -1410,22 +1037,17 @@ namespace GI_Subtitles.Views
                     }));
                 }
             });
-
-            // Must run on UI thread since it accesses WPF controls
-            TryInvokeUnlessClosing(DisplayLocalFileDates);
         }
 
         private string PackPlayerName => OutputLanguage == "CHS" ? "旅行者" : "Traveler";
 
         private bool MatchesStackSelection(TranslationStackRequest built) =>
-            built != null && built.LocalPair == LocalSubtitlePair.Selected(Game, InputLanguage)
+            built != null && MatchesLoadedGame(built.Game) && built.LocalPair == LocalSubtitlePair.Selected(Game, InputLanguage)
             && (built.LocalPair?.ExactOnly != true || built.LocalPlayerName == Config.Get("PlayerName", ""))
             && string.Equals(Game, built.Game, StringComparison.OrdinalIgnoreCase)
             && string.Equals(InputLanguage, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(OutputLanguage2 ?? "", built.OutputLanguage2 ?? "", StringComparison.OrdinalIgnoreCase);
+            && string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>What a build reads right now: the selected game and languages and the services that open the files.</summary>
         private TranslationStackRequest CreateStackRequest(bool renew, bool live,
             IProgress<(int percent, string message)> dictionaryProgress, IProgress<(int percent, string message)> matcherProgress) =>
             new()
@@ -1433,12 +1055,10 @@ namespace GI_Subtitles.Views
                 Game = Game,
                 InputLanguage = InputLanguage,
                 OutputLanguage = OutputLanguage,
-                OutputLanguage2 = OutputLanguage2,
                 LocalPair = LocalSubtitlePair.Selected(Game, InputLanguage),
                 LocalPlayerName = Config.Get("PlayerName", ""),
                 UserName = PackPlayerName,
                 Renew = renew,
-                UseMatcherBlob = Config.Get<bool>("UseMatcherBlob", false),
                 Live = live,
                 ProtectionHelper = _protectionHelper,
                 ProtectionService = _protectionService,
@@ -1447,11 +1067,8 @@ namespace GI_Subtitles.Views
                 MatcherProgress = matcherProgress,
             };
 
-        /// <summary>
-        /// Makes a built stack the running one: the dictionary and the matcher change together, on the UI thread, so the
-        /// resolver (which clears its memo when either object changes) never sees one without the other. False, and the
-        /// new matcher is let go, when a newer writer started meanwhile or the selection changed under the build.
-        /// </summary>
+        // Swap dictionary and matcher together on the UI thread
+        // so the resolver never sees a mismatched pair.
         private bool ApplyStack(BuiltStack stack, int generation, TranslationStackRequest built,
             IGameDialogueContext newContext = null, bool live = false)
         {
@@ -1461,13 +1078,13 @@ namespace GI_Subtitles.Views
                 Logger.Log.Info("Translation stack discarded: a newer load or another selection took over while it was built.");
                 // Nobody else is still building: the Start card must not wait for it.
                 if (Math.Max(generation, _appliedGeneration) == Volatile.Read(ref _stackGeneration)) _indexBuildStartedUtc = null;
-                try { stack.Matcher?.Dispose(); } catch { /* best-effort */ }
                 return false;
             }
 
-            // At the start nothing is translating and the context is loaded afterwards; a reload swaps all of it at once.
+            // Startup loads context later. A live reload swaps it with the rest of the stack.
             var previous = TranslationStackSwap.Swap(ref contentDict, ref Matcher, ref ContextEngine, stack, newContext, resetStayingContext: live);
             ActiveLocalPair = built.LocalPair;
+            _appliedSelection = (built.Game, built.InputLanguage, built.OutputLanguage, built.LocalPair);
             _appliedLocalName = built.LocalPlayerName;
             _appliedPack = built.LocalPair == null ? (built.Game, built.InputLanguage, built.OutputLanguage) : default;
             ActiveLocalPair?.RetireAfterLoad();
@@ -1476,28 +1093,10 @@ namespace GI_Subtitles.Views
             _indexBuildStartedUtc = null;   // an empty stack ends the build too: a start without a pack applies one
             RefreshLocalFiles();
             ApplyLearnLanguage(built);
-            // A start loads the game's context after this; the previous game's must not be read meanwhile.
+            // Never reuse the previous game's context while the new one loads.
             if (!live || built.LocalPair?.ExactOnly == true) ContextEngine = null;
             _appliedGeneration = generation;
-            RetireMatcher(previous);
             return true;
-        }
-
-        /// <summary>
-        /// How long a memory-mapped matcher (UseMatcherBlob) that was swapped out is kept before it is disposed: quick
-        /// translate holds the matcher it started with on a pool thread, and the mapping must not go under it. Heap
-        /// matchers are not kept at all: their memory goes when the last reference does.
-        /// </summary>
-        private static readonly TimeSpan RetiredMatcherGrace = TimeSpan.FromSeconds(30);
-
-        private static void RetireMatcher(OptimizedMatcher previous)
-        {
-            // A heap matcher has nothing to release: dropping the last reference frees it now, not in 30 seconds.
-            if (previous == null || !previous.IsMmapBacked) return;
-            _ = Task.Delay(RetiredMatcherGrace).ContinueWith(_ =>
-            {
-                try { previous.Dispose(); } catch { /* best-effort */ }
-            }, TaskScheduler.Default);
         }
 
         // Load itself downloads a missing graph. Local imports may only reuse a cached bundle.
@@ -1505,41 +1104,30 @@ namespace GI_Subtitles.Views
             File.Exists(Path.Combine(directory, "TextMapEN.json")) &&
             DialogGraphDownloader.GraphExists(directory, _protectionHelper);
 
-        /// <summary>
-        /// The dialogue context for <paramref name="game"/>: created, loaded from the bundle on disk and, when that bundle
-        /// fails its machine-key check, re-fetched once. Null when the app is closing or the game changed meanwhile.
-        /// </summary>
         private async Task<IGameDialogueContext> PrepareContextAsync(
-            string game, string gameDataDir, string textMapEnPath,
+            string game, string gameDataDir, string textMapEnPath, Dictionary<string, string> pack,
             IProgress<(int percent, string message)> engineProgress, bool allowDownload = true)
         {
             var engine = GameDialogueContextFactory.Create(game);
-            // GamedataSyncService downloads the shared bundle and stores its graph files here as machine-bound `.gisub`.
-            // The real protection helper lets the engine resolve both those and legacy plaintext `.json` files; without
-            // it `GraphExists` only saw `.json`, missed GamedataSync's output and fell through to DialogGraphDownloader's
-            // GitHub fallback on every launch (127 MB of bandwidth, and it overwrote the R2 bundle with plaintext).
-            engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper);
+            // Without file protection the graph lookup misses encrypted .gisub files
+            // and can download 127 MB of plaintext over them.
+            engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper, pack);
 
-            // The sync only checks that bundle files exist, so a bundle encrypted under
-            // another device key would stay unreadable on every launch. Re-fetch it once.
+            // Sync checks existence only. A changed device key requires a fresh download.
             var failure = engine.LastPrepareFailure;
             if (allowDownload && failure == DialoguePrepareFailure.DamagedFile && !GamedataSyncService.MayRepairDamage(game))
                 Logger.Log.Error($"Gamedata bundle for {game} is damaged again after it was downloaded a second time — prediction stays offline.");
             else if (allowDownload && _gamedataRecoveryGate.TryBegin(game, failure))
-                engine = await RecoverGamedataBundleAsync(engine, game, gameDataDir, textMapEnPath, engineProgress);
+                engine = await RecoverGamedataBundleAsync(engine, game, gameDataDir, textMapEnPath, pack, engineProgress);
             return engine;
         }
 
         // Static: "once per game" has to hold for the whole process.
         private static readonly GamedataRecoveryGate _gamedataRecoveryGate = new GamedataRecoveryGate();
 
-        /// <summary>
-        /// Self-heal for a gamedata bundle that cannot be read here: downloads it again over the old files, without a
-        /// time limit, and prepares the engine once more. Returns the new engine, <paramref name="failed"/> when nothing
-        /// came, or null when the app is closing or the game was switched meanwhile.
-        /// </summary>
+        // Download over the old files so a failed repair can keep the existing engine.
         private async Task<IGameDialogueContext> RecoverGamedataBundleAsync(
-            IGameDialogueContext failed, string game, string gameDataDir, string textMapEnPath,
+            IGameDialogueContext failed, string game, string gameDataDir, string textMapEnPath, Dictionary<string, string> pack,
             IProgress<(int percent, string message)> engineProgress)
         {
             if (Dispatcher.HasShutdownStarted)
@@ -1570,7 +1158,7 @@ namespace GI_Subtitles.Views
             }
 
             var engine = GameDialogueContextFactory.Create(game);
-            engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper);
+            engine.Load(gameDataDir, textMapEnPath, engineProgress, _protectionHelper, pack);
             if (engine.LastPrepareFailure is DialoguePrepareFailure.StaleMachineBoundFile or DialoguePrepareFailure.DamagedFile)
             {
                 Logger.Log.Error(
@@ -1580,10 +1168,7 @@ namespace GI_Subtitles.Views
             return engine;
         }
 
-        /// <summary>
-        /// Dispatcher.Invoke that stands down once WPF has begun shutting down, instead of
-        /// surfacing the aborted operation as "A task was canceled.". False when skipped.
-        /// </summary>
+        // WPF cancels queued dispatcher calls during shutdown.
         private bool TryInvokeUnlessClosing(Action action)
         {
             if (Dispatcher.HasShutdownStarted)
@@ -1599,7 +1184,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Awaitable form of <see cref="TryInvokeUnlessClosing"/>.</summary>
         private async Task<bool> TryInvokeAsyncUnlessClosing(Action action)
         {
             if (Dispatcher.HasShutdownStarted)
@@ -1628,320 +1212,16 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private void DisplayLocalFileDates()
-        {
-            RefreshUrl();
-            string inputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{InputLanguage}.json";
-            string outputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage}.json";
-
-            // Resolve actual file path (may be .gisub for encrypted files)
-            string resolvedInput = ResolveDisplayPath(inputFilePath);
-            string resolvedOutput = ResolveDisplayPath(outputFilePath);
-
-            if (resolvedInput != null)
-            {
-                DateTime modDate1 = File.GetLastWriteTime(resolvedInput);
-                string encTag = resolvedInput.EndsWith(".gisub") ? " [encrypted]" : "";
-                inputFilePathDate.Text = $"{inputFilePath} file date {modDate1}{encTag}";
-            }
-            else
-            {
-                inputFilePathDate.Text = $"{inputFilePath} not found";
-            }
-
-            if (resolvedOutput != null)
-            {
-                DateTime modDate2 = File.GetLastWriteTime(resolvedOutput);
-                string encTag = resolvedOutput.EndsWith(".gisub") ? " [encrypted]" : "";
-                outputFilePathDate.Text = $"{outputFilePath} file date {modDate2}{encTag}";
-            }
-            else
-            {
-                outputFilePathDate.Text = $"{outputFilePath} not found";
-            }
-
-            // Second output language (if configured)
-            if (!string.IsNullOrEmpty(OutputLanguage2))
-            {
-                string outputFilePath2 = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage2}.json";
-                string resolved2 = ResolveDisplayPath(outputFilePath2);
-                if (resolved2 != null)
-                {
-                    DateTime modDate3 = File.GetLastWriteTime(resolved2);
-                    string encTag = resolved2.EndsWith(".gisub") ? " [encrypted]" : "";
-                    outputFilePathDate2.Text = $"{outputFilePath2} file date {modDate3}{encTag}";
-                }
-                else
-                {
-                    outputFilePathDate2.Text = $"{outputFilePath2} not found";
-                }
-            }
-            else
-            {
-                outputFilePathDate2.Text = "Second output language not selected";
-            }
-        }
-
-        public DateTime GetLocalFileDates(string input, string output, string game)
-        {
-            string inputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{input}.json";
-            string outputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{output}.json";
-            if (File.Exists(inputFilePath))
-            {
-                return File.GetLastWriteTime(inputFilePath);
-            }
-            else if (File.Exists(outputFilePath))
-            {
-                return File.GetLastWriteTime(outputFilePath);
-            }
-            else
-            {
-                return DateTime.Now.AddYears(-1);
-            }
-        }
-
-
-        private async void DownloadAllButton_Click(object sender, RoutedEventArgs e)
-        {
-            DownloadAllButton.IsEnabled = false;
-            DownloadProgressBar.Visibility = Visibility.Visible;
-            try
-            {
-                // v2.0.0+: delegate to the bootstrap orchestrator. It handles
-                // the right source for each file:
-                //   input lang (always mirrored)  → GitHub
-                //   output lang (mirrored)        → GitHub
-                //   output lang (PL / exclusive)  → R2 via DictionarySync
-                // Previously this button hard-coded a GitHub fetch for the
-                // output language, which 404'd for PL (not on the mirror).
-                await EnsureGameDataReadyAsync();
-
-                // Then rebuild the matcher — renew=true invalidates the
-                // merged cache so the refresh actually takes effect.
-                await CheckDataAsync(true);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error("Download failed: " + ex.Message, ex);
-            }
-            finally
-            {
-                DownloadAllButton.IsEnabled = true;
-                DownloadProgressBar.Visibility = Visibility.Collapsed;
-                DownloadProgressBar.Value = 0;
-                DownloadSpeedText.Text = "";
-            }
-        }
-
-        private async void DownloadButton1_Click(object sender, RoutedEventArgs e)
-        {
-            string inputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{InputLanguage}.json";
-            await DownloadFileAsync(InputLangDownloadUrl.Text, inputFilePath);
-        }
-
-        private async void DownloadButton2_Click(object sender, RoutedEventArgs e)
-        {
-            string outputFilePath = $"{Path.Combine(dataDir, Game)}\\TextMap{OutputLanguage}.json";
-            await DownloadFileAsync(OutputLangDownloadUrl.Text, outputFilePath);
-            await CheckDataAsync(true);
-        }
-
-        private async void OutputConfirmButton_Click(object sender, RoutedEventArgs e)
-        {
-            // Commit selected output languages (max 2) and reload data
-            var selectedItems = OutputSelector.SelectedItems.Cast<ListBoxItem>().ToList();
-            if (selectedItems.Count == 0)
-            {
-                System.Windows.MessageBox.Show("Please select at least one output language.");
-                return;
-            }
-
-            // Map UI text back to language codes
-            var uiToCode = OutputLanguages;
-
-            // Primary output
-            string primaryName = selectedItems[0].Content.ToString();
-            if (!uiToCode.TryGetValue(primaryName, out var primaryCode))
-            {
-                System.Windows.MessageBox.Show("Invalid primary output language.");
-                return;
-            }
-
-            string secondCode = null;
-            if (selectedItems.Count > 1)
-            {
-                string secondName = selectedItems[1].Content.ToString();
-                if (!uiToCode.TryGetValue(secondName, out secondCode))
-                {
-                    System.Windows.MessageBox.Show("Invalid secondary output language.");
-                    return;
-                }
-            }
-
-            OutputLanguage = primaryCode;
-            OutputLanguage2 = secondCode;
-
-            // Persist config
-            Config.Set("Output", OutputLanguage);
-            Config.Set("Output2", OutputLanguage2 ?? "");
-
-            DisplayLocalFileDates();
-
-            // Reload data with new output configuration
-            await CheckDataAsync(true);
-
-            // Disable button until next selection change
-            OutputConfirmButton.IsEnabled = false;
-        }
-
-        private async Task DownloadFileAsync(string url, string fileName)
-        {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri))
-            {
-                System.Windows.MessageBox.Show($"Invalid URL: {url}");
-                return;
-            }
-            fileName = Path.Combine(dataDir, fileName);
-            int attempt = 0;
-            bool success = false;
-            long existingLength = 0;
-            string tmpFileName = fileName.Replace("json", "jsontmp");
-
-
-            while (attempt < MaxRetries && !success)
-            {
-                try
-                {
-                    using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri))
-                    {
-
-                        sw.Start();
-                        using (HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead))
-                        {
-                            response.EnsureSuccessStatusCode();
-
-                            // Get the total size
-                            long totalBytes = response.Content.Headers.ContentLength.Value;
-
-                            using (Stream contentStream = await response.Content.ReadAsStreamAsync(),
-                                          fileStream = new FileStream(tmpFileName, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true))
-                            {
-                                byte[] buffer = new byte[8192];
-                                int bytesRead;
-                                while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
-                                {
-                                    await fileStream.WriteAsync(buffer, 0, bytesRead);
-                                    existingLength += bytesRead;
-
-                                    // Update the progress
-                                    double progressPercentage = (double)existingLength / totalBytes * 100;
-                                    DownloadProgressBar.Value = progressPercentage;
-
-                                    // Calculate the download speed
-                                    double speed = existingLength / 1024d / sw.Elapsed.TotalSeconds;
-                                    DownloadSpeedText.Text = $"{speed:0.00} KB/s";
-                                }
-                            }
-                        }
-                    }
-
-                    sw.Reset();
-                    if (File.Exists(tmpFileName))
-                    {
-                        if (File.Exists(fileName))
-                        {
-                            File.Delete(fileName);
-                        }
-                        File.Move(tmpFileName, fileName);
-                        string directoryPath = Path.GetDirectoryName(fileName);
-
-                        // Delete old derived caches (both .json and .gisub)
-                        string baseFileName = Path.GetFileNameWithoutExtension(fileName);
-                        string[] matchingFiles = Directory.GetFiles(directoryPath);
-                        foreach (string file in matchingFiles)
-                        {
-                            try
-                            {
-                                string baseName = Path.GetFileNameWithoutExtension(file);
-                                if (baseName.Contains(baseFileName) && baseName.Contains("_"))
-                                {
-                                    File.Delete(file);
-                                    Logger.Log.Info($"Deleted: {file}");
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Logger.Log.Error($"Failed to delete {file}: {ex.Message}");
-                            }
-                        }
-
-                        // If this is a custom language file, encrypt it immediately
-                        if (LanguageClassification.ShouldProtectFile(Path.GetFileName(fileName), OutputLanguage))
-                        {
-                            try
-                            {
-                                string gisubPath = _protectionService.GetProtectedPath(fileName);
-                                _protectionService.EncryptFile(fileName, gisubPath);
-                                File.Delete(fileName); // Remove plaintext
-                                Logger.Log.Info($"Encrypted downloaded file: {Path.GetFileName(gisubPath)}");
-                            }
-                            catch (Exception ex)
-                            {
-                                Logger.Log.Error($"Failed to encrypt download: {ex.Message}");
-                                // File remains as plaintext — will be migrated on next load
-                            }
-                        }
-                    }
-
-                    DisplayLocalFileDates(); // Update the local file date
-                    success = true;
-                }
-                catch (Exception ex)
-                {
-                    sw.Reset();
-                    attempt++;
-                    if (attempt >= MaxRetries)
-                    {
-                        System.Windows.MessageBox.Show($"Error: {ex.Message}");
-                    }
-                    else
-                    {
-                        await Task.Delay(2000);
-                    }
-                }
-                finally
-                {
-                    DownloadProgressBar.Value = 0;
-                    DownloadSpeedText.Text = "";
-                }
-            }
-        }
-
-        private string ResolveDisplayPath(string jsonPath)
-        {
-            string gisubPath = _protectionService.GetProtectedPath(jsonPath);
-            if (File.Exists(gisubPath)) return gisubPath;
-            if (File.Exists(jsonPath)) return jsonPath;
-            return null;
-        }
-
-        private void RestartButton_Click(object sender, RoutedEventArgs e)
-        {
-            string executablePath = Environment.ProcessPath;
-            Process.Start(executablePath, "Restart");
-            Environment.Exit(0);
-        }
-
-        /// <param name="releaseCurrentFirst">Dispose the current engine before building: after a lost GPU device,
-        /// Windows refuses a new D3D12 device on that adapter while the removed one is still held.</param>
+        // After device loss, D3D12 refuses a new device on the same adapter
+        // until the old one is released.
         public void LoadEngine(bool? useGpuOverride = null, string profileOverride = null, bool releaseCurrentFirst = false)
         {
-            // Build and swap as one serial operation. Retry, startup and the
-            // Settings test buttons can otherwise dispose a session while a
-            // second initialization is still publishing it.
+            // Serialize construction and publication
+            // so another initializer cannot dispose a session mid-swap.
             lock (_engineLoadLock)
             {
-                // The field keeps pointing at the disposed engine until the swap: its calls refuse, none dereference null.
+                // The field keeps pointing at the disposed engine
+                // until the swap: its calls refuse, none dereference null.
                 if (releaseCurrentFirst) engine?.Dispose();
                 string readerSource = LocalSubtitlePair.Selected(Game, InputLanguage)?.Source ?? InputLanguage;
                 PaddleOCREngine replacement = LoadEngine(
@@ -1952,18 +1232,11 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Most a detector rebuild may take; reads wait for it, so it stays well under the 15 s live-read watchdog.
-        /// One normally takes about a second.
-        /// </summary>
+        // Rebuilds usually take a second. Waiting reads must stay below the 15 s watchdog.
         private static readonly TimeSpan DetectorRebuildBudget = TimeSpan.FromSeconds(10);
 
-        /// <summary>
-        /// Gives the current engine's detector the fast path for the dialogue area <paramref name="currentArea"/>
-        /// returns, when DirectML has it on the slow one (audit B1). Serialised with <see cref="LoadEngine(bool?, string, bool)"/>
-        /// so an engine swap never disposes a detector mid-build; the area is read again inside the lock. Blocks the
-        /// calling thread; call it off the UI thread.
-        /// </summary>
+        // Call off the UI thread. Lock with LoadEngine and reread the area
+        // so a swap cannot dispose the detector mid-build.
         public void FitDetectorToArea(Func<OpenCvSharp.Size?> currentArea)
         {
             lock (_engineLoadLock)
@@ -1974,8 +1247,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // OcrGpuFitness.WarmUpBudget (3 s) was re-derived when warm-up dropped from 9 shape
-        // compiles to 2: ~1.1 s per compile plus first-call DirectML device init.
+        // The 3 s warm-up budget covers two DirectML shape compilations
+        // at about 1.1 s each plus device initialization.
 
         public static PaddleOCREngine LoadEngine(
             string input,
@@ -1983,10 +1256,9 @@ namespace GI_Subtitles.Views
             string profileOverride = null)
             => LoadEngine(input, useGpuOverride, profileOverride, readCheck: null);
 
-        /// <summary>Budget for one startup read check; it reuses compiled shapes, so this only catches a hang.</summary>
+        // The probe reuses compiled shapes, so this budget detects hangs.
         private static readonly TimeSpan OcrReadCheckTimeout = TimeSpan.FromSeconds(10);
 
-        /// <param name="readCheck">Replaces <see cref="OcrReadProbe.TryRead"/> in tests; null runs the real check.</param>
         internal static PaddleOCREngine LoadEngine(
             string input,
             bool? useGpuOverride,
@@ -1995,9 +1267,8 @@ namespace GI_Subtitles.Views
         {
             readCheck ??= (candidate, canvas) => OcrReadProbe.TryRead(candidate, canvas, OcrReadCheckTimeout);
             bool useGpu = useGpuOverride ?? Config.Get("UseGpuOcr", true);
-            // A quarantine recorded by an earlier session (or by this one's
-            // runtime recovery) outranks the preference until the next release.
-            // The user's UseGpuOcr value is left untouched — see OcrGpuQuarantine.
+            // Quarantine overrides the GPU preference for this release
+            // without changing the saved setting.
             if (useGpu && OcrGpuQuarantine.IsActiveForCurrentVersion())
             {
                 useGpu = false;
@@ -2016,7 +1287,8 @@ namespace GI_Subtitles.Views
             {
                 OCRModelConfig config = profile.CreateModelConfig(inferenceRoot);
                 OpenCvSharp.Size? captureSize = GetConfiguredCaptureSize();
-                // A fresh object per engine: PaddleOCREngine keeps the reference, and the read check holds two engines.
+                // A fresh object per engine: PaddleOCREngine keeps the reference,
+                // and the read check holds two engines.
                 OCRParameter NewParameters(bool gpu, int gpuId) => new OCRParameter
                 {
                     cpu_math_library_num_threads = 3,
@@ -2028,8 +1300,7 @@ namespace GI_Subtitles.Views
                     det_db_box_thresh = profile.DetectionBoxThreshold,
                     det_db_unclip_ratio = profile.DetectionUnclipRatio,
                     rec_img_h = profile.RecognitionImageHeight,
-                    // Product policy: suppress low-confidence texture/UI
-                    // hallucinations even when the detector has high recall.
+                    // Low-confidence detections can be textures or game UI.
                     rec_score_thresh = 0.5f,
                     use_gpu = gpu,
                     gpu_id = gpuId
@@ -2044,7 +1315,8 @@ namespace GI_Subtitles.Views
                     $"detUnclip={described.det_db_unclip_ratio:F2}, " +
                     $"recScoreThreshold={described.rec_score_thresh:F2}");
 
-                // Every engine built here is returned or disposed, also when a constructor or warm-up throws.
+                // Every engine built here is returned or disposed,
+                // also when a constructor or warm-up throws.
                 var held = new List<PaddleOCREngine>();
                 PaddleOCREngine Build(OCRParameter parameters)
                 {
@@ -2078,7 +1350,6 @@ namespace GI_Subtitles.Views
                     {
                         OcrAdapterChoice choice = OcrAdapterSelector.ChooseForThisProcess();
                         OcrAdapterSelector.RecordInUse(choice.Index);
-                        // The chosen GPU first, then adapter 0, which is what ran before there was a choice.
                         int[] candidates = choice.Index == 0 ? new[] { 0 } : new[] { choice.Index, 0 };
                         foreach (int gpuId in candidates)
                         {
@@ -2089,7 +1360,8 @@ namespace GI_Subtitles.Views
                             PaddleOCREngine gpu = Build(NewParameters(true, gpuId));
                             if (!gpu.IsUsingGpu)
                             {
-                                // The constructor fell back to CPU sessions (driver, eGPU unplugged); try the next GPU.
+                                // A driver failure or disconnected eGPU can silently
+                                // leave CPU sessions. Try the next GPU.
                                 Logger.Log.Warn($"DirectML did not start on adapter {gpuId}.");
                                 Drop(gpu);
                                 continue;
@@ -2104,7 +1376,6 @@ namespace GI_Subtitles.Views
                                 continue;
                             }
 
-                            // Fast is not enough: the GPU must also read.
                             OcrReadProbeVerdict verdict = RunOcrReadCheck(
                                 gpu, config, NewParameters(false, 0), captureSize, readCheck, out PaddleOCREngine readCpu);
                             if (readCpu != null)
@@ -2130,7 +1401,8 @@ namespace GI_Subtitles.Views
                         string reason = unreadable.Count > 0
                             ? $"DirectML on {string.Join(" and ", unreadable)} did not read the startup test word; the processor did"
                             : unfitReason;
-                        // CPU for this session; only the second such launch in a row for this version persists it.
+                        // Persist CPU fallback only
+                        // after two consecutive affected launches of this version.
                         if (OcrGpuFitness.QuarantineAfterStrike(OcrGpuQuarantine.RecordStrike()))
                         {
                             Logger.Log.Warn($"{reason}. Second launch in a row; {profile.ModelName} runs on the CPU.");
@@ -2172,9 +1444,8 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex) when (!AppControlBlock.TryMatch(ex, out _))
             {
-                // A failed native load is cached for the process, so the
-                // compatibility profile would fail the same way. Warn, not Error:
-                // MainWindow sends this failure to Sentry exactly once.
+                // .NET caches native load failures, so switching profiles cannot help.
+                // MainWindow reports the failure once.
                 if (OcrRuntimeDiagnostics.IsRuntimeUnavailable(ex, out string runtimeError))
                 {
                     string diagnostics = OcrRuntimeDiagnostics.Probe();
@@ -2187,7 +1458,7 @@ namespace GI_Subtitles.Views
 
                 if (!requested.FallsBackToCompatibilityProfile)
                 {
-                    // Warn, not Error: KickOffEngineInit sends the one Sentry event for this failure.
+                    // Error would duplicate the Sentry event sent by KickOffEngineInit.
                     Logger.Log.Warn($"Error loading OCR profile '{requested.Id}': {ex}");
                     throw new Exception($"Failed to load OCR model {requested.ModelName}.", ex);
                 }
@@ -2211,7 +1482,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // BuildProfile disposes its failed engines before we retry. Only DirectML is GPU-specific.
+        // BuildProfile disposes its failed engines before we retry.
+        // Only DirectML is GPU-specific.
         internal static T BuildReader<T>(bool useGpu, Func<bool, T> build)
         {
             try { return build(useGpu); }
@@ -2226,12 +1498,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Checks that a GPU engine that passed the speed gates also reads (see <see cref="OcrReadProbe"/>). Only when
-        /// the GPU misses the test word and a processor engine reads it is the verdict
-        /// <see cref="OcrReadProbeVerdict.GpuUnreadableCpuReads"/>, with that warm engine in <paramref name="cpuEngine"/>.
-        /// A Windows refusal stops the start. Other failed checks keep the GPU.
-        /// </summary>
+        // Reject a fast GPU only if CPU reads the word it missed. Keep that warm CPU engine.
+        // A Windows refusal blocks startup. Other inconclusive checks leave the GPU enabled.
         private static OcrReadProbeVerdict RunOcrReadCheck(
             PaddleOCREngine gpuEngine,
             OCRModelConfig config,
@@ -2276,10 +1544,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Null when a GPU engine is fast enough to keep, else why not. Unchanged rules: a failed warm-up, or a slow one
-        /// whose compiled pass is slow too (OcrGpuFitness). One contended launch must not move a whole release to CPU.
-        /// </summary>
+        // Recheck a slow warm-up with compiled shapes
+        // so temporary contention cannot disable GPU OCR for a release.
         private static string MeasureOcrGpuFitness(PaddleOCREngine engine, OpenCvSharp.Size? captureSize)
         {
             try
@@ -2310,88 +1576,17 @@ namespace GI_Subtitles.Views
                 ? name
                 : $"adapter {gpuId} (name unavailable)";
 
-        private void RegionButton_Click(object sender, RoutedEventArgs e)
-        {
-            LoadEngine();
-
-            int idx = 0;
-            string configRegion = Config.Get<string>("Region");
-            if (Logger.IsDebugEnabled)
-            {
-                Logger.Log.Debug($"Config Region: {configRegion}");
-            }
-            foreach (var screen in Screen.AllScreens)
-            {
-                if (Logger.IsDebugEnabled)
-                {
-                    Logger.Log.Debug($"Capturing screen {idx}: {screen.DeviceName}");
-                }
-                if (Logger.IsDebugEnabled)
-                {
-                    Logger.Log.Debug($"Bounds: {screen.Bounds.Width}x{screen.Bounds.Height} at {screen.Bounds.Location}");
-                }
-
-                // Use 'using' to ensure resources are properly disposed
-                using (Bitmap bitmap = new Bitmap(screen.Bounds.Width, screen.Bounds.Height))
-                {
-                    // Create a Graphics object from the bitmap
-                    using (Graphics g = Graphics.FromImage(bitmap))
-                    {
-                        // Copy the screen contents to the bitmap
-                        g.CopyFromScreen(screen.Bounds.Location, System.Drawing.Point.Empty, screen.Bounds.Size);
-                    }
-
-                    // Now save the bitmap, which contains the screenshot
-                    bitmap.Save($"{idx}.png", System.Drawing.Imaging.ImageFormat.Png);
-                    if (bitmap == null)
-                    {
-                        continue;
-                    }
-                    var res = engine.DetectText(bitmap);
-                    foreach (var i in res.TextBlocks)
-                    {
-                        Logger.Log.Debug(i);
-                        if (Logger.IsDebugEnabled)
-                        {
-                            Logger.Log.Debug($"Region:\"{i.BoxPoints[0].X - 400},{i.BoxPoints[0].Y - 20},{i.BoxPoints[1].X - i.BoxPoints[0].X + 800},{i.BoxPoints[2].Y - i.BoxPoints[0].Y + 40}\"");
-                        }
-                    }
-                }
-                idx++;
-            }
-            System.Windows.MessageBox.Show("Finished");
-        }
-
-        private void OpenAppDataFolder_Click(object sender, RoutedEventArgs e)
-        {
-            string dir = Services.Data.GameDataPaths.Root;
-
-            if (!Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-
-            // Directly open the explorer and locate to the directory
-            Process.Start("explorer.exe", dir);
-        }
-
-        /// <summary>
-        /// Skróty's "rarely" group (2026-11-20): marking the frame by hand, translate now and the quick-translate repeat.
-        /// The keys the hint card teaches (hide, fix this line) are on the everyday list.
-        /// </summary>
+        // Keep shortcuts taught by the hint card on the everyday list.
         internal static bool IsRarelyUsedHotkey(int id) => id is 9001 or 9004 or 9006;
 
-        // Modify the InitializeHotkeys method
         public void InitializeHotkeys()
         {
-            // Load the hotkeys from the settings
             _loadedHotkeys = HotkeySettingsManager.LoadSettings();
 
-            // Create the available key list (A-Z + 0-9 + special keys).
-            // Digits are required: Force-OCR (id 9004) defaults to Ctrl+1, and
-            // without digits in the pool its dropdown renders empty and any
-            // save overwrites the stored SelectedKey with \0.
+            // Without digits, Ctrl+1 appears blank
+            // and saving replaces the key with a null character.
             var availableKeys = HotkeySettingsManager.AvailableKeys();
 
-            // Initialize the hotkey collection, prefer localized descriptions by Id
             _hotkeys = new ObservableCollection<HotkeyViewModel>(
                 _loadedHotkeys.EditableHotkeys().Select(h =>
                 {
@@ -2405,7 +1600,6 @@ namespace GI_Subtitles.Views
                     }
                     catch
                     {
-                        // ignore and fallback
                     }
 
                     return new HotkeyViewModel
@@ -2425,11 +1619,7 @@ namespace GI_Subtitles.Views
 
             FollowShortcutRecording(_hotkeys);
 
-            // In some design-time or early-initialization scenarios, the ListView
-            // may not yet be created; guard against null to avoid crashes.
-            // Two ListViews share _hotkeys through filtered collection views —
-            // IsAdvanced drives which surface a row lands on. Both views are
-            // live, so a future config reload doesn't need to refresh both.
+            // XAML can raise events before either list exists.
             if (hotkeyListView != null)
             {
                 var primary = new System.Windows.Data.CollectionViewSource { Source = _hotkeys };
@@ -2444,46 +1634,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // Modify the SaveButton_Click method, add the function to save to the file
-        private void SaveButton_Click(object sender, RoutedEventArgs e)
-        {
-            // Verify each hotkey. Bare keys (no modifier)
-            // are permitted -- some users want a single-key global shortcut
-            // while gaming. Only the key itself has to be A-Z / 0-9 / `.
-            foreach (var hotkey in _hotkeys)
-            {
-                bool isSpecialKey = hotkey.SelectedKey == '`';
-                if (!char.IsLetterOrDigit(hotkey.SelectedKey) && !isSpecialKey)
-                {
-                    GI_Subtitles.Views.ModernDialog.Warn(
-                        owner: this,
-                        title: "Invalid key",
-                        body: $"\"{hotkey.Description}\" must be bound to a letter, digit, or a supported special key.");
-                    return;
-                }
-            }
-
-            // Check for duplicates
-            var hotkeyTexts = _hotkeys.Select(h => h.GetHotkeyText()).ToList();
-            if (hotkeyTexts.GroupBy(t => t, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
-            {
-                GI_Subtitles.Views.ModernDialog.Warn(
-                    owner: this,
-                    title: "Duplicate hotkeys",
-                    body: "Two or more hotkeys share the same combination. Please change one of them and save again.");
-                return;
-            }
-
-            PersistAndReRegisterHotkeys();
-
-            System.Windows.MessageBox.Show("Hotkey settings saved.", "Save successful",
-                            MessageBoxButton.OK, MessageBoxImage.Information);
-
-            foreach (var hotkey in _hotkeys)
-            {
-                hotkey.IsEditing = false;
-            }
-        }
         public void InitializeKey(IntPtr handle)
         {
             Logger.Log.Debug("OnSourceInitialized");
@@ -2491,40 +1641,25 @@ namespace GI_Subtitles.Views
             RegisterAllHotkeys();
         }
 
-
-        private void HandleHotkeyPress(int hotkeyId)
-        {
-            var hotkey = _hotkeys.FirstOrDefault(h => h.Id == hotkeyId);
-            if (hotkey != null)
-            {
-                System.Windows.MessageBox.Show($"Triggered hotkey: {hotkey.Description}\nCombination key: {hotkey.GetHotkeyText()}",
-                                "Hotkey triggered", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-        }
-
-        // Which shortcuts Windows holds for us now, which it refused, and whether the game or Kaption is in front
-        // (HotkeyScope). MainWindow tells the scope; nothing here watches windows.
         private readonly HashSet<int> _hotkeysHeld = new();
         private HashSet<int> _hotkeysRefused = new();
         private bool _hotkeyScopeActive;
 
         private void RegisterAllHotkeys()
         {
-            // A test run must not take the player's global shortcuts while it is up (startup and a hotkey save alike).
+            // A test run must not take the player's global shortcuts
+            // while it is up (startup and a hotkey save alike).
             if (GI_Subtitles.Common.E2EMode.IsActive) return;
 
-            // First unregister all hotkeys
             UnregisterAllHotkeys();
-            // A key not tried in this round (out of scope) is not known to be taken: the sheet and the setup name it.
+            // A shortcut outside the current scope has not been tested for conflicts.
             foreach (var hotkey in _hotkeys)
                 if (!_hotkeyScopeActive && !HotkeyScope.IsAlwaysOn(hotkey.Id)) HotkeySettingsManager.ReportRegistration(hotkey.Id, true);
             ApplyHotkeyPlan(new HashSet<int>(), forceNotify: true);
         }
 
-        /// <summary>
-        /// The selected game or one of Kaption's windows came to the front (true) or went (false): the game-only
-        /// shortcuts are registered or let go, so other programs keep Ctrl+1, Ctrl+Shift+S and the rest.
-        /// </summary>
+        // Release game shortcuts when focus leaves the game
+        // and Kaption so other applications can use them.
         public void SetHotkeyScope(bool inScope)
         {
             if (GI_Subtitles.Common.E2EMode.IsActive || _windowHandle == IntPtr.Zero || _hotkeys == null) return;
@@ -2543,7 +1678,7 @@ namespace GI_Subtitles.Views
         private void ApplyHotkeyPlan(HashSet<int> refusedBefore, bool forceNotify)
         {
             bool chatOn = GI_Subtitles.Services.Chat.PlayerChatClient.SwitchedOn;
-            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive, chatOn, _recordingShortcut);
+            var (register, unregister) = HotkeyScope.Plan(_hotkeys.Where(h => h.SelectedKey != '\0').Select(h => h.Id), _hotkeysHeld, _hotkeyScopeActive, chatOn, _recordingShortcut);
             foreach (int id in unregister)
             {
                 UnregisterHotKey(_windowHandle, id);
@@ -2560,7 +1695,7 @@ namespace GI_Subtitles.Views
                 if (ok) _hotkeysHeld.Add(id);
             }
             var refused = HotkeyScope.Refused(refusedBefore, attempts);
-            // A key Kaption no longer wants (chat switched off) is no conflict to show, here or in the shortcut sheet.
+            // A disabled chat binding must not appear as a conflict.
             foreach (int id in refused.Where(id => !HotkeyScope.IsWanted(id, chatOn)).ToList())
             {
                 refused.Remove(id);
@@ -2570,23 +1705,22 @@ namespace GI_Subtitles.Views
             _hotkeysRefused = refused;
             if (CharactersPage?.IsVisible == true)
                 CharactersPage.ShowShortcut(((ICharacterPageHost)this).QuickTranslateShortcut);
-            // Alt+Tab passes through other windows: only a change in what is refused is news for the page and the card.
+            // Alt+Tab can pass through several windows.
+            // Refresh only when the conflict list changes.
             if (!forceNotify && !changed) return;
             SetHotkeyConflicts(_hotkeys.Where(h => refused.Contains(h.Id)).Select(h => h.DisplayText).ToList());
             OnHotkeysRegistered?.Invoke();
         }
 
-        // Add this helper method to your class
         private uint GetVirtualKeyFromChar(char c)
         {
-            // For letter/digit characters, the ASCII code maps directly to the
-            // Win32 virtual-key code (VK_A..VK_Z = 0x41..0x5A, VK_0..VK_9 = 0x30..0x39).
+            if (HotkeyScope.IsFunctionKey(c)) return (uint)(0x70 + c - HotkeyScope.FirstFunctionKey);
+            // ASCII digits and uppercase letters have matching Win32 virtual key codes.
             if (char.IsLetterOrDigit(c))
             {
                 return (uint)char.ToUpper(c);
             }
-            // Special keys
-            if (c == '`') return 0xC0; // VK_OEM_3
+            if (c == '`') return 0xC0;
 
             return 0;
         }
@@ -2599,13 +1733,11 @@ namespace GI_Subtitles.Views
             if (hotkey.IsShift) modifiers |= MOD_SHIFT;
             if (hotkey.IsAlt) modifiers |= MOD_ALT;
 
-            // Use this custom conversion method
             uint virtualKey = GetVirtualKeyFromChar(hotkey.SelectedKey);
 
 
 
             if (RegisterHotKey(_windowHandle, hotkey.Id, modifiers, virtualKey)) return true;
-            // Usually another app owns the combination; SetHotkeyConflicts tells the user where.
             Logger.Log.Warn($"Hotkey {hotkey.GetHotkeyText()} (id {hotkey.Id}) could not be registered; another application may own it.");
             return false;
         }
@@ -2630,7 +1762,8 @@ namespace GI_Subtitles.Views
                     secondaryText: L("Common_Cancel", "Cancel"),
                     severity: DialogSeverity.Question))
             {
-                // InitializeHotkeys reads the saved file: the defaults are written first, or nothing would reset.
+                // InitializeHotkeys reads the saved file: the defaults are written first,
+                // or nothing would reset.
                 HotkeySettingsManager.ResetToDefaults();
                 InitializeHotkeys();
                 RegisterAllHotkeys();
@@ -2638,24 +1771,12 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        //  HOTKEY CAPTURE UX (click-to-record chip replacing checkbox+dropdown)
-        // ═══════════════════════════════════════════════════════════════════
-
-        /// <summary>
-        /// Click handler for the hotkey chip button in the Settings > Hotkeys
-        /// list. Toggles the row into "recording" mode — the chip's label
-        /// flips to "Press a shortcut…" and the next KeyDown with a valid
-        /// modifier+key combo commits the binding. Clicking again or pressing
-        /// Escape cancels.
-        /// </summary>
         private void HotkeyChip_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is System.Windows.Controls.Button btn) ||
                 !(btn.DataContext is HotkeyViewModel vm)) return;
 
-            // Cancel any other row that's already recording — only one chip
-            // can capture at a time, otherwise keypresses race.
+            // Only one row can listen for a key at a time.
             if (_hotkeys != null)
             {
                 foreach (var other in _hotkeys)
@@ -2666,34 +1787,23 @@ namespace GI_Subtitles.Views
 
             if (vm.IsEditing)
             {
-                // Second click cancels recording without changing anything.
                 vm.IsEditing = false;
             }
             else
             {
                 vm.IsEditing = true;
-                // Force keyboard focus to THIS chip so PreviewKeyDown fires
-                // on it — the Click may have been a mouse click from anywhere.
+                // PreviewKeyDown needs keyboard focus even when recording began with the mouse.
                 System.Windows.Input.Keyboard.Focus(btn);
             }
         }
 
-        /// <summary>
-        /// Captures a keypress while a hotkey chip is in recording mode.
-        /// Accepts A-Z, 0-9, and backtick, optionally combined with Ctrl,
-        /// Shift, and/or Alt. Bare keys (no modifier) ARE allowed -- some
-        /// users prefer a single-key global shortcut while gaming. The
-        /// resulting combination is auto-saved immediately; no Save button.
-        /// Rejects combinations that clash with another row (inline warning
-        /// via ModernDialog) rather than silently overwriting.
-        /// </summary>
+        // Save immediately unless another row owns the shortcut.
         private void HotkeyChip_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (!(sender is System.Windows.Controls.Button btn) ||
                 !(btn.DataContext is HotkeyViewModel vm)) return;
             if (!vm.IsEditing) return;
 
-            // Escape aborts recording without side effects.
             if (e.Key == System.Windows.Input.Key.Escape)
             {
                 vm.IsEditing = false;
@@ -2701,10 +1811,9 @@ namespace GI_Subtitles.Views
                 return;
             }
 
-            // Some keys arrive wrapped as Key.System when Alt is held. Unwrap.
+            // WPF can wrap Alt combinations in Key.System.
             var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
 
-            // Ignore pure-modifier presses -- we need a real key before we commit.
             if (IsModifierKey(key))
             {
                 e.Handled = true;
@@ -2712,9 +1821,9 @@ namespace GI_Subtitles.Views
             }
 
             char? ch = TryKeyToChar(key);
-            if (ch == null)
+            // A shortcut cannot hold the Windows key, and Keyboard.Modifiers never reports it.
+            if (ch == null || Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin))
             {
-                // Unsupported key -- swallow but keep recording.
                 e.Handled = true;
                 return;
             }
@@ -2723,10 +1832,14 @@ namespace GI_Subtitles.Views
             bool ctrl = (mods & System.Windows.Input.ModifierKeys.Control) != 0;
             bool shift = (mods & System.Windows.Input.ModifierKeys.Shift) != 0;
             bool alt = (mods & System.Windows.Input.ModifierKeys.Alt) != 0;
+            if (!HotkeyScope.Allowed(vm.Id, ch.Value, ctrl, shift, alt))
+            {
+                vm.IsEditing = false;
+                e.Handled = true;
+                ModernDialog.Warn(this, vm.Description, L("Hotkey_Modifier_Body", "Hold Ctrl, Alt or Shift, or use a function key."));
+                return;
+            }
 
-            // Duplicate check -- if another row already owns this combo, tell
-            // the user and bail without overwriting. Compare against the
-            // candidate, not the committed state, so two rows can't race.
             if (_hotkeys != null)
             {
                 foreach (var other in _hotkeys)
@@ -2756,17 +1869,9 @@ namespace GI_Subtitles.Views
             vm.IsEditing = false;
             e.Handled = true;
 
-            // Auto-save: persist + re-register with the OS immediately so the
-            // new binding is live before the user even looks up. No Save
-            // button means no "did it save?" ambiguity.
             PersistAndReRegisterHotkeys();
         }
 
-        /// <summary>
-        /// Persists the current in-memory hotkey list to AppData XML and
-        /// re-registers every binding with the Win32 RegisterHotKey API.
-        /// Called from auto-save after capture and from the Save handler.
-        /// </summary>
         private void PersistAndReRegisterHotkeys()
         {
             if (_hotkeys == null) return;
@@ -2782,10 +1887,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Cancel recording if the chip loses focus — prevents ghost capture
-        /// from bleeding into other controls when the user tabs away.
-        /// </summary>
+        // Cancel on focus loss so typing in another control cannot change a shortcut.
         private void HotkeyChip_LostKeyboardFocus(object sender,
             System.Windows.Input.KeyboardFocusChangedEventArgs e)
         {
@@ -2806,6 +1908,7 @@ namespace GI_Subtitles.Views
 
         private static char? TryKeyToChar(System.Windows.Input.Key k)
         {
+            if (k is >= Key.F1 and <= Key.F24) return (char)(HotkeyScope.FirstFunctionKey + (k - Key.F1));
             if (k >= System.Windows.Input.Key.A && k <= System.Windows.Input.Key.Z)
                 return (char)('A' + (k - System.Windows.Input.Key.A));
             if (k >= System.Windows.Input.Key.D0 && k <= System.Windows.Input.Key.D9)
@@ -2819,18 +1922,15 @@ namespace GI_Subtitles.Views
         protected override void OnClosed(EventArgs e)
         {
             try { App.StartupStatusChanged -= OnAppStartupStatusChanged; }
-            catch { /* subscriber cleanup is best-effort */ }
+            catch { }
             try { AppRestartPrompt.Router.Changed -= OnRestartRequestChanged; }
-            catch { /* subscriber cleanup is best-effort */ }
+            catch { }
             try { EngineStatusChanged -= OnEngineStatusChanged; }
-            catch { /* subscriber cleanup is best-effort */ }
+            catch { }
             base.OnClosed(e);
         }
 
-        /// <summary>Handler for the local <see cref="EngineStatusChanged"/>
-        /// event. Refreshes the Dashboard pill + failure banner. Fires on
-        /// the UI thread (SetEngineStatus marshals), so we can touch
-        /// controls directly.</summary>
+        // SetEngineStatus dispatches this event to the UI thread.
         private void OnEngineStatusChanged(object sender, EventArgs e)
         {
             // A compatibility fallback may have completed after the source changed.
@@ -2846,30 +1946,20 @@ namespace GI_Subtitles.Views
             }
             try { UpdateDashboardStatus(); }
             catch (Exception ex) { Logger.Log.Warn($"OnEngineStatusChanged: UpdateDashboardStatus threw: {ex.Message}"); }
-            // Every engine rebuild is a chance for the GPU quarantine to have
-            // engaged (warm-up over budget, or runtime recovery), so re-read it
-            // here rather than only at window construction.
+            // A rebuild can quarantine the GPU mid-session.
             try { RefreshGpuOcrControls(); }
             catch (Exception ex) { Logger.Log.Warn($"OnEngineStatusChanged: RefreshGpuOcrControls threw: {ex.Message}"); }
         }
 
         private void OnAppStartupStatusChanged(object sender, EventArgs e)
         {
-            // SetStartupStatus marshals to the UI thread before firing, so we
-            // don't need another Dispatcher hop here — but UpdateDashboardStatus
-            // self-marshals anyway if called cross-thread, so this is safe even
-            // if the invariant ever slips.
+            // Startup status changes already arrive on the UI thread.
 
             var status = App.StartupStatus;
             TrackSetupSync(status, App.InitialSyncTask);
 
-            // Ready transition means the initial paid-pack sync just completed
-            // (success or failure). Re-run RefreshTranslationsAsync so the
-            // Translations tab flips from "Available / Download" to
-            // "Installed" without the user needing to click Refresh. The
-            // initial RefreshTranslationsAsync call from SettingsWindow.Load
-            // runs BEFORE the download is on disk on a fresh install, so
-            // without this we leave stale inventory on screen indefinitely.
+            // The first inventory scan can precede the download.
+            // Refresh when startup sync settles, even on failure.
             if (status == App.InitialStartupStatus.Ready)
             {
                 try { _ = RefreshTranslationsAsync(); }
@@ -2893,23 +1983,14 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private void PreviewRegion_Click(object sender, RoutedEventArgs e)
-        {
-            notifyIcon.ShowRegionOverlay();
-        }
-
-        // ─── Dashboard event handlers ────────────────────────────────
-
         private void DashToggleOcr_Click(object sender, RoutedEventArgs e)
         {
-            // Start/Stop, retry, account or packs: whatever the state card offers (SettingsWindow.Shell.cs).
             OnStateCardPrimary();
         }
 
         private void DashSelectRegion_Click(object sender, RoutedEventArgs e)
         {
             OnSelectRegion?.Invoke();
-            // UpdateDashboardRegionInfo is called inside the delegate
         }
 
         private void DashShowRegion_Click(object sender, RoutedEventArgs e)
@@ -2917,44 +1998,6 @@ namespace GI_Subtitles.Views
             OnShowRegion?.Invoke();
         }
 
-        // CS0162 wraps the whole body: when the feature flag is a compile-time const
-        // false, every statement after the early-return is provably unreachable.
-#pragma warning disable CS0162
-        private void DashSelectAnswerRegion_Click(object sender, RoutedEventArgs e)
-        {
-            // Defense-in-depth: the UI button is hidden while the answer-translation
-            // feature is disabled, but if it's somehow invoked (e.g. via automation,
-            // accessibility tools, or a style override) we should no-op instead of
-            // popping the region picker. The underlying ChooseAnswerRegion() API stays
-            // intact — a future release will re-enable both the button and this path.
-            if (!MainWindow.FeatureAnswerTranslationEnabled)
-            {
-                Logger.Log.Info("DashSelectAnswerRegion ignored — answer translation is temporarily disabled");
-                return;
-            }
-
-            try
-            {
-                var notify = (System.Windows.Application.Current.MainWindow as MainWindow)?.notify as Core.UI.INotifyIcon;
-                notify?.ChooseAnswerRegion();
-
-                var region = notify?.AnswerRegion;
-                if (region != null && region.Length == 4)
-                {
-                    Logger.Log.Info($"Answer region set: {string.Join(",", region)}");
-                    Status.Content = $"Answer region: {region[0]},{region[1]} {region[2]}x{region[3]}";
-                }
-
-                UpdateDashboardRegionInfo();
-            }
-            catch (Exception ex)
-            {
-                Logger.Log.Error($"Select answer region failed: {ex.Message}");
-            }
-        }
-#pragma warning restore CS0162
-
-        /// <summary>"Set automatically": the game's frame goes back to Kaption, placed on the game's window now.</summary>
         private async void DashAutoDetect_Click(object sender, RoutedEventArgs e)
         {
             DashAutoDetectButton.IsEnabled = false;
@@ -2979,14 +2022,11 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Places the game's measured dialogue block on its window (<see cref="AutoRegionService.Detect"/>, off the UI
-        /// thread), then applies it as automatic. Text is what to tell the player (null: say nothing, a newer change
-        /// of the frame or the game overtook the lookup).
-        /// </summary>
+        // Detect off the UI thread. A null message means a later edit superseded the lookup.
         private async Task<(bool Placed, string Text)> PlaceGameFrameAsync()
         {
-            // A drawing, typed pixels or another game picked while the lookup runs are newer than its answer: keep them.
+            // A drawing, typed pixels or another game picked
+            // while the lookup runs are newer than its answer: keep them.
             AreaSnapshot before = AreaSnapshot.Take();
             var result = await Task.Run(() => AutoRegionService.Detect(before.Game));
             if (!before.IsCurrent) return (false, null);
@@ -2998,31 +2038,12 @@ namespace GI_Subtitles.Views
                     : result.NoGameWindow ? L("shell_Region_DetectNoGame", "\u2717 Start the game and try again.")
                     : L("shell_Region_DetectFailed", "\u2717 Couldn't set the frame. Try again in a moment."));
 
-            // Automatic from here on: the frame follows the game's window (DialogueAreaStore).
             DialogueAreaStore.Commit(result.DialogueRegion, DialogueAreaMode.Auto, AreaOrigin.Placed, quiet: false, result.Client);
 
-            #pragma warning disable CS0162 // feature flag is a const today
-            // Only persist the answer region while the feature that reads it exists.
-            // FeatureAnswerTranslationEnabled is false, so nothing consumes this value —
-            // but writing it anyway had two visible effects: INotifyIcon.ShowRegionOverlay
-            // drew a stray "Answer Region" rectangle unrelated to anything on screen, and
-            // OverlayRegionValidator.Check probes it, so TryGateOverlayNotInRegion could
-            // block starting OCR over a region no code reads. The ratio fallback emits a
-            // region on every run, including when the game is not on a dialogue screen,
-            // so this fired routinely rather than rarely.
-            if (MainWindow.FeatureAnswerTranslationEnabled && !string.IsNullOrEmpty(result.AnswerRegion))
-            {
-                Config.Set("AnswerRegion", result.AnswerRegion);
-                notifyIcon.AnswerRegion = result.AnswerRegion.Split(',');
-            }
-            #pragma warning restore CS0162
-
-            // Show the frame on screen for 5 seconds
             notifyIcon.ShowRegionOverlay(TimeSpan.FromSeconds(5));
             UpdateDashboardRegionInfo();
 
-            // Post-change validation: fires on the UI thread after the Region has been persisted so MainWindow can
-            // compare its overlay bounds against the new capture rectangle.
+            // Validate overlap on the UI thread after saving the region.
             OnCaptureRegionUserChanged?.Invoke();
             return (true, string.Format(System.Globalization.CultureInfo.CurrentUICulture,
                 L("shell_Region_DetectPlaced", "\u2713 Frame set to the game's dialogue ({0})"), result.Resolution));
@@ -3033,48 +2054,10 @@ namespace GI_Subtitles.Views
             OnOpenSetupWizard?.Invoke();
         }
 
-        /// <summary>
-        /// User clicked "Retry" on the engine-failure banner. Hand off to
-        /// MainWindow via the <see cref="OnRetryEngineLoad"/> delegate — the
-        /// handler flips status back to Loading and reruns the background
-        /// Task.Run. The banner auto-hides as soon as status changes.
-        /// </summary>
-        private void DashEngineFailedRetry_Click(object sender, RoutedEventArgs e)
-        {
-            OnRetryEngineLoad?.Invoke(false);
-        }
-
-        /// <summary>
-        /// User clicked "Fallback to CPU" — same retry but with
-        /// <c>UseGpuOcr</c> forced off, so the DirectML path doesn't re-fail
-        /// the same way. Useful when the GPU path is broken (missing
-        /// DirectML.dll, RTX driver bug, etc.) but the CPU path would work.
-        /// </summary>
-        private void DashEngineFailedCpu_Click(object sender, RoutedEventArgs e)
-        {
-            OnRetryEngineLoad?.Invoke(true);
-        }
-
-        /// <summary>
-        private void DashToggleSubtitle_Click(object sender, RoutedEventArgs e)
-        {
-            OnToggleSubtitles?.Invoke();
-            // UpdateDashboardStatus is called inside the delegate
-        }
-
-        /// <summary>
-        /// "Change" button on the Dashboard's Active-translation card.
-        /// Jumps to the Translations tab — which is now the sole editor
-        /// for Game / Input / Output since the redesign.
-        /// </summary>
         private void DashChangeTranslation_Click(object sender, RoutedEventArgs e)
         {
-            // Jump to the Translations tab. Match by Tag (culture-invariant),
-            // not Header — the Header is a DynamicResource and resolves to the
-            // user's current UI language ("Tłumaczenia" in PL, etc.).
             if (_cardState?.Kind == Shell.StartCardKind.ReaderFailed)
             {
-                // "Run on the processor", or "Try again" where the first button starts translation.
                 OnRetryEngineLoad?.Invoke(_cardState.Action == Shell.StartCardAction.RetryReader);
                 return;
             }
@@ -3088,15 +2071,9 @@ namespace GI_Subtitles.Views
                 OnToggleOCR?.Invoke();
                 return;
             }
-            SelectTabByTag(Shell.SettingsNavigation.Game);
+            ShowGamePicker(StartGamePicker.Visibility != Visibility.Visible);
         }
 
-        /// <summary>
-        /// Opens <see cref="SendFeedbackWindow"/> as a modal owned by the
-        /// Settings window. Second entry point to the feedback flow after
-        /// the link on Setup Wizard Step 4 — Settings Dashboard is where
-        /// users land most often during normal use.
-        /// </summary>
         private void DashSendFeedback_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -3110,11 +2087,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Opens <see cref="ReferralsWindow"/> as a modal. The dialog loads
-        /// the user's code + stats on open, so failure modes (network,
-        /// unauthorized) stay inside the dialog rather than leaking here.
-        /// </summary>
         private void DashReferrals_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -3128,19 +2100,14 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Resource-lookup helper with a guaranteed English fallback so a
-        /// missing key never surfaces as a WPF error glyph in the UI.
-        /// Mirrors the same helper in SendFeedbackWindow / ReferralsWindow.
-        /// </summary>
-        // Status colours come from the design tokens (AA contrast on white).
+        // Theme status colours meet AA contrast on white.
         private System.Windows.Media.Brush StatusBrush(string key) =>
             TryFindResource(key) as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
 
         private static string L(string key, string fallback)
             => System.Windows.Application.Current?.TryFindResource(key) as string ?? fallback;
 
-        /// <summary>L() with {0}, {1}… filled in; a translation whose placeholders don't parse falls back to the English.</summary>
+        // Malformed translation placeholders fall back to English.
         private static string FormatL(string key, string fallback, params object[] args)
         {
             try { return string.Format(CultureInfo.CurrentCulture, L(key, fallback), args); }
@@ -3152,21 +2119,8 @@ namespace GI_Subtitles.Views
             title: L("Dialog_SignInRequired_Title", "Sign in required"),
             body: L("Dialog_SignInRequired_Body", "Sign in to your Kaption account to download translation packs."));
 
-        /// <summary>
-        /// Prompt the user to restart after a game switch, localized and
-        /// guarded against every exception path. Call after writing the new
-        /// value to Config["Game"] — if the user declines, the change still
-        /// applies on next launch, so we never "lose" their click.
-        ///
-        /// Why a restart at all: MainWindow caches the Game key at
-        /// construction (MainWindow.xaml.cs line 218), per-game bootstrap
-        /// (EnsureGameDataReadyAsync) only runs from SettingsWindow.Load,
-        /// and the dialogue-engine/per-game strategy is selected once at
-        /// startup. A clean process is the only reliable path until we
-        /// refactor those to re-read live.
-        /// </summary>
-        /// <param name="oldGame">Previous Config["Game"] tag (e.g. "Genshin").</param>
-        /// <param name="newGame">Newly selected Config["Game"] tag (e.g. "StarRail").</param>
+        // Save the game before asking. Declining a restart still changes the next launch,
+        // when game data is initialized.
         private void PromptRestartForGameChange(string oldGame, string newGame)
         {
             try
@@ -3177,9 +2131,6 @@ namespace GI_Subtitles.Views
                 string primary = L("Dialog_RestartGame_Restart", "Restart now");
                 string secondary = L("Dialog_RestartGame_Later", "Later");
 
-                // Prefer the localized friendly name (Game_Genshin → "Genshin Impact")
-                // with a clean fallback to the raw tag so an unrecognized Config
-                // value still renders something readable.
                 string oldLabel = L("Game_" + (oldGame ?? ""), oldGame ?? "");
                 string newLabel = L("Game_" + (newGame ?? ""), newGame ?? "");
                 string body = string.Format(bodyFmt, oldLabel, newLabel);
@@ -3224,9 +2175,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Updates the region info display on the Dashboard tab.
-        /// </summary>
         public void UpdateDashboardRegionInfo()
         {
             if (!Dispatcher.CheckAccess())
@@ -3242,7 +2190,8 @@ namespace GI_Subtitles.Views
                 string regionStr = Config.Get<string>("Region", "");
                 if (!CaptureRegionValidator.TryParse(regionStr, out int x, out int y, out int width, out int height))
                 {
-                    // Automatic mode with nothing saved: Kaption places the frame when the game shows up.
+                    // Automatic mode with nothing saved: Kaption places the frame
+                    // when the game shows up.
                     DashRegionInfo.Text = DialogueAreaStore.Mode == DialogueAreaMode.Auto
                         ? L("Dash_Region_AutoPending", "Kaption sets the frame by itself once the game is running.")
                         : TryFindResource("Dash_Region_NotSet") as string ?? "Not set";
@@ -3254,13 +2203,8 @@ namespace GI_Subtitles.Views
                     _ = UpdateRegionPreviewAsync();
                 }
 
-                // Show answer region info if configured
-                string answerStr = Config.Get<string>("AnswerRegion", "");
-                if (MainWindow.FeatureAnswerTranslationEnabled &&
-                    CaptureRegionValidator.TryParse(answerStr, out int ax, out int ay, out int aw, out int ah))
-                {
-                    DashRegionInfo.Text += $"\nAnswer: X: {ax}   Y: {ay}   W: {aw}   H: {ah}";
-                }
+                bool frameSet = CaptureRegionValidator.TryParse(regionStr, out _, out _, out _, out _);
+                DashRegionInfo.Visibility = !frameSet || IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
 
                 ShowFrameBoxes();
                 SyncExactFrameCheck();
@@ -3273,16 +2217,8 @@ namespace GI_Subtitles.Views
 
         private bool _suppressSliderUpdate = false;
 
-        /// <summary>
-        /// Per-game default for the vertical overlay pad, in WPF logical pixels.
-        ///
-        /// <para>This has to be the same value MainWindow lays the overlay out
-        /// with. It used to be the literal <c>-140</c> at three sites here while
-        /// MainWindow resolved it per game, so on ZZZ (default −180) the slider
-        /// would have shown a position the overlay never actually used — and
-        /// worse, the first nudge of the slider would have written the wrong
-        /// number into Config and moved the overlay for real.</para>
-        /// </summary>
+        // Match the overlay's per-game offset in DIPs
+        // or the first slider edit moves the panel (ZZZ defaults to -180).
         private static int DefaultPadVertical =>
             Services.Detection.GameRegionProfile.ForCurrentGame().SubtitlePadVertical;
 
@@ -3292,7 +2228,7 @@ namespace GI_Subtitles.Views
             int pad = (int)e.NewValue;
             PadTextBox.Text = pad.ToString();
             int padHorizontal = Config.GetPadHorizontal(0);
-            Config.Set("Pad", new int[] { pad, padHorizontal });
+            Config.SetDeferred("Pad", new int[] { pad, padHorizontal });
             UpdateMainWindowPosition();
         }
 
@@ -3302,13 +2238,16 @@ namespace GI_Subtitles.Views
             int padHorizontal = (int)e.NewValue;
             PadHorizontalTextBox.Text = padHorizontal.ToString();
             int pad = Config.GetPad(DefaultPadVertical);
-            Config.Set("Pad", new int[] { pad, padHorizontal });
+            Config.SetDeferred("Pad", new int[] { pad, padHorizontal });
             UpdateMainWindowPosition();
         }
 
         private void PadTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (int.TryParse(PadTextBox.Text, out int pad))
+            int current = Config.GetPad(DefaultPadVertical);
+            if (!int.TryParse(PadTextBox.Text, out int pad)) pad = current;
+            PadTextBox.Text = pad.ToString();
+            if (pad != current)
             {
                 _suppressSliderUpdate = true;
                 PadVerticalSlider.Value = Math.Max(PadVerticalSlider.Minimum, Math.Min(PadVerticalSlider.Maximum, pad));
@@ -3322,7 +2261,10 @@ namespace GI_Subtitles.Views
 
         private void PadHorizontalTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (int.TryParse(PadHorizontalTextBox.Text, out int padHorizontal))
+            int current = Config.GetPadHorizontal(0);
+            if (!int.TryParse(PadHorizontalTextBox.Text, out int padHorizontal)) padHorizontal = current;
+            PadHorizontalTextBox.Text = padHorizontal.ToString();
+            if (padHorizontal != current)
             {
                 _suppressSliderUpdate = true;
                 PadHorizontalSlider.Value = Math.Max(PadHorizontalSlider.Minimum, Math.Min(PadHorizontalSlider.Maximum, padHorizontal));
@@ -3334,14 +2276,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        // Legacy +/- handlers (hidden buttons, kept for compatibility)
-        private void PadVerticalIncrease_Click(object sender, RoutedEventArgs e) { }
-        private void PadVerticalDecrease_Click(object sender, RoutedEventArgs e) { }
-        private void PadHorizontalIncrease_Click(object sender, RoutedEventArgs e) { }
-        private void PadHorizontalDecrease_Click(object sender, RoutedEventArgs e) { }
-
-        // --- Display Zone handlers ---
-
         private void MaxHeightSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_suppressSliderUpdate || MaxHeightTextBox == null) return;
@@ -3349,33 +2283,34 @@ namespace GI_Subtitles.Views
             if (val <= (int)MaxHeightSlider.Minimum)
             {
                 MaxHeightTextBox.Text = "Auto";
-                Config.Set("MaxOverlayHeight", 0);
+                Config.SetDeferred("MaxOverlayHeight", 0);
             }
             else
             {
                 MaxHeightTextBox.Text = val.ToString();
-                Config.Set("MaxOverlayHeight", val);
+                Config.SetDeferred("MaxOverlayHeight", val);
             }
             UpdateMainWindowLayout();
         }
 
         private void MaxHeightTextBox_LostFocus(object sender, RoutedEventArgs e)
+            => CommitLimit(MaxHeightTextBox, MaxHeightSlider, "MaxOverlayHeight", SubtitleOverlayDefaults.MaxOverlayHeight);
+
+        private void CommitLimit(TextBox box, Slider slider, string key, int fallback)
         {
-            if (MaxHeightTextBox.Text.Trim().Equals("Auto", StringComparison.OrdinalIgnoreCase) || MaxHeightTextBox.Text.Trim() == "0")
-            {
-                _suppressSliderUpdate = true;
-                MaxHeightSlider.Value = MaxHeightSlider.Minimum;
-                _suppressSliderUpdate = false;
-                MaxHeightTextBox.Text = "Auto";
-                Config.Set("MaxOverlayHeight", 0);
-            }
-            else if (int.TryParse(MaxHeightTextBox.Text, out int val) && val > 0)
-            {
-                _suppressSliderUpdate = true;
-                MaxHeightSlider.Value = Math.Max(MaxHeightSlider.Minimum, Math.Min(MaxHeightSlider.Maximum, val));
-                _suppressSliderUpdate = false;
-                Config.Set("MaxOverlayHeight", val);
-            }
+            int current = Config.Get(key, fallback);
+            string text = box.Text.Trim();
+            int value;
+            if (text.Equals("Auto", StringComparison.OrdinalIgnoreCase)) value = 0;
+            else if (!int.TryParse(text, out value) || value < 0) value = current;
+            box.Text = value > 0 ? value.ToString() : "Auto";
+            if (value == current) return;
+
+            _suppressSliderUpdate = true;
+            slider.Value = Math.Clamp(value, slider.Minimum, slider.Maximum);
+            _suppressSliderUpdate = false;
+            Config.Set(key, value);
+            UpdateMainWindowLayout();
             OnOverlaySizeUserChanged?.Invoke();
         }
 
@@ -3386,59 +2321,43 @@ namespace GI_Subtitles.Views
             if (val <= (int)MaxWidthSlider.Minimum)
             {
                 MaxWidthTextBox.Text = "Auto";
-                Config.Set("MaxOverlayWidth", 0);
+                Config.SetDeferred("MaxOverlayWidth", 0);
             }
             else
             {
                 MaxWidthTextBox.Text = val.ToString();
-                Config.Set("MaxOverlayWidth", val);
+                Config.SetDeferred("MaxOverlayWidth", val);
             }
             UpdateMainWindowLayout();
         }
 
         private void MaxWidthTextBox_LostFocus(object sender, RoutedEventArgs e)
-        {
-            if (MaxWidthTextBox.Text.Trim().Equals("Auto", StringComparison.OrdinalIgnoreCase) || MaxWidthTextBox.Text.Trim() == "0")
-            {
-                _suppressSliderUpdate = true;
-                MaxWidthSlider.Value = MaxWidthSlider.Minimum;
-                _suppressSliderUpdate = false;
-                MaxWidthTextBox.Text = "Auto";
-                Config.Set("MaxOverlayWidth", 0);
-            }
-            else if (int.TryParse(MaxWidthTextBox.Text, out int val) && val > 0)
-            {
-                _suppressSliderUpdate = true;
-                MaxWidthSlider.Value = Math.Max(MaxWidthSlider.Minimum, Math.Min(MaxWidthSlider.Maximum, val));
-                _suppressSliderUpdate = false;
-                Config.Set("MaxOverlayWidth", val);
-            }
-            OnOverlaySizeUserChanged?.Invoke();
-        }
+            => CommitLimit(MaxWidthTextBox, MaxWidthSlider, "MaxOverlayWidth", SubtitleOverlayDefaults.MaxOverlayWidth);
 
         private void AutoShrinkCheckBox_Changed(object sender, RoutedEventArgs e)
         {
-            // XAML's IsChecked="True" fires this inside InitializeComponent, before the saved value is shown: writing
-            // then would turn a saved "off" back on at every launch.
+            // XAML raises this before saved settings load.
+            // Writing now would reset a saved off value.
             if (!IsInitialized) return;
             Config.Set("AutoShrinkText", AutoShrinkCheckBox.IsChecked == true);
             UpdateMainWindowLayout();
         }
-
-        // --- Font handlers ---
 
         private void FontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_suppressSliderUpdate || FontSizeTextBox == null) return;
             int val = (int)e.NewValue;
             FontSizeTextBox.Text = val.ToString();
-            Config.Set("Size", val);
+            Config.SetDeferred("Size", val);
             UpdateMainWindowLayout();
         }
 
         private void FontSizeTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (int.TryParse(FontSizeTextBox.Text, out int val) && val >= 10 && val <= 36)
+            if (!int.TryParse(FontSizeTextBox.Text, out int val) || val < FontSizeSlider.Minimum || val > FontSizeSlider.Maximum)
+                val = (int)FontSizeSlider.Value;
+            FontSizeTextBox.Text = val.ToString();
+            if (val != FontSizeSlider.Value)
             {
                 _suppressSliderUpdate = true;
                 FontSizeSlider.Value = val;
@@ -3450,8 +2369,8 @@ namespace GI_Subtitles.Views
 
         private void FontFamilyComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // The XAML's selected item fires this inside InitializeComponent, and the constructor shows the saved face
-            // under _suppressSliderUpdate: only a user's pick writes.
+            // Ignore both the XAML default and the saved face.
+            // Only player edits should write the font.
             if (!IsInitialized || _suppressSliderUpdate || _syncingLook) return;
             if (FontFamilyComboBox.SelectedItem is ComboBoxItem item && item.Tag is string fontName)
             {
@@ -3460,28 +2379,26 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private void UpdateMainWindowPosition() => OverlayLookChanged(syncControls: false);
+        // The sliders set the player's own place, so the subtitles go there.
+        private void UpdateMainWindowPosition()
+        {
+            KeepOnDialogue(false);
+            OverlayLookChanged(syncControls: false);
+        }
 
-        /// <summary>
-        /// Trigger layout recalculation on the main window (for display zone changes).
-        /// </summary>
         private void UpdateMainWindowLayout() => OverlayLookChanged(syncControls: false);
 
-        /// <summary>
-        /// The four boxes show the saved frame, and stay empty until there is one: made-up numbers there looked like a
-        /// frame, and tabbing through them saved them as the player's own. Numbers being typed are left alone.
-        /// </summary>
-        private void ShowFrameBoxes()
+        // Leave an unset frame blank so tabbing through cannot save invented coordinates.
+        private void ShowFrameBoxes(bool restore = false)
         {
             var boxes = new[] { RegionX, RegionY, RegionWidth, RegionHeight };
-            if (boxes.Any(b => b == null) || (boxes.Any(b => b.IsKeyboardFocused) && FrameInBoxes() != _shownFrame)) return;
+            if (boxes.Any(b => b == null) || (!restore && boxes.Any(b => b.IsKeyboardFocused) && FrameInBoxes() != _shownFrame)) return;
             string region = Config.Get<string>("Region", "");
             string[] numbers = CaptureRegionValidator.TryParse(region, out _, out _, out _, out _) ? region.Split(',') : new[] { "", "", "", "" };
             for (int i = 0; i < boxes.Length; i++) boxes[i].Text = numbers[i].Trim();
             _shownFrame = FrameInBoxes();
         }
 
-        // What Kaption itself last put in the four boxes: anything else in them was typed.
         private string _shownFrame = ",,,";
 
         private string FrameInBoxes() => $"{RegionX.Text.Trim()},{RegionY.Text.Trim()},{RegionWidth.Text.Trim()},{RegionHeight.Text.Trim()}";
@@ -3489,23 +2406,36 @@ namespace GI_Subtitles.Views
         private void RegionField_LostFocus(object sender, RoutedEventArgs e)
         {
             string region = FrameInBoxes();
-            // Boxes that lose focus unchanged are not a choice: only a real edit makes the area "exactly as typed". Kaption
-            // may have moved its own frame while the player stood in a box, so the old numbers go, never into the settings.
+            // Only typing fixes the frame in place.
+            // On focus loss discard unedited coordinates that automatic placement may have moved.
             if (region == _shownFrame)
             {
                 ShowFrameBoxes();
                 return;
             }
-            if (!CaptureRegionValidator.TryParse(region, out _, out _, out _, out _)) return;
-            _shownFrame = region;
-            if (region == Config.Get<string>("Region", "")) return;
-            DialogueAreaStore.Commit(region, DialogueAreaMode.Exact, AreaOrigin.Typed, quiet: false);
-            OnCaptureRegionUserChanged?.Invoke();
+            if (!CaptureRegionValidator.TryParse(region, out int x, out int y, out int w, out int h))
+            {
+                if (_shownFrame != ",,,") ShowFrameBoxes(restore: true);
+                return;
+            }
+            if (!CaptureRegionBounds.TryFitTypedFrame(x, y, w, h, Screen.AllScreens.Select(s => s.Bounds), out var frame))
+            {
+                ShowFrameBoxes(restore: true);
+                ModernDialog.Warn(this, L("shell_Region_Title", "Dialogue frame"),
+                    L("Dialog_FrameOutside_Body", "Keep the dialogue area on screen and check its size. Your previous area is unchanged."));
+                return;
+            }
+            region = $"{frame.X},{frame.Y},{frame.Width},{frame.Height}";
+            if (region != Config.Get<string>("Region", ""))
+            {
+                DialogueAreaStore.Commit(region, DialogueAreaMode.Exact, AreaOrigin.Typed, quiet: false);
+                OnCaptureRegionUserChanged?.Invoke();
+            }
+            ShowFrameBoxes(restore: true); // the numbers that are used, also when a side was off the screen
         }
 
         private bool _syncingExactFrame;
 
-        /// <summary>One of the two buttons under a note about the player's frame; the button's tag says which answer it is.</summary>
         private async void StateCardNote_Click(object sender, RoutedEventArgs e)
         {
             if ((sender as FrameworkElement)?.Tag is not Shell.RegionNoteAction action) return;
@@ -3543,7 +2473,7 @@ namespace GI_Subtitles.Views
             ApplyKeepExact(RegionExactCheck.IsChecked == true);
         }
 
-        // The frame may change (the drawing a widen replaced), also mid-translation: the same follow-up as typed pixels.
+        // Restoring a drawing can change the active area even during translation.
         private void ApplyKeepExact(bool on)
         {
             try
@@ -3558,11 +2488,8 @@ namespace GI_Subtitles.Views
             UpdateDashboardStatus();
         }
 
-        /// <summary>
-        /// The frame card says who keeps the frame (Kaption, or the player: a drawing Kaption may widen, or one it leaves
-        /// alone), the checkbox shows the store's mode, and only a frame the player drew or typed offers it. Beside a
-        /// widened frame the checkbox says it brings the smaller drawing back.
-        /// </summary>
+        // Only player-defined frames offer exact placement.
+        // After widening, the checkbox restores the original drawing.
         private void SyncExactFrameCheck()
         {
             if (RegionExactCheck == null || RegionExactPanel == null) return;
@@ -3578,10 +2505,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Fills the frame card's named elements for how the frame is kept. Static so the render tests run the same code on
-        /// the window's XAML that the app runs. The caller holds <see cref="_syncingExactFrame"/> while it sets the checkbox.
-        /// </summary>
+        // Hold _syncingExactFrame while updating the checkbox
+        // to avoid treating it as a player edit.
         internal static void ApplyFrameModeTo(Func<string, object> find, DialogueAreaMode mode, bool saved, bool widened, Func<string, string, string> L)
         {
             if (find("RegionExactCheck") is System.Windows.Controls.CheckBox check) check.IsChecked = mode == DialogueAreaMode.Exact;
@@ -3605,11 +2530,8 @@ namespace GI_Subtitles.Views
 
         private void OcrIntervalTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            // 50 ms is the floor: at 20 FPS the OCR thread can just about keep
-            // up on a GPU-accelerated setup; anything lower starts dropping
-            // frames and wastes battery. Ceiling stays 1000 ms — beyond that the
-            // typewriter lag is user-visible. Bounds come from GameOcrTuning so
-            // the box cannot accept a value the resolver would silently rewrite.
+            // Below 50 ms GPU OCR drops frames and wastes battery. Above 1000 ms typewriter lag is visible.
+            // Use the resolver's limits so saved values are never silently clamped.
             CommitOcrPacingBox(
                 OcrIntervalTextBox, "OcrInterval",
                 Services.Detection.GameOcrTuning.MinOcrIntervalMs,
@@ -3624,7 +2546,6 @@ namespace GI_Subtitles.Views
                 val = Math.Max(100, Math.Min(1000, val));
                 UiRefreshTextBox.Text = val.ToString();
                 Config.Set("UiRefreshInterval", val);
-                // Apply live — update the UI timer interval without restart
                 var main = System.Windows.Application.Current.MainWindow as MainWindow;
                 if (main != null)
                     main.UITimer.Interval = new TimeSpan(0, 0, 0, 0, val);
@@ -3640,35 +2561,12 @@ namespace GI_Subtitles.Views
                 ref _seededStabilityWindow);
         }
 
-        // ── OCR pacing boxes ──────────────────────────────────────────────
-        //
-        // These two write Config keys that OUTRANK the per-game profile, for
-        // every game at once — GameOcrTuning consults Config.Has before it ever
-        // looks at GameRegionProfile, and Config is a single flat namespace with
-        // no game dimension. So a pinned OcrInterval tuned for Genshin also
-        // governs Star Rail and ZZZ.
-        //
-        // The boxes are seeded with the RESOLVED value, which means they show
-        // the profile default and cannot visually distinguish it from a pin.
-        // Combined with a LostFocus handler that wrote unconditionally, opening
-        // Settings, expanding Advanced, clicking into a box and clicking away
-        // WITHOUT TYPING was enough to freeze that game's default as a permanent
-        // global pin. Nothing surfaced it afterwards; the box looked identical.
-        //
-        // Hence: remember what was seeded, and persist only a real edit. A value
-        // the user restores to the resolved default removes the key instead of
-        // re-pinning it, so the profile takes over again — the same "defer to
-        // the game profile" position ConfigMigrations v1 and v2 encode.
+        // Pacing overrides apply to every game.
+        // Compare against the displayed value so tabbing through cannot pin a default.
 
         private string _seededOcrInterval;
         private string _seededStabilityWindow;
 
-        /// <summary>
-        /// Shows the currently resolved pacing and records it as the baseline
-        /// for edit detection. Called at construction and again on every game
-        /// switch, because the resolved value is per-game and a stale box is
-        /// what turns into a cross-game pin.
-        /// </summary>
         private void SeedOcrPacingBoxes()
         {
             if (OcrIntervalTextBox != null)
@@ -3707,9 +2605,8 @@ namespace GI_Subtitles.Views
             int resolvedWithoutPin = ResolvedPacingWithoutPin(configKey);
             if (val == resolvedWithoutPin)
             {
-                // Back to what the profile recommends: drop the pin so future
-                // profile changes reach this user, rather than freezing today's
-                // number forever.
+                // Remove the override at the profile value
+                // so future tuning still reaches this player.
                 Config.Remove(configKey);
                 Logger.Log.Info($"OCR pacing: {configKey} set back to the per-game default ({val}); pin removed.");
             }
@@ -3722,8 +2619,6 @@ namespace GI_Subtitles.Views
             seeded = text;
         }
 
-        /// <summary>What the resolver would return for this knob if the user
-        /// had never pinned it — i.e. the per-game profile value.</summary>
         private static int ResolvedPacingWithoutPin(string configKey)
         {
             var profile = Services.Detection.GameRegionProfile.Get(Config.Get<string>("Game", "Genshin"));
@@ -3739,7 +2634,8 @@ namespace GI_Subtitles.Views
         }
 
         /// <param name="tag">Set when a reload could have applied the change: a later successful reload settles the request.</param>
-        private void PromptRestartForTranslationChange(string tag = null)
+        /// <param name="keepReading">The running subtitles are of the chosen languages, only older: "Later" leaves them on.</param>
+        private void PromptRestartForTranslationChange(string tag = null, bool keepReading = false)
         {
             try
             {
@@ -3751,7 +2647,7 @@ namespace GI_Subtitles.Views
                     restartButtonText: L("Dialog_RestartGame_Restart", "Restart now"),
                     laterButtonText: L("Dialog_RestartGame_Later", "Later"),
                     severity: GI_Subtitles.Views.DialogSeverity.Question,
-                    onDeferred: MarkTranslationRestartPending,
+                    onDeferred: keepReading ? null : MarkTranslationRestartPending,
                     tag: tag);
             }
             catch (Exception ex)
@@ -3803,12 +2699,6 @@ namespace GI_Subtitles.Views
                 OcrModelRestartHint.Visibility = Visibility.Visible;
         }
 
-        /// <summary>
-        /// Reflects <c>UseGpuOcr</c> and the current quarantine state into the
-        /// OCR-model card. Called during window setup and again on every
-        /// engine-status transition, so a quarantine engaged mid-session shows
-        /// up without a restart.
-        /// </summary>
         private void RefreshGpuOcrControls()
         {
             if (UseGpuOcrCheckBox == null) return;
@@ -3835,12 +2725,7 @@ namespace GI_Subtitles.Views
             UpdateEngineCard();
         }
 
-        /// <summary>
-        /// The GPU toggle. Ticking it is an explicit "try DirectML again", so
-        /// it also lifts the persistent quarantine — otherwise a machine that
-        /// once measured as unfit would stay on the CPU until the next release
-        /// no matter what the user does.
-        /// </summary>
+        // Enabling GPU OCR explicitly retries DirectML, even during quarantine.
         private void UseGpuOcrCheckBox_Changed(object sender, RoutedEventArgs e)
         {
             bool enabled = UseGpuOcrCheckBox?.IsChecked == true;
@@ -3872,22 +2757,14 @@ namespace GI_Subtitles.Views
         {
             if (!IsUserChange) return;
             bool on = AutoStartCheckBox.IsChecked == true;
-            // The one door the tray, the news card and setup use too: stored and applied at once, the other places follow.
-            Services.Startup.StartWithWindowsSwitch.Default.Set(on, "Gra i napisy");
+            // Setup, the tray and the news card share this switch
+            // so the registry and controls stay in sync.
+            Services.Startup.StartWithWindowsSwitch.Default.Set(on, "More");
         }
-
-        private void EnableAnswerTranslationCheckBox_Changed(object sender, RoutedEventArgs e)
-        {
-            Config.Set("EnableAnswerTranslation", EnableAnswerTranslationCheckBox.IsChecked == true);
-        }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  Crash reporting opt-in
-        // ───────────────────────────────────────────────────────────────────
 
         private bool _syncingCrashCheckBox;
 
-        /// <summary>Shows the stored answer without answering anything (the privacy question may have changed it).</summary>
+        // Displaying the saved answer must never record fresh consent.
         internal void SyncCrashCheckBox()
         {
             if (CrashReportingCheckBox == null) return;
@@ -3900,32 +2777,18 @@ namespace GI_Subtitles.Views
         {
             if (_syncingCrashCheckBox) return;
             bool enabled = CrashReportingCheckBox.IsChecked == true;
-            // The box sits next to the current text: either answer is an answer to it, and takes effect at once.
+            // Either choice applies immediately to the current consent text.
             try { GI_Subtitles.Services.Observability.CrashConsent.Default.Answer(enabled, "Help › Privacy"); }
             catch (Exception ex) { Logger.Log.Warn($"CrashReporting refresh failed: {ex.Message}"); }
         }
-
-        // ───────────────────────────────────────────────────────────────────
-        //  Auto-update banner — called from MainWindow.HandleUpdateCheckResult.
-        //  All UI lives here; MainWindow owns the UpdateService logic.
-        // ───────────────────────────────────────────────────────────────────
 
         private Action _onUpdateBannerInstall;
         private Func<System.Threading.Tasks.Task> _onUpdateBannerWhatsNew;
         private Action _onUpdateBannerRemind;
         private System.Windows.Threading.DispatcherTimer _updateBannerAutoDismissTimer;
 
-        /// <summary>
-        /// Fetch admin broadcast announcements and render them above the
-        /// Dashboard. Non-blocking — any network / API failure is logged
-        /// and the section stays hidden; the user doesn't see a scary
-        /// error banner for a feature that may simply not have any
-        /// announcements live.
-        ///
-        /// Currently one-shot on window open. A periodic refresh (30 min?)
-        /// can be added later if admins start publishing time-sensitive
-        /// announcements mid-session.
-        /// </summary>
+        // Keep optional announcements hidden when offline.
+        // Network failures need no player action or crash report.
         private async Task LoadAnnouncementsAsync()
         {
             try
@@ -3934,9 +2797,8 @@ namespace GI_Subtitles.Views
                 var items = await api.GetAnnouncementsAsync(CancellationToken.None).ConfigureAwait(true);
                 if (items == null || items.Count == 0) return;
 
-                // Back to UI thread — ConfigureAwait(true) above preserves it,
-                // but be defensive: Dispatcher.CheckAccess() covers us if the
-                // API call returned synchronously from a worker pool thread.
+                // A worker can complete the API call synchronously.
+                // Check dispatcher access before touching controls.
                 if (!Dispatcher.CheckAccess())
                 {
                     await Dispatcher.InvokeAsync(() => RenderAnnouncementBanners(items));
@@ -3948,9 +2810,6 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // Expected failures: offline, backend down, CORS / DNS issues.
-                // None are user-actionable — log at Info so we don't raise
-                // false alarm in crash telemetry.
                 Logger.Log.Info($"Announcements: fetch skipped ({ex.GetType().Name}: {ex.Message}).");
             }
         }
@@ -3968,22 +2827,13 @@ namespace GI_Subtitles.Views
             AnnouncementsStack.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        /// <summary>
-        /// Split announcement text on the <c>&lt;br&gt;</c>, <c>&lt;br/&gt;</c>,
-        /// <c>&lt;br /&gt;</c> markers admins type in the editor, inserting a
-        /// WPF <see cref="System.Windows.Documents.LineBreak"/> between the
-        /// resulting segments. Deliberately narrow: we do NOT parse general
-        /// HTML — any other tag renders verbatim so admins can't accidentally
-        /// (or intentionally) inject styling. This matches what most admins
-        /// expect when they type "line 1&lt;br&gt;line 2" into a freeform
-        /// body field.
-        /// </summary>
+        // Accept only line breaks from the announcement editor.
+        // Render all other tags literally to prevent injected styling.
         private static void AppendInlinesWithLineBreaks(System.Windows.Controls.TextBlock block, string text)
         {
             block.Inlines.Clear();
             if (string.IsNullOrEmpty(text)) return;
 
-            // Pattern covers <br>, <br/>, <br /> with any spacing / casing.
             var parts = System.Text.RegularExpressions.Regex.Split(
                 text, @"<br\s*/?>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             for (int i = 0; i < parts.Length; i++)
@@ -3995,9 +2845,7 @@ namespace GI_Subtitles.Views
 
         private Border BuildAnnouncementBorder(Services.Network.AnnouncementPublic a)
         {
-            // Severity → palette. Unknown severity renders as info so future
-            // migrations (e.g. a new "celebration" severity) don't break
-            // layout with a dead banner.
+            // Unknown severities use the informational palette.
             System.Windows.Media.Color bg, border, title;
             switch ((a?.Severity ?? "info").ToLowerInvariant())
             {
@@ -4011,7 +2859,7 @@ namespace GI_Subtitles.Views
                     border = System.Windows.Media.Color.FromRgb(0xDB, 0xA0, 0x3B);
                     title = System.Windows.Media.Color.FromRgb(0xFF, 0xEB, 0xB5);
                     break;
-                default: // info
+                default:
                     bg = System.Windows.Media.Color.FromRgb(0x1E, 0x2A, 0x4A);
                     border = System.Windows.Media.Color.FromRgb(0x3B, 0x5B, 0xDB);
                     title = System.Windows.Media.Color.FromRgb(0xDD, 0xE4, 0xFF);
@@ -4019,9 +2867,7 @@ namespace GI_Subtitles.Views
             }
             var body = System.Windows.Media.Color.FromRgb(0xA9, 0xB4, 0xD8);
 
-            // NOTE: fully-qualified TextBlock because this file also has
-            // `using PaddleOCRSharp;` at the top, which defines its own
-            // PaddleOCRSharp.TextBlock (OCR-result record). CS0104 otherwise.
+            // PaddleOCRSharp also defines TextBlock.
             var panel = new StackPanel();
             var titleBlock = new System.Windows.Controls.TextBlock
             {
@@ -4109,11 +2955,6 @@ namespace GI_Subtitles.Views
             return banner;
         }
 
-        /// <summary>
-        /// Show the update-available banner on the Dashboard tab. Callbacks
-        /// route clicks back to MainWindow. Auto-dismisses after 10 s unless
-        /// the user interacts first.
-        /// </summary>
         public void ShowUpdateBanner(
             string version,
             string releaseNotesUrl,
@@ -4134,15 +2975,10 @@ namespace GI_Subtitles.Views
                     ? L("Update_Banner_Body_NoNotes", "A newer version is ready to install. This will close Kaption briefly.")
                     : L("Update_Banner_Body_WithNotes", "A newer version is ready to install. See what's new before installing.");
                 UpdateBanner.Visibility = Visibility.Visible;
-                UsageCounters.Default.AddDaily(UsageItems.UpdateOffered); // every check brings the banner back
+                UsageCounters.Default.AddDaily(UsageItems.UpdateOffered);
 
-                // No auto-dismiss. Update-available is an actionable
-                // notification — it should persist on the Dashboard until
-                // the user explicitly installs, views the release notes,
-                // or chooses "Remind me later". Previous 10-second auto-
-                // dismiss was surprising ("I opened the app, saw a banner,
-                // blinked, and it was gone") and gave no way to recover it
-                // without waiting for the next periodic update check.
+                // Keep the update available until the player acts,
+                // even if they missed the tray notification.
                 _updateBannerAutoDismissTimer?.Stop();
                 _updateBannerAutoDismissTimer = null;
             }
@@ -4225,11 +3061,6 @@ namespace GI_Subtitles.Views
         }
 
 
-        private void ShowSecondLangCheckBox_Checked(object sender, RoutedEventArgs e)
-        {
-            Config.Set("ShowSecondLang", ShowSecondLangCheckBox.IsChecked == true);
-        }
-
         private void Hyperlink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
         {
             try
@@ -4257,8 +3088,6 @@ namespace GI_Subtitles.Views
             if (DetailedLoggingCheckBox != null)
             {
                 _suppressDetailedLoggingEvent = true;
-                // Fully qualified: inside the Views namespace a bare `Logger`
-                // binds to the Views.Logger stub, which only exposes .Log.
                 DetailedLoggingCheckBox.IsChecked = GI_Subtitles.Common.Logger.IsDetailedLoggingEnabled();
                 _suppressDetailedLoggingEvent = false;
             }
@@ -4286,17 +3115,8 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// "Detailed logging" toggle. Takes effect immediately — log4net reads
-        /// the level on every call — so this never blocks on a restart.
-        ///
-        /// A restart is still offered when switching it on, because the level
-        /// override is not applied until well into App.OnStartup: engine init,
-        /// dictionary load and licence checks have already been written at the
-        /// normal level by then. That early window is exactly where "it starts
-        /// but nothing happens" reports come from, so for those the restart is
-        /// the difference between a useful bundle and a useless one.
-        /// </summary>
+        // log4net changes level immediately.
+        // Offer a restart to capture early startup diagnostics too.
         private void DetailedLogging_Changed(object sender, RoutedEventArgs e)
         {
             if (_suppressDetailedLoggingEvent) return;
@@ -4328,18 +3148,13 @@ namespace GI_Subtitles.Views
                 laterButtonText: L("Logs_DetailedLogging_RestartLater", "Not now"));
         }
 
-        /// <summary>
-        /// Builds a diagnostic bundle and shows the user where it landed, with
-        /// the support ID they should quote. Saving to disk rather than
-        /// uploading is deliberate: the moment someone needs this is often the
-        /// moment their network, licence or session is the broken thing.
-        /// </summary>
+        // Save locally so players can collect diagnostics
+        // even when the network or sign-in fails.
         private async void ReportProblem_Click(object sender, RoutedEventArgs e)
         {
             if (ReportProblemButton == null) return;
 
-            // Frustrated users click twice. Building twice would just produce
-            // two bundles with different IDs and confuse the support thread.
+            // A double click must not produce two support IDs.
             ReportProblemButton.IsEnabled = false;
             string originalLabel = ReportProblemButton.Content as string;
             ReportProblemButton.Content = L("Logs_ReportProblem_Working", "Collecting…");
@@ -4376,7 +3191,7 @@ namespace GI_Subtitles.Views
                 ModernDialog.Error(this,
                     L("Logs_ReportProblem_FailedTitle", "Couldn't create the diagnostic file"),
                     L("Logs_ReportProblem_FailedBody",
-                        "Something went wrong while collecting the files. You can still send us your log file directly — use \"Open app log\" next to this button."),
+                        "Kaption couldn’t prepare the file. To send just the log, go to More › Help › Advanced and choose “Open app log”."),
                     ex.ToString());
             }
             finally
@@ -4388,7 +3203,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>Opens Explorer with the file selected.</summary>
         private static void RevealInExplorer(string path)
         {
             try
@@ -4442,50 +3256,31 @@ namespace GI_Subtitles.Views
 
         #endregion
 
-        // ════════════════════════════════════════════════════════════════════
-        //  Translations Tab
-        //  Merged view of "what's actually on disk" + "what the backend
-        //  offers for my tier". The point of this tab is to kill the old
-        //  confusion where users saw Polish files in %APPDATA%\Kaption\Genshin\
-        //  and concluded that DictionarySync had downloaded something — when
-        //  in fact those are local builds from the bundled seed JSONs.
-        // ════════════════════════════════════════════════════════════════════
+        // Local files may come from bundled data.
+        // Distinguish those builds from downloaded packs.
         #region Translations Tab
 
-        /// <summary>Bound to <c>TranslationsList.ItemsSource</c>. Regrouped by Game name on each refresh.</summary>
         private readonly ObservableCollection<Models.TranslationPackInfo> _translationPacks
             = new ObservableCollection<Models.TranslationPackInfo>();
 
         private CancellationTokenSource _translationsScanCts;
         private bool _translationsInitialized;
 
-        /// <summary>
-        /// In-flight (game, lang) pairs currently being downloaded via
-        /// <see cref="DownloadPackCoreAsync"/>. Used to no-op re-entrant
-        /// calls when the user rapid-clicks a row while a download for
-        /// the same pack is already running. Keys are
-        /// <c>"{game}/{lang}"</c> lower-cased so casing drift between
-        /// row-click paths (which use lowercase from the backend row)
-        /// and button-click paths (which bind the whole pack object)
-        /// can't bypass the guard.
-        /// </summary>
+        internal bool IsDownloadingPack
+        {
+            get { lock (_activeDownloads) return _activeDownloads.Count > 0; }
+        }
+
         private readonly HashSet<string> _activeDownloads
             = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The last pack sync installed new content (false after a relabel: same pack, new version).</summary>
+        // A version change alone can be a relabel with identical content.
         private bool _lastPackSyncChangedContent;
-        // Set by a download that installed nothing; the next completed inventory refresh shows and clears it.
+        // Keep failed download status until the next completed inventory refresh.
         private Services.Translation.DictionarySyncStatus? _pendingSyncStatus;
-        /// <summary>Why the start's pack bootstrap left nothing; the Start card says it with "no subtitles".</summary>
         private Services.Translation.DictionarySyncStatus? _bootstrapPackStatus;
-        /// <summary>With a DiskFull in either of the two above: how much more free space the last download takes.</summary>
         private long _missingBytes;
 
-        /// <summary>
-        /// Wire up the list + kick off an initial background scan. Runs once
-        /// from the constructor; subsequent refreshes go through
-        /// <see cref="RefreshTranslationsAsync"/>.
-        /// </summary>
         private System.Windows.Data.ListCollectionView _translationsView;
 
         private void InitializeTranslationsTab()
@@ -4493,40 +3288,23 @@ namespace GI_Subtitles.Views
             if (_translationsInitialized) return;
             _translationsInitialized = true;
 
-            // Group packs by GameDisplayName so Genshin and Star Rail render
-            // under separate headers inside the ListView. The grouping stays
-            // even with the single-game filter below because users can
-            // temporarily clear the filter in the future (toggle TBD) and the
-            // grouping cost is near-zero when only one game is visible.
             _translationsView = new System.Windows.Data.ListCollectionView(_translationPacks);
             _translationsView.GroupDescriptions.Add(new System.Windows.Data.PropertyGroupDescription(nameof(Models.TranslationPackInfo.GameDisplayName)));
             _translationsView.Filter = TranslationsFilterByCurrentGame;
             TranslationsList.ItemsSource = _translationsView;
 
-            // Fire-and-forget initial scan. Running off the UI thread keeps
-            // window construction snappy even if the API call takes a second.
             _ = RefreshTranslationsAsync();
         }
 
-        /// <summary>
-        /// Filter predicate: only show packs matching the currently-selected
-        /// <see cref="Game"/>. Users reported "I switched to Star Rail but
-        /// still see Genshin files" — root cause was that the scan produced
-        /// both games' packs (grouped under headers) but OnGameSelectorChanged
-        /// never toggled what's visible. The filter + Refresh() in
-        /// OnGameSelectorChanged fixes it without refetching.
-        /// </summary>
+        // Filter cached rows immediately on a game switch, before fetching the new inventory.
         private bool TranslationsFilterByCurrentGame(object item)
         {
             if (!(item is Models.TranslationPackInfo pack)) return false;
-            if (string.IsNullOrEmpty(Game)) return true; // defensive — no filter until Game is set
+            if (string.IsNullOrEmpty(Game)) return true;
             return string.Equals(pack.Game, Game, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// Re-run the inventory scan. Cancels any in-flight scan first so
-        /// repeated clicks on Refresh don't stack.
-        /// </summary>
+        // Cancel the previous scan so rapid refreshes cannot stack.
         private async Task RefreshTranslationsAsync()
         {
             RefreshLocalFiles();
@@ -4552,12 +3330,7 @@ namespace GI_Subtitles.Views
                 // Marshal back to the UI thread before touching ObservableCollection.
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    // Compute the source-language display once per scan.
-                    // InputLanguages is {"English":"EN", ...} so we invert
-                    // for the lookup. Falls back to the raw code when
-                    // Config["Input"] is an unexpected value — users on
-                    // pre-shipped tags ("CHS" etc.) still see something
-                    // sensible ("CHS → Polski") rather than a blank.
+                    // Preserve unknown language codes so the source never appears blank.
                     string inputCode = Config.Get("Input", "EN") ?? "EN";
                     string inputDisplay = InputLanguages.FirstOrDefault(kv =>
                         string.Equals(kv.Value, inputCode, StringComparison.OrdinalIgnoreCase)).Key ?? inputCode;
@@ -4569,8 +3342,6 @@ namespace GI_Subtitles.Views
                         _translationPacks.Add(pack);
                     }
 
-                    // Summary line mirrors the one logged to app.log so users
-                    // can correlate what they see in the tab with the logs.
                     string summary;
                     int installed = scan.InstalledLocalCache + scan.InstalledPaidCached;
                     if (scan.Packs.Count == 0)
@@ -4588,7 +3359,8 @@ namespace GI_Subtitles.Views
                     }
                     SetTranslationsSummary(summary);
 
-                    // RemoteQueryError stays English for the log; a download that just failed keeps its line over the scan's.
+                    // Keep server errors in English for logs.
+                    // A recent download failure takes priority on screen.
                     var notice = Services.Translation.DictionarySyncNotice.ForBanner(_pendingSyncStatus, scan.RemoteStatus,
                         hasPack: GameDataPaths.HasAnyTextMap(Game, OutputLanguage));
                     _pendingSyncStatus = null;
@@ -4602,12 +3374,8 @@ namespace GI_Subtitles.Views
                         TranslationsNoticeBanner.Visibility = Visibility.Collapsed;
                     }
 
-                    // Empty-state overlay: show the branded "nothing installed
-                    // yet, here's what to try" panel when the scan found zero
-                    // packs. WPF ListView.Items.IsEmpty is driven off the
-                    // ObservableCollection, but we key off the explicit count
-                    // to keep the toggle in sync with the same frame that
-                    // clears/repopulates the collection above.
+                    // Use the scan count so the empty state changes
+                    // in the same frame as the list.
                     SetTranslationsLoading(false);
                     if (TranslationsEmptyState != null)
                     {
@@ -4615,10 +3383,8 @@ namespace GI_Subtitles.Views
                             ? Visibility.Visible
                             : Visibility.Collapsed;
                     }
-                    _ = RefreshPacksCardAsync();
 
-                    // Pill highlight + IsActiveTarget reconciliation. Done last
-                    // so it reads from the fully-populated _translationPacks.
+                    // Reconcile the active target only after all rows are available.
                     SyncTranslationPickerState();
                 });
             }
@@ -4639,13 +3405,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Sink for tab-wide status text. A redesign dissolved the header
-        /// summary card, so the TextBlock the old x:Name pointed at is gone;
-        /// we keep the method so existing callers inside the scan / sync /
-        /// download pipeline still compile and log useful breadcrumbs.
-        /// The list itself now communicates state (per-row pills).
-        /// </summary>
         private void SetTranslationsSummary(string text)
         {
             Logger.Log.Info($"[Translations] {text}");
@@ -4656,48 +3415,33 @@ namespace GI_Subtitles.Views
             if (TranslationsList != null) TranslationsList.IsEnabled = enabled;
         }
 
-        /// <summary>
-        /// "Refresh" toolbar button — re-runs the local + remote inventory scan.
-        /// </summary>
         private void TranslationsRefresh_Click(object sender, RoutedEventArgs e)
         {
+            DictionaryInventoryService.ForgetCatalog();
             _ = RefreshTranslationsAsync();
         }
 
-        /// <summary>
-        /// "Vote for what's next →" button on the Next-Up banner. Opens the
-        /// public voting grid on kaption.one in the user's default browser.
-        /// The anchor (#vote / #next-language) puts the user directly on the
-        /// section that the landing's LanguageVote.astro renders.
-        /// </summary>
         private void NextLanguageVote_Click(object sender, RoutedEventArgs e)
         {
             OpenUrlInBrowser("https://kaption.one/#next-language");
         }
 
-        /// <summary>"Join Discord" button on the Community tab.</summary>
         private void CommunityDiscord_Click(object sender, RoutedEventArgs e)
         {
             OpenUrlInBrowser("https://kaption.one/discord");
         }
 
-        /// <summary>"Follow on X" button on the Community tab.</summary>
         private void CommunityX_Click(object sender, RoutedEventArgs e)
         {
             OpenUrlInBrowser("https://x.com/KaptionOne");
         }
 
-        /// <summary>"Open web" button on the Community tab.</summary>
         private void CommunityWebsite_Click(object sender, RoutedEventArgs e)
         {
             OpenUrlInBrowser("https://kaption.one/");
         }
 
-        /// <summary>
-        /// Shared ShellExecute helper — keeps the Process.Start ceremony in
-        /// one spot, and silences the exception on failure (we don't want to
-        /// crash the settings window if the user has no default browser).
-        /// </summary>
+        // A missing default browser must not close Settings.
         private static void OpenUrlInBrowser(string url)
         {
             try
@@ -4711,50 +3455,27 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Per-row "Update" button — appears when <see cref="Models.TranslationPackInfo.CanUpdate"/>
-        /// is true (installed pack whose LocalVersion differs from the latest
-        /// RemoteVersion for our tier). Delegates to the same download path as
-        /// "Download": <see cref="DictionarySyncService"/> writes the new
-        /// version to the same per-game folder, so the existing pack is
-        /// superseded atomically. We call into the shared Download handler so
-        /// there is ONE sync/encrypt/rescan pipeline.
-        /// </summary>
+        // Updates use the same sync path so replacement stays atomic.
         private void TranslationsSyncPack_Click(object sender, RoutedEventArgs e)
         {
             TranslationsDownloadPack_Click(sender, e);
         }
 
-        // ────────────────────────────────────────────────────────────────
-        //  Segmented-pill pickers (Game + Input) + row-click selection.
-        //  This tab is the sole editor for Config["Game"] / ["Input"] /
-        //  ["Output"] — Dashboard still reads these but
-        //  no longer writes them. Handlers below translate a pill click
-        //  into a Config write + inventory refresh + (for output target
-        //  switches) an automatic DictionarySync if the chosen pack
-        //  isn't cached yet. Idempotency: DictionarySync.SyncOneAsync
-        //  already no-ops when the cached version matches the catalog.
-        // ────────────────────────────────────────────────────────────────
-
-        /// <summary>Apply "selected" styling to whichever pill in <paramref name="group"/> has the matching tag.</summary>
         private void ApplyPillSelection(IEnumerable<System.Windows.Controls.Button> group, string selectedTag)
         {
             foreach (var btn in group)
             {
                 bool isSelected = string.Equals(btn.Tag?.ToString(), selectedTag, StringComparison.OrdinalIgnoreCase);
-                // Fully-qualify Style — SettingsWindow.xaml.cs imports
-                // System.Web.UI.WebControls which has its own Style type,
-                // making a bare `Style` ambiguous in this file.
                 btn.Style = isSelected
-                    ? (System.Windows.Style)FindResource("ModernButton")     // filled accent = selected
-                    : (System.Windows.Style)FindResource("SecondaryButton"); // outlined      = unselected
+                    ? (System.Windows.Style)FindResource("ModernButton")
+                    : (System.Windows.Style)FindResource("SecondaryButton");
             }
         }
 
-        // The game and languages of the pack that runs now, from ApplyStack; none with the player's own files.
+        // Local imports have no active pack identity.
         private (string Game, string Input, string Language) _appliedPack;
 
-        /// <summary>A load started or ended, maybe on another thread: the selected row follows.</summary>
+        // Loads can start or finish on a worker thread.
         private void ShowPackUseSoon()
         {
             if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(ShowPackUse));
@@ -4775,14 +3496,7 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Paint the three rows of pill controls (Game + Input + active-
-        /// target in the output list) to reflect current Config. Called
-        /// after every Refresh so a Config write from any source (this
-        /// tab, Dashboard legacy path, external edit of Config.json)
-        /// converges the UI on the next scan.
-        /// </summary>
-        private void SyncTranslationPickerState()
+        internal void SyncTranslationPickerState()
         {
             try
             {
@@ -4792,14 +3506,11 @@ namespace GI_Subtitles.Views
                 bool local = LocalSubtitlePair.Selected(currentGame, currentInput) != null;
                 RefreshLocalFiles();
 
-                if (_gamePills.Count > 0)
-                    ApplyPillSelection(_gamePills, currentGame);
+                GameTiles.Choose(_gameTiles, GameRegionProfile.Get(currentGame).GameId); // a saved "Zenless" is the ZZZ tile
 
                 if (InputPillEN != null && InputPillJP != null && InputPillCHS != null)
                     ApplyPillSelection(new[] { InputPillEN, InputPillJP, InputPillCHS }, currentInput);
 
-                // Flip IsActiveTarget on every pack — binding PropertyChanged
-                // handles the visual update for the list rows.
                 foreach (var pack in _translationPacks)
                 {
                     pack.IsActiveTarget = !local &&
@@ -4808,13 +3519,11 @@ namespace GI_Subtitles.Views
                 }
                 ShowPackUse();
 
-                // Dashboard's "Active translation" strip reads Config["Game"],
-                // Config["Input"], Config["Output"] — but it's only refreshed
-                // via UpdateDashboardStatus, which the game/input/output pill
-                // handlers didn't invoke. Every path that mutates the triple
-                // converges here, so do the dashboard repaint in one place.
+                // Refresh the dashboard here so changes to any of the three selectors reach it.
                 UpdateDashboardActiveTranslation();
                 RebindMyFixes();
+                ShowPackUpdate(null);
+                _ = RefreshPacksCardAsync();
             }
             catch (Exception ex)
             {
@@ -4822,40 +3531,29 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>
-        /// Game-pill click: write Config, repaint, refresh inventory, and
-        /// kick an upstream check for the new game's public TextMaps so
-        /// switching from Genshin to HSR (or vice versa) doesn't leave
-        /// the user with no source dictionaries for the game they just
-        /// selected.
-        /// </summary>
-        private async void TranslationsGamePill_Click(object sender, RoutedEventArgs e)
+        private async void PickGame(string tag)
         {
-            if (!(sender is System.Windows.Controls.Button btn)) return;
-            string tag = btn.Tag?.ToString();
-            if (string.IsNullOrEmpty(tag)) return;
-
-            string current = Config.Get("Game", "Genshin");
+            string current = GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId;
             if (string.Equals(tag, current, StringComparison.OrdinalIgnoreCase)) return;
 
             _pendingPackChoice = null;
+            ShowPackUpdate(null); // it was the last game's
+            if (!MatchesLoadedGame(tag)) OnLeaveGame?.Invoke(); // the question below leaves the reading timer running
             Config.Set("Game", tag);
-            Game = tag; // keep the SettingsWindow's cached copy in sync for other handlers
-            SeedOcrPacingBoxes();   // per-game pacing — see the note on SeedOcrPacingBoxes
-            RebindMyFixes();        // My fixes follows the picked game; "Later" on the prompt keeps this page up
-            RefreshCodesCard();     // Start's codes card follows the picked game too
-            RefreshStaminaCard();   // and so does the stamina timer
-            RefreshTodayBlock();    // and today's resets and periods
-            RefreshAssistCard();    // and the in-game helper lists that game's readers
+            Game = tag;
+            SeedOcrPacingBoxes();
+            RebindMyFixes();        // Deferring restart keeps this page open for the new game.
+            RefreshStartCharacters();
+            RefreshCodesCard();
+            RefreshStaminaCard();
+            RefreshTodayBlock();
+            RefreshAssistCard();
             Logger.Log.Info($"Translations: game switched to {tag}.");
 
-            // Prompt immediately — if the user picks Restart, we skip the
-            // upstream-check Task.Run below that a fresh launch would redo.
+            // Restarting repeats the upstream check, so ask before scheduling it.
             PromptRestartForGameChange(current, tag);
 
-            // Fire the upstream check for the new game's input TextMap.
-            // Output is only auto-fetched via this path when it's a
-            // mirror-covered language (handled inside the service).
+            // Only mirrored languages automatically fetch an output TextMap.
             _ = Task.Run(async () =>
             {
                 try
@@ -4873,21 +3571,15 @@ namespace GI_Subtitles.Views
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log.Warn($"Game-pill upstream check failed: {ex.Message}");
+                    Logger.Log.Warn($"Picked game's upstream check failed: {ex.Message}");
                 }
             });
 
             await RefreshTranslationsAsync();
         }
 
-        /// <summary>
-        /// Input-pill click: write Config, repaint, refresh inventory, and
-        /// also check/download the public TextMap for the new reading
-        /// language if it isn't already on disk. Without this kick, a
-        /// user switching from English → Japanese input gets the inventory
-        /// refreshed but no TextMapJP.json ever lands — the next matcher
-        /// rebuild on restart then has no Japanese source to hash against.
-        /// </summary>
+        // The next matcher build needs the new input's TextMap
+        // even if inventory is already current.
         private async void TranslationsInputPill_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is System.Windows.Controls.Button btn)) return;
@@ -4902,9 +3594,6 @@ namespace GI_Subtitles.Views
             InputLanguage = tag;
             Logger.Log.Info($"Translations: input language switched to {tag}.");
 
-            // Fire-and-forget upstream check for the new input's TextMap.
-            // GameDataUpdateService is throttled + conditional-GET so a
-            // rapid back-and-forth between pills won't hammer upstream.
             _ = Task.Run(async () =>
             {
                 try
@@ -4916,7 +3605,7 @@ namespace GI_Subtitles.Views
                         await updater.CheckAndUpdateAsync(
                             Config.Get("Game", "Genshin"),
                             tag,
-                            outputLang: null, // output untouched; only refresh input
+                            outputLang: null,
                             ct: cts.Token).ConfigureAwait(false);
                     }
                 }
@@ -4930,29 +3619,13 @@ namespace GI_Subtitles.Views
             PromptRestartForTranslationChange();
         }
 
-        /// <summary>
-        /// Row click: set the pack's language as the active target. If the
-        /// pack is already cached (LocalCache / PaidCached), this is just
-        /// a Config write. If it's RemoteAvailable, we ALSO kick off a
-        /// DictionarySync so the cache is populated before the user restarts.
-        /// Reuses the same download-path code as the "Download" button.
-        /// </summary>
         private async void TranslationsPackRow_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if (!(sender is FrameworkElement fe) || !(fe.DataContext is Models.TranslationPackInfo pack)) return;
             if (pack == null || string.IsNullOrWhiteSpace(pack.Game) || string.IsNullOrWhiteSpace(pack.Language)) return;
 
-            // If the user clicked the Download/Open-folder button inside the
-            // row, let that handler do its thing — don't double-fire.
-            //
-            // Tricky bit: e.OriginalSource can be an inline Run (from the
-            // path TextBlock <Run Text="…"/>), which is a DependencyObject
-            // but NOT a Visual — VisualTreeHelper.GetParent throws
-            // "System.Windows.Documents.Run is not a Visual" on it. So we
-            // climb the LOGICAL tree first from anything that isn't a
-            // Visual/Visual3D, land on the enclosing TextBlock (or other
-            // Visual), and then switch to the visual tree for the usual
-            // Button-ancestor walk.
+            // Ignore clicks inside row buttons.
+            // A Run is not a Visual, so follow logical parents until the visual tree is safe.
             if (e.OriginalSource is DependencyObject dep)
             {
                 while (dep != null && !(dep is System.Windows.Media.Visual) && !(dep is System.Windows.Media.Media3D.Visual3D))
@@ -4971,16 +3644,24 @@ namespace GI_Subtitles.Views
             await SelectPackAsync(pack, DownloadPackCoreAsync);
         }
 
-        // All selections run on the UI thread. Track the requested pair, not a row instance:
-        // the inventory refresh replaces rows and a second click shares the in-flight download.
+        /// <summary>Enter on a row is its click. On one of its buttons it stays the button's.</summary>
+        private async void TranslationsList_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Enter || e.IsRepeat || e.OriginalSource is not System.Windows.Controls.ListViewItem { DataContext: Models.TranslationPackInfo pack }) return;
+            if (string.IsNullOrWhiteSpace(pack.Game) || string.IsNullOrWhiteSpace(pack.Language)) return;
+            e.Handled = true;
+            await SelectPackAsync(pack, DownloadPackCoreAsync);
+        }
+
+        // Track the requested pair on the UI thread.
+        // Refresh replaces rows and repeat clicks share the download.
         private string _pendingPackChoice;
 
         internal async Task SelectPackAsync(Models.TranslationPackInfo pack, Func<Models.TranslationPackInfo, Task<bool>> download)
         {
             _pendingPackChoice = null;
-            // Download first, then commit Config. A failed sign-in/network
-            // request must not leave the Dashboard claiming that a missing
-            // remote pack is active.
+            // Commit only after download succeeds
+            // so the dashboard cannot claim a missing pack is active.
             bool gameChanged = !string.Equals(pack.Game, Game, StringComparison.OrdinalIgnoreCase);
             string previousGame = Game;
             bool outputChanged = !string.Equals(pack.Language, OutputLanguage, StringComparison.OrdinalIgnoreCase);
@@ -5008,7 +3689,7 @@ namespace GI_Subtitles.Views
             {
                 Config.Set("Game", pack.Game);
                 Game = pack.Game;
-                SeedOcrPacingBoxes();   // per-game pacing — see SeedOcrPacingBoxes
+                SeedOcrPacingBoxes();
                 Logger.Log.Info($"Translations: game switched to {pack.Game} via row click.");
             }
 
@@ -5019,8 +3700,6 @@ namespace GI_Subtitles.Views
                 Logger.Log.Info($"Translations: output switched to {pack.Language} via row click.");
             }
 
-            // The pack is now present and Config has been committed; make the
-            // runtime-vs-selected distinction explicit with a restart prompt.
             if (gameChanged)
             {
                 PromptRestartForGameChange(previousGame, pack.Game);
@@ -5035,16 +3714,9 @@ namespace GI_Subtitles.Views
                 _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{pack.Language} pack installed");
             }
 
-            // Repaint so the newly-active row gets its accent stripe. The
-            // download path has already refreshed inventory if one was needed.
             SyncTranslationPickerState();
         }
 
-        /// <summary>
-        /// Shared download path used by both the per-row Download button
-        /// and the row-click-triggered auto-download. Returns after the
-        /// sync has settled + the inventory has been re-scanned.
-        /// </summary>
         private async Task<bool> DownloadPackCoreAsync(Models.TranslationPackInfo pack)
         {
             var license = App.LicenseService;
@@ -5054,12 +3726,8 @@ namespace GI_Subtitles.Views
                 return false;
             }
 
-            // Debounce: if a download for this exact (game, lang) pair is
-            // already running, no-op. Prevents the "rapid-click rows"
-            // pathology where each click fires another SyncAsync — the
-            // log once showed 8 concurrent calls within 2s.
-            // Key is lowercased so "Genshin"+"PL" (from row click) and
-            // "genshin"+"pl" (from already-stored backend row) collapse.
+            // Row and button clicks can supply different casing.
+            // Normalize before locking to share one download.
             string dedupeKey = $"{(pack.Game ?? "").ToLowerInvariant()}/{(pack.Language ?? "").ToLowerInvariant()}";
             lock (_activeDownloads)
             {
@@ -5084,24 +3752,21 @@ namespace GI_Subtitles.Views
                     new Services.Network.KaptionApiClient(),
                     license,
                     Services.Security.FileProtectionFactory.Create());
-                // No total time cap: the download's 30-second stall watchdog ends a dead connection, and a 5-minute cap
-                // ended every pack download on a slow one with "Download failed" (KAPTION-DESKTOP-6).
+                // Use the 30-second stall watchdog.
+                // A five-minute total limit cuts off slow connections (KAPTION-DESKTOP-6).
                 {
-                    // Normalise game/lang casing on the wire so the backend's
-                    // case-insensitive D1 lookup matches regardless of which
-                    // casing flows through the desktop. Without this, a
-                    // "Genshin/PL" (from the pill) + "genshin/pl" (from a
-                    // pack row's stored value) drift produced zero-match.
+                    // Normalize game and language for the server lookup
+                    // regardless of which control supplied them.
                     string wireGame = (pack.Game ?? "").ToLowerInvariant();
                     string wireLang = (pack.Language ?? "").ToLowerInvariant();
                     var result = await Task.Run(() => sync.SyncAsync(wireGame, wireLang, CancellationToken.None));
                     success = result.Ok &&
                         GameDataPaths.HasAnyTextMap(pack.Game, pack.Language);
-                    // A relabelled pack (same content, new version) needs no restart: the loaded matcher is already it.
+                    // A relabelled pack (same content,
+                    // new version) needs no restart: the loaded matcher is already it.
                     _lastPackSyncChangedContent = result.Downloaded > 0;
-                    // Shown by the refresh below. Only a click that installed nothing needs a line; a clean status
-                    // without a map still left the player with nothing, so it reads as a failed download.
-                    // The start's reason belongs to the selected game's subtitle pack: only that pack landing makes it old news.
+                    // Success without a map still means no subtitles.
+                    // Only the selected pack can clear its startup failure.
                     if (success && string.Equals(pack.Game, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase))
                         _bootstrapPackStatus = null;
@@ -5138,19 +3803,7 @@ namespace GI_Subtitles.Views
             return success;
         }
 
-        /// <summary>
-        /// Per-row "Download" button. Fires when the user clicks Download
-        /// on an Available pack; triggers <see cref="DictionarySyncService"/>
-        /// scoped to that single (game, language) pair rather than the
-        /// app-wide configured pair. Button is disabled during the
-        /// download and the inventory is re-scanned on completion so the
-        /// row flips from Available → Installed (Kaption pack).
-        ///
-        /// The `Tag` binding from the XAML carries the full
-        /// <see cref="Models.TranslationPackInfo"/> so we don't have to
-        /// re-look it up; the binding stays live across ObservableCollection
-        /// mutations as long as the instance itself isn't replaced.
-        /// </summary>
+        // Download the row's game and language even if another pair is active.
         private async void TranslationsDownloadPack_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is System.Windows.Controls.Button btn)) return;
@@ -5165,10 +3818,6 @@ namespace GI_Subtitles.Views
                 return;
             }
 
-            // Optimistic UI: lock the button + show spinner-ish text so
-            // a repeat click can't queue parallel downloads of the same
-            // pack. The refresh at the end rebuilds the row, so we don't
-            // need to restore the button state ourselves.
             string originalContent = btn.Content as string ?? "Download";
             btn.IsEnabled = false;
             btn.Content = L("Translations_Row_Downloading", "Downloading\u2026");
@@ -5180,29 +3829,19 @@ namespace GI_Subtitles.Views
                 bool installed = await DownloadPackCoreAsync(pack);
                 if (installed && _lastPackSyncChangedContent &&
                     string.Equals(pack.Game, Config.Get("Game", "Genshin"), StringComparison.OrdinalIgnoreCase) &&
-                    (string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(pack.Language, OutputLanguage2, StringComparison.OrdinalIgnoreCase)))
+                    string.Equals(pack.Language, Config.Get("Output", "PL"), StringComparison.OrdinalIgnoreCase))
                 {
                     _ = ReloadTranslationAsync(TranslationReloadScope.Pack, $"{pack.Language} pack downloaded");
                 }
             }
             finally
             {
-                // Best-effort restore — if the ObservableCollection has
-                // already swapped the row out from under us (as Refresh
-                // does), these writes land on a detached button instance
-                // and don't matter.
+                // Refresh may already have detached this button.
                 btn.Content = originalContent;
                 btn.IsEnabled = true;
             }
-
-            // DownloadPackCoreAsync already re-scans the inventory.
         }
 
-        /// <summary>
-        /// Per-row "Open folder" button. Uses the pack's LocalPath to jump
-        /// straight to the parent folder in Explorer.
-        /// </summary>
         private void TranslationsOpenFolder_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is System.Windows.Controls.Button btn) || !(btn.Tag is string localPath))
@@ -5213,8 +3852,6 @@ namespace GI_Subtitles.Views
             {
                 string dir = System.IO.Path.GetDirectoryName(localPath);
                 if (string.IsNullOrEmpty(dir) || !System.IO.Directory.Exists(dir)) return;
-                // /select, highlights the file within the opened folder so the
-                // user can immediately see which pack was referenced.
                 System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{localPath}\"");
             }
             catch (Exception ex)
@@ -5225,15 +3862,10 @@ namespace GI_Subtitles.Views
 
         #endregion
 
-        // X button hides the Settings window — the app itself lives in the
-        // tray and the subtitle overlay. Only the tray "Exit" menu actually
-        // shuts the app down, which now goes through RealClose() → REAL_CLOSE
-        // flag. Earlier this handler called Application.Shutdown()
-        // on X, which made sense when ShowDialog was the only entry point but
-        // crashed the user's flow once the update-balloon click started
-        // opening Settings non-modally: close with X → whole app exits.
+        // Closing Settings leaves translation running in the tray. Only Exit closes the app.
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            Config.FlushPending();
             if (!REAL_CLOSE)
             {
                 e.Cancel = true;
@@ -5244,20 +3876,11 @@ namespace GI_Subtitles.Views
             base.OnClosing(e);
         }
 
-        // Provide a method to manually close the window (e.g. when the program exits)
         public void RealClose()
         {
             REAL_CLOSE = true;
             _subtitleWatchStop.Cancel();
-            try
-            {
-                engine.Dispose();
-            }
-            catch
-            {
-
-            }
-            this.Close();
+            Close();
         }
 
         private void OpenDialogueLogFolder_Click(object sender, RoutedEventArgs e)

@@ -6,7 +6,7 @@ using System.Windows.Interop;
 
 namespace GI_Subtitles.Views
 {
-    // Visible for the entire temporary watch. Use the same non-activating host as in-game hint controls.
+    // Keep Stop visible throughout the watch without activating the window.
     public partial class QuestWatchWindow : Window
     {
         private IntPtr _handle;
@@ -51,7 +51,8 @@ namespace GI_Subtitles.Views
 
         private static bool CanClick(IntPtr indicator)
         {
-            // Thread 0 queries the foreground input queue. A captured mouse can bypass WindowFromPoint.
+            // Thread 0 queries the foreground input queue.
+            // A captured mouse can bypass WindowFromPoint.
             var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
             return AcceptsClick(GetGUIThreadInfo(0, ref info), info.Capture, indicator);
         }
@@ -62,8 +63,8 @@ namespace GI_Subtitles.Views
             return state is qunsBusy or GuessNoticeGate.QunsAcceptsNotifications or qunsQuietTime;
         }
 
-        // IsVisible can remain true under a fullscreen surface. Capture only the native
-        // handle and centre of Stop so a delayed worker can repeat the hit test without WPF.
+        // Fullscreen can obscure a visible control.
+        // Pass only the handle and Stop centre to the worker for another native hit test.
         internal Func<bool> StopProbe()
         {
             var handle = _handle;

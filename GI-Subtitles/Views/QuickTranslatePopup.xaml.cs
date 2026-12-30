@@ -12,15 +12,11 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using GI_Subtitles.Services.QuickTranslate;
+using GI_Subtitles.Core.Monitors;
 using Logger = GI_Subtitles.Common.Logger;
-using WinForms = System.Windows.Forms;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Ctrl+Q result window. Never takes focus from the game, positions itself in physical
-    /// pixels next to the selection, and closes per <see cref="QuickTranslateDismissal"/>.
-    /// </summary>
     public partial class QuickTranslatePopup : Window
     {
         private const int GWL_EXSTYLE = -20;
@@ -57,13 +53,11 @@ namespace GI_Subtitles.Views
         private bool _automaticGuide;
         private bool _interacted;
         private bool _closing;
-        /// <summary>A character's guide opened over the game, by itself or with a click.</summary>
         internal event Action GuideOpened;
         private Func<string> _overviewText;
         private QuickTranslateContext _context;
         private CharacterOverviewView _overview;
         private IReadOnlyList<LineMark> _marks = Array.Empty<LineMark>();
-        // The window that had focus (the game) before the user clicked into the popup; it gets focus back on close.
         private IntPtr _returnFocusTo;
 
         public QuickTranslatePopup(IReadOnlyList<QuickTranslateSegment> segments,
@@ -82,7 +76,7 @@ namespace GI_Subtitles.Views
                 OriginalToggle.IsChecked = true; // Keep each modifier's original numbers beside its explanation.
             }
 
-            var screen = WinForms.Screen.FromRectangle(selectionPx);
+            var screen = Screen.FromRectangle(selectionPx);
             _workAreaPx = screen.WorkingArea;
             double scale = SafeScale(screen);
             MaxHeight = Math.Max(160, _workAreaPx.Height * 0.7 / scale);
@@ -95,7 +89,7 @@ namespace GI_Subtitles.Views
             if (_dismissal.IsPinned)
             {
                 CountdownTrack.Visibility = Visibility.Collapsed;
-                PinButton.Visibility = Visibility.Collapsed; // Manual mode: nothing to pin
+                PinButton.Visibility = Visibility.Collapsed;
             }
 
             RenderTranslation();
@@ -109,8 +103,6 @@ namespace GI_Subtitles.Views
             MouseEnter += (_, _) => UpdateReadingState();
             MouseLeave += (_, _) => UpdateReadingState();
             IsKeyboardFocusWithinChanged += (_, _) => UpdateReadingState();
-            // The overlay stays non-activating over the game. Once the player enters
-            // the popup, let Tab and arrow keys reach the guide as well as the header.
             Activated += (_, _) => OverviewHost.Resources["Char_Focusable"] = true;
             PreviewMouseWheel += (_, _) => _interacted = true;
             Closing += (_, _) =>
@@ -141,7 +133,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        /// <summary>The game's accent (kaption.one) on the band edge, titles, tabs and countdown, here and in the overview.</summary>
         internal void ApplyGameAccent(string game)
         {
             var accent = new SolidColorBrush(GameAccents.For(game));
@@ -149,10 +140,6 @@ namespace GI_Subtitles.Views
             Resources["Char_Accent"] = accent;
         }
 
-        /// <summary>
-        /// Shows the recognised character: the strip under the translation, the skill lines marked, and the page
-        /// ready to open inline. Safe before or after the window is shown, and again when images arrive.
-        /// </summary>
         public void SetCharacter(CharacterOverviewView overview, QuickTranslateContext context, Func<string> plainText,
                                  bool automatic = false)
         {
@@ -172,7 +159,7 @@ namespace GI_Subtitles.Views
             _context = context;
             _overview = overview;
             _overviewText = plainText;
-            overview.ShowHero = false; // the strip heads the page
+            overview.ShowHero = false;
             bool restoreFocus = redraw && OverviewHost.IsKeyboardFocusWithin;
             OverviewHost.Content = overview;
             SiteButton.DataContext = overview.DataContext;
@@ -200,8 +187,7 @@ namespace GI_Subtitles.Views
             }), DispatcherPriority.Loaded);
         }
 
-        // A short name can be selected in a tiny rectangle. Make space for the actual guide
-        // while leaving a margin for the game, including at high display scaling.
+        // A tiny selection still needs room for a readable guide at high DPI.
         internal static Size GuideLimits(Size translation, Size work) => new(
             Math.Max(translation.Width, Math.Min(480, work.Width - 16)),
             Math.Max(translation.Height, Math.Min(520, work.Height * .88)));
@@ -210,14 +196,13 @@ namespace GI_Subtitles.Views
             Math.Clamp(position.X, work.Left, Math.Max(work.Left, work.Right - popup.Width)),
             Math.Clamp(position.Y, work.Top, Math.Max(work.Top, work.Bottom - popup.Height)));
 
-        /// <summary>An automatically opened card keeps the translation in a separate scrollable band.</summary>
         private void ApplyMode()
         {
             bool page = _context?.IsExpanded == true;
             var limits = page ? _guideLimits : _translationLimits;
             if (_userMoved && _hwnd != IntPtr.Zero)
             {
-                var screen = WinForms.Screen.FromHandle(_hwnd);
+                var screen = Screen.FromHandle(_hwnd);
                 var scale = SafeScale(screen);
                 var work = new Size(screen.WorkingArea.Width / scale, screen.WorkingArea.Height / scale);
                 var translation = new Size(Math.Min(_translationLimits.Width, Math.Max(1, work.Width - 16)), work.Height * .7);
@@ -225,8 +210,8 @@ namespace GI_Subtitles.Views
             }
             MaxWidth = limits.Width;
             MaxHeight = limits.Height;
-            // Reserve enough height for the header, tabs and a skill row. The translation
-            // can use up to 22% of the card, capped at about five normal lines.
+            // Reserve space for the header, tabs and one skill row.
+            // Limit translation to 22% or about five lines.
             const double minHeightWithPreview = 360, maxPreviewHeight = 126, previewFraction = .22;
             bool preview = page && _automaticGuide && MaxHeight >= minHeightWithPreview && _segments.Any(s => s.IsMatched);
             BodyScroll.Visibility = !page || preview ? Visibility.Visible : Visibility.Collapsed;
@@ -257,7 +242,6 @@ namespace GI_Subtitles.Views
             _context.Expand();
             GuideOpened?.Invoke();
             ApplyMode();
-            // Open where the recognised skill is; the page lays out first.
             if (_overview != null) ShowRecognizedSkill(_overview, _context, true);
             if (IsActive) BackButton.Focus();
         }
@@ -269,7 +253,6 @@ namespace GI_Subtitles.Views
             if (IsActive) OpenCardButton.Focus();
         }
 
-        // Esc: an open page closes first, then the popup. Tab and Enter work as in any window once it has focus.
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             _interacted = true;
@@ -284,8 +267,7 @@ namespace GI_Subtitles.Views
             CloseNow();
         }
 
-        // The popup never takes focus by itself. Once the user clicks into it (anything but closing), it can,
-        // so Tab / Enter / Esc reach it; the game gets focus back when it closes.
+        // Only a deliberate click enables keyboard focus. Return it to the game on close.
         private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _interacted = true;
@@ -318,7 +300,6 @@ namespace GI_Subtitles.Views
             return false;
         }
 
-        /// <summary>Closes immediately, without the fade. Used when a new Ctrl+Q replaces this popup.</summary>
         public void CloseNow()
         {
             _closing = true;
@@ -348,12 +329,13 @@ namespace GI_Subtitles.Views
         {
             Place();
             BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+            if (_dismissal.IsPinned) return;
             _clock.Start();
             _timer.Start();
         }
 
-        /// <param name="newSize">The size being applied (DIP). The window rectangle can still hold the old one
-        /// here, which put a popup that shrank back from the card beside the selection instead of below it.</param>
+        // Use the incoming size in DIPs.
+        // The window rectangle can still reflect the larger guide during collapse.
         private void Place(Size? newSize = null)
         {
             if (_hwnd == IntPtr.Zero || _closing || _dragging) return;
@@ -368,7 +350,7 @@ namespace GI_Subtitles.Views
                 }
                 if (_userMoved)
                 {
-                    var work = WinForms.Screen.FromHandle(_hwnd).WorkingArea;
+                    var work = Screen.FromHandle(_hwnd).WorkingArea;
                     var point = KeepVisible(new Point(r.Left, r.Top), size, new Rect(work.X, work.Y, work.Width, work.Height));
                     if (point.X != r.Left || point.Y != r.Top)
                         SetWindowPos(_hwnd, HWND_TOPMOST, (int)point.X, (int)point.Y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
@@ -427,6 +409,8 @@ namespace GI_Subtitles.Views
         private void PinFromInteraction()
         {
             _dismissal.Pin();
+            _timer.Stop();
+            _clock.Stop();
             PinButton.IsChecked = true;
             CountdownTrack.Visibility = Visibility.Collapsed;
         }
@@ -480,12 +464,10 @@ namespace GI_Subtitles.Views
                 FontStyle = italic ? FontStyles.Italic : FontStyles.Normal,
                 Margin = new Thickness(0, 0, 0, 8),
             };
-            // A palette key, resolved where the text lives, so it follows the palette (and works in any host).
             block.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
             return block;
         }
 
-        // A skill title the character's data confirms: its type badge and a quiet "z karty postaci".
         private UIElement FromCardLine(TextBlock title, string badge)
         {
             title.Margin = new Thickness(0, 0, 8, 0);
@@ -496,7 +478,6 @@ namespace GI_Subtitles.Views
             return line;
         }
 
-        // A small tag from Themes/Chips.xaml: literal text, or a string resource resolved where the tag lives.
         private static Border TagChip(string text, string textKey, string brushKey, bool semiBold)
         {
             var tag = new Border { Margin = new Thickness(0, 2, 6, 2) };
@@ -569,7 +550,8 @@ namespace GI_Subtitles.Views
             }
             catch (Exception ex)
             {
-                // The clipboard can be locked by another process; not worth an error dialog.
+                // Other processes can lock the clipboard.
+                // Avoid interrupting play with a dialog.
                 Logger.Log.Warn($"QuickTranslatePopup copy: {ex.Message}");
             }
         }
@@ -592,7 +574,7 @@ namespace GI_Subtitles.Views
             else CloseNow();
         }
 
-        private static double SafeScale(WinForms.Screen screen)
+        private static double SafeScale(Screen screen)
         {
             try
             {

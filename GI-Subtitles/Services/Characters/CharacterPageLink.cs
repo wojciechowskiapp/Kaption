@@ -8,12 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.Characters
 {
-    /// <summary>
-    /// The character's own page on kaption.one: /pl/postacie/{game}/{slug}/ for a Polish interface,
-    /// /characters/{game}/{slug}/ for any other (the site has Polish and English pages). The slug is the site's:
-    /// a slug or page URL from the bundle when it carries one, else <see cref="AssignSlugs"/>, an exact port of
-    /// the site's slug rule. The hub search (?q=name) is the last resort.
-    /// </summary>
+    // Match the site's character URLs. Try the bundle,
+    // then generate a roster slug, then search the hub.
     public static class CharacterPageLink
     {
         public const string Site = "https://kaption.one";
@@ -28,7 +24,6 @@ namespace GI_Subtitles.Services.Characters
         private static readonly ConditionalWeakTable<CharacterCatalog, IReadOnlyDictionary<string, string>> SlugsByCatalog =
             new ConditionalWeakTable<CharacterCatalog, IReadOnlyDictionary<string, string>>();
 
-        /// <summary>The site's URL segment for a game ("genshin" → "genshin-impact"); "" for a game it has no pages for.</summary>
         public static string GameSlug(string game)
         {
             switch ((game ?? "").Trim().ToLowerInvariant())
@@ -41,7 +36,6 @@ namespace GI_Subtitles.Services.Characters
             }
         }
 
-        /// <summary>Polish pages for a Polish interface ("pl", "pl-PL"); English pages for every other language.</summary>
         public static bool IsPolish(string uiLanguage) =>
             uiLanguage != null && uiLanguage.StartsWith("pl", StringComparison.OrdinalIgnoreCase);
 
@@ -49,17 +43,12 @@ namespace GI_Subtitles.Services.Characters
             string.IsNullOrEmpty(gameSlug) || string.IsNullOrEmpty(characterSlug) ? ""
             : $"{Site}/{Section(uiLanguage)}/{gameSlug}/{characterSlug}/";
 
-        /// <summary>The game's character list with the name searched: only when no slug can be built.</summary>
         public static string HubUrl(string gameSlug, string name, string uiLanguage) =>
             string.IsNullOrEmpty(gameSlug) ? ""
             : $"{Site}/{Section(uiLanguage)}/{gameSlug}/" + (string.IsNullOrWhiteSpace(name) ? "" : "?q=" + Uri.EscapeDataString(name));
 
         private static string Section(string uiLanguage) => IsPolish(uiLanguage) ? "pl/postacie" : "characters";
 
-        /// <summary>
-        /// The page for <paramref name="record"/> in the interface language: the bundle's page URL or slug, else the
-        /// site's slug rule over the catalog's roster, else the hub search; "" for a game the site has no pages for.
-        /// </summary>
         public static string For(CharacterRecord record, CharacterCatalog catalog, string uiLanguage)
         {
             if (record == null) return "";
@@ -75,7 +64,6 @@ namespace GI_Subtitles.Services.Characters
             return slug.Length > 0 ? PageUrl(game, slug, uiLanguage) : HubUrl(game, record.Name, uiLanguage);
         }
 
-        /// <summary>The bundle's slug when it carries a valid one, else the site's rule over the whole roster.</summary>
         public static string SlugFor(CharacterRecord record, CharacterCatalog catalog)
         {
             if (record == null) return "";
@@ -90,10 +78,8 @@ namespace GI_Subtitles.Services.Characters
 
         public static bool IsValidSlug(string slug) => !string.IsNullOrEmpty(slug) && ValidSlug.IsMatch(slug);
 
-        /// <summary>
-        /// Port of the site's <c>slugify</c>: '&amp;' reads as "and", accents and ligatures fold to ASCII, anything
-        /// else becomes one hyphen, no hyphen at either end. Empty when nothing is left.
-        /// </summary>
+        // Match site slugify by expanding ampersands to “and”
+        // and folding accents and ligatures to ASCII.
         public static string Slugify(string name)
         {
             string s = (name ?? "").Replace("&", " and ").Normalize(NormalizationForm.FormKD);
@@ -113,10 +99,8 @@ namespace GI_Subtitles.Services.Characters
             return NotSlug.Replace(sb.ToString().ToLowerInvariant(), "-").Trim('-');
         }
 
-        /// <summary>
-        /// Port of the site's <c>assignSlugs</c>: by id (numeric when both are numbers), the lowest id keeps the
-        /// plain name; later namesakes try weapon type (Star Rail: path), element, both, then the id, then -2, -3...
-        /// </summary>
+        // The lowest ID keeps the plain name. Disambiguate by weapon or path,
+        // element, both, ID and finally numeric suffixes.
         public static IReadOnlyDictionary<string, string> AssignSlugs(IEnumerable<CharacterRecord> characters)
         {
             var ordered = (characters ?? Enumerable.Empty<CharacterRecord>()).Where(c => c != null).ToList();
@@ -174,7 +158,6 @@ namespace GI_Subtitles.Services.Characters
             Uri.TryCreate(url ?? "", UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps
             && (u.Host == "kaption.one" || u.Host.EndsWith(".kaption.one", StringComparison.Ordinal));
 
-        /// <summary>The game and character slugs of a kaption.one character page URL, in either language.</summary>
         public static bool TryParsePageUrl(string url, out string gameSlug, out string characterSlug)
         {
             gameSlug = characterSlug = "";

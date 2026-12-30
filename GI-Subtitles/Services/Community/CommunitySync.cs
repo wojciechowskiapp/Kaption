@@ -7,13 +7,10 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Services.Community
 {
-    /// <summary>The community side of a dictionary sync: send what is queued, then refresh accepted fixes.</summary>
     public static class CommunitySync
     {
-        /// <summary>How long a fetch for one game and language covers before another trigger fetches again.</summary>
         public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(30);
 
-        /// <summary>After a failed fetch: 5 minutes, doubling, at most 2 hours.</summary>
         public static TimeSpan RetryDelay(int failures) =>
             TimeSpan.FromMinutes(Math.Min(120, 5 * Math.Pow(2, Math.Max(0, Math.Min(failures, 8) - 1))));
 
@@ -21,10 +18,7 @@ namespace GI_Subtitles.Services.Community
 
         private enum Outcome { Applied, NotOffered, Failed }
 
-        /// <summary>
-        /// Runs alongside <c>DictionarySyncService.SyncAsync</c> on a pool thread, so reading the cache never delays the
-        /// caller. Never throws; offline keeps the cache and tries again later.
-        /// </summary>
+        // Read cached fixes on a worker alongside dictionary sync. Keep them available offline.
         public static Task SyncAsync(string sessionJwt, string game, string language, CancellationToken ct) =>
             Task.Run(() => SyncCoreAsync(sessionJwt, game, language, ct));
 
@@ -41,7 +35,6 @@ namespace GI_Subtitles.Services.Community
             }
             catch (OperationCanceledException)
             {
-                // App closing.
             }
             catch (Exception ex)
             {
@@ -49,10 +42,7 @@ namespace GI_Subtitles.Services.Community
             }
         }
 
-        /// <summary>
-        /// For a game or language that comes into use after startup (another pack, or startup was offline): fetches in
-        /// the background unless one is running or a recent one covers it. Never blocks.
-        /// </summary>
+        // A game or language switch can require a refresh even after startup.
         public static void RefreshIfStale(TranslationLayers layers, Func<string> session)
         {
             if (layers == null || !Offered(layers)) return;
@@ -65,11 +55,7 @@ namespace GI_Subtitles.Services.Community
             });
         }
 
-        /// <summary>
-        /// Fetches accepted fixes changed since the cached cursor (all of them the first time) and folds them in, unless
-        /// a fetch for the same game and language is running. Returns how many lines changed; any failure leaves the
-        /// cached overlay as it was.
-        /// </summary>
+        // Fetch changes since the cached cursor. Keep the existing overlay if a request fails.
         public static async Task<int> RefreshOverlayAsync(ICommunityApi api, string sessionJwt, TranslationLayers layers, CancellationToken ct)
         {
             if (api == null || layers == null || string.IsNullOrEmpty(sessionJwt) || !Offered(layers)) return 0;
@@ -80,7 +66,7 @@ namespace GI_Subtitles.Services.Community
         // The server keeps an overlay only where it reviews fixes; anywhere else the request would be a 400.
         private static bool Offered(TranslationLayers layers) => SuggestionRules.TakesSuggestions(layers.WireGame, layers.Lang);
 
-        // Runs a claimed fetch and always ends the claim; a failure that may pass schedules another try in the app.
+        // Always release the claim and reschedule transient failures.
         private static async Task<(Outcome Outcome, int Changed)> RunClaimedAsync(
             ICommunityApi api, string jwt, TranslationLayers layers, bool retryLater, CancellationToken ct)
         {

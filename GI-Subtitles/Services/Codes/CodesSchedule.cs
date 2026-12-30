@@ -6,7 +6,6 @@ using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Codes
 {
-    /// <summary>Values pinned in Config (docs/CONFIG.md, "Game codes card"); null where the file says nothing.</summary>
     public sealed record CodesSchedulePins(int? FirstDelaySeconds, int? RefreshMinutes, IReadOnlyList<int> RetryMinutes)
     {
         public const string FirstDelaySecondsKey = "Codes.FirstDelaySeconds";
@@ -15,7 +14,6 @@ namespace GI_Subtitles.Services.Codes
 
         public static readonly CodesSchedulePins None = new(null, null, null);
 
-        /// <summary>The pins in Config; a missing key, or one that is not a number, is no pin.</summary>
         public static CodesSchedulePins FromConfig() => From(key => Config.Has(key) ? Config.Get<JsonNode>(key, null) : null);
 
         public static CodesSchedulePins From(Func<string, JsonNode> read)
@@ -33,12 +31,8 @@ namespace GI_Subtitles.Services.Codes
         }
     }
 
-    /// <summary>
-    /// When the Start page's codes card reads <c>/api/app/codes</c>: shortly after the window opens, then every
-    /// <see cref="Interval"/> while the window is on screen, and the <see cref="Retry"/> steps after failures. A
-    /// server's Retry-After only ever lengthens a wait, up to <see cref="MaxRetryAfter"/>. Each value: a Config pin,
-    /// else the default, then clamped, so a bad file can neither hammer the API nor freeze the list for days.
-    /// </summary>
+    // Clamp settings so invalid overrides cannot flood the API or stall updates for days.
+    // A server Retry-After can only extend the delay, up to MaxRetryAfter.
     public sealed record CodesSchedule(TimeSpan FirstDelay, TimeSpan Interval, IReadOnlyList<TimeSpan> Retry)
     {
         public static readonly TimeSpan MaxFirstDelay = TimeSpan.FromMinutes(5);
@@ -47,13 +41,10 @@ namespace GI_Subtitles.Services.Codes
         public static readonly TimeSpan MaxInterval = TimeSpan.FromHours(6);
         public static readonly TimeSpan MinRetry = TimeSpan.FromMinutes(1);
         public static readonly TimeSpan MaxRetry = TimeSpan.FromHours(6);
-        /// <summary>The longest wait a Retry-After header can ask for; a larger (or hostile) value is cut to this.</summary>
         public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(6);
         public const int MaxRetrySteps = 8;
-        /// <summary>A list kept through failures is shown for this many intervals after it was read, then hidden.</summary>
         public const int StaleIntervals = 2;
 
-        /// <summary>3 s after the window opens, then every 30 min; 5 → 15 → 30 min after failures in a row.</summary>
         public static readonly CodesSchedule Default = new(
             TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(30),
             new[] { TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30) });
@@ -77,7 +68,6 @@ namespace GI_Subtitles.Services.Codes
         /// <summary>The wait after the n-th failure in a row (1-based); the last step repeats.</summary>
         public TimeSpan RetryAfter(int failures) => Retry[Math.Clamp(failures - 1, 0, Retry.Count - 1)];
 
-        /// <summary>The wait after a failure, lengthened (never shortened) by the server's Retry-After.</summary>
         public TimeSpan RetryAfter(int failures, TimeSpan? serverRetryAfter)
         {
             TimeSpan step = RetryAfter(failures);

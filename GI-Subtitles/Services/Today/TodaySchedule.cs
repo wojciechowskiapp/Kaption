@@ -6,10 +6,8 @@ using GI_Subtitles.Services.Characters;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>
-    /// Genshin's domain schedule from kaption.one/data/today/genshin.json (the site's data/today/genshin.json plus
-    /// <c>out</c>, the versions out at build). Parsing is tolerant: a bad domain is skipped, a bad file is null.
-    /// </summary>
+    // In data/today/genshin.json, out lists released versions at site build time.
+    // Ignore invalid domains individually.
     public sealed class TodaySchedule
     {
         public const int Schema = 1;
@@ -34,7 +32,6 @@ namespace GI_Subtitles.Services.Today
                 .OrderBy(d => order.TryGetValue(d.City, out int i) ? i : int.MaxValue).ToList();
         }
 
-        /// <summary>Null when the text is not a schedule this build can read.</summary>
         public static TodaySchedule Parse(string json)
         {
             if (string.IsNullOrWhiteSpace(json) || json.Length > MaxBytes) return null;
@@ -53,8 +50,8 @@ namespace GI_Subtitles.Services.Today
                     int? city = Int(d, "city");
                     var days = Items(d, "days").Select(x => x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out int v) ? v : -1)
                         .Where(v => v is >= 0 and <= 6).Distinct().ToList();
-                    // Three books, Teachings (2) to Philosophies (4), put in that order whatever the file's order:
-                    // the planner and the card index them by tier.
+                    // Sort by rarity because the planner indexes Teachings,
+                    // Guide and Philosophies by tier.
                     var items = Items(d, "items").Select(i => new DomainItem(Int(i, "id") ?? 0, Str(i, "name") ?? "", Int(i, "rarity") ?? 0))
                         .Where(i => i.Id > 0 && i.Name.Length > 0).OrderBy(i => i.Rarity).ToList();
                     if (string.IsNullOrEmpty(name) || city is null or <= 0 || days.Count == 0 || !IsBookSet(items)) continue;

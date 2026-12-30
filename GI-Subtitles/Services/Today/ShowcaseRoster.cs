@@ -7,14 +7,10 @@ using GI_Subtitles.Services.Characters;
 
 namespace GI_Subtitles.Services.Today
 {
-    /// <summary>One showcase character as the card keeps it: what the planner and the row need, nothing else.</summary>
     public sealed record ShowcaseCharacter(string Id, string Name, string Element, int Level, string Icon, IReadOnlyList<KeptTalent> Talents);
 
-    /// <summary>
-    /// The player's showcase for the farm card: read from GET /api/cards/genshin/&lt;uid&gt; (roster schema 2,
-    /// the server's cards API) and kept slim in %APPDATA%\Kaption\Genshin\showcase.json. Tolerant: a bad character
-    /// is skipped, a bad document is null.
-    /// </summary>
+    // Keep only planner fields from GET /api/cards/genshin/<uid> roster schema 2.
+    // Skip malformed characters individually.
     public sealed class ShowcaseRoster
     {
         public const int CacheSchema = 1;
@@ -29,7 +25,6 @@ namespace GI_Subtitles.Services.Today
         public IReadOnlyList<KeptCharacter> Kept() =>
             Characters.Select(c => new KeptCharacter(c.Id, c.Level, c.Talents)).ToList();
 
-        /// <summary>The API's roster JSON; null when it is not a Genshin roster.</summary>
         public static ShowcaseRoster FromApi(string json, string uid, string day, DateTimeOffset readAt)
         {
             var root = ParseRoot(json);
@@ -54,10 +49,7 @@ namespace GI_Subtitles.Services.Today
             }
         }
 
-        /// <summary>
-        /// The cards API's "no player with this UID" (404, error unknown_uid). Any other 404, such as a route this
-        /// server does not have, is an outage, not a wrong UID.
-        /// </summary>
+        // Only 404 with unknown_uid means no player. Other 404 responses may indicate an outage.
         public static bool IsUnknownUidAnswer(int status, string body)
         {
             if (status != 404 || string.IsNullOrEmpty(body) || body.Length > 64 * 1024) return false;
@@ -65,8 +57,6 @@ namespace GI_Subtitles.Services.Today
             if (root == null) return false;
             using (root) return Str(root.RootElement, "error") == "unknown_uid";
         }
-
-        // ── the slim cache ──
 
         private sealed class CacheFile
         {

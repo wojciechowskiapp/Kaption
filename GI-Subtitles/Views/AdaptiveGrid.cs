@@ -4,10 +4,7 @@ using System.Windows.Controls;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Equal columns that fit the width, like CSS grid auto-fill: <see cref="MinColumnWidth"/> decides how many,
-    /// <see cref="MaxColumns"/> caps it. Items in a row share the row's height, so cards line up.
-    /// </summary>
+    // Equal-width columns fit the available space and share a height within each row.
     public sealed class AdaptiveGrid : Panel
     {
         public static readonly DependencyProperty MinColumnWidthProperty = DependencyProperty.Register(

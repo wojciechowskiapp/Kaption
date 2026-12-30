@@ -5,11 +5,8 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Services.Rendering
 {
-    /// <summary>
-    /// The overlay's colours from Themes/Tokens.xaml. In the app they come from the application resources; where there
-    /// is no WPF application (the promo renderer, tests) the dictionary is read once from the assembly and its colours
-    /// copied out, so no thread holds on to it. The values in code are only a last resort when neither loads.
-    /// </summary>
+    // Without a WPF application, copy embedded colours once so no thread retains the dictionary.
+    // Use hardcoded values only when neither resource source loads.
     public static class OverlayTokens
     {
         private static readonly Lazy<IReadOnlyDictionary<string, Color>> Own = new(LoadColors);
@@ -23,7 +20,6 @@ namespace GI_Subtitles.Services.Rendering
         public static Color WordFill => Get("OverlayWordFillColor", Color.FromArgb(0x29, 0xFF, 0xC2, 0x47));
         public static Color WordEdge => Get("OverlayWordEdgeColor", Color.FromArgb(0x73, 0xFF, 0xC2, 0x47));
         public static Color WordText => Get("OverlayWordTextColor", Color.FromRgb(0xFF, 0xD2, 0x7A));
-        public static Color Answer => Get("OverlayAnswerColor", Color.FromArgb(0xB0, 0xE8, 0xD8, 0xA0));
         public static Color Separator => Get("OverlaySeparatorColor", Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
         public static Color PreviewBand => Get("OverlayPreviewBandColor", Color.FromArgb(0x8C, 0x0B, 0x0D, 0x17));
         public static Color PreviewBandLine => Get("OverlayPreviewBandLineColor", Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -37,7 +33,6 @@ namespace GI_Subtitles.Services.Rendering
             }
             catch (Exception)
             {
-                // Application resources unavailable here: the copy below has the same values.
             }
             return Own.Value.TryGetValue(key, out var c) ? c : fallback;
         }
@@ -47,7 +42,6 @@ namespace GI_Subtitles.Services.Rendering
         /// <summary>The brand mark (Themes/Tokens.xaml, KaptionMark) as a frozen 32 x 32 drawing; null when it cannot load.</summary>
         public static Drawing Mark => OwnMark.Value;
 
-        /// <summary>The side of <see cref="Mark"/>'s square, in its own units.</summary>
         public const double MarkUnits = 32;
 
         private static Drawing LoadMark()
@@ -64,7 +58,6 @@ namespace GI_Subtitles.Services.Rendering
             }
             catch (Exception)
             {
-                // No mark: the panel is drawn without it.
             }
             return null;
         }
@@ -91,7 +84,6 @@ namespace GI_Subtitles.Services.Rendering
             }
             catch (Exception)
             {
-                // No tokens: callers fall back to the documented values.
             }
             return colors;
         }

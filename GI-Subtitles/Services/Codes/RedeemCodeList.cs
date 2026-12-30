@@ -10,22 +10,15 @@ namespace GI_Subtitles.Services.Codes
     /// <summary>One reward of a code, as the codes worker read it ("Primogem", 60). Names stay in English.</summary>
     public sealed record CodeReward(string Name, long Count);
 
-    /// <summary>An active code from <c>GET /api/app/codes?game=</c>.</summary>
     public sealed record RedeemCode(string Code, IReadOnlyList<CodeReward> Rewards, DateTimeOffset? FirstSeen, DateTimeOffset? ExpiresAt);
 
-    /// <summary>The body of <c>/api/app/codes?game=</c> was not the shape the server writes.</summary>
     public sealed class CodesFormatException : Exception
     {
         public CodesFormatException(string message, Exception inner = null) : base(message, inner) { }
     }
 
-    /// <summary>
-    /// One game's public code list (the server's <c>PublicCodes</c>): <c>{game, checkedAt, active, expired,
-    /// program}</c>. <see cref="CheckedAt"/> null means the codes worker never looked at this game, so an empty list
-    /// says nothing about whether codes exist. Active codes keep the server's order, newest first.
-    /// <see cref="ListedSince"/> is when the game's list began (<c>listedSince</c>, absent from an older server): a code
-    /// first seen then was out before the list, so the card says "on the list since", not "added".
-    /// </summary>
+    // GET /api/app/codes?game= returns active codes newest first. Null checkedAt means the game has never been checked.
+    // Codes seen at listedSince may predate the list, so their release dates are unknown.
     public sealed class RedeemCodeList
     {
         /// <summary>The server's code shape: 4 to 40 letters A-Z or digits, after it upper-cases the code.</summary>
@@ -50,18 +43,13 @@ namespace GI_Subtitles.Services.Codes
             ListedSince = listedSince;
         }
 
-        /// <summary>Whether the codes worker has checked this game at least once.</summary>
         public bool Checked => CheckedAt.HasValue;
 
-        /// <summary>Active codes whose known expiry is still ahead of <paramref name="now"/>, in the server's order.</summary>
         public IReadOnlyList<RedeemCode> ActiveAt(DateTimeOffset now) =>
             Active.Where(c => c.ExpiresAt == null || c.ExpiresAt > now).ToList();
 
-        /// <summary>
-        /// Parses the endpoint's body for <paramref name="expectedGame"/>. A body that is not that object (or names another
-        /// game) throws <see cref="CodesFormatException"/>; a single entry the card could not show (a malformed code, a
-        /// reward without a name) is skipped, like the site does.
-        /// </summary>
+        // Reject a malformed response or wrong game.
+        // Skip individual invalid entries as the website does.
         public static RedeemCodeList Parse(string json, string expectedGame)
         {
             if (string.IsNullOrWhiteSpace(json)) throw new CodesFormatException("empty body");
@@ -99,7 +87,7 @@ namespace GI_Subtitles.Services.Codes
                     if (code != null && seen.Add(code.Code)) codes.Add(code);
                 }
                 int expired = root.TryGetProperty("expired", out var ex2) && ex2.ValueKind == JsonValueKind.Array ? ex2.GetArrayLength() : 0;
-                // Optional and never fatal: a server that does not send it, or sends something else, just has no list start.
+                // Accept responses without a valid listedSince.
                 DateTimeOffset? listedSince = root.TryGetProperty("listedSince", out var ls) ? Time(ls) : null;
                 return new RedeemCodeList(game, checkedAt, codes, expired, listedSince);
             }

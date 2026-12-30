@@ -18,7 +18,7 @@ namespace GI_Test
         public void MatcherPrefix_IsDisplayedWithoutAdvancingTheChain(string input, string npc)
         {
             var corpus = new Dictionary<string, string> { [Line] = "one" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext();
             var resolver = new SubtitleResolver();
 
@@ -38,7 +38,7 @@ namespace GI_Test
         public void PartialPrediction_IsReevaluatedWhenContextChanges()
         {
             var corpus = new Dictionary<string, string>();
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext { Partial = true, Translation = "first prediction" };
             var resolver = new SubtitleResolver();
 
@@ -55,7 +55,7 @@ namespace GI_Test
         public void Cache_IsScopedToSpeaker()
         {
             var corpus = new Dictionary<string, string>();
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext { Translation = "speaker one" };
             var resolver = new SubtitleResolver();
             resolver.Resolve(Line, "Paimon", context, matcher, corpus);
@@ -73,8 +73,8 @@ namespace GI_Test
         {
             var firstCorpus = new Dictionary<string, string> { [Line] = "old translation" };
             var secondCorpus = new Dictionary<string, string> { [Line] = "updated translation" };
-            using var first = new OptimizedMatcher(firstCorpus, "EN");
-            using var second = new OptimizedMatcher(secondCorpus, "EN");
+            var first = new OptimizedMatcher(firstCorpus, "EN");
+            var second = new OptimizedMatcher(secondCorpus, "EN");
             var resolver = new SubtitleResolver();
             resolver.Resolve(Line, "", null, first, firstCorpus);
 
@@ -86,7 +86,7 @@ namespace GI_Test
         public void CachedLine_AdvancesContextAgainAfterAnInterveningLine()
         {
             var corpus = new Dictionary<string, string> { [Line] = "one", [OtherLine] = "two" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext();
             var resolver = new SubtitleResolver();
 
@@ -102,7 +102,7 @@ namespace GI_Test
         public void Miss_IsRetriedWhenContextBecomesAvailable()
         {
             var corpus = new Dictionary<string, string>();
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext();
             var resolver = new SubtitleResolver();
             Assert.IsFalse(resolver.Resolve(Line, "Paimon", context, matcher, corpus).HasContent);
@@ -119,7 +119,7 @@ namespace GI_Test
         public void ClearCache_AllowsSameLineToStartANewConversation()
         {
             var corpus = new Dictionary<string, string> { [Line] = "one" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext();
             var resolver = new SubtitleResolver();
             resolver.Resolve(Line, "Paimon", context, matcher, corpus);
@@ -129,15 +129,12 @@ namespace GI_Test
             Assert.AreEqual(2, context.Confirmed.Count);
         }
 
-        /// <summary>
-        /// The game prints the player's own name where the pack holds a token, so without the swap a line said to the
-        /// player looks like the same line said to somebody else. A name typed later answers the same read anew.
-        /// </summary>
+        // Games substitute the player's name for a pack token. Editing that name must invalidate a cached match.
         [TestMethod]
         public void PlayersOwnName_FindsTheLineThePackHoldsWithItsToken()
         {
             var corpus = new Dictionary<string, string> { ["Bye, Lucy!"] = "Pa, Lucy!", ["Bye, {NICKNAME}!"] = "Pa, Traveler!" };
-            using var matcher = new OptimizedMatcher(corpus, "EN");
+            var matcher = new OptimizedMatcher(corpus, "EN");
             var context = new TestContext { Translation = "Pa, Lucy!" }; // the speaker's nearest line
             var resolver = new SubtitleResolver();
             string Shown(string read) => resolver.Resolve(read, "Paimon", context, matcher, corpus).Content;
@@ -168,19 +165,17 @@ namespace GI_Test
             public void PreloadForNpc(string npc, Dictionary<string, string> dict) => LastPreloadedNpc = npc;
             public void OnTextMatched(string key, string npc, Dictionary<string, string> dict) => Confirmed.Add(key);
             public void Load(string dir, string map, IProgress<(int percent, string message)> progress = null,
-                FileProtectionHelper protectionHelper = null) => throw new NotSupportedException();
+                FileProtectionHelper protectionHelper = null, Dictionary<string, string> pack = null) => throw new NotSupportedException();
             public long FindNodeByText(string text, string npcFilter = null) => 0;
             public bool CanVouchForLines => false;
             public bool IsDialogueLine(string text) => false;
             public bool IsKnownSpeaker(string npc) => false;
             public void SetCurrentDialog(long id, Dictionary<string, string> dict) { }
             public void Reset() { }
-            public PredictionResult? GetSingleChainPrediction() => null;
-            public List<PredictionResult> GetPredictedAnswers(Dictionary<string, string> dict) => new List<PredictionResult>();
             public List<PredictionResult> GetNpcCachePredictions() => new List<PredictionResult>();
+            public PredictionResult? GetSingleChainPrediction() => null;
             public (string title, string type)? GetCurrentQuestInfo() => null;
             public string GetTranslatedQuestTitle(Dictionary<string, string> dict) => null;
-            public string GetStats() => "";
         }
     }
 }

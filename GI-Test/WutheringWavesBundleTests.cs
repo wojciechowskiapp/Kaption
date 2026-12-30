@@ -1,20 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  WutheringWavesBundleTests.cs
-//  ---------------------------------------------------------------------------
-//  The Wuthering Waves gamedata bundle (from the private data builder) through
-//  the real install split and the passthrough dialogue context. The bundle is
-//  the builder's expected-bundle fixture: its output for states cut
-//  from the 3.7.0 dump, kept in step by the builder's own test. Ids
-//  are looked up in that file by text, so regenerating it never edits this test.
-//
-//  GameDataPaths.Root is the test run's temporary folder (TestEnvironment),
-//  shared by every test, so the bundle installs under a GUID-suffixed game
-//  name (its extension.game rewritten to match) and the folder is deleted in
-//  cleanup, as in ZenlessBundleTextMapTests.
-//
-//  The public source mirror ships GI-Test without
-//  the builder's fixtures, so there the fixture is absent and every test is inconclusive.
-// ─────────────────────────────────────────────────────────────────────────────
+// The builder fixture comes from states in the WuWa 3.7.0 dump. Public checkouts omit it, so these checks skip.
+// Install under a unique game ID because the temporary data root is shared.
 
 using System;
 using System.Collections.Generic;
@@ -62,8 +47,8 @@ namespace GI_Test
         [TestCleanup]
         public void Cleanup()
         {
-            try { if (File.Exists(_bundlePath)) File.Delete(_bundlePath); } catch { /* best-effort */ }
-            try { if (Directory.Exists(_gameDir)) Directory.Delete(_gameDir, true); } catch { /* best-effort */ }
+            try { if (File.Exists(_bundlePath)) File.Delete(_bundlePath); } catch { }
+            try { if (Directory.Exists(_gameDir)) Directory.Delete(_gameDir, true); } catch { }
         }
 
         private static string RepoRoot()
@@ -74,7 +59,6 @@ namespace GI_Test
             return dir.FullName;
         }
 
-        /// <summary>Node ids of every dialog_graph entry whose English (through textmap_en) is <paramref name="text"/>.</summary>
         private List<long> NodesOf(string text)
         {
             var tm = _bundle["textmap_en"].AsObject();
@@ -113,21 +97,6 @@ namespace GI_Test
             Assert.IsNotNull(next);
             Assert.AreEqual(DediNext, next.Value.EnText);
             Assert.AreEqual("PL 2", next.Value.Translation);
-        }
-
-        [TestMethod]
-        public void Bundle_OffersTheOptionsAsPredictedAnswers()
-        {
-            var engine = InstallAndLoad();
-            var dict = new Dictionary<string, string>
-            {
-                { DediAsks, "PL" }, { "Reluctantly agree.", "Niechętnie się zgódź." }, { "Politely decline.", "Grzecznie odmów." },
-            };
-            engine.OnTextMatched(DediAsks, detectedNpcName: "Dedi", translationDict: dict);
-            var answers = engine.GetPredictedAnswers(dict).Select(a => (a.EnText, a.Translation)).ToList();
-            CollectionAssert.AreEquivalent(
-                new[] { ("Reluctantly agree.", "Niechętnie się zgódź."), ("Politely decline.", "Grzecznie odmów.") },
-                answers);
         }
 
         [TestMethod]

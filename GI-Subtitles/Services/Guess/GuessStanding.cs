@@ -4,33 +4,21 @@ using System.Text.Json;
 
 namespace GI_Subtitles.Services.Guess
 {
-    /// <summary>A player next to the caller on a board, exactly as the public board shows them.</summary>
     public sealed record GuessNeighbour(int Rank, string Name, string Tag, bool Hidden, int Points, int Gap);
 
     /// <summary>A place on a board at a moment (server time), with the player's points then.</summary>
     public sealed record GuessPlace(int Rank, int Points, DateTimeOffset At);
 
-    /// <summary>The caller's place on one monthly board.</summary>
     public sealed record GuessBoardStanding(int Rank, int Points, int Players, GuessNeighbour Above, GuessNeighbour Below)
     {
-        /// <summary>
-        /// The place right after the player's last result that scored on this board (the server's <c>lastScored</c>,
-        /// sent when the app asks with <c>since</c>). Their points have not moved since, so a lower place now is a pass.
-        /// </summary>
+        // With since, the server can replay the rank immediately after the player's last score.
         public GuessPlace LastScored { get; init; }
 
-        /// <summary>
-        /// How many players on this board have strictly more points than the player now (the server's <c>ahead</c>).
-        /// Null from a Worker that does not send it; the neighbour above then says it only when they have more points.
-        /// </summary>
+        // ahead counts strictly higher scores. Without it, a tied neighbour leaves the count unknown.
         public int? Ahead { get; init; }
     }
 
-    /// <summary>
-    /// GET /api/app/guess/standing (design section 5): the caller's place on the global board and on each game's board
-    /// this month. Parsed tolerantly: a missing or odd field becomes null or 0, never an exception, and a board the
-    /// player is not on is null.
-    /// </summary>
+    // GET /api/app/guess/standing returns monthly global and game ranks. Missing boards mean no place.
     public sealed class GuessStanding
     {
         public const string GlobalBoard = "global";
@@ -39,7 +27,6 @@ namespace GI_Subtitles.Services.Guess
         public string Period { get; init; }
         public DateTimeOffset? ClosesAt { get; init; }
         public GuessBoardStanding Global { get; init; }
-        /// <summary>Board id (manifest wire id, "genshin") → standing, or null when the player has no place there.</summary>
         public IReadOnlyDictionary<string, GuessBoardStanding> Games { get; init; } = new Dictionary<string, GuessBoardStanding>();
         public int TodayPlayed { get; init; }
         public int TodayOf { get; init; }
@@ -50,11 +37,10 @@ namespace GI_Subtitles.Services.Guess
         /// <summary>The player finished a ranked puzzle this month, with or without a place: the normal read cadence.</summary>
         public bool PlayedThisMonth { get; init; }
 
-        /// <summary>The server's read cadence (<c>poll</c>): with something played this month, and with nothing. Null when not sent.</summary>
+        // poll may supply separate intervals for active and inactive players.
         public TimeSpan? PollEvery { get; init; }
         public TimeSpan? PollIdle { get; init; }
 
-        /// <summary>The standing on a board id ("global" or a game's wire id); null when none.</summary>
         public GuessBoardStanding Board(string board)
         {
             if (string.IsNullOrEmpty(board)) return null;
@@ -62,7 +48,6 @@ namespace GI_Subtitles.Services.Guess
             return Games.TryGetValue(board.ToLowerInvariant(), out var s) ? s : null;
         }
 
-        /// <summary>Null when the text is not JSON or not an object with a period.</summary>
         public static GuessStanding Parse(string json)
         {
             if (string.IsNullOrWhiteSpace(json)) return null;
@@ -77,7 +62,6 @@ namespace GI_Subtitles.Services.Guess
             }
         }
 
-        /// <summary>Null for anything that is not a standing object (an empty body arrives as Undefined).</summary>
         public static GuessStanding Parse(JsonElement root)
         {
             if (root.ValueKind != JsonValueKind.Object) return null;
@@ -96,7 +80,7 @@ namespace GI_Subtitles.Services.Guess
                     played |= Played(p.Value);
                 }
             }
-            // The review's earlier draft: "game": { "id": "genshin", "standing": { ... } }.
+            // Also accept a single game object containing id and standing.
             else if (root.TryGetProperty("game", out var one) && one.ValueKind == JsonValueKind.Object
                      && Str(one, "id") is string oneId && oneId.Length > 0 && one.TryGetProperty("standing", out var st))
             {
@@ -152,12 +136,11 @@ namespace GI_Subtitles.Services.Guess
             };
         }
 
-        /// <summary>The count of players with more points; null when missing, not a whole number, or more than the places above.</summary>
+        // The count of higher scores must be a whole number within the places above the player.
         private static int? ParseAhead(JsonElement e, int rank) =>
             e.TryGetProperty("ahead", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n >= 0 && n < rank
                 ? n : null;
 
-        /// <summary>Null unless it has a place, the points it had there (checked against the standing's) and a time.</summary>
         private static GuessPlace ParsePlace(JsonElement e)
         {
             if (e.ValueKind != JsonValueKind.Object) return null;

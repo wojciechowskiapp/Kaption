@@ -4,10 +4,7 @@
              xmlns:local="clr-namespace:GI_Subtitles.Views"
              xmlns:shell="clr-namespace:GI_Subtitles.Views.Shell"
              IsVisibleChanged="Page_IsVisibleChanged" PreviewKeyDown="Page_PreviewKeyDown">
-    <!-- The Characters tab: a searchable, filterable list of the current game's characters next to the
-         selected character's page. Loading, empty and error states are part of the page. -->
-    <!-- Control styles (ModernTextBox, buttons, text styles) come from the host, which merges ModernStyles.xaml, so
-         they are DynamicResource here; the colours follow the app palette (see SyncPaletteWithApp). -->
+    <!-- The host merges ModernStyles.xaml, so resolve its styles dynamically. -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -18,7 +15,6 @@
             <local:MissingIconConverter x:Key="CharMissingIcon"/>
             <local:EmptyToCollapsedConverter x:Key="CharEmptyCollapsed"/>
 
-            <!-- Selected: a wash of the character's element and a bar in its colour. -->
             <Style x:Key="CharListItem" TargetType="ListBoxItem">
                 <Setter Property="Padding" Value="8,6,10,6"/>
                 <Setter Property="Margin" Value="0,0,0,2"/>
@@ -28,20 +24,15 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ListBoxItem">
-                            <Grid>
-                                <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                    <ContentPresenter/>
-                                </Border>
-                                <Border x:Name="Bar" Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="0,9"
-                                        Background="{Binding ElementFill}" Visibility="Hidden"/>
-                            </Grid>
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter/>
+                            </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Char_Hover}"/>
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{Binding ElementWash}"/>
-                                    <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -49,7 +40,6 @@
                 </Setter>
             </Style>
 
-            <!-- Element filter: one swatch per element; the tooltip names it. -->
             <Style x:Key="CharFilterItem" TargetType="ListBoxItem">
                 <Setter Property="Margin" Value="0,0,2,2"/>
                 <Setter Property="Cursor" Value="Hand"/>
@@ -93,7 +83,6 @@
                 <Setter Property="CornerRadius" Value="6"/>
             </Style>
 
-            <!-- A soft pulse while something loads; the only motion here, and only while waiting. -->
             <Storyboard x:Key="Pulse" RepeatBehavior="Forever" AutoReverse="True">
                 <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.45" Duration="0:0:0.8">
                     <DoubleAnimation.EasingFunction>
@@ -137,9 +126,8 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- ── List column ── -->
             <DockPanel Margin="0,0,16,0">
-                <!-- The screen scan is an experiment: ShowState shows this only while its switch is on (Help › Experiments). -->
+                <!-- Screen reading requires the experiment to be enabled. -->
                 <Button x:Name="ScanButton" DockPanel.Dock="Bottom" Margin="0,9,0,0" Height="36" Visibility="Collapsed"
                         Style="{DynamicResource SecondaryButton}" Click="Scan_Click" Content="{DynamicResource Scan_Open}"/>
                 <Button x:Name="EndgameButton" DockPanel.Dock="Top" Margin="0,0,0,10" MinHeight="36" Visibility="Collapsed"
@@ -241,7 +229,6 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <!-- Nothing matches the search or the filter: one sentence, one action (the shared state component). -->
                     <shell:StateMessage x:Name="NoResults" Visibility="Collapsed" Margin="8,24,8,0" VerticalAlignment="Top"
                                         Icon="{StaticResource IconSearch}" Text="{DynamicResource state_Char_NoResults}"
                                         ActionText="{DynamicResource Char_Search_Clear}" ActionClick="ClearAll_Click"/>
@@ -251,14 +238,14 @@
                 </Grid>
             </DockPanel>
 
-            <!-- ── Detail ── -->
             <Border Grid.Column="1" Background="{DynamicResource Char_Surface}" BorderBrush="{DynamicResource Char_Ring}"
                     BorderThickness="1" CornerRadius="10" SnapsToDevicePixels="True">
                 <Grid local:RoundedClip.Radius="9">
-                    <!-- The character page scrolls itself (its section tabs stay pinned). -->
+                    <!-- Let the page own scrolling so section tabs can stay pinned. -->
                     <ContentControl x:Name="OverviewHost" Focusable="False"/>
 
-                    <!-- Placeholder with the page's own shapes while the first character builds. -->
+                    <shell:StateMessage x:Name="DetailError" Visibility="Collapsed" Tone="Problem" Icon="{StaticResource IconWarning}"
+                                        Text="{DynamicResource state_Char_Page_Error}" ActionText="{DynamicResource Char_Error_Retry}" ActionClick="RetryPage_Click"/>
                     <StackPanel x:Name="DetailSkeleton" Visibility="Collapsed" IsHitTestVisible="False">
                         <Border Height="200" BorderBrush="{DynamicResource Char_Ring}" BorderThickness="0,0,0,1">
                             <Grid Margin="24,0,24,0">
@@ -282,7 +269,6 @@
             </Border>
         </Grid>
 
-        <!-- ── Whole-page states: the shared state component, one sentence and one action each ── -->
         <shell:StateMessage x:Name="EmptyState" Grid.Row="1" Visibility="Collapsed" Icon="{StaticResource IconPeople}"
                             Text="{DynamicResource state_Char_Empty}" ActionText="{DynamicResource state_CheckAgain}" ActionClick="Retry_Click"/>
 

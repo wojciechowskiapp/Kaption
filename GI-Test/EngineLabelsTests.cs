@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>ux-06: the status bar's chips say what a player needs (GPU or CPU, subtitles ready or loading), nothing more.</summary>
+    // Limit status chips to the device and subtitle readiness.
     [TestClass]
     public class EngineLabelsTests
     {
@@ -59,7 +59,6 @@ namespace GI_Test
             StringAssert.Contains(advanced, "536,737 lines");
             StringAssert.Contains(advanced, "540,002 index entries");
 
-            // The counts line is localised like the rest of the tooltip.
             string L(string key, string fallback) => key == "shell_Chip_Subtitles_AdvancedTip_Format" ? "{0:N0} kwestii · {1:N0} wpisów w indeksie" : fallback;
             string polish = EngineLabels.SubtitlesTip("Genshin Impact", "Polski", advanced: true, 536_737, 540_002, CultureInfo.GetCultureInfo("pl-PL"), L);
             StringAssert.Contains(polish, "kwestii");

@@ -11,11 +11,6 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// "Aktualizuję Kaption…", the start's update window, as the player sees it: dark palette, Polish and English,
-    /// mid-download and with "Skip" shown. A review render, not a check: only with KAPTION_RENDER_UPDATE_WINDOW=1, into
-    /// %TEMP%\kaption-render\startup-update-*.png.
-    /// </summary>
     [TestClass]
     public class StartupUpdateWindowShotTests
     {

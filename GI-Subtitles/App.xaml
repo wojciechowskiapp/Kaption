@@ -5,13 +5,10 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Design tokens (ramps, type, spacing, radii, focus, brand mark) for every window. -->
                 <ResourceDictionary Source="Themes/Tokens.xaml"/>
-                <!-- Semantic palette slot: ThemeService swaps Dark/Light here at startup and live (Auto follows Windows). -->
+                <!-- ThemeService replaces this dictionary when the theme changes. -->
                 <ResourceDictionary Source="Themes/Palette.Dark.xaml"/>
-                <!-- Window chrome, navigation rail, chips, skeletons and empty states shared by every window. -->
                 <ResourceDictionary Source="Themes/Shell.xaml"/>
-                <!-- English strings as parsed; App.LoadUILanguageResources swaps in the chosen language at startup. -->
                 <ResourceDictionary Source="pack://application:,,,/Resources/Strings.en-US.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

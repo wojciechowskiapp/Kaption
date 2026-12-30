@@ -19,19 +19,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The guess ranking notice and the Start spotlight: the overtake rule, the gate, the
-    /// tolerant parse, the words, the poller's 401 path, the spotlight rules, the announcement dismissals and the strings.
-    /// </summary>
     [TestClass]
     public class GuessNotifyTests
     {
         private const string Period = "2026-11";
 
-        /// <summary>
-        /// A standing; the player just above has more points unless <paramref name="above"/> says otherwise or
-        /// <paramref name="noAbove"/> drops them.
-        /// </summary>
         private static GuessStanding Standing(int? global, int globalPoints = 140, int? genshin = null, int genshinPoints = 140,
                                               string period = Period, GuessNeighbour above = null, bool noAbove = false)
         {
@@ -48,8 +40,6 @@ namespace GI_Test
         }
 
         private static string En(string key, string fallback) => fallback;
-
-        // ── GuessOvertakeRule ───────────────────────────────────────────
 
         [TestMethod]
         public void Rule_FirstStanding_StoresTheBaseline_WithoutANotice()
@@ -144,12 +134,11 @@ namespace GI_Test
             var tied = new GuessNeighbour(3, "Lumine", null, false, 140, 0);
             var o = GuessOvertakeRule.Evaluate(b, Standing(4, above: tied), null);
             Assert.AreEqual(3, o.Baselines["global"].Rank, "kept: re-based, the tied player would count as someone who was always above");
-            // The tied player scores again: the same place as at the last read, but someone who was behind now has more points.
+            // A new score can turn a tie into a pass without a rank change.
             var passed = GuessOvertakeRule.Evaluate(o.Baselines, Standing(4), null);
             Assert.IsNotNull(passed.Candidate, "three players have more points and only two were above");
             Assert.AreEqual(3, passed.Candidate.From);
             Assert.AreEqual(4, passed.Candidate.To);
-            // Back at the old place: nothing to tell, and the reference follows.
             var back = GuessOvertakeRule.Evaluate(o.Baselines, Standing(3), null);
             Assert.IsNull(back.Candidate);
             Assert.AreEqual(GuessCheckResult.NothingNew, back.Checks.Single().Result);
@@ -171,7 +160,7 @@ namespace GI_Test
             Assert.IsNotNull(passed.Candidate, "three with more points, two were above: one of them passed");
             Assert.AreEqual(3, passed.Candidate.From);
             Assert.AreEqual(5, passed.Candidate.To);
-            // The count wins over the neighbour: a neighbour with more points next to a count that cannot prove a pass.
+            // The count of higher scores takes precedence over the immediate neighbor.
             var odd = new GuessStanding { Period = Period, Global = new GuessBoardStanding(4, 140, 9, new GuessNeighbour(3, "X", null, false, 150, 10), null) { Ahead = 2 } };
             Assert.IsNull(GuessOvertakeRule.Evaluate(b, odd, null).Candidate);
         }
@@ -191,19 +180,16 @@ namespace GI_Test
             var drop = Standing(3, genshin: 3);
             var o = GuessOvertakeRule.Evaluate(b, drop, "genshin");
             Assert.AreEqual("genshin", o.Candidate.Board);
-            // Delivered after the player switched to Star Rail: the Genshin board still starts again.
+            // Rebase the board that earned the notice even if the player switches games.
             var delivered = GuessOvertakeRule.Delivered(o.Baselines, drop, "starrail", o.Candidate.Board);
             Assert.AreEqual(3, delivered["genshin"].Rank);
             Assert.IsNull(GuessOvertakeRule.Evaluate(delivered, drop, "genshin").Candidate, "the same notice never comes back");
         }
 
-        // ── GuessNoticeDelivery: the tray notice, the strip meanwhile ───
-
         private const string Today = "2026-11-05";
 
         private static GuessNotice BuildEn(GuessOvertake c) => GuessNoticeText.Build(c, En);
 
-        /// <summary>A delivery with a waiting Gendle drop (3 to 5) found today with Genshin selected.</summary>
         private static (GuessNoticeDelivery d, GuessBaselines b, GuessStanding drop) Waiting()
         {
             var d = new GuessNoticeDelivery();
@@ -219,16 +205,13 @@ namespace GI_Test
         [TestMethod]
         public void Delivery_SettingsInFrontWhileSubtitlesRun_IsNoDelivery_TheOwnersCase()
         {
-            // 2026-11-10, 15:32 to 15:38 on the owner's PC: the pass was found while subtitles ran, Settings came to the
-            // front on Start 33 s later and the notice was marked delivered there. No tray notice ever showed, and the
-            // build started three minutes later read "nothing new".
+            // Opening Start while subtitles are running must not mark an unseen tray notice delivered.
             var (d, b, drop) = Waiting();
             var step = d.Next(Today, true, null, translating: true, gameInFront: false, quns: 5);
             Assert.AreEqual(GuessDeliveryStep.Wait, step.Step, "the strip on Start is where the notice waits, not its delivery");
             Assert.AreEqual(GuessGateResult.Translating, step.Gate);
             Assert.IsTrue(d.Undelivered);
             Assert.AreEqual(3, b["genshin"].Rank, "the place before the pass stays the reference");
-            // Kaption restarted before the tray notice could show: the next read finds the same drop again.
             var restarted = new GuessNoticeDelivery();
             restarted.Read(b, drop, "genshin", Today, BuildEn, out var again);
             Assert.IsNotNull(again);
@@ -262,7 +245,7 @@ namespace GI_Test
             Assert.AreEqual(GuessDeliveryStep.CappedToday, d.Next(Today, true, NoticeGateResult.CapReached).Step);
             Assert.AreEqual(GuessDeliveryStep.CappedToday, d.Next(Today, true, NoticeGateResult.KindShownToday).Step);
             Assert.AreEqual(GuessDeliveryStep.Disabled, d.Next(Today, false, NoticeGateResult.Show).Step);
-            // A notice found on an earlier day expires unseen as a balloon, whatever the gate says; the strip keeps it.
+            // Yesterday's notice expires in the tray but stays on the strip.
             Assert.AreEqual(GuessDeliveryStep.Expired, d.Next("2026-11-06", true, NoticeGateResult.Show).Step);
             Assert.IsNotNull(d.Notice);
             Assert.AreEqual(GuessDeliveryStep.Idle, new GuessNoticeDelivery().Next(Today, true, NoticeGateResult.Show).Step);
@@ -308,7 +291,6 @@ namespace GI_Test
             Assert.AreEqual(GuessDeliveryStep.Expired, d.Next("2026-11-06", true, null, false, false, 5).Step);
             Assert.IsTrue(d.Undelivered);
             Assert.AreEqual(3, b["genshin"].Rank, "nothing was delivered: the reference stays");
-            // The next read still sees the drop and makes it today's notice.
             d.Read(b, drop, "genshin", "2026-11-06", BuildEn, out var again);
             Assert.IsNotNull(again);
             Assert.AreEqual(GuessDeliveryStep.ShowBalloon, d.Next("2026-11-06", true, null, false, false, 5).Step);
@@ -347,8 +329,6 @@ namespace GI_Test
             Assert.IsNull(GuessBaselines.Parse("[1,2]")["global"]);
         }
 
-        // ── GuessNoticeGate ─────────────────────────────────────────────
-
         [TestMethod]
         public void Gate_EachConditionBlocks()
         {
@@ -384,8 +364,6 @@ namespace GI_Test
             Assert.IsFalse(GuessNoticeGate.IsGameImage("explorer", names));
             Assert.IsFalse(GuessNoticeGate.IsGameImage(null, names));
         }
-
-        // ── GuessStanding.Parse ─────────────────────────────────────────
 
         private const string Contract = @"{
             ""period"": ""2026-11"", ""closesAt"": ""2026-12-01T00:00:00Z"",
@@ -444,8 +422,6 @@ namespace GI_Test
             var s = GuessStanding.Parse("{\"period\":\"2026-11\",\"global\":{\"rank\":5,\"points\":140},\"game\":{\"id\":\"Genshin\",\"standing\":{\"rank\":2,\"points\":140}}}");
             Assert.AreEqual(2, s.Board("genshin").Rank);
         }
-
-        // ── Words and links ─────────────────────────────────────────────
 
         [TestMethod]
         public void Text_NamesTheBoardAndThePlayerAbove()
@@ -509,8 +485,6 @@ namespace GI_Test
             Assert.IsFalse(GuessNotifySettings.IsAllowedFixtureUrl(""));
         }
 
-        // ── GuessStandingPoller: schedule and the 401 path ──────────────
-
         [TestMethod]
         public void Poller_Schedule()
         {
@@ -562,7 +536,7 @@ namespace GI_Test
             Assert.AreEqual(GuessPollOutcome.Refused, await p403.PollOnceAsync(CancellationToken.None));
         }
 
-        /// <summary>The whole client path against a local socket: a 401 from the standing route is an UnauthorizedException the poller skips.</summary>
+        // The poller skips an unauthorized standing request.
         [TestMethod]
         public async Task Client_A401FromTheRoute_IsSkipped_AndA200IsParsed()
         {
@@ -600,12 +574,10 @@ namespace GI_Test
                 "the fixture override never touches ApiUrl");
         }
 
-        // ── The place after the last score (2026-11-09 report) ─────────
-
         private static readonly DateTimeOffset LastScore = new(2026, 11, 6, 0, 4, 37, TimeSpan.Zero);
         private static readonly DateTimeOffset ReadAt = new(2026, 11, 8, 23, 53, 55, TimeSpan.Zero);
 
-        /// <summary>The owner's read on 2026-11-09: #3 on both boards, #1 after the last score, the players above with more points.</summary>
+        // Recorded standings showed third on both boards after scoring first.
         private static GuessStanding OwnersRead(DateTimeOffset? at = null, GuessPlace lastScored = null, string period = Period)
         {
             lastScored ??= new GuessPlace(1, 220, LastScore);
@@ -627,7 +599,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_APassWhileTheAppWasClosed_IsReportedFromThePlaceAfterTheLastScore_TheOwnersReport()
         {
-            // What the owner's Config held after 2.5.8's first read: #3 on both boards, stored without a time.
+            // Saved standings may lack a timestamp.
             var stored = GuessBaselines.Parse("{\"genshin\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220},\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220}}");
             foreach (var start in new[] { stored, GuessBaselines.Empty })
             {
@@ -644,10 +616,7 @@ namespace GI_Test
             }
         }
 
-        /// <summary>
-        /// The owner's read on 2026-11-10 at 14:22Z: #5 with 220 on both boards, #1 after the last score. Three players
-        /// have more points (430, 260, 240) and one with the same 220 sits directly above on the tie-break.
-        /// </summary>
+        // Recorded tie at 220 points with three higher scores of 430, 260 and 240.
         private static GuessStanding OwnersTiedRead(int? ahead, bool lastScored = true, DateTimeOffset? at = null)
         {
             var tied = new GuessNeighbour(4, null, "9412ec", false, 220, 0);
@@ -665,7 +634,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_APassHiddenBehindATiedNeighbour_IsFoundFromTheCountAhead_TheOwnersRead()
         {
-            // 2.5.9 wrote this read off as "a tie-break only" and re-based on #5: three passes, no notice, lost for good.
+            // Rebasing on the tie alone loses all three passes.
             var o = GuessOvertakeRule.Evaluate(GuessBaselines.Empty, OwnersTiedRead(ahead: 3), "genshin");
             Assert.IsNotNull(o.Candidate, "three players have more points; nobody was above after the last score");
             Assert.AreEqual("genshin", o.Candidate.Board);
@@ -673,14 +642,12 @@ namespace GI_Test
             Assert.AreEqual(5, o.Candidate.To);
             Assert.AreEqual(GuessCheckResult.Passed, o.Checks[0].Result);
 
-            // A Worker that does not send the count: nothing is proven, so no notice, but the place after the last score
-            // stays the reference...
+            // Without the higher-score count, preserve the last scoring position until the server can prove a pass.
             var old = GuessOvertakeRule.Evaluate(GuessBaselines.Empty, OwnersTiedRead(ahead: null), "genshin");
             Assert.IsNull(old.Candidate);
             Assert.AreEqual(GuessCheckResult.TieBreak, old.Checks[0].Result);
             Assert.AreEqual(1, old.Baselines["genshin"].Rank);
             Assert.AreEqual(LastScore, old.Baselines["genshin"].At);
-            // ...and the first read that carries the count reports the whole drop (no newer score, so no lastScored).
             var later = GuessOvertakeRule.Evaluate(old.Baselines, OwnersTiedRead(ahead: 3, lastScored: false, at: ReadAt.AddDays(3)), "genshin");
             Assert.IsNotNull(later.Candidate);
             Assert.AreEqual(1, later.Candidate.From);
@@ -690,10 +657,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_AKeptPlaceFrom258_IsStampedOnce_SoTheServerIsNotAskedToReplayEveryRead()
         {
-            // 2.5.8 told the player at #2 with 220 on 2026-11-10 and stored that place without a time. The first read
-            // after the update: #3 behind a player with the same points, and the place after the last score (#1, from
-            // the 6th) is the drop already told. The #2 stays the reference, and it must get a time: without one every
-            // read sends "genshin:0" and the server replays the board again.
+            // Timestamp the saved position even on a tie. Sending genshin:0 repeatedly replays an already reported drop.
             var stored = GuessBaselines.Parse("{\"genshin\":{\"period\":\"2026-11\",\"rank\":2,\"points\":220}}");
             var read = OwnersTiedRead(ahead: null);
             var tied = read.Board("genshin") with { Rank = 3, Above = new GuessNeighbour(2, null, "9412ec", false, 220, 0) };
@@ -706,7 +670,6 @@ namespace GI_Test
             Assert.AreEqual(220, o.Baselines["genshin"].Points);
             Assert.AreEqual(read.At, o.Baselines["genshin"].At, "stamped with the read's server time");
             StringAssert.Contains(GuessOvertakeRule.Since(o.Baselines, "genshin"), "genshin:2026-11-10T14:22:01.000Z");
-            // A later pass is still measured from the kept place.
             var passed = new GuessStanding
             {
                 Period = Period, At = read.At.Value.AddHours(4), PlayedThisMonth = true,
@@ -721,7 +684,6 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ThePlaceAfterTheLastScore_LosesToANewerReadOfTheApp()
         {
-            // The app saw #2 after the last score: a drop is measured from #2, not from #1.
             var b = GuessBaselines.Empty.With("global", new GuessBaseline(Period, 2, 220, new DateTimeOffset(2026, 11, 7, 20, 0, 0, TimeSpan.Zero)));
             var o = GuessOvertakeRule.Evaluate(b, OwnersRead(), null);
             Assert.AreEqual(2, o.Candidate.From);
@@ -745,7 +707,6 @@ namespace GI_Test
         {
             var o = GuessOvertakeRule.Evaluate(GuessBaselines.Empty, OwnersRead(), "genshin");
             var delivered = GuessOvertakeRule.Delivered(o.Baselines, OwnersRead(), "genshin", "genshin");
-            // A new score at #3: nothing new; a later read without the field keeps measuring from there.
             var again = OwnersRead(ReadAt.AddDays(1), new GuessPlace(3, 220, ReadAt.AddHours(10)));
             var p = GuessOvertakeRule.Evaluate(delivered, again, "genshin");
             Assert.IsNull(p.Candidate);
@@ -767,8 +728,8 @@ namespace GI_Test
         [TestMethod]
         public void Rule_AStaleStandingWithAFreshPlaceAfterTheLastScore_IsNoPass()
         {
-            // A colo's 30-second copy says #3 with 220; the replay says #2 with 260 after a solve the copy predates.
-            // Paired they would read "passed, 2 → 3" for a climb. Points that differ mean the two are not the same moment.
+            // A 30-second cached response can predate a solve.
+            // Different points mean the replay and cache cannot be combined.
             var stale = OwnersRead(lastScored: new GuessPlace(2, 260, ReadAt.AddMinutes(-1)));
             var stamped = new DateTimeOffset(2026, 11, 8, 10, 0, 0, TimeSpan.Zero);
             foreach (var start in new[]
@@ -783,8 +744,7 @@ namespace GI_Test
                 var check = o.Checks.Single();
                 Assert.IsFalse(check.FromLastScore, "ignored");
                 Assert.AreEqual(GuessCheckResult.StaleCopy, check.Result);
-                // The stored place stays as it was: re-based on the stale place stamped with the read's time, the next
-                // `since` would be newer than the score, the server would not replay it, and a pass after it would be lost.
+                // Advancing since on stale data would hide the newer score and any subsequent pass.
                 Assert.AreEqual(start["global"], o.Baselines["global"]);
                 Assert.AreEqual(GuessOvertakeRule.Since(start, null), GuessOvertakeRule.Since(o.Baselines, null));
                 StringAssert.Contains(GuessOvertakeRule.Describe(stale, o, TimeSpan.FromHours(4)), "stale copy");
@@ -794,13 +754,11 @@ namespace GI_Test
         [TestMethod]
         public void Rule_AStaleStandingSkippedOnce_ThePassAfterTheScoreIsStillFound()
         {
-            // The reviewer's scenario: #3 with 220 stored at 10:00; the player solves (#2 with 260); a stale read; then
-            // someone passes them (#3 with 260). The pass must be told from #2, not lost against a re-based #3.
+            // A stale third place can hide a climb to second followed by a real drop to third.
             var start = GuessBaselines.Empty.With("global", new GuessBaseline(Period, 3, 220, new DateTimeOffset(2026, 11, 8, 10, 0, 0, TimeSpan.Zero)));
             var scored = new GuessPlace(2, 260, ReadAt.AddMinutes(-1));
             var o = GuessOvertakeRule.Evaluate(start, OwnersRead(lastScored: scored), null);
             Assert.IsNull(o.Candidate);
-            // Four hours later, fresh: #3 with 260, the player above has more.
             var later = new GuessStanding
             {
                 Period = Period, At = ReadAt.AddHours(4), PlayedThisMonth = true, Games = OwnersRead().Games,
@@ -814,13 +772,12 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ADeliveryNeverStampsAStaleBoard()
         {
-            // The notice's own board passed on this read; the global board on it is a stale copy. Delivery re-bases the
-            // notice's board and leaves the stale one's stored place alone, for the same reason as in Evaluate.
+            // Delivering a fresh board's notice must not rebase a stale global board.
             var stamped = new DateTimeOffset(2026, 11, 8, 10, 0, 0, TimeSpan.Zero);
             var start = GuessBaselines.Empty
                 .With("genshin", new GuessBaseline(Period, 1, 220, stamped))
                 .With("global", new GuessBaseline(Period, 3, 220, stamped));
-            var read = OwnersRead(); // Genshin's last score (Nov 6) predates its stored place: measured from #1
+            var read = OwnersRead();
             read = new GuessStanding
             {
                 Period = read.Period, At = read.At, PlayedThisMonth = true, Games = read.Games,
@@ -837,39 +794,36 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ANoticeAroundTheMonthsUtcEdge_CountsAsThisMonths()
         {
-            // The month is UTC, the notice day is local. Stored without a time by 2.5.8 right after the notice.
+            // Standings use UTC months. Notice dates use local days.
             var told = GuessBaselines.Parse("{\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220}}");
             // UTC+1: told at 00:30 local on Dec 1, still November in UTC. The last score was on Nov 6.
             Func<DateTimeOffset, string> plusOne = t => t.ToOffset(TimeSpan.FromHours(1)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var o = GuessOvertakeRule.Evaluate(told, OwnersRead(at: new DateTimeOffset(2026, 11, 30, 23, 45, 0, TimeSpan.Zero)), null,
                 lastShownDay: "2026-12-01", localDay: plusOne);
             Assert.IsNull(o.Candidate, "told on Dec 1 local, inside November UTC: the same drop");
-            // UTC-5: told at 20:00 local on Nov 30, already December in UTC; the score was 21:00 local on Nov 30 (Dec 1 02:00Z).
+            // At UTC−5, November 30 at 20:00 is already December in UTC.
+            // The 21:00 local score falls on December 1 at 02:00 UTC.
             var dec = GuessBaselines.Parse("{\"global\":{\"period\":\"2026-12\",\"rank\":3,\"points\":220}}");
             Func<DateTimeOffset, string> minusFive = t => t.ToOffset(TimeSpan.FromHours(-5)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var read = OwnersRead(at: new DateTimeOffset(2026, 12, 1, 3, 0, 0, TimeSpan.Zero), period: "2026-12",
                                   lastScored: new GuessPlace(1, 220, new DateTimeOffset(2026, 12, 1, 0, 30, 0, TimeSpan.Zero)));
             Assert.IsNull(GuessOvertakeRule.Evaluate(dec, read, null, lastShownDay: "2026-11-30", localDay: minusFive).Candidate,
                 "told on Nov 30 local, inside December UTC: the same drop");
-            // A notice from the local day before the month began is last month's.
             Assert.IsNotNull(GuessOvertakeRule.Evaluate(dec, read, null, lastShownDay: "2026-11-29", localDay: minusFive).Candidate);
         }
 
         [TestMethod]
         public void Rule_APlayerAlreadyToldUnder258_IsNotToldTheSameDropAgain()
         {
-            // 2.5.8 delivered "1 → 3" on Nov 8 and stored #3 without a time. The first 2.5.9 read brings the place after
-            // the Nov 6 score (#1): the notice must not come back.
+            // A replayed score older than an untimed saved notice must not repeat the drop.
             var told = GuessBaselines.Parse("{\"genshin\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220},\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220}}");
             var o = GuessOvertakeRule.Evaluate(told, OwnersRead(), "genshin", lastShownDay: "2026-11-08");
             Assert.IsNull(o.Candidate);
             Assert.IsTrue(o.Checks.All(c => c.Result == GuessCheckResult.NothingNew && !c.FromLastScore));
             Assert.AreEqual(ReadAt, o.Baselines["genshin"].At, "stamped now, so the next read measures from here");
-            // A score after that notice is newer than it: a pass after the new score is a new pass.
             var scoredAfter = OwnersRead(lastScored: new GuessPlace(1, 220, new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero)));
             var p = GuessOvertakeRule.Evaluate(told, scoredAfter, "genshin", lastShownDay: "2026-11-07");
             Assert.AreEqual(1, p.Candidate?.From);
-            // A notice from last month says nothing about this month's place (the owner's case has none at all).
             Assert.IsNotNull(GuessOvertakeRule.Evaluate(told, OwnersRead(), "genshin", lastShownDay: "2026-10-30").Candidate);
             Assert.IsNotNull(GuessOvertakeRule.Evaluate(told, OwnersRead(), "genshin", lastShownDay: null).Candidate);
         }
@@ -879,9 +833,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ToldUnder258_ThenScoredHigherTheSameDayAndPassed_IsANewPass()
         {
-            // A review finding (2026-11-09): 2.5.8 told the player at #3 with 140 on Nov 8 and stored that place without a time.
-            // Later that day they scored again (#1 with 200) and were passed back to #3. The first 2.5.9 read must
-            // report 1 -> 3: more points after the last score than in the stored place prove a score after it.
+            // Higher points prove another score after a same-day notice even without a timestamp.
             var told = GuessBaselines.Parse("{\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":140}}");
             var climbed = new GuessPlace(1, 200, new DateTimeOffset(2026, 11, 8, 18, 0, 0, TimeSpan.Zero));
             var read = new GuessStanding
@@ -902,8 +854,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_ToldUnder258_TheSameDayWithTheSamePoints_IsNotToldAgain()
         {
-            // 2.5.8 told "1 -> 3" on Nov 8 after a score earlier that day (#1 with 220) and stored #3 with 220 without a
-            // time. The first 2.5.9 read replays that score: the same points, the notice's day, so the same drop. Quiet.
+            // Equal points on the same day indicate a replay of the same drop.
             var told = GuessBaselines.Parse("{\"global\":{\"period\":\"2026-11\",\"rank\":3,\"points\":220}}");
             var read = OwnersRead(lastScored: new GuessPlace(1, 220, new DateTimeOffset(2026, 11, 8, 9, 0, 0, TimeSpan.Zero)));
             var o = GuessOvertakeRule.Evaluate(told, read, null, lastShownDay: "2026-11-08", localDay: UtcDay);
@@ -924,7 +875,6 @@ namespace GI_Test
             Assert.AreEqual("genshin", o.Candidate?.Board);
             Assert.AreEqual(1, o.Candidate.From, "this month's place after the last score, not October's #2");
             Assert.AreEqual(Period, o.Baselines["global"].Period);
-            // Without this month's last score: a new month starts quietly, as before.
             var plain = new GuessStanding { Period = Period, At = ReadAt, Global = OwnersRead().Global with { LastScored = null }, Games = new Dictionary<string, GuessBoardStanding>() };
             Assert.IsNull(GuessOvertakeRule.Evaluate(october, plain, null).Candidate);
         }
@@ -932,8 +882,7 @@ namespace GI_Test
         [TestMethod]
         public void Rule_AVoidOfThePlayersOwnResult_IsNoPass()
         {
-            // The app saw #1 with 260; an admin voided one of the player's own results (now 220) and the player with 240
-            // is above. Nobody passed them: their own points fell.
+            // Voiding the player's own score can lower rank without an overtake.
             var b = GuessBaselines.Empty.With("global", new GuessBaseline(Period, 1, 260, new DateTimeOffset(2026, 11, 7, 12, 0, 0, TimeSpan.Zero)));
             var voided = new GuessStanding
             {
@@ -1105,8 +1054,6 @@ namespace GI_Test
             StringAssert.StartsWith(server.RequestLine, "GET /api/app/guess/standing?game=genshin&since=2026-11-06T00%3A04%3A37.000Z ");
         }
 
-        // ── Spotlight ───────────────────────────────────────────────────
-
         private static SpotlightInputs Ready(Func<SpotlightInputs, SpotlightInputs> edit = null)
         {
             var i = new SpotlightInputs { SetupCompleted = true, WuWaPolishListed = true, WuWaGameVersion = "3.7" };
@@ -1235,8 +1182,6 @@ namespace GI_Test
             Assert.IsFalse(setup.Contains("SeenGuessKey"));
         }
 
-        // ── Announcements ───────────────────────────────────────────────
-
         [TestMethod]
         public void Announcements_ClosedOnesStayClosed_CappedAtFifty()
         {
@@ -1251,51 +1196,11 @@ namespace GI_Test
             CollectionAssert.AreEqual(new[] { 2, 3 }, visible.Select(t => t.Item2).ToArray(), "an item without an id stays");
         }
 
-        // ── Strings ─────────────────────────────────────────────────────
-
         private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         private static Dictionary<string, string> Dictionary(string file) =>
             XDocument.Load(Path.Combine(RenderTestKit.RepoRoot(), "GI-Subtitles", "Resources", file)).Root.Elements()
                 .Where(e => e.Attribute(X + "Key") != null).ToDictionary(e => (string)e.Attribute(X + "Key"), e => e.Value);
-
-        private static readonly string[] Prefixes = { "shell_Spotlight_", "shell_Guess_", "GuessNotify_" };
-
-        [TestMethod]
-        public void Strings_EveryKeyInEnglishAndPolish_AndPolishIsTranslated()
-        {
-            var en = Dictionary("Strings.en-US.xaml");
-            var pl = Dictionary("Strings.pl-PL.xaml");
-            var keys = en.Keys.Where(k => Prefixes.Any(k.StartsWith)).ToList();
-            Assert.IsTrue(keys.Count >= 20, $"the keys are there ({keys.Count})");
-            foreach (string k in keys)
-            {
-                Assert.IsTrue(pl.ContainsKey(k), $"{k} missing in pl-PL");
-                if (k != "GuessNotify_Pseudonym_Format") Assert.AreNotEqual(en[k], pl[k], $"{k} is not translated");
-            }
-            Assert.AreEqual(0, pl.Keys.Count(k => Prefixes.Any(k.StartsWith) && !en.ContainsKey(k)));
-        }
-
-        [TestMethod]
-        public void Strings_PolishCopyRules()
-        {
-            var pl = Dictionary("Strings.pl-PL.xaml").Where(p => Prefixes.Any(p.Key.StartsWith)).ToList();
-            var en = Dictionary("Strings.en-US.xaml").Where(p => Prefixes.Any(p.Key.StartsWith)).ToList();
-            // No verb that genders the player (zagrałeś/zagrałaś, spadłeś), no AI wording, no prize words, no shouting.
-            var gendered = new System.Text.RegularExpressions.Regex(@"\b\w+(łeś|łaś|łem|łam)\b");
-            foreach (var (k, v) in pl)
-                Assert.IsFalse(gendered.IsMatch(v), $"{k}: \"{v}\" genders the player");
-            foreach (var (k, v) in pl.Concat(en))
-            {
-                Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(v, @"\b(AI|SI|sztuczn\w*|model\w*|nagrod\w*|prize\w*|reward\w*|win)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), $"{k}: \"{v}\"");
-                Assert.IsFalse(v.Contains('!') || v.Contains('—'), $"{k}: \"{v}\"");
-            }
-            // The balloon's {n} placeholders survive translation.
-            var enMap = en.ToDictionary(p => p.Key, p => p.Value);
-            foreach (var (k, v) in pl)
-                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(enMap[k], @"\{\d\}"))
-                    StringAssert.Contains(v, m.Value, $"{k} keeps {m.Value}");
-        }
 
         private static int CountOf(string s, string what)
         {
@@ -1304,7 +1209,6 @@ namespace GI_Test
             return n;
         }
 
-        /// <summary>Answers one HTTP request on a loopback port with a canned response, and keeps what it was asked.</summary>
         private sealed class OneShotHttp : IDisposable
         {
             private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

@@ -29,7 +29,6 @@ namespace GI_Test
 
         public string File(string name) => System.IO.Path.Combine(Path, name);
 
-        /// <summary>Temp files the atomic writer may have left next to its targets.</summary>
         public string[] Leftovers() => Directory.GetFiles(Path, "*.tmp");
 
         public void Dispose()
@@ -64,17 +63,18 @@ namespace GI_Test
 
     internal sealed class ScriptedSender : ISuggestionSender
     {
+        public Action OnSend;
         public readonly Queue<SendResult> Results = new Queue<SendResult>();
         public readonly List<PendingSuggestion> Calls = new List<PendingSuggestion>();
+        public string AccountId => "player";
 
         public Task<SendResult> SendAsync(PendingSuggestion suggestion, CancellationToken ct)
         {
             Calls.Add(suggestion);
+            OnSend?.Invoke();
             return Task.FromResult(Results.Count > 0 ? Results.Dequeue() : SendResult.Sent);
         }
     }
-
-    // ═══ Layers: pack, then community, then the player's own fix ═══════════════════════════════════════════════
 
     [TestClass]
     public class TranslationLayersTests
@@ -269,8 +269,6 @@ namespace GI_Test
         }
     }
 
-    // ═══ Files: atomic writes, damage tolerated ════════════════════════════════════════════════════════════════
-
     [TestClass]
     public class FixLayerFileTests
     {
@@ -390,8 +388,8 @@ namespace GI_Test
         [TestMethod]
         public void ABrokenEscape_SkipsOnlyWhatItBreaks()
         {
-            // Half a surrogate pair parses as JSON, but reading the string throws, and so does a lookup that has to
-            // decode such a property name (one that starts like the name asked for).
+            // JSON accepts an isolated surrogate escape. Decoding the value or looking up
+            // a matching property name can still throw.
             using (var raw = JsonDocument.Parse("{\"text\":\"a \\ud83d\",\"en\":\"Hi.\",\"e\\ud83d\":1}"))
             {
                 Assert.ThrowsExactly<InvalidOperationException>(() => raw.RootElement.GetProperty("text").GetString());
@@ -523,8 +521,6 @@ namespace GI_Test
         }
     }
 
-    // ═══ Community overlay: fetched with the dictionary sync, a failure keeps the cache ═══════════════════════════
-
     [TestClass]
     public class CommunityOverlaySyncTests
     {
@@ -631,7 +627,7 @@ namespace GI_Test
         [TestMethod]
         public async Task ABrokenItem_DropsOnlyThatLine_AndTheCursorMovesOn()
         {
-            // An escape for half a surrogate pair (a web suggestion the server stored as sent) parses but cannot be read.
+            // A submitted suggestion can contain an unpaired surrogate that fails on access.
             const string json = "{\"full\":false,\"until\":\"2026-11-03T10:58:00.000Z\",\"items\":[" +
                                 "{\"en\":\"Broken \\ud83d\",\"target\":\"x\",\"acceptedAt\":\"2026-11-03T10:00:00Z\"}," +
                                 "{\"en\":\"Hi.\",\"target\":\"Zepsute \\udc00\",\"acceptedAt\":\"2026-11-03T10:01:00Z\"}," +
@@ -677,8 +673,6 @@ namespace GI_Test
         }
     }
 
-    // ═══ Queue: offline or failing sends wait on disk and retry later ════════════════════════════════════════════
-
     [TestClass]
     public class SuggestionQueueTests
     {
@@ -699,7 +693,117 @@ namespace GI_Test
             Speaker = "Paimon",
             ContextPrev = "Wait for me!",
             Note = "brzmi naturalniej",
+            AccountId = "player",
         };
+
+        [TestMethod]
+        public async Task OnlyTheAuthorCanReplaceOrSendAnOfflineFixAfterRestart()
+        {
+            using var dir = new TempFolder();
+            var queue = Queue(dir);
+            queue.Enqueue(Suggestion() with { AccountId = "first" });
+            queue.Enqueue(Suggestion() with { AccountId = "second" });
+            var api = new FakeCommunityApi();
+            string account = "second";
+            var sender = new ApiSuggestionSender(api, () => (account, "jwt"));
+            Assert.AreEqual(1, await Submitter(Queue(dir), sender).FlushAsync(CancellationToken.None));
+            var waiting = Queue(dir);
+            Assert.AreEqual("first", waiting.Items.Single().AccountId);
+            Assert.IsNull(waiting.NextDue("second"));
+            await sender.SendAsync(waiting.Items.Single(), CancellationToken.None);
+            Assert.AreEqual(1, api.Submitted.Count);
+            account = "first";
+            Assert.AreEqual(1, await Submitter(waiting, sender).FlushAsync(CancellationToken.None));
+            Assert.AreEqual(0, Queue(dir).Count);
+        }
+
+        [TestMethod]
+        public async Task AFixOfAnOlderVersion_NamesNoAuthor_SoNoAccountEverSendsIt()
+        {
+            using var dir = new TempFolder();
+            Queue(dir).Enqueue(Suggestion() with { AccountId = null }); // the file 2.9.2 leaves
+            var api = new FakeCommunityApi();
+            foreach (string account in new[] { "player", "second", null })
+                await new SuggestionSubmitter(Queue(dir), new ApiSuggestionSender(api, () => (account, "jwt")),
+                    scheduleRetries: false, clock: () => _now, lastAccount: () => "player").FlushAsync(CancellationToken.None);
+            Assert.AreEqual(0, api.Submitted.Count);
+            Assert.AreEqual(1, Queue(dir).Count, "it stays on this PC");
+        }
+
+        [TestMethod]
+        [DataRow(true, DisplayName = "the queue could not be written")]
+        [DataRow(false, DisplayName = "the queue could not be read")]
+        public void AFixIsRemovedOnlyTogetherWithItsWaitingSuggestion(bool readBefore)
+        {
+            using var dir = new TempFolder();
+            var mine = Suggestion();
+            Queue(dir).Enqueue(mine);
+            var queue = Queue(dir);
+            if (readBefore) Assert.AreEqual(1, queue.Count);
+            var submitter = Submitter(queue, new ScriptedSender());
+            var layers = dir.Layers();
+            layers.SaveUserFix(new UserFix(mine.EnText, mine.SuggestedText, "", "", "", _now, mine.Id));
+            using (File.Open(dir.File("community-queue.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsExactly<IOException>(() => SuggestionSubmitter.RemoveFix(layers, submitter, mine.EnText));
+            Assert.AreEqual(1, layers.UserFixCount, "the player still sees it and can try again");
+            SuggestionSubmitter.RemoveFix(layers, submitter, mine.EnText);
+            Assert.AreEqual(0, layers.UserFixCount);
+            Assert.AreEqual(0, Queue(dir).Count, "the next start has nothing to send");
+        }
+
+        [TestMethod]
+        public void AFixQueuedWhileTheFileWasLocked_IsSavedAtTheExit()
+        {
+            using var dir = new TempFolder();
+            Queue(dir).Enqueue(Suggestion("First."));
+            var queue = Queue(dir);
+            using (File.Open(queue.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) queue.Enqueue(Suggestion("Second."));
+            queue.SaveIfOwed();
+            Assert.AreEqual(2, Queue(dir).Count);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task AFixRemovedWhileSignedOut_TakesBackOnlyItsOwnSuggestion(bool suggested)
+        {
+            using var dir = new TempFolder();
+            string account = "first";
+            var api = new FakeCommunityApi();
+            var submitter = new SuggestionSubmitter(Queue(dir), new ApiSuggestionSender(api, () => (account, account == null ? null : "jwt")),
+                scheduleRetries: false, clock: () => _now, lastAccount: () => "first");
+            var layers = dir.Layers();
+            var mine = Suggestion() with { AccountId = "first" };
+            submitter.Queue.Enqueue(mine);
+            submitter.Queue.Enqueue(mine with { Id = "other", AccountId = "second" });
+            layers.SaveUserFix(new UserFix(mine.EnText, mine.SuggestedText, "", "", "", _now, suggested ? mine.Id : ""));
+
+            account = null; // the server ended the session
+            Assert.AreEqual("first", submitter.Author);
+            SuggestionSubmitter.RemoveFix(dir.Layers(), submitter, mine.EnText);
+            account = "first";
+            Assert.AreEqual(suggested ? 0 : 1, await submitter.FlushAsync(CancellationToken.None));
+            Assert.AreEqual("other", submitter.Queue.Items.Single().Id, "somebody else's fix of the same line stays");
+        }
+
+        [TestMethod]
+        public async Task WithdrawingOrReplacingDuringASendCancelsTheOldRequest()
+        {
+            using var dir = new TempFolder();
+            var queue = Queue(dir);
+            foreach (string key in new[] { "First", "Second", "Third" }) queue.Enqueue(Suggestion(key) with { Id = key });
+            var sender = new ScriptedSender
+            {
+                OnSend = () =>
+                {
+                    queue.Withdraw("Second");
+                    queue.Enqueue(Suggestion("Third", "Replacement"));
+                }
+            };
+            Assert.AreEqual(1, await Submitter(queue, sender).FlushAsync(CancellationToken.None));
+            Assert.AreEqual("First", sender.Calls.Single().EnText);
+            Assert.AreEqual("Replacement", queue.Items.Single().SuggestedText);
+        }
 
         [TestMethod]
         public async Task Sent_LeavesTheQueue_AndTheFile()
@@ -788,17 +892,6 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void Withdraw_RemovesTheWaitingSuggestionForALine()
-        {
-            using var dir = new TempFolder();
-            var queue = Queue(dir);
-            queue.Enqueue(Suggestion());
-            Assert.IsTrue(queue.Withdraw("GENSHIN", "PL", " Let's go! "));
-            Assert.IsFalse(queue.Withdraw("genshin", "pl", "Let's go!"));
-            Assert.AreEqual(0, Queue(dir).Count);
-        }
-
-        [TestMethod]
         public void OldItemsExpire_AndTheQueueIsCapped()
         {
             using var dir = new TempFolder();
@@ -883,7 +976,7 @@ namespace GI_Test
         {
             var api = new FakeCommunityApi();
             string session = null;
-            var sender = new ApiSuggestionSender(api, () => session);
+            var sender = new ApiSuggestionSender(api, () => ("player", session));
             Assert.AreEqual(SendOutcome.RetryLater, (await sender.SendAsync(Suggestion(), CancellationToken.None)).Outcome);
             Assert.AreEqual(0, api.Submitted.Count, "no session: nothing sent");
 
@@ -910,8 +1003,6 @@ namespace GI_Test
             Assert.AreEqual(SendOutcome.Rejected, (await sender.SendAsync(Suggestion(), CancellationToken.None)).Outcome);
         }
     }
-
-    // ═══ The last shown line ═════════════════════════════════════════════════════════════════════════════════════
 
     [TestClass]
     public class LastShownLineTests
@@ -969,6 +1060,11 @@ namespace GI_Test
             Assert.AreEqual("Amber", lines[1].Speaker);
             Assert.AreEqual("Wait!", lines[1].PrevEn);
             Assert.AreEqual(T0.AddSeconds(3), lines[1].At);
+
+            tracker.Clear(); // another account
+            Assert.AreEqual(0, tracker.Snapshot().Length);
+            tracker.Record("Genshin", "pl", "Hello.", "Cześć.", "Cześć.", "", T0);
+            Assert.IsNull(tracker.Snapshot().Single().PrevEn, "the last account's line must not go out with this one");
         }
 
         [TestMethod]
@@ -1041,15 +1137,12 @@ namespace GI_Test
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 20_000; i++)
             {
-                // A held line (most ticks) and a line change, both on the same strings the matcher hands over.
                 tracker.Record("Genshin", "pl", keys[(i / 4) % 2], pl[(i / 4) % 2], pl[(i / 4) % 2], "Paimon", at);
             }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.AreEqual(0L, allocated);
         }
     }
-
-    // ═══ The server's text rules, checked before saving ════════════════════════════════════════════════════════
 
     [TestClass]
     public class SuggestionRulesTests
@@ -1215,8 +1308,6 @@ namespace GI_Test
         }
     }
 
-    // ═══ One subtitle tick: what is painted, what "fix this line" records ═══════════════════════════════════════
-
     [TestClass]
     public class SubtitleComposerTests
     {
@@ -1255,10 +1346,7 @@ namespace GI_Test
             StringAssert.Contains(new LearnWords("see what you mean").Pair(phrase, false), "rozumiem, co masz na myśli");
         }
 
-        /// <summary>
-        /// Three ticked words fit about one line in two hundred: as a filter they left the player with silence. They go
-        /// first now, and a 2.7.0 player who had words on still has them on.
-        /// </summary>
+        // Three selected words matched about one line in 200. Prioritize matches without hiding the other subtitles.
         [TestMethod]
         public void WordPair_ATickedWordGoesFirst_AndNeverHidesTheOthers()
         {

@@ -13,25 +13,16 @@ using Logger = GI_Subtitles.Common.Logger;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// The stamina number read off the game screen (Original Resin, Trailblaze Power, Waveplates), for a player who
-    /// switched it on. The screen watch does the looking (MainWindow.Assist.cs, Services/Assist): while subtitles run
-    /// and the game is in front it copies one small strip of the top of the game picture every few seconds, and the
-    /// stamina reader finds the icon in it and reads the number beside it (Services/Stamina). This file is what
-    /// happens to a value: the tracker decides whether it is believed, the timer that follows lives in Config on this
-    /// PC, and one tray notice says when the pool is nearly full, never over a game. Nothing is sent anywhere, and
-    /// the game's process, memory and files are never touched.
-    /// </summary>
+    // Stamina tracking is opt-in and local.
+    // Read only the visible strip during gameplay, without accessing the game process or files.
     public partial class MainWindow
     {
-        /// <summary>The longest the notice timer sleeps before it looks again (a clock change, a new reading elsewhere).</summary>
+        // Bound the wait so clock changes and new readings take effect.
         private static readonly TimeSpan StaminaNoticeMaxSleep = TimeSpan.FromHours(1);
 
-        /// <summary>How often "the number on screen is what the timer expected" is written to Config (the card's "read … ago").</summary>
         private static readonly TimeSpan StaminaSeenSaveEvery = TimeSpan.FromMinutes(1);
 
         private volatile bool _staminaOn;
-        /// <summary>The game the tracker belongs to; both are made when that game's first value arrives.</summary>
         private GameManifest _staminaGame;
         private StaminaTracker _staminaTracker;
         private DateTimeOffset _staminaSavedAt;
@@ -43,7 +34,8 @@ namespace GI_Subtitles.Views
             StaminaSettings.Changed += OnStaminaSettingsChanged;
             _staminaNoticeTimer = new DispatcherTimer(DispatcherPriority.Background);
             _staminaNoticeTimer.Tick += (_, __) => CheckStaminaNotice();
-            // A notice that fell due while Kaption was closed is not shown late: the Start card says where things stand.
+            // A notice that fell due while Kaption was closed is not shown
+            // late: the Start card says where things stand.
             DateTimeOffset now = DateTimeOffset.UtcNow;
             foreach (GameManifest game in GameRegistry.Current.Listed.Where(g => g.Stamina != null))
             {
@@ -75,7 +67,7 @@ namespace GI_Subtitles.Views
             CheckStaminaNotice();
         }
 
-        /// <summary>"Delete what was read" (Settings): the timer's reading is gone, so the tracker starts from nothing.</summary>
+        // Deleting saved readings must also reset the tracker.
         private void OnStaminaForgotten(string gameId)
         {
             if (!Dispatcher.CheckAccess())
@@ -88,7 +80,7 @@ namespace GI_Subtitles.Views
             data?.RefreshStaminaCard();
         }
 
-        /// <summary>UI thread: a value read off the screen goes to the tracker; a believed one moves the timer.</summary>
+        // Apply confirmed readings on the UI thread.
         private void OnStaminaValue(string gameId, int value, DateTimeOffset at)
         {
             if (!_staminaOn) return;
@@ -96,8 +88,7 @@ namespace GI_Subtitles.Views
             StaminaTracker tracker = _staminaTracker;
             if (game == null || tracker == null || !string.Equals(game.Id, gameId, StringComparison.Ordinal))
             {
-                // The first value of this game (or the first after "delete what was read"). A late value of a game
-                // that is no longer selected is dropped.
+                // Drop late readings after a game switch.
                 game = GameRegistry.Current.Find(Config.Get<string>("Game", Game ?? "Genshin"));
                 GameStaminaScreen spec = game?.Desktop?.StaminaScreen;
                 if (game?.Stamina == null || spec == null || !string.Equals(game.Id, gameId, StringComparison.Ordinal)) return;
@@ -112,9 +103,8 @@ namespace GI_Subtitles.Views
             StaminaReading reading = tracker.Reading;
             if (verdict == StaminaVerdict.Accepted)
             {
-                // Spending, a refill or the first reading starts a new fill, so the notice is owed again (or not, when
-                // the pool is already that close). A one-point correction is the same fill: what is owed stays owed.
-                // One write for all of it: a reading on disk without its "owed" would lose that fill's notice.
+                // Save the reading and notice flag together. Only spending, a refill or the first
+                // reading starts a new fill. A one-point correction must not reset the notice.
                 bool? armed = tracker.LastChange != StaminaChange.Corrected
                     ? StaminaNotice.Arms(game.Stamina, reading, StaminaSettings.NoticeLead)
                     : null;
@@ -127,8 +117,7 @@ namespace GI_Subtitles.Views
             }
             else if (at - _staminaSavedAt >= StaminaSeenSaveEvery)
             {
-                // The number on screen is what the timer expected: only "last read" moves. The reading stays, so a pool
-                // seen full again keeps the moment it filled.
+                // Keep the original fill time when a later reading agrees with the timer.
                 StaminaSettings.SaveSeen(game.Id, at);
                 RememberStaminaRead(game, value, at);
                 _staminaSavedAt = at;
@@ -136,12 +125,10 @@ namespace GI_Subtitles.Views
             data?.RefreshStaminaCard();
         }
 
-        /// <summary>The number as it stood on screen, for the "what Kaption has read" list in Settings.</summary>
         private static void RememberStaminaRead(GameManifest game, int value, DateTimeOffset at) =>
             AssistStore.Default.Record(game.GameId, AssistStore.LocalAccount, AssistSettings.StaminaReader,
                 string.Create(CultureInfo.InvariantCulture, $"{value}/{game.Stamina.Max}"), "", at);
 
-        /// <summary>Shows the "nearly full" notice of any game whose turn it is, or sets the timer for the next look.</summary>
         private void CheckStaminaNotice()
         {
             if (_staminaNoticeTimer == null) return;
@@ -155,7 +142,6 @@ namespace GI_Subtitles.Views
             DateTimeOffset now = DateTimeOffset.UtcNow;
             TimeSpan lead = StaminaSettings.NoticeLead;
             TimeSpan? sleep = null;
-            // The app's one gate (Services/Notices/NoticeGate), asked once per look and only when something is due.
             NoticeGateResult? gate = null;
             bool anyDue = false;
             foreach (GameManifest game in GameRegistry.Current.Listed.Where(g => g.Stamina != null))
@@ -170,7 +156,8 @@ namespace GI_Subtitles.Views
                     gate ??= NoticeGate.Default.Ask(NoticeKind.StaminaNearlyFull, true, false, now, () => NoticeScreen.Read(OCRTimer.IsEnabled));
                     if (gate == NoticeGateResult.CapReached)
                     {
-                        // The app has sent its notices for today: this fill gets none. The Start card says where it stands.
+                        // At the daily limit skip this fill's reminder.
+                        // Start still shows the timer.
                         StaminaSettings.SaveArmed(game.Id, false);
                         Logger.Log.Info($"Stamina notice for {game.Id} not sent: the day's notices are used up; the Start card shows the timer.");
                         continue;
@@ -186,7 +173,7 @@ namespace GI_Subtitles.Views
                         StaminaSettings.SaveArmed(game.Id, false);
                         Logger.Log.Info($"Stamina notice shown for {game.Id}.");
                         NoticeGate.Default.Shown(NoticeKind.StaminaNearlyFull, now);
-                        gate = NoticeGateResult.TooSoon; // one balloon at a time; another game's waits for the next look
+                        gate = NoticeGateResult.TooSoon; // Show one balloon at a time and defer other games.
                         sleep = Shorter(sleep, StaminaSettings.GateRetry);
                         break;
                     case StaminaNoticeStep.Wait:

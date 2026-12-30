@@ -4,16 +4,13 @@ using System.Text.RegularExpressions;
 namespace GI_Subtitles.Services.Translation
 {
     /// <summary>
-    /// A raw TextMap string as the translation pack keys it: the pack builder's
-    /// <c>cleanString(pickGender(s)).trim()</c> (male branch, colour tags stripped and their text kept, other placeholders and
-    /// unbreak tags dropped, <c>#</c> removed, literal <c>\n</c> made a line break, <c>{NICKNAME}</c> kept).
-    /// Change one and change the other.
+    /// Match the pack builder's cleanString(pickGender(s)).trim(). Keep the male branch, colour contents and {NICKNAME}.
+    /// Remove other placeholders, unbreak tags and #. Convert literal \n to a line break.
     /// </summary>
     public static partial class PackKeyText
     {
         private const string NickSentinel = "\u0001NICK\u0001";
 
-        /// <summary>True when cleaning can change the string's normalized letters and digits.</summary>
         public static bool MayDiffer(string raw) =>
             !string.IsNullOrEmpty(raw) && raw.AsSpan().IndexOfAny('{', '<', '\\') >= 0;
 

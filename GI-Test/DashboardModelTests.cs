@@ -4,7 +4,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>The Start dashboard's pure parts: the state card's priority order, pack freshness, plurals, titles.</summary>
     [TestClass]
     public class DashboardModelTests
     {

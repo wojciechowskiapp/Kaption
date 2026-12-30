@@ -3,14 +3,11 @@ using System.Text.RegularExpressions;
 
 namespace GI_Subtitles.Services.OCR
 {
-    /// <summary>
-    /// Recognises a read that failed because Windows took the GPU device away (driver update or reset, sleep, a GPU
-    /// switch; Sentry KAPTION-DESKTOP-1). The DirectML sessions are then dead for good and must be rebuilt.
-    /// </summary>
+    // Driver resets, sleep or GPU switches can invalidate DirectML
+    // sessions permanently (KAPTION-DESKTOP-1).
     internal static class OcrDeviceLoss
     {
-        // DXGI_ERROR_DEVICE_REMOVED, _DEVICE_HUNG, _DEVICE_RESET, _DRIVER_INTERNAL_ERROR: each means the D3D device is
-        // gone. ONNX Runtime puts the code in the message as bare hex next to Windows' localized text.
+        // ONNX Runtime embeds bare DXGI hex codes in localized Windows messages.
         private static readonly int[] DeviceGoneResults =
         {
             unchecked((int)0x887A0005), unchecked((int)0x887A0006), unchecked((int)0x887A0007), unchecked((int)0x887A0020),
@@ -41,10 +38,8 @@ namespace GI_Subtitles.Services.OCR
         RebuildOnProcessor,
     }
 
-    /// <summary>
-    /// After a lost device: rebuild on the GPU once; a second loss inside <see cref="Cooldown"/> means the driver is
-    /// not settled, so the rest of the session reads on the processor instead of looping. Pure, clock injected.
-    /// </summary>
+    // A second loss during cooldown suggests an unstable driver.
+    // Stay on CPU for the session to avoid a rebuild loop.
     internal sealed class OcrDeviceLossPolicy
     {
         public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
@@ -56,7 +51,7 @@ namespace GI_Subtitles.Services.OCR
         {
             lock (_gate)
             {
-                // A clock that went backwards counts as inside the cooldown: the processor is the safe side.
+                // Treat backward clock changes conservatively as inside the cooldown.
                 if (_lastGpuRebuildUtc is DateTime last && (utcNow < last || utcNow - last < Cooldown))
                     return OcrDeviceLossAction.RebuildOnProcessor;
                 _lastGpuRebuildUtc = utcNow;

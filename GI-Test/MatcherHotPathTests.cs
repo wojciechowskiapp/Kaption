@@ -1,12 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  MatcherHotPathTests.cs
-//  ---------------------------------------------------------------------------
-//  Regression cover for the OCR-tick matching path in OptimizedMatcher +
-//  SymSpellIndex: header separation, the Stage 3 acceptance threshold, the
-//  n-gram fallback budget, per-thread candidate scratch, and Stage 0 distance
-//  reporting.
-// ─────────────────────────────────────────────────────────────────────────────
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -25,8 +16,7 @@ namespace GI_Test
             var dict = new Dictionary<string, string>(n, StringComparer.Ordinal);
             for (int i = 0; i < n; i++)
             {
-                // Alphabet capped at a..m so tests can build a query out of x/y/z/w
-                // that provably shares no n-gram with the corpus.
+                // Restrict the corpus to a–m so x, y, z and w cannot share an n-gram with it.
                 var tail = new char[6];
                 for (int j = 0; j < tail.Length; j++) tail[j] = (char)('a' + rand.Next(13));
                 string key = prefix + " " + new string(tail) + " " + i.ToString("D5");
@@ -34,8 +24,6 @@ namespace GI_Test
             }
             return dict;
         }
-
-        // ── Claim 1: the header half of FindMatchWithHeaderSeparated ────────────
 
         [TestMethod]
         public void HeaderSeparated_LeavesHeaderEmpty_AndStillTranslatesBody()
@@ -47,7 +35,7 @@ namespace GI_Test
                     "Wracajmy do Mondstadt, zanim się ściemni.",
             };
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 var result = matcher.FindMatchWithHeaderSeparated(
                     "Paimon\nLet's head back to Mondstadt before it gets dark.", out string key);
@@ -68,7 +56,7 @@ namespace GI_Test
                 ["The wind is picking up again."] = "Wiatr znowu się wzmaga.",
             };
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 var result = matcher.FindMatchWithHeaderSeparated(
                     "The wind is picking up again.", out string key);
@@ -79,9 +67,7 @@ namespace GI_Test
             }
         }
 
-        // ── Claim 2: the nearest key is not always the line on screen ───────────
-
-        // On a patch day the pack has no such line. The player saw a sentence that has nothing to do with the scene.
+        // Missing lines on patch day must not match unrelated dialogue.
         [TestMethod]
         [DataRow("Not yet.", "Not me.")]
         [DataRow("That's Yvonne for you.", "That's family for you.")]
@@ -91,13 +77,12 @@ namespace GI_Test
         [DataRow("Luka\nI think so.", "Luka, I think you should have accepted Miss Topaz's help...")] // the speaker's name on top
         public void LineThePackDoesNotHold_ShowsNothing(string read, string nearest)
         {
-            using var matcher = new OptimizedMatcher(new Dictionary<string, string> { [nearest] = "PL" }, "EN");
+            var matcher = new OptimizedMatcher(new Dictionary<string, string> { [nearest] = "PL" }, "EN");
 
             Assert.AreEqual("", matcher.FindMatchWithHeaderSeparated(read, out string key).Content, $"painted \"{key}\"");
         }
 
-        // The same limits must not cost a line that is in the pack: misread letters, the account number or the answers under it,
-        // the name the player chose in place of the pack's word for it.
+        // Valid lines can include OCR errors, a UID, answer choices or a custom player name.
         [TestMethod]
         [DataRow("0kay, dea!", "Okay, deal!")]
         [DataRow("ery casual.", "Very casual.")]
@@ -105,9 +90,10 @@ namespace GI_Test
         [DataRow("Might I ask what brings y\nUID:801655553\nContinue", "Might I ask what brings you two here?")]
         [DataRow("What happened to the others?\nWho knows?\nI would rather not say.", "What happened to the others?")]
         [DataRow("Let me show you, Mika.", "Let me show you, {NICKNAME}.")]
-        // The pack also holds the first row alone. In both orders: the candidates come in the order of the pack.
+        // The pack includes the first row alone. Its order determines candidate order.
         [DataRow("Thank you for everything.\nI wil cme bck soon.", "Thank you for everything. I will come back soon.", "Thank you for everything.", false)]
         [DataRow("Thank you for everything.\nI wil cme bck soon.", "Thank you for everything. I will come back soon.", "Thank you for everything.", true)]
+        [DataRow("Follow the men", "Follow the man", "Follow them", true)] // the shorter line is not what the read starts with
         [DataRow("Where's Sunday?\nUID", "Where's Sunday?", "Where's Sunday? Did he not come back with you?", true)]
         // A short first row is first taken for a speaker's name.
         [DataRow("Oh... okay.\nWell, I'm gonna go rcport fo the nearest hcapta1n.", "Oh... okay. Well, I'm gonna go report to the nearest captain.")]
@@ -117,28 +103,23 @@ namespace GI_Test
             if (other != null && otherFirst) pack[other] = "other";
             pack[line] = "PL";
             if (other != null && !otherFirst) pack[other] = "other";
-            using var matcher = new OptimizedMatcher(pack, "EN");
+            var matcher = new OptimizedMatcher(pack, "EN");
 
             Assert.AreEqual("PL", matcher.FindClosestMatch(read, out _));
             Assert.AreEqual("PL", matcher.FindMatchWithHeaderSeparated(read, out _).Content, "no speaker name on screen");
         }
 
-        // ── Claim 3: the !foundRareGram fallback ────────────────────────────────
-
-        // The queries below are prefixes. Exactly one key continues each of them,
-        // since a prefix continued by several keys is declined as ambiguous.
+        // Give each prefix one continuation because the matcher rejects ambiguous prefixes.
 
         [TestMethod]
         public void Fallback_AllGramsOverCap_UnionUnderBudget_StillMatches()
         {
-            // One n-gram, 2101 keys behind it: over the 2000 per-gram cap, so the
-            // primary pass contributes nothing and the fallback runs. The union fits
-            // the budget, so every candidate is admitted exactly as before.
+            // At 2,101 keys the bucket exceeds the 2,000-key primary cap but fits the fallback budget.
             var dict = new Dictionary<string, string>(2101, StringComparer.Ordinal);
             for (int i = 0; i < 2100; i++) dict["zz abcd " + i.ToString("D5")] = "PL:" + i;
             dict["abcd and the rest"] = "PL:unique";
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 string value = matcher.FindClosestMatch("abcd", out string key);
 
@@ -151,15 +132,13 @@ namespace GI_Test
         [TestMethod]
         public void Fallback_AllGramsOverCap_UnionOverBudget_StillMatches()
         {
-            // 32 distinct grams x 2101 keys is far over the fallback budget, so the
-            // rarest-first selection kicks in. The correct entry carries every gram in
-            // the query, so it survives whichever buckets the budget admits.
+            // With 32 buckets of 2,101 keys the fallback prioritizes rare grams. The target occurs in every bucket.
             const string phrase = "the quick brown fox jumps over the lazy dog";
             var dict = new Dictionary<string, string>(2101, StringComparer.Ordinal);
             for (int i = 0; i < 2100; i++) dict["so " + phrase + " " + i.ToString("D5")] = "PL:" + i;
             dict[phrase + " twice"] = "PL:unique";
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 string value = matcher.FindClosestMatch(phrase, out string key);
 
@@ -178,7 +157,7 @@ namespace GI_Test
             for (int i = 0; i < 9000; i++) dict["zz wxyz " + i.ToString("D5")] = "PL:" + i;
             dict["wxyz is the only line that starts this way"] = "PL:unique";
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 string value = matcher.FindClosestMatch("wxyz", out string key);
 
@@ -187,14 +166,12 @@ namespace GI_Test
             }
         }
 
-        // ── Claim 4: the reused per-thread candidate scratch ────────────────────
-
         [TestMethod]
         public void CandidateScratch_IsClearedBetweenCalls()
         {
             var dict = Corpus(400, "Blind held man ran along");
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 string firstKey = null;
                 foreach (var k in dict.Keys) { firstKey = k; break; }
@@ -202,9 +179,7 @@ namespace GI_Test
                 string hit = matcher.FindClosestMatch(firstKey, out _);
                 Assert.IsFalse(string.IsNullOrEmpty(hit), "Exact key should match.");
 
-                // Every gram here contains x and z, neither of which occurs anywhere
-                // in the corpus, so the candidate set must come back empty. It only
-                // can if the previous call's candidates were cleared.
+                // A hit on these absent grams would expose candidates left over from the previous call.
                 string miss = matcher.FindClosestMatch("xyzwxyzwxyzwxyzwxyzwxyzw", out string missKey);
 
                 Assert.AreEqual("", miss ?? "", "Stale candidates leaked into the next call.");
@@ -218,7 +193,7 @@ namespace GI_Test
             var dict = Corpus(600, "A traveler walks the road to Sumeru", seed: 41);
             var keys = new List<string>(dict.Keys);
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 var expected = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var k in keys) expected[k] = matcher.FindClosestMatch(k, out _);
@@ -251,7 +226,7 @@ namespace GI_Test
             for (int i = 0; i < 20000; i++) dict["mnop" + i.ToString("D6")] = "PL:" + i;
             dict["A rare and specific line of dialogue."] = "Rzadka i konkretna kwestia.";
 
-            using (var matcher = new OptimizedMatcher(dict, "EN"))
+            var matcher = new OptimizedMatcher(dict, "EN");
             {
                 matcher.FindClosestMatch("mnop", out _);
 
@@ -261,14 +236,10 @@ namespace GI_Test
             }
         }
 
-        // ── Claim 5: Stage 0 distance reporting ────────────────────────────────
-
         private static SymSpellIndex TinyIndex()
         {
             var norm = new[] { "abcdefh", "zzzzzzz", "qqqqqqq" };
-            var orig = new[] { "abcdefh", "zzzzzzz", "qqqqqqq" };
-            var vals = new[] { "PL-abcdefh", "PL-z", "PL-q" };
-            return new SymSpellIndex(norm, orig, vals);
+            return new SymSpellIndex(new LineLetters(norm, english: true));
         }
 
         [TestMethod]
@@ -276,8 +247,7 @@ namespace GI_Test
         {
             var index = TinyIndex();
 
-            // "abcdefh" → "abcdefgx" is one substitution plus one insertion. Truncating
-            // the input to the candidate's length hid the insertion and reported 1.
+            // Truncating the query hides the insertion after the substitution.
             Assert.IsTrue(index.TryFindMatch("abcdefgx", out int idx, out int dist));
             Assert.AreEqual(0, idx);
             Assert.AreEqual(2, dist,
@@ -289,9 +259,7 @@ namespace GI_Test
         {
             var index = TinyIndex();
 
-            // True distance from "abcdefh" is 3 (sub h→g, insert x, insert y). The old
-            // truncation reported 1, which FindClosestMatch accepted as a near-exact
-            // hit and returned immediately, skipping Stages 1-2 entirely.
+            // Missing both insertions turns distance 3 into a near-exact hit and skips the later matching stages.
             Assert.IsFalse(index.TryFindMatch("abcdefgxy", out _, out _),
                 "A distance-3 candidate must not be reported as a distance-1 match.");
         }

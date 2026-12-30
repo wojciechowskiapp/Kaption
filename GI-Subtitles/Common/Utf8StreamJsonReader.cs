@@ -1,25 +1,15 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 
 namespace GI_Subtitles.Common
 {
-    /// <summary>
-    /// Pull-style streaming JSON reader over a <see cref="Stream"/>, backed by
-    /// <see cref="Utf8JsonReader"/>.
-    ///
-    /// <para>Exists because <c>Utf8JsonReader</c> is a <c>ref struct</c> and
-    /// therefore cannot be held in a field across calls, which is what a
-    /// pull-style <c>Read()</c> loop needs. The reader is reconstructed per token
-    /// from a persisted <see cref="JsonReaderState"/> and the current buffer
-    /// window; construction is a struct over a span, so it allocates nothing.</para>
-    ///
-    /// <para>The alternative — reading the whole file into a byte array and using
-    /// one long-lived reader — would buffer 18 MB for the dialogue graph alone and
-    /// undo the streaming behaviour the graph loaders were written for. Peak
-    /// managed memory here stays at the buffer size plus one token.</para>
-    /// </summary>
+    // Utf8JsonReader is a ref struct. Save its state between reads
+    // to avoid buffering the entire 18 MB dialogue graph.
     public sealed class Utf8StreamJsonReader : IDisposable
     {
         private const int InitialBufferSize = 32 * 1024;
@@ -37,8 +27,10 @@ namespace GI_Subtitles.Common
         private bool _isFinalBlock;
         private JsonReaderState _state;
 
+        // Decode only requested strings so skipped records stay as bytes.
         private string _stringValue;
-        private bool _valueIsNull;
+        private int _textStart = -1, _textLength;
+        private readonly List<string> _names = [];
         private long _int64Value;
         private ulong _uint64Value;
         private bool _numberIsUnsigned;
@@ -59,13 +51,6 @@ namespace GI_Subtitles.Common
 
         public JsonTokenType TokenType { get; private set; } = JsonTokenType.None;
 
-        /// <summary>True when the current token is a JSON null literal.</summary>
-        public bool ValueIsNull => _valueIsNull;
-
-        /// <summary>
-        /// True when the current token carries a scalar value. Mirrors the
-        /// <c>jsonReader.Value != null</c> checks the Newtonsoft loaders used.
-        /// </summary>
         public bool HasValue =>
             TokenType == JsonTokenType.String ||
             TokenType == JsonTokenType.Number ||
@@ -93,12 +78,7 @@ namespace GI_Subtitles.Common
             }
         }
 
-        /// <summary>
-        /// StreamReader swallowed a UTF-8 BOM; Utf8JsonReader treats one as an
-        /// invalid start of value. The graph files written by
-        /// DialogGraphDownloader.SaveCompactJson carry a BOM, so without this
-        /// the loaders throw on files the app itself produced.
-        /// </summary>
+        // Utf8JsonReader rejects the BOM written by DialogGraphDownloader.SaveCompactJson.
         private void SkipBomIfPresent()
         {
             _bomChecked = true;
@@ -127,14 +107,16 @@ namespace GI_Subtitles.Common
 
             TokenType = reader.TokenType;
             _stringValue = null;
-            _valueIsNull = false;
+            _textStart = -1;
             _hasNumber = false;
 
             switch (reader.TokenType)
             {
                 case JsonTokenType.PropertyName:
                 case JsonTokenType.String:
-                    _stringValue = reader.GetString();
+                    if (reader.ValueIsEscaped) _stringValue = reader.GetString();
+                    else if (!Utf8.IsValid(reader.ValueSpan)) throw new InvalidOperationException("The JSON text is not valid UTF-8."); // as GetString does
+                    else (_textStart, _textLength) = (_consumed + (int)reader.TokenStartIndex + 1, reader.ValueSpan.Length);
                     break;
                 case JsonTokenType.Number:
                     if (reader.TryGetUInt64(out ulong u))
@@ -158,7 +140,6 @@ namespace GI_Subtitles.Common
                     }
                     break;
                 case JsonTokenType.Null:
-                    _valueIsNull = true;
                     break;
             }
 
@@ -167,13 +148,13 @@ namespace GI_Subtitles.Common
             return true;
         }
 
-        /// <summary>
-        /// Skip the subtree rooted at the current token. Refills and retries when
-        /// the subtree does not fit in the current window, which the equivalent
-        /// Newtonsoft call handled implicitly.
-        /// </summary>
+        // A subtree can span several buffer windows.
         public void Skip()
         {
+            if (TokenType == JsonTokenType.PropertyName && !Read()) return;
+            if (TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray)) return;
+            _stringValue = null;
+            _textStart = -1;
             while (true)
             {
                 var reader = new Utf8JsonReader(
@@ -196,6 +177,7 @@ namespace GI_Subtitles.Common
         public string GetString()
         {
             if (_stringValue != null) return _stringValue;
+            if (_textStart >= 0) return _stringValue = Decode(_buffer.AsSpan(_textStart, _textLength));
             if (_hasNumber)
             {
                 return _numberIsUnsigned
@@ -208,8 +190,8 @@ namespace GI_Subtitles.Common
         public long GetInt64()
         {
             if (_hasNumber) return _int64Value;
-            if (_stringValue != null &&
-                long.TryParse(_stringValue, System.Globalization.NumberStyles.Integer,
+            if (GetString() is { } text &&
+                long.TryParse(text, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out long parsed))
                 return parsed;
             return 0;
@@ -218,17 +200,33 @@ namespace GI_Subtitles.Common
         public ulong GetUInt64()
         {
             if (_hasNumber) return _uint64Value;
-            if (_stringValue != null &&
-                ulong.TryParse(_stringValue, System.Globalization.NumberStyles.Integer,
+            if (GetString() is { } text &&
+                ulong.TryParse(text, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out ulong parsed))
                 return parsed;
             return 0;
         }
 
-        /// <summary>
-        /// Pull more bytes in. Compacts the unconsumed tail to the front and grows
-        /// the buffer when a single token spans the whole window.
-        /// </summary>
+        // Parse numeric names or strings without allocating a string.
+        public bool TryGetUInt64Text(out ulong number)
+        {
+            if (_textStart < 0) return ulong.TryParse(_stringValue, System.Globalization.CultureInfo.InvariantCulture, out number);
+            var text = _buffer.AsSpan(_textStart, _textLength);
+            return ulong.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out number);
+        }
+
+        // The graph files repeat a handful of short names for each of their 440,000 nodes.
+        private string Decode(ReadOnlySpan<byte> text)
+        {
+            if (TokenType != JsonTokenType.PropertyName || text.Length is 0 or > 8 || char.IsAsciiDigit((char)text[0]))
+                return Encoding.UTF8.GetString(text);
+            foreach (string known in _names)
+                if (Ascii.Equals(text, known)) return known;
+            string name = Encoding.UTF8.GetString(text);
+            if (_names.Count < 8) _names.Add(name);
+            return name;
+        }
+
         private bool Refill()
         {
             int remaining = _dataLength - _consumed;

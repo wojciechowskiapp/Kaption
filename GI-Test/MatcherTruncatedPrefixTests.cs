@@ -7,11 +7,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// Truncated typewriter frames against the real <see cref="OptimizedMatcher"/>.
-    /// EN keys and PL values are verbatim from the Genshin 7.1 and Star Rail 4.2 packs;
-    /// OCR inputs are verbatim frames from the benchmark recordings.
-    /// </summary>
+    // Text pairs are verbatim from Genshin 7.1 and Star Rail 4.2 packs.
+    // OCR inputs come from benchmark recordings.
     [TestClass]
     public class MatcherTruncatedPrefixTests
     {
@@ -71,18 +68,16 @@ namespace GI_Test
             foreach (string dir in _tempDirs)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-                catch { /* best-effort */ }
+                catch { }
             }
             _tempDirs.Clear();
         }
 
         // genshin-vodyanitsa-banter painted "Tak, ty." for this frame, ~400 ms before the real line.
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void AmbiguousTypewriterPrefix_IsDeclined(bool mmap)
+        public void AmbiguousTypewriterPrefix_IsDeclined()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             AssertDeclined(matcher, "Yes, y");
             AssertDeclined(matcher, "Yes, you did");
@@ -94,25 +89,20 @@ namespace GI_Test
             Assert.IsTrue(partial);
         }
 
-        // genshin-childe-marionette: Stage 0 accepted "Terho" at one edit while dozens of
-        // keys start with the input exactly.
+        // genshin-childe-marionette matched “Terho” at one edit despite many exact prefix matches.
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void AmbiguousPrefix_IsDeclined_EvenWithAShortKeyWithinTwoEdits(bool mmap)
+        public void AmbiguousPrefix_IsDeclined_EvenWithAShortKeyWithinTwoEdits()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             AssertDeclined(matcher, "Perh");
         }
 
         // genshin-jester-council: "It w" painted "Tak było!" before "It was... different this time."
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void FragmentShorterThanOneNgram_OnlyMatchesExactly(bool mmap)
+        public void FragmentShorterThanOneNgram_OnlyMatchesExactly()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             AssertDeclined(matcher, "It w");
             Assert.AreEqual("Och...", matcher.FindClosestMatch("Oh..", out string key, out bool partial));
@@ -121,11 +111,9 @@ namespace GI_Test
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void UniquePrefix_ResolvesAsPartial(bool mmap)
+        public void UniquePrefix_ResolvesAsPartial()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             AssertDeclined(matcher, "Might I ask wha");
             Assert.AreEqual("Czy mogę spytać, co was tutaj sprowadza?",
@@ -135,24 +123,20 @@ namespace GI_Test
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void ExactLine_StaysAuthoritative_WhenItIsAlsoAPrefixOfLongerLines(bool mmap)
+        public void ExactLine_StaysAuthoritative_WhenItIsAlsoAPrefixOfLongerLines()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             Assert.AreEqual("Tak, ty.", matcher.FindClosestMatch("Yes, you.", out string key, out bool partial));
             Assert.AreEqual("Yes, you.", key);
             Assert.IsFalse(partial);
         }
 
-        // genshin-childe-marionette painted "Zgadzam się." for two seconds of this line.
+        // genshin-childe-marionette showed “Zgadzam się.” for two seconds.
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void PrefixCompletion_OutranksAShorterKeyTheInputStartsWith(bool mmap)
+        public void PrefixCompletion_OutranksAShorterKeyTheInputStartsWith()
         {
-            using var matcher = Build(Genshin, mmap);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             AssertDeclined(matcher, "I agree. It");
             Assert.AreEqual(Genshin[IAgreeDuels],
@@ -163,11 +147,9 @@ namespace GI_Test
 
         // starrail-natasha-clinic: the region crops long lines at both ends (DialogueWPct 0.70).
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void StarRailClippedLines_StillMatch(bool mmap)
+        public void StarRailClippedLines_StillMatch()
         {
-            using var matcher = Build(StarRail, mmap);
+            var matcher = new OptimizedMatcher(StarRail, "EN");
 
             Assert.AreEqual(StarRail[OfCourseInjured], matcher.FindClosestMatch(
                 "Of course, even if you get injured by accident, no need to panic. Just leav", out string key, out _),
@@ -187,13 +169,12 @@ namespace GI_Test
             AssertDeclined(matcher, "Of course, eve");
         }
 
-        // The hot cache runs before the matcher, so a dialogue-graph prediction still resolves a
-        // prefix that is ambiguous across the whole corpus.
+        // Graph predictions run before matching and can disambiguate a prefix shared across the pack.
         [TestMethod]
         public void ContextPrediction_ResolvesAPrefixTheMatcherDeclines()
         {
             const string ocr = "Ugh, can you believe";
-            using var matcher = Build(Genshin, mmap: false);
+            var matcher = new OptimizedMatcher(Genshin, "EN");
 
             var withoutContext = new SubtitleResolver().Resolve(ocr, "", null, matcher, Genshin);
             Assert.IsFalse(withoutContext.HasContent,
@@ -218,17 +199,6 @@ namespace GI_Test
             Assert.AreEqual("", value, $"'{ocr}' is a prefix of several lines; matched '{key}'.");
             Assert.AreEqual("", key);
             Assert.IsFalse(partial);
-        }
-
-        private static OptimizedMatcher Build(Dictionary<string, string> corpus, bool mmap)
-        {
-            if (!mmap) return new OptimizedMatcher(corpus, "EN");
-
-            var stream = new MemoryStream();
-            MatcherBlobWriter.Write(corpus, null,
-                new MatcherBlobSchema.MatcherMeta { Game = "genshin", Language = "pl" }, stream);
-            stream.Position = 0;
-            return OptimizedMatcher.LoadFromReaderMmap(MatcherBlobReader.LoadFromStream(stream), "EN");
         }
 
         /// <summary>Node ids are 1-based in argument order; each node's text hash equals its id.</summary>

@@ -3,10 +3,8 @@ using System.Windows.Media;
 
 namespace GI_Subtitles.Views
 {
-    /// <summary>
-    /// Clips an element to a rounded rectangle of its own size (Border.CornerRadius does not clip children).
-    /// The geometry is rebuilt only when the size changes.
-    /// </summary>
+    // WPF Border.CornerRadius leaves children unclipped.
+    // Rebuild the clip only when the size changes.
     public static class RoundedClip
     {
         public static readonly DependencyProperty RadiusProperty = DependencyProperty.RegisterAttached(

@@ -8,12 +8,12 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
+using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Chat;
 using GI_Subtitles.Services.Capture;
 using GI_Subtitles.Services.Detection;
 using Logger = GI_Subtitles.Common.Logger;
 using Rectangle = System.Drawing.Rectangle;
-using Screen = System.Windows.Forms.Screen;
 
 namespace GI_Subtitles.Views;
 
@@ -25,8 +25,7 @@ public partial class PlayerChatWindow : Window
     private const string PositionKey = "PlayerChatPosition";
     private IntPtr _returnTo;
     private readonly PlayerChatViewModel _model;
-    // The chat shows in screenshots and recordings (owner, 16 December), so every frame Kaption reads may hold it:
-    // its area is masked from the dialogue reader (MainWindow.AddChatAreas). Never asked to hide, never in the dialogue.
+    // Chat appears in screenshots and recordings. Mask it in every frame Kaption reads.
     internal bool CanBeInFrame(bool honoursHiding) =>
         HintWindowHost.CanBeInFrame(WindowsHideAnswer.NotAsked, 0, honoursHiding);
 
@@ -60,7 +59,8 @@ public partial class PlayerChatWindow : Window
         Activate();
     }
 
-    // Work areas and SetWindowPos use physical pixels, including negative origins on secondary monitors.
+    // Work areas and SetWindowPos use physical pixels,
+    // including negative origins on secondary monitors.
     internal static Rectangle BoundsFor(Rectangle area, double scale, double[] saved = null)
     {
         int margin = Math.Min((int)Math.Round(20 * scale), Math.Min(area.Width, area.Height) / 4);
@@ -105,7 +105,8 @@ public partial class PlayerChatWindow : Window
 
     private void ChatKeyDown(object sender, KeyEventArgs e)
     {
-        // Let the game picker dismiss its popup first, without hiding the roster or closing chat.
+        // Let the game picker dismiss its popup first,
+        // without hiding the roster or closing chat.
         if (e.Key != Key.Escape || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem) return;
         e.Handled = true;
         if ((Host.Child as PlayerChatView)?.CloseMenu() == true) return;
@@ -149,9 +150,7 @@ public partial class MainWindow
                     data?.RefreshPlayerChatPrivacy();
                 if (e.PropertyName == nameof(PlayerChatViewModel.Unread) && data != null)
                 {
-                    Shell.NavRail.SetBadge(data.TavernTab, model.Unread == 0 ? null : model.Unread > 99 ? "99+" : model.Unread.ToString());
-                    System.Windows.Automation.AutomationProperties.SetItemStatus(data.TavernTab, model.Unread == 0
-                        ? "" : $"{data.TryFindResource("Chat_Unread")} · {model.Unread}");
+                    data.ShowTavernUnread(model.Unread);
                 }
             };
             model.PlaySound += System.Media.SystemSounds.Asterisk.Play;
@@ -162,11 +161,10 @@ public partial class MainWindow
     private void InitChatActivity()
     {
         var model = ChatModel;
-        var timer = new DispatcherTimer(DispatcherPriority.Background);
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = PlayerChatViewModel.ActivityInterval };
         timer.Tick += async (_, _) => await model.PollActivityAsync();
         void RefreshTimer()
         {
-            timer.Interval = model.ActivityInterval;
             bool enabled = model.Enabled && model.BackgroundChecks;
             if (timer.IsEnabled == enabled) return;
             timer.IsEnabled = enabled;
@@ -174,8 +172,7 @@ public partial class MainWindow
         }
         model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(PlayerChatViewModel.Enabled) or nameof(PlayerChatViewModel.BackgroundChecks)
-                or nameof(PlayerChatViewModel.PollInterval)) RefreshTimer();
+            if (e.PropertyName is nameof(PlayerChatViewModel.Enabled) or nameof(PlayerChatViewModel.BackgroundChecks)) RefreshTimer();
         };
         Closed += (_, _) => { timer.Stop(); model.ResetActivity(); };
         RefreshTimer();
@@ -209,7 +206,7 @@ public partial class MainWindow
                 return Screen.FromRectangle(new Rectangle(g.GameX, g.GameY, g.GameW, g.GameH));
         }
         catch (Exception ex) { Logger.Log.Warn($"Chat monitor unavailable ({ex.GetType().Name})."); }
-        return Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+        return Screen.FromPoint(DesktopState.CursorPosition);
     }
 
     internal void ShowPlayerChat(bool fromHotkey = false)
@@ -243,7 +240,8 @@ public partial class MainWindow
                 failed.Host.Child = null;
                 if (data?.TavernTab.IsSelected == true) DockPlayerChat();
             }
-            // Error goes through the opt-in reporting sink. Never include player content or a response body.
+            // Error goes through the opt-in reporting sink.
+            // Never include player content or a response body.
             Logger.Log.Error($"Player chat window failed to open ({error.GetType().Name}, 0x{error.HResult:X8}).");
             ModernDialog.Error(null, LocalizedString("Chat_WindowTitle", "Tavern"),
                 LocalizedString("Chat_OpenError", "Couldn’t open chat. Try restarting Kaption."));
@@ -260,26 +258,42 @@ public partial class SettingsWindow
         BarChatButton.ToolTip = shortcut == null ? help : $"{help} ({shortcut})";
     }
 
-    internal void RefreshPlayerChatPrivacy()
+    // The Tavern has no rail entry, so show its count on More too.
+    internal void ShowTavernUnread(int unread)
     {
-        PlayerChatToggle.IsChecked = PlayerChatClient.SwitchedOn;
-        ChatBackgroundToggle.IsChecked = PlayerChatClient.BackgroundEnabled;
-        ChatSoundToggle.IsChecked = PlayerChatClient.SoundEnabled;
-        SubtitleUsageToggle.IsChecked = Config.Get(PlayerChatClient.TrackUsageKey, true);
+        _tavernUnread = unread;
+        string number = unread == 0 ? null : unread > 99 ? "99+" : unread.ToString();
+        string spoken = unread == 0 ? "" : $"{TryFindResource("Chat_Unread")} · {unread}";
+        Shell.NavRail.SetBadge(MoreTab, number);
+        BarChatUnreadCount.Text = number;
+        BarChatUnread.Visibility = number == null ? Visibility.Collapsed : Visibility.Visible;
+        foreach (UIElement place in new UIElement[] { MoreTab, MoreTavern, BarChatButton })
+            System.Windows.Automation.AutomationProperties.SetItemStatus(place, spoken);
     }
 
-    private void PlayerChatPrivacy_Click(object sender, RoutedEventArgs e)
+    private int _tavernUnread;
+    private bool _showingChatPrivacy;
+
+    internal void RefreshPlayerChatPrivacy()
     {
-        if (sender == PlayerChatToggle)
+        _showingChatPrivacy = true;
+        try
         {
-            Config.Set(PlayerChatClient.EnabledKey, PlayerChatToggle.IsChecked == true);
-            RefreshChatShortcut();
+            SubtitleUsageToggle.IsChecked = Config.Get(PlayerChatClient.TrackUsageKey, true);
         }
-        else if (sender == ChatBackgroundToggle) Config.Set(PlayerChatClient.BackgroundKey, ChatBackgroundToggle.IsChecked == true);
-        else if (sender == ChatSoundToggle) Config.Set(PlayerChatClient.SoundKey, ChatSoundToggle.IsChecked == true);
-        else if (sender == SubtitleUsageToggle) Config.Set(PlayerChatClient.TrackUsageKey, SubtitleUsageToggle.IsChecked == true);
+        finally { _showingChatPrivacy = false; }
+    }
+
+    // Checked and Unchecked, not Click: a screen reader turns a switch without a click.
+    private void PlayerChatPrivacy_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_showingChatPrivacy) return;
+        Config.Set(PlayerChatClient.TrackUsageKey, SubtitleUsageToggle.IsChecked == true);
         (Application.Current?.MainWindow as MainWindow)?.RefreshOpenChat();
     }
+
+    private void PlayStatsAccount_Click(object sender, RoutedEventArgs e)
+        => OpenUrlInBrowser(L("shell_Url_Account", "https://kaption.one/dashboard/"));
 
     private void PlayerChat_Click(object sender, RoutedEventArgs e)
         => (Application.Current?.MainWindow as MainWindow)?.ShowPlayerChat();

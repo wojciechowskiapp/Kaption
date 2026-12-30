@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using GI_Subtitles.Services.Diagnostics;
 using GI_Subtitles.Services.OCR;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -7,7 +8,7 @@ namespace GI_Test
     [TestClass]
     public class OcrSessionMemoryTests
     {
-        /// <summary>Fast long rows must not cost the game its memory: a full or small PC keeps the slower rows.</summary>
+        // Prefer slower rows on memory-constrained PCs to leave room for the game.
         [TestMethod]
         [DataRow(8, true, 70u, 3, true, DisplayName = "8 GB, shared chip, room left: the fourth")]
         [DataRow(8, true, 70u, 4, false, DisplayName = "8 GB, shared chip: never a fifth")]
@@ -25,6 +26,20 @@ namespace GI_Test
             ulong total = (ulong)(gigabytes * 0.97 * (1L << 30));
             var now = new MemoryStatus(total, total / 100 * (100 - loadPercent), total, loadPercent);
             Assert.AreEqual(expected, OcrSessionMemory.HasRoom(sessions, now, sharesRam));
+        }
+
+        // Each width prepared for nothing takes 0.1 to 0.2 GB from the game.
+        [TestMethod]
+        public void TheNextStartPreparesOnlyTheRowWidthsDialogueUses_MostUsedFirst()
+        {
+            const string game = "row-widths-test";
+            Assert.AreEqual(0, RowWidths.For(game).Count, "a game that was never read prepares nothing");
+
+            RowWidths.Learn(game, new Dictionary<int, int> { [640] = 30, [960] = 12, [1280] = 60, [1600] = 45, [1920] = 2 });
+            CollectionAssert.AreEqual(new[] { 1280, 1600, 640, 960 }, new List<int>(RowWidths.For(game)));
+
+            RowWidths.Learn(game, new Dictionary<int, int> { [1920] = 5 });
+            Assert.AreEqual(4, RowWidths.For(game).Count, "a few rows say nothing about the game");
         }
     }
 }

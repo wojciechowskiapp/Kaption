@@ -13,16 +13,10 @@ using static GI_Test.RenderTestKit;
 
 namespace GI_Test
 {
-    /// <summary>
-    /// The character's own page on kaption.one (owner, 2.5.0): the site's slug rule ported from
-    /// the site's own code, Polish or English by the interface, the bundle's slug first, and
-    /// every character of the current bundles proven against the site's sitemap.
-    /// </summary>
+    // Slug cases come from the site. The sitemap checks that links for bundled characters resolve.
     [TestClass]
     public class CharacterPageLinkTests
     {
-        // ── the port, with the site's own cases ──
-
         [TestMethod]
         public void Slugify_FoldsToLowercaseAscii_AsTheSiteDoes()
         {
@@ -101,13 +95,11 @@ namespace GI_Test
                 CharacterPageLink.HubUrl("genshin-impact", "Traveler (Hydro)", "pl-PL"));
             Assert.AreEqual("https://kaption.one/characters/zenless-zone-zero/?q=Ellen", CharacterPageLink.HubUrl("zenless-zone-zero", "Ellen", "en-US"));
             Assert.AreEqual("", CharacterPageLink.HubUrl("", "Ellen", "en-US"));
-            // A record always yields a slug (its name, else "character-<id>"), so the hub is only for a game without pages.
+            // Fall back to the hub only for games without character pages. Every record has a slug.
             var record = new CharacterRecord { Id = "7", Name = "" };
             var catalog = CharacterCatalog.Load(new MemoryStream(Encoding.UTF8.GetBytes(CharacterCatalogTests.MinimalJson)), "starrail");
             StringAssert.StartsWith(CharacterPageLink.For(record, catalog, "pl-PL"), "https://kaption.one/pl/postacie/honkai-star-rail/");
         }
-
-        // ── the golden check: every character of the three current bundles has its page on the site ──
 
         [TestMethod]
         public void EveryCharacterInTheBundles_MapsToAPageInTheSitemap()
@@ -139,8 +131,6 @@ namespace GI_Test
             Assert.AreEqual(568, checkedCount, "284 characters in the three bundles, two languages each");
             Assert.AreEqual(0, misses.Count, string.Join("\n", misses));
         }
-
-        // ── the view: one filled button at the top, a quiet line at the end ──
 
         [TestMethod]
         public void TheTopButton_OpensThePageInTheInterfaceLanguage_TheEndKeepsOneQuietLine()
