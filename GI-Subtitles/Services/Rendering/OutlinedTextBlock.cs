@@ -124,6 +124,17 @@ namespace GI_Subtitles.Services.Rendering
         public double ShadowOffset { get => (double)GetValue(ShadowOffsetProperty); set => SetValue(ShadowOffsetProperty, value); }
 
         public int LineCount => _layout?.Lines ?? 0;
+        private bool _shadeLetters;
+        internal bool ShadeLetters
+        {
+            get => _shadeLetters;
+            set
+            {
+                if (_shadeLetters == value) return;
+                _shadeLetters = value;
+                InvalidateVisual();
+            }
+        }
 
         #endregion
 
@@ -233,6 +244,17 @@ namespace GI_Subtitles.Services.Rendering
             }
 
             drawingContext.PushTransform(new TranslateTransform(ox, oy));
+            if (ShadeLetters)
+            {
+                // Keep the immediate surround dark even when the player has turned off the outline.
+                foreach (var (radius, alpha) in new[] { (.18, 46), (.12, 86), (.065, 155) })
+                {
+                    var shade = new SolidColorBrush(Color.FromArgb((byte)alpha, 8, 10, 16));
+                    var pen = new Pen(shade, Math.Max(2.5, FontSize * radius * 2)) { LineJoin = PenLineJoin.Round };
+                    pen.Freeze();
+                    drawingContext.DrawGeometry(shade, pen, layout.Geometry);
+                }
+            }
             if (StrokeThickness > 0 && StrokeBrush != null)
                 drawingContext.DrawGeometry(null, EnsureStrokePen(), layout.Geometry);
             drawingContext.DrawGeometry(Foreground, null, layout.Geometry);

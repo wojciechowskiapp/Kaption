@@ -21,17 +21,12 @@ namespace GI_Subtitles.Views
         {
             string loaded = LoadedGameId;
             if (front != null && !IsLoadedGame(front)) _otherGameSeen = front;
-            // A pending switch belongs to the selected game.
-            // A third game must never override the player's choice.
-            bool pending = GameSwitchPending();
-            if (pending && !string.Equals(front, GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId, StringComparison.OrdinalIgnoreCase))
-                front = null;
-            string target = _otherGame.Look(loaded, front, loadedRuns: selectedRuns && !pending, MayRestartForGame());
+            string target = _otherGame.Look(loaded, front, selectedRuns, MayRestartForGame());
             if (target == null) return;
 
             string name = GameRegionProfile.DisplayNameOf(target);
             // Subtitles the player started by hand keep running after their game is closed.
-            StopForOtherGame();
+            StopReadingForChange();
             Config.Set("Game", target);
             Logger.Log.Info($"Game switch: {name} is in front and {GameRegionProfile.DisplayNameOf(loaded)} is not running; starting again with its subtitles.");
             if (!App.StartAgain(StartupArguments.AfterGameSwitch(target)))
@@ -44,7 +39,8 @@ namespace GI_Subtitles.Views
             && MayRestart();
 
         private bool MayRestart() =>
-            (Config.Get("SetupCompleted", false) || Config.Get("SetupDismissed", false))
+            !GameSwitchPending() // Both game detection and an idle tray restart would override "Later".
+            && (Config.Get("SetupCompleted", false) || Config.Get("SetupDismissed", false))
             && !Config.SettingsUnreadable                  // the choice would not be kept
             && !Common.E2EMode.IsActive
             && App.LicenseService?.IsActivated == true

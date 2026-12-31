@@ -1055,7 +1055,7 @@ namespace GI_Subtitles.Views
                 string input = Config.Get("Input", "EN") ?? "EN";
                 var local = LocalSubtitlePair.Selected(game, input);
                 string output = local?.Target ?? Config.Get("Output", "PL") ?? "PL";
-                string pending = _translationRestartPending
+                string pending = SelectionPending
                     ? "  ·  " + L("Dash_Status_RestartRequired", "Selected, restart required")
                     : string.Empty;
                 StateCardSpeaker.Text = GameRegionProfile.DisplayNameOf(game);

@@ -51,6 +51,18 @@ public sealed class InlineSpeakerClassifierTests
     }
 
     [TestMethod]
+    public void DetachedPunctuation_KeepsTheRoleAndTheStartOfSpeech()
+    {
+        var result = Reader.Classify(null, [
+            Row("Hugin", 30, 20, 70), Row("|", 110, 20, 3), Row("Partner", 122, 20, 80),
+            Row(":", 204, 20, 5), Row("Yes.", 221, 20, 50)
+        ]);
+        Assert.AreEqual("Hugin | Partner", result.NpcName);
+        Assert.AreEqual("Yes.", result.DialogueText);
+        Assert.AreEqual(221f, result.DialogueBlocks.Single().BoundingRect.Left);
+    }
+
+    [TestMethod]
     public void GoldNameWithoutRole_WhiteTextStaysInTheDialogue()
     {
         using var frame = new Mat(58, 512, MatType.CV_8UC3, Scalar.Black);

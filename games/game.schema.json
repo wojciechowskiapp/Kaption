@@ -165,7 +165,8 @@
         "y": { "$ref": "#/$defs/fraction" },
         "w": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "h": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-        "text": { "$ref": "#/$defs/rect" }
+        "text": { "$ref": "#/$defs/rect" },
+        "rowHeight": { "description": "Median height of a finished dialogue row in reader boxes, as a fraction of the 16:9 reference height.", "type": "number", "exclusiveMinimum": 0, "maximum": 0.1 }
       }
     },
     "colour": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },

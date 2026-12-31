@@ -38,7 +38,7 @@ namespace GI_Subtitles.Views.Shell
         public double TextWidth { get => (double)GetValue(TextWidthProperty); set => SetValue(TextWidthProperty, value); }
 
         // Vertical and horizontal offsets use DIPs, matching the saved Pad values.
-        public event Action<int, int, bool> PositionChanged;
+        public event Action<int, int> PositionChanged;
 
         public SubtitleCard Card { get; }
         // Hit testing uses preview pixels.
@@ -51,7 +51,7 @@ namespace GI_Subtitles.Views.Shell
         private readonly Border _area;
         private readonly TextBlock _label;
         private Point? _dragStart;
-        private int _dragPadV, _dragPadH, _livePadV, _livePadH, _dialoguePadV, _dialoguePadH;
+        private int _dragPadV, _dragPadH, _livePadV, _livePadH;
         private bool _onDialogue;
         private const double WidestLine = 0.46;
         private (ImageSource, System.Drawing.Rectangle, double) _coloursOf;
@@ -151,7 +151,7 @@ namespace GI_Subtitles.Views.Shell
             Card.HeaderText.MaxTextWidth = Card.SubtitleText.MaxTextWidth;
             _livePadV = look.PadVertical ?? DefaultPad;
             _livePadH = look.PadHorizontal;
-            _onDialogue = look.OnDialogue && !Services.Capture.CaptureVisibility.ShowInRecordings;
+            _onDialogue = look.OnDialogue;
             InvalidateArrange();
         }
 
@@ -195,14 +195,9 @@ namespace GI_Subtitles.Views.Shell
             if (_onDialogue)
             {
                 rect = new Rect(a.X + (a.Width - panel.Width) / 2, a.Y + (a.Height - panel.Height) / 2, panel.Width, panel.Height);
-                // A drag starts from here.
-                double centred = LookGeometry.PanelRect(scene, 0, 0, panel, reference).X;
-                _dialoguePadV = OverlayPlacement.PadFor(rect.Y - OverlayStyle.WindowMargin, panel.Height + OverlayStyle.WindowMargin * 2, a.Y, reference);
-                _dialoguePadH = (int)Math.Round(rect.X - centred);
             }
             Card.GrowsUpward = !_onDialogue && OverlayPlacement.GrowsUpward(_livePadV, reference);
-            Card.CoversGameText = !Services.Capture.CaptureVisibility.ShowInRecordings
-                && Services.Validation.OverlayRegionValidator.Check(rect, a, Rect.Empty, overlayIsProjected: false).HasOverlap;
+            Card.CoversGameText = Services.Validation.OverlayRegionValidator.Check(rect, a, Rect.Empty, overlayIsProjected: false).HasOverlap;
             Card.RenderTransform = new ScaleTransform(s, s);
             Canvas.SetLeft(Card, (rect.X - scene.Frame.X) * s);
             Canvas.SetTop(Card, (rect.Y - scene.Frame.Y) * s);
@@ -251,7 +246,6 @@ namespace GI_Subtitles.Views.Shell
             base.OnMouseLeftButtonDown(e);
             Focus();
             _dragStart = e.GetPosition(this);
-            TakeOffTheDialogue();
             _dragPadV = _livePadV;
             _dragPadH = _livePadH;
             CaptureMouse();
@@ -279,17 +273,10 @@ namespace GI_Subtitles.Views.Shell
             else ApplyLook();
         }
 
-        // Moving it starts where it is seen, also when that is the dialogue and not the player's own place.
-        private void TakeOffTheDialogue()
-        {
-            if (!_onDialogue) return;
-            (_livePadV, _livePadH, _onDialogue) = (Clamp(_dialoguePadV, OverlayStyle.MinPad, OverlayStyle.MaxPad), Clamp(_dialoguePadH, OverlayStyle.MinPad, OverlayStyle.MaxPad), false);
-        }
-
         private void Moved()
         {
             Place(new Size(ActualWidth, ActualHeight));
-            PositionChanged?.Invoke(_livePadV, _livePadH, Card.CoversGameText);
+            PositionChanged?.Invoke(_livePadV, _livePadH);
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -309,19 +296,11 @@ namespace GI_Subtitles.Views.Shell
             e.Handled = true;
         }
 
-        // On the dialogue it always stands in the middle, so one step up or down leads to the first place beside it.
         internal void Step(int down, int right)
         {
-            bool leaving = _onDialogue;
-            if (leaving && down == 0) return;
-            TakeOffTheDialogue();
-            do
-            {
-                _livePadV = Clamp(_livePadV + down, OverlayStyle.MinPad, OverlayStyle.MaxPad);
-                _livePadH = Clamp(_livePadH + right, OverlayStyle.MinPad, OverlayStyle.MaxPad);
-                Place(new Size(ActualWidth, ActualHeight));
-            }
-            while (leaving && Card.CoversGameText && _livePadV > OverlayStyle.MinPad && _livePadV < OverlayStyle.MaxPad);
+            if (!IsEnabled) return;
+            _livePadV = Clamp(_livePadV + down, OverlayStyle.MinPad, OverlayStyle.MaxPad);
+            _livePadH = Clamp(_livePadH + right, OverlayStyle.MinPad, OverlayStyle.MaxPad);
             InvalidateArrange();
             Moved();
         }
@@ -329,7 +308,7 @@ namespace GI_Subtitles.Views.Shell
         private static int Clamp(int v, int min, int max) => Math.Max(min, Math.Min(max, v));
     }
 
-    // Use the 1:1 strip to judge typography
+    // Use the text sample to judge typography
     // because the miniature shrinks text with the rest of the screen.
     public class SubtitleTrueSize : Border
     {
@@ -342,7 +321,7 @@ namespace GI_Subtitles.Views.Shell
         public static readonly DependencyProperty LineProperty = DependencyProperty.Register(nameof(Line), typeof(string),
             typeof(SubtitleTrueSize), new FrameworkPropertyMetadata("Ej, poczekaj!", (d, _) => ((SubtitleTrueSize)d).Apply()));
         public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(nameof(Label), typeof(string),
-            typeof(SubtitleTrueSize), new FrameworkPropertyMetadata("1:1", (d, e) => ((SubtitleTrueSize)d)._label.Text = (string)e.NewValue));
+            typeof(SubtitleTrueSize), new FrameworkPropertyMetadata(string.Empty, (d, e) => ((SubtitleTrueSize)d)._label.Text = (string)e.NewValue));
         public static readonly DependencyProperty TextWidthProperty = DependencyProperty.Register(nameof(TextWidth), typeof(double),
             typeof(SubtitleTrueSize), new FrameworkPropertyMetadata(900.0, (d, _) => ((SubtitleTrueSize)d).Apply()));
 
@@ -371,7 +350,7 @@ namespace GI_Subtitles.Views.Shell
             root.Children.Add(new Border { Background = OverlayTokens.Brush(Color.FromArgb(0x8C, ink.R, ink.G, ink.B)), CornerRadius = new CornerRadius(9) });
             Card = new SubtitleCard { SmoothResize = false, BackdropLuminance = 0.15, IsHitTestVisible = false, Margin = new Thickness(16, 34, 16, 18) };
             root.Children.Add(Card);
-            _label = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Text = "1:1" };
+            _label = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
             _label.SetResourceReference(TextBlock.ForegroundProperty, "BandDetailBrush");
             root.Children.Add(new Border
             {

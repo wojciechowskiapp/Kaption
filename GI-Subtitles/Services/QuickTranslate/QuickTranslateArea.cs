@@ -92,11 +92,21 @@ namespace GI_Subtitles.Services.QuickTranslate
             }
         }
 
-        private static string Key(string itemGame)
+        // A picker can return before the OCR worker finishes. Keep the game it belonged to.
+        internal sealed class PendingPick(Rectangle area, string itemGame = null)
         {
-            string game = itemGame ?? GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId;
-            return $"{ConfigKey}.{game}";
+            private readonly string _game = GameFor(itemGame);
+
+            public void RememberIfRead(int lineCount)
+            {
+                if (lineCount > 0) Save(area, _game);
+            }
         }
+
+        private static string GameFor(string itemGame) =>
+            itemGame ?? GameRegionProfile.Get(Config.Get("Game", "Genshin")).GameId;
+
+        private static string Key(string itemGame) => $"{ConfigKey}.{GameFor(itemGame)}";
 
         public static void Save(Rectangle area, string itemGame = null)
         {

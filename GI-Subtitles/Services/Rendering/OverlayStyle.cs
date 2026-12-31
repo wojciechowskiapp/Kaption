@@ -30,7 +30,6 @@ namespace GI_Subtitles.Services.Rendering
 
         public const int MinSize = 10, MaxSize = 36;
         public const int MinPad = -500, MaxPad = 500;
-        public const double CinemaGap = 16;
         /// <summary>MainWindow makes the window 10 DIPs taller than the panel and centres the panel: 5 above, 5 below.</summary>
         public const double WindowMargin = 5;
 
@@ -84,20 +83,11 @@ namespace GI_Subtitles.Services.Rendering
             _ => new OverlayStyle { Size = 22, BackgroundOpacity = 176, Outline = 1.0, LetterSpacing = 0 },
         };
 
-        // Only Cinema resets position. Center it above the dialogue using
-        // the height of one named line plus margins.
-        public OverlayStyle WithPreset(OverlayPreset preset, double referenceWindowHeight = 0)
+        public OverlayStyle WithPreset(OverlayPreset preset)
         {
             var p = PresetValues(preset);
-            var next = this with { Size = p.Size, BackgroundOpacity = p.BackgroundOpacity, Outline = p.Outline, LetterSpacing = p.LetterSpacing };
-            if (preset == OverlayPreset.Cinema && referenceWindowHeight > 0)
-                next = next with { PadHorizontal = 0, PadVertical = SnugPad(referenceWindowHeight) };
-            return next;
+            return this with { Size = p.Size, BackgroundOpacity = p.BackgroundOpacity, Outline = p.Outline, LetterSpacing = p.LetterSpacing };
         }
-
-        // The window bottom extends one margin past the panel's bottom edge.
-        public static int SnugPad(double referenceWindowHeight) =>
-            -(int)Math.Round(CinemaGap + referenceWindowHeight - WindowMargin);
 
         /// <summary>The preset whose look this is, or null when a value was changed by hand. Position is not part of a look.</summary>
         public OverlayPreset? MatchingPreset()

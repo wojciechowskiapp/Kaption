@@ -616,10 +616,10 @@ namespace GI_Subtitles.Views
         }
 
         // Mask each window only when it can appear in the captured frame.
-        private IReadOnlyList<Rectangle> HintAreasInFrame()
+        private IReadOnlyList<Rectangle> HintAreasInFrame(bool throughCaptureBackend = true)
         {
-            if (!HintWindowsCanBeInFrame()) return Array.Empty<Rectangle>();
-            bool honours = _captureBackend is DxgiScreenCapture;
+            if (!HintWindowsCanBeInFrame(throughCaptureBackend)) return Array.Empty<Rectangle>();
+            bool honours = throughCaptureBackend && DialogueReader is DxgiScreenCapture;
             bool card = _hintCard.CanBeInFrame(honours), strip = _hintStrip?.CanBeInFrame(honours) == true;
             var areas = new List<Rectangle>(2);
             if (card && _hintCard.PhysicalBounds is { Width: > 0, Height: > 0 } cardArea) areas.Add(cardArea);
@@ -628,10 +628,10 @@ namespace GI_Subtitles.Views
         }
 
         // Avoid allocations on the capture path when no hints are visible.
-        private bool HintWindowsCanBeInFrame()
+        private bool HintWindowsCanBeInFrame(bool throughCaptureBackend = true)
         {
             if (_hintCard == null) return false;
-            bool honours = _captureBackend is DxgiScreenCapture;
+            bool honours = throughCaptureBackend && DialogueReader is DxgiScreenCapture;
             return _hintCard.CanBeInFrame(honours) || _hintStrip?.CanBeInFrame(honours) == true;
         }
 

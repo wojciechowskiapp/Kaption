@@ -18,6 +18,25 @@ namespace GI_Test
     [TestClass]
     public class RecordingModeTests
     {
+        [TestMethod]
+        public void QuickTranslationKeepsTheUncoveredLineAndMasksOtherWindows()
+        {
+            var line = new Rectangle(100, 500, 300, 60);
+            var popup = new Rectangle(400, 500, 50, 60);
+            var hint = new Rectangle(450, 500, 50, 60);
+            var history = new OverlayAreaHistory(500);
+            history.ObservePanel(line, 100);
+            history.Observe([popup], 100);
+            history.NextTick();
+            CollectionAssert.Contains(history.WithRecent([], 110).ToList(), line, "ordinary screen copies still need the panel mask");
+            using var shot = new System.Drawing.Bitmap(400, 60);
+            using (var g = System.Drawing.Graphics.FromImage(shot)) g.Clear(System.Drawing.Color.White);
+            OverlayMask.Apply(shot, new Rectangle(100, 500, 400, 60), history.WithRecent([hint], 110, withoutPanel: true));
+            Assert.AreEqual(255, shot.GetPixel(150, 30).R, "English under the old panel");
+            Assert.AreEqual(0, shot.GetPixel(325, 30).R, "recent popup");
+            Assert.AreEqual(0, shot.GetPixel(375, 30).R, "current hint");
+        }
+
         /// <summary>Everything "restore defaults" clears on the look page (OverlayStyle.ResetConfig).</summary>
         private static readonly string[] LookKeys =
         {
@@ -175,6 +194,27 @@ namespace GI_Test
             StringAssert.Contains(CaptureVisibility.StatusFallback(CaptureStatus.ShownWindowsRefused), "still shows");
             Assert.IsNull(CaptureVisibility.StatusKey(CaptureStatus.Unknown));
             Assert.IsNull(CaptureVisibility.StatusFallback(CaptureStatus.Unknown));
+        }
+
+        [TestMethod]
+        public void ShowingTheFrames_LeavesBothDialogueAreasClearEvenInAScreenCopy()
+        {
+            RunSta(() =>
+            {
+                var first = new Rect(30, 80, 320, 80);
+                var second = new Rect(140, 40, 260, 70);
+                var preview = GI_Subtitles.Core.UI.INotifyIcon.FramePreview(new Rect(0, 0, 440, 200), first, second,
+                    GI_Subtitles.Services.Validation.OverlapRegionKind.Dialogue);
+                Layout(preview, 440, 200);
+                var shot = Snapshot(preview);
+                var pixels = new int[shot.PixelWidth * shot.PixelHeight];
+                shot.CopyPixels(pixels, shot.PixelWidth * 4, 0);
+                Assert.IsTrue(pixels.Any(pixel => pixel != 0), "the player can see the frame");
+                foreach (var area in new[] { first, second })
+                    for (int y = (int)area.Top; y < area.Bottom; y++)
+                        Assert.IsFalse(pixels.AsSpan(y * shot.PixelWidth + (int)area.Left, (int)area.Width).ContainsAnyExcept(0),
+                            $"the preview covered dialogue on row {y}");
+            });
         }
 
         [TestMethod]

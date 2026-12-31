@@ -2,6 +2,66 @@
   "schema": 1,
   "entries": [
     {
+      "id": "calm-dialogue-2.9.4",
+      "since": "2.9.4",
+      "order": 1,
+      "kind": "info",
+      "picture": "news/sharp-dialogue",
+      "action": "open:Appearance",
+      "en": {
+        "title": "The translation stays put and the scene stays sharp",
+        "body": "The Polish text on the dialogue now keeps one size and one place, and leaves the speaker's name alone. Only the game's English letters disappear. The picture under them stays sharp. Prefer the subtitles elsewhere? Drag them off the dialogue, or choose In your own place under Subtitles › Look.",
+        "action": "Change the place"
+      },
+      "pl": {
+        "title": "Tłumaczenie stoi w miejscu, a scena jest ostra",
+        "body": "Polski tekst na dialogu ma teraz stały rozmiar i miejsce i nie zasłania imion. Znikają tylko angielskie litery, a obraz pod nimi pozostaje wyraźny. Wolisz napisy gdzie indziej? Odciągnij je od dialogu albo w Napisy › Wygląd wybierz „W wybranym miejscu”.",
+        "action": "Zmień miejsce"
+      }
+    },
+    {
+      "id": "recordings-on-dialogue-2.9.4",
+      "since": "2.9.4",
+      "order": 2,
+      "kind": "info",
+      "en": {
+        "title": "Subtitles on the dialogue in your recordings too",
+        "body": "If you show subtitles in recordings and streams, the translation can now lie on the dialogue there as well. If your PC can't do both, Kaption moves the subtitles beside the dialogue and tells you why."
+      },
+      "pl": {
+        "title": "Napisy na dialogu także w nagraniach",
+        "body": "Jeśli pokazujesz napisy w nagraniach i na streamach, tłumaczenie może teraz leżeć na dialogu również tam. Gdy komputer nie poradzi sobie z jednym i drugim, Kaption ustawi napisy obok dialogu i powie dlaczego."
+      }
+    },
+    {
+      "id": "reading-2.9.4",
+      "since": "2.9.4",
+      "order": 3,
+      "kind": "info",
+      "en": {
+        "title": "Fewer missed lines",
+        "body": "Kaption keeps up when you skip quickly through a conversation, notices faint lines and short answers such as “No!”, and says what to do when it can't see the dialogue. “Continue anyway” now also works with a video or a stream of the game."
+      },
+      "pl": {
+        "title": "Mniej pominiętych kwestii",
+        "body": "Kaption nadąża, gdy szybko przeklikujesz rozmowę, widzi blade napisy i krótkie odpowiedzi w rodzaju „No!”, a gdy nie widzi dialogu, mówi, co zrobić. „Mimo to kontynuuj” działa teraz także z filmem lub streamem z gry."
+      }
+    },
+    {
+      "id": "poe2-skills-2.9.4",
+      "since": "2.9.4",
+      "order": 4,
+      "kind": "info",
+      "en": {
+        "title": "Path of Exile 2: skills in Polish",
+        "body": "Press Ctrl+Q and select the description of a skill or support gem to read it in Polish. Names stay English, because you search and trade by them."
+      },
+      "pl": {
+        "title": "Path of Exile 2: umiejętności po polsku",
+        "body": "Naciśnij Ctrl+Q i zaznacz opis klejnotu umiejętności lub wsparcia, a przeczytasz go po polsku. Nazwy zostają angielskie, bo po nich szukasz i handlujesz."
+      }
+    },
+    {
       "id": "nte-silver-palace-2.9.3",
       "since": "2.9.3",
       "order": 2,
@@ -146,6 +206,7 @@
     {
       "id": "play-stats-2.9.3",
       "since": "2.9.3",
+      "keep": true,
       "order": 3,
       "kind": "info",
       "en": {
@@ -628,6 +689,7 @@
       "kind": "info",
       "feature": "start-with-windows",
       "icon": "power",
+      "keep": true,
       "action": "start-with-windows-off",
       "en": {
         "title": "Start with Windows",

@@ -11,7 +11,7 @@
   "steamAppId": 3513350,
   "detect": { "processNames": ["Client-Win64-Shipping"], "windowTitles": ["Wuthering Waves"], "requireTitle": true },
   "desktop": {
-    "dialogue": { "x": 0.165, "y": 0.63, "w": 0.67, "h": 0.365, "text": { "x": 0.255, "y": 0.65, "w": 0.489, "h": 0.314 } },
+    "dialogue": { "x": 0.165, "y": 0.63, "w": 0.67, "h": 0.365, "rowHeight": 0.0379, "text": { "x": 0.255, "y": 0.65, "w": 0.489, "h": 0.314 } },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "vision": {
       "classifier": "speaker-row",

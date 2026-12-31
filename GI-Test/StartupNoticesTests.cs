@@ -94,6 +94,22 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void Shipped_APlayerWhoSkipped293_IsStillToldAboutThePlayStatistics()
+        {
+            foreach (GameManifest game in GameRegistry.Current.Listed)
+            {
+                var ids = WhatsNewPlanner.Lead(WhatsNewCatalog.Default, new WhatsNewInputs
+                {
+                    SeenThrough = new Version(2, 9, 2),
+                    Game = game.Id,
+                    Meets = _ => true,
+                }).Rows.Select(r => r.Id).ToList();
+                CollectionAssert.Contains(ids, "play-stats-2.9.3", game.Id);
+                Assert.AreEqual("calm-dialogue-2.9.4", ids[0], game.Id);
+            }
+        }
+
+        [TestMethod]
         public void Shipped_APlayerWhoSkipped265_StillGetsTheOneClickWayOutOfStartWithWindows()
         {
             // Newer news must not displace the opt-out when migration enables Windows startup.

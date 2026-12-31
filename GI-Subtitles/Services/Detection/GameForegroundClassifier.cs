@@ -12,6 +12,33 @@ namespace GI_Subtitles.Services.Detection
         Other,
     }
 
+    // "Continue anyway": a film or a stream, in a window whose name says nothing about the game. The first window that
+    // shows a line of the game is the one to read: until then a launcher or a folder may be on the way to it.
+    internal sealed class PlaybackWindow
+    {
+        private static string Key(string game) => $"PlaybackAccepted.{game}";
+
+        internal static bool Accepted(string game, DateOnly day) => Core.Config.Config.Get(Key(game), -1) == day.DayNumber;
+        internal static void Remember(string game, DateOnly day) => Core.Config.Config.Set(Key(game), day.DayNumber);
+
+        internal nint Handle { get; private set; }
+        private uint _pid;
+
+        internal bool StillOpen(uint owner) => Handle == 0 || owner == _pid;
+
+        internal void LineRead(nint window, uint pid)
+        {
+            if (Handle == 0 && window != 0 && pid != 0) (Handle, _pid) = (window, pid);
+        }
+
+        internal ForegroundTarget Observe(nint window, uint pid, string windowClass)
+        {
+            bool reads = Handle != 0 ? window == Handle && pid == _pid
+                : pid != 0 && windowClass is not (null or "" or "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
+            return reads ? ForegroundTarget.Game : ForegroundTarget.Other;
+        }
+    }
+
     internal static class GameForegroundClassifier
     {
         internal static ForegroundTarget Classify(
@@ -21,7 +48,6 @@ namespace GI_Subtitles.Services.Detection
             bool isKnownGameProcessId,
             string windowTitle,
             GameRegionProfile profile,
-            bool cloudSessionBypass,
             bool developmentBypass)
         {
             if (foregroundPid != 0 && foregroundPid == kaptionPid)
@@ -41,15 +67,6 @@ namespace GI_Subtitles.Services.Detection
             if (GameProcessMatch.Matches(profile, normalizedProcess, windowTitle))
                 return ForegroundTarget.Game;
 
-            // Only an explicit choice for this session allows a cloud host
-            // or title to stand in for the game process.
-            if (cloudSessionBypass &&
-                (IsKnownCloudHost(normalizedProcess, windowTitle) ||
-                 profile?.WindowTitles?.Any(title => Contains(windowTitle, title)) == true))
-            {
-                return ForegroundTarget.Game;
-            }
-
             // Custom games without registered processes rely on title matching.
             bool hasRegisteredProcesses = profile?.ProcessNames?.Any(name => !string.IsNullOrWhiteSpace(name)) == true;
             if (!hasRegisteredProcesses &&
@@ -68,11 +85,6 @@ namespace GI_Subtitles.Services.Detection
                 ? value.Substring(0, value.Length - 4)
                 : value;
         }
-
-        private static bool IsKnownCloudHost(string processName, string windowTitle)
-            => Contains(processName, "geforcenow") || Contains(windowTitle, "geforce now") ||
-               Contains(processName, "boosteroid") || Contains(windowTitle, "boosteroid") ||
-               Contains(windowTitle, "xbox cloud gaming") || Contains(windowTitle, "xcloud");
 
         private static bool Contains(string value, string expected)
             => !string.IsNullOrWhiteSpace(value) && !string.IsNullOrWhiteSpace(expected) &&

@@ -11,7 +11,7 @@
   "steamAppId": null,
   "detect": { "processNames": ["SilverPalaceClient-Win64-Shipping"], "windowTitles": ["Silver Palace"] },
   "desktop": {
-    "dialogue": { "x": 0.18, "y": 0.755, "w": 0.64, "h": 0.15, "text": { "x": 0.22, "y": 0.785, "w": 0.56, "h": 0.095 } },
+    "dialogue": { "x": 0.18, "y": 0.755, "w": 0.64, "h": 0.15, "rowHeight": 0.0301, "text": { "x": 0.22, "y": 0.785, "w": 0.56, "h": 0.095 } },
     "vision": { "classifier": "inline-speaker", "ocrJunkFilter": true },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "sample": { "speaker": "Lorin", "en": "You are the best detective in Silvernia.", "pl": "W całej Silvernii nie ma lepszego detektywa od ciebie.", "source": "Silver Palace game data (SilverPalaceWiki, the commit pinned in tools/build-gamedata-silverpalace.cjs), text key 1166694109502987 (speaker from its dialogue node); the Polish is the first pack's text for that key" },

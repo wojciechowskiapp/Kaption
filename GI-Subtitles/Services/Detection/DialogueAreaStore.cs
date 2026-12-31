@@ -27,6 +27,7 @@ namespace GI_Subtitles.Services.Detection
     public static class DialogueAreaStore
     {
         public const string RegionKey = "Region";
+        internal const string SecondKey = "Region2";
         public const string ModeKey = "Region.Mode";
         public const string PreviousKey = "Region.Previous";
         /// <summary>
@@ -49,6 +50,29 @@ namespace GI_Subtitles.Services.Detection
         public static DialogueAreaMode Mode =>
             DialogueArea.ModeOf(Settings.Get<string>(ModeKey, null), Region, Settings.Get<string>(FilledKey, null));
 
+        private const string LostKey = "Region.Lost";
+
+        internal static bool Usable(string region, Rectangle[] monitors) =>
+            DialogueArea.Parse(region) is { } area
+            && Validation.CaptureRegionBounds.TryFitTypedFrame(area.X, area.Y, area.Width, area.Height, monitors, out var shown)
+            && shown == area;
+
+        /// <summary>
+        /// Never reads a frame that fits no screen. Kaption can start before the second monitor is on, so the player's
+        /// own frame is kept and comes back with its screen.
+        /// </summary>
+        internal static void FitScreens(Rectangle[] monitors)
+        {
+            string saved = Region;
+            if (!string.IsNullOrEmpty(saved) && !Usable(saved, monitors))
+            {
+                if (Mode != DialogueAreaMode.Auto) Settings.Set(LostKey, $"{saved}|{DialogueArea.Name(Mode)}");
+                Commit("", DialogueAreaMode.Auto, AreaOrigin.Lost, quiet: true);
+            }
+            else if (Settings.Get(LostKey, "").Split('|') is [var lost, var name] && Usable(lost, monitors))
+                Commit(lost, DialogueArea.ModeOf(name, lost, null), AreaOrigin.Returned, quiet: true);
+        }
+
         public static void Commit(Rectangle area, DialogueAreaMode mode, AreaOrigin origin, bool quiet, Rectangle client = default) =>
             Commit(DialogueArea.Format(area), mode, origin, quiet, client);
 
@@ -61,6 +85,8 @@ namespace GI_Subtitles.Services.Detection
             var changes = new Dictionary<string, object>();
             // Even identical coordinates become the player's own frame when drawn again.
             if (origin is AreaOrigin.Drawn or AreaOrigin.Typed) changes[WidenedKey] = changes[PreviousKey] = "";
+            // Whatever the player picked meanwhile wins over the frame that waits for its screen.
+            if (!quiet || origin == AreaOrigin.Returned) changes[LostKey] = "";
             if (region == before && mode == Mode && origin != AreaOrigin.Widened)
             {
                 if (changes.Count > 0) Settings.SetMany(changes);
@@ -77,7 +103,7 @@ namespace GI_Subtitles.Services.Detection
             if (mode == DialogueAreaMode.Auto) changes[FilledKey] = region;
             Settings.SetMany(changes); // one write of the file: the game window may be moving under the reader
             // Setup can save before the main window subscribes.
-            Counters?.CountArea(Settings.Get<string>("Game", "Genshin"), origin, client.Width, client.Height);
+            if (origin is not (AreaOrigin.Lost or AreaOrigin.Returned)) Counters?.CountArea(Settings.Get<string>("Game", "Genshin"), origin, client.Width, client.Height);
             Changed?.Invoke(new AreaChange(region, mode, origin, quiet, client));
         }
 

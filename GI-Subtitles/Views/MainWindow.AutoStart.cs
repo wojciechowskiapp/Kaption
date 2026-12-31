@@ -64,7 +64,7 @@ namespace GI_Subtitles.Views
                 NotifyUserToggled(was);
             };
 
-            data.OnLeaveGame = StopForOtherGame;
+            data.OnStopReadingForChange = StopReadingForChange;
 
             bool setting = Config.Get(SettingsWindow.AutoStartTranslationKey, true);
             bool enabled = GameSwitchHold.AutoStartEnabled(setting, GameSwitchPending());
@@ -129,6 +129,7 @@ namespace GI_Subtitles.Views
         // Check non-game gates even while Settings has focus so Start can explain the delay.
         private StartGate AutoStartBlockingGateForCard()
         {
+            if (_areaNeedsMark && !OCRTimer.IsEnabled && !AreaPlacedOnSight()) return StartGate.Region;
             if (_autoStart == null) return StartGate.None;
             if (_autoStart.State is AutoStartState.Disabled or AutoStartState.PausedByUser or AutoStartState.Translating) return StartGate.None;
             if (OCRTimer.IsEnabled) return StartGate.None;
@@ -173,7 +174,7 @@ namespace GI_Subtitles.Views
         // Losing sign-in or clearing the region stops translation without requesting a pause.
         private void NotifyStoppedByApp() => _autoStart?.OnTranslationStoppedExternally();
 
-        private void StopForOtherGame()
+        private void StopReadingForChange()
         {
             if (!OCRTimer.IsEnabled)
             {
@@ -234,9 +235,9 @@ namespace GI_Subtitles.Views
                 // not the loaded one.
                 bool loadedGameProbed = !GameSwitchPending();
                 if (loadedGameProbed ? probe.Foreground : IsLoadedGame(front)) _gameLastInFront = Environment.TickCount64;
-                // "Continue anyway" was for a game streamed from the
+                // "Continue anyway" was for a film or a game streamed from the
                 // cloud: this one has a process here after all.
-                if (running && loadedGameProbed) _gameGateBypassedThisSession = false;
+                if (running && loadedGameProbed) _playbackWindow = null;
                 WatchOtherGame(front, running);
                 if (_autoStart.State == AutoStartState.Blocked) _autoStart.OnGatesChanged();
             }

@@ -51,11 +51,12 @@ namespace GI_Subtitles.Views
             if (reading.ReaderId == AssistSettings.StaminaReader) OnStaminaValue(reading.GameId, reading.Value, reading.At);
         }
 
-        IScreenCapture IAssistHost.Capture => _captureBackend;
+        // The filtered reader holds only the dialogue. Use the watch's existing single-copy budget.
+        IScreenCapture IAssistHost.Capture => _magnifier == null ? _captureBackend : _readCheckHost.ScreenCopy;
 
         // GDI holds no frame and cannot tell whether the
         // screen changed: a new number every time.
-        long IAssistHost.FrameSerial => _captureBackend is DxgiScreenCapture ? DxgiScreenCapture.FrameSerial : Environment.TickCount64;
+        long IAssistHost.FrameSerial => DialogueReader is DxgiScreenCapture ? DxgiScreenCapture.FrameSerial : Environment.TickCount64;
 
         string IAssistHost.SelectedGame => Config.Get<string>("Game", Game ?? "Genshin");
 
@@ -68,9 +69,9 @@ namespace GI_Subtitles.Views
         IReadOnlyList<Rectangle> IAssistHost.OwnWindowAreas()
         {
             if (!OwnWindowsCanBeInFrame) return Array.Empty<Rectangle>();
-            // Copy from the tick's existing frame through the same reader.
+            if (_magnifier != null) return OverlayAreasForOneOffRead();
             IReadOnlyList<Rectangle> now = OwnAreasInFrame();
-            IReadOnlyList<Rectangle> before = _overlayAreaHistory.Observe(now, Environment.TickCount64);
+            IReadOnlyList<Rectangle> before = _overlayAreaHistory.Observe(now, Environment.TickCount64, withoutPanel: PanelProvenOutOfReads);
             if (before == null || before.Count == 0) return now;
             var all = new List<Rectangle>(now.Count + before.Count);
             all.AddRange(now);

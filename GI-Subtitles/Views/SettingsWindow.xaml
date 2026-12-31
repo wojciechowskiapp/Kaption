@@ -24,6 +24,49 @@
 
             <BooleanToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
 
+            <Style x:Key="MyFixDisclosure" TargetType="ToggleButton">
+                <Setter Property="HorizontalAlignment" Value="Left"/>
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
+                <Setter Property="Content" Value="{DynamicResource fix_Mine_Expand}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="caption" VerticalAlignment="Center" BorderThickness="0,0,0,1" Margin="0,1,0,0">
+                                <ContentPresenter/>
+                            </Border>
+                                <Path x:Name="chevron" Data="{StaticResource IconChevronDown}" Width="16" Height="16"
+                                      Margin="4,0,0,0" Stretch="None" RenderTransformOrigin="0.5,0.5"
+                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            </StackPanel>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Content" Value="{DynamicResource fix_Mine_Collapse}"/>
+                                    <Setter TargetName="chevron" Property="RenderTransform">
+                                        <Setter.Value><RotateTransform Angle="180"/></Setter.Value>
+                                    </Setter>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                                </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="caption" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}"/>
+                            </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="PlainListItem" TargetType="ListViewItem">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                 <Setter Property="Padding" Value="0"/>
@@ -947,8 +990,29 @@
                                             <TextBlock Style="{StaticResource HintText}" Text="{DynamicResource fix_Mine_Hint}" Margin="0,4,0,0"/>
                                             <TextBlock x:Name="MyFixesPending" Style="{StaticResource HintText}" Margin="0,4,0,0" Visibility="Collapsed"/>
                                         </StackPanel>
+                                        <Grid x:Name="MyFixesSearchBar" Margin="20,2,20,12" Visibility="Collapsed">
+                                            <TextBox x:Name="MyFixesSearch" Style="{StaticResource ModernTextBox}" Padding="32,5,38,5"
+                                                     TextChanged="MyFixesSearch_TextChanged" PreviewKeyDown="MyFixesSearch_PreviewKeyDown"
+                                                     AutomationProperties.Name="{DynamicResource fix_Mine_Search}"/>
+                                            <Path Data="{StaticResource IconSearch}" Width="16" Height="16" Margin="10,0,0,0"
+                                                  HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                  Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            <TextBlock x:Name="MyFixesPlaceholder" Text="{DynamicResource fix_Mine_Search}"
+                                                       Margin="34,0,10,0" FontSize="{StaticResource FontSizeBody}" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                            <Button x:Name="MyFixesClear" Style="{StaticResource IconButton}" Margin="0,0,2,0" Height="32" MinWidth="32" Width="32"
+                                                    HorizontalAlignment="Right" Visibility="Collapsed" Click="MyFixesClear_Click"
+                                                    AutomationProperties.Name="{DynamicResource Char_Search_Clear}" ToolTip="{DynamicResource Char_Search_Clear}">
+                                                <Path Data="{StaticResource IconClose}" Width="16" Height="16" StrokeThickness="1.6"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Button>
+                                        </Grid>
                                         <TextBlock x:Name="MyFixesEmpty" Style="{StaticResource BodyText}" Margin="20,0,20,16"/>
-                                        <ListView x:Name="MyFixesList" Background="Transparent" BorderThickness="0" MaxHeight="360"
+                                        <ListView x:Name="MyFixesList" Background="Transparent" BorderThickness="0,1,0,0" MaxHeight="360"
+                                                  BorderBrush="{DynamicResource HairlineBrush}"
+                                                  VirtualizingPanel.ScrollUnit="Pixel" KeyboardNavigation.TabNavigation="Continue"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"
                                                   Foreground="{DynamicResource TextBrush}" Margin="0,0,0,6">
                                             <ListView.ItemContainerStyle>
@@ -956,24 +1020,40 @@
                                             </ListView.ItemContainerStyle>
                                             <ListView.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0">
-                                                        <Grid Margin="20,10,16,10">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*"/>
-                                                                <ColumnDefinition Width="Auto"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <StackPanel VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"
-                                                                           FontSize="{StaticResource FontSizeBody}"/>
-                                                                <TextBlock Text="{Binding English}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="36"
-                                                                           Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeSmall}"
-                                                                           Margin="0,3,0,0" ToolTip="{Binding English}"/>
-                                                            </StackPanel>
-                                                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="{DynamicResource fix_Mine_Delete}"
-                                                                    ToolTip="{DynamicResource fix_Mine_Delete_Tip}" Tag="{Binding Key}" Click="MyFixDelete_Click"
-                                                                    VerticalAlignment="Center" Margin="14,0,0,0"/>
-                                                        </Grid>
-                                                    </Border>
+                                                    <Grid Margin="20,10,16,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"
+                                                                       FontSize="{StaticResource FontSizeBody}"/>
+                                                            <Grid Margin="0,3,0,0" TextElement.FontSize="{StaticResource FontSizeSmall}"
+                                                                  TextElement.Foreground="{DynamicResource TextSecondaryBrush}">
+                                                                <TextBlock x:Name="Preview" Text="{Binding Key}" TextTrimming="CharacterEllipsis" MaxHeight="36"
+                                                                           TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight" LineHeight="18"/>
+                                                                <StackPanel x:Name="FullOriginal" Visibility="Hidden" MaxHeight="36">
+                                                                    <TextBlock x:Name="Original" Text="{Binding Key}" SizeChanged="MyFixOriginal_SizeChanged"
+                                                                               TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight" LineHeight="18"/>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                            <ToggleButton x:Name="ShowOriginal" Style="{StaticResource MyFixDisclosure}"
+                                                                          Visibility="{Binding Tag, ElementName=Original, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                                                          KeyboardNavigation.AcceptsReturn="True" IsChecked="{Binding Expanded}"
+                                                                          AutomationProperties.HelpText="{Binding English}"/>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="{DynamicResource fix_Mine_Delete}"
+                                                                AutomationProperties.HelpText="{Binding English}"
+                                                                ToolTip="{DynamicResource fix_Mine_Delete_Tip}" Tag="{Binding Key}" Click="MyFixDelete_Click"
+                                                                VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                                    </Grid>
+                                                    <DataTemplate.Triggers>
+                                                        <Trigger SourceName="ShowOriginal" Property="IsChecked" Value="True">
+                                                            <Setter TargetName="Preview" Property="Visibility" Value="Collapsed"/>
+                                                            <Setter TargetName="FullOriginal" Property="Visibility" Value="Visible"/>
+                                                            <Setter TargetName="FullOriginal" Property="MaxHeight" Value="Infinity"/>
+                                                        </Trigger>
+                                                    </DataTemplate.Triggers>
                                                 </DataTemplate>
                                             </ListView.ItemTemplate>
                                         </ListView>
@@ -1076,7 +1156,7 @@
                                                        Speaker="{DynamicResource look_Sample_Speaker}" Line="{DynamicResource look_Sample_Line}"
                                                        AutomationProperties.HelpText="{DynamicResource look_Preview_Help}"
                                                        ToolTip="{DynamicResource look_Preview_Help}" ToolTipService.InitialShowDelay="900"/>
-                                <TextBlock Style="{StaticResource HintText}" Text="{DynamicResource look_Preview_Hint}" Margin="2,8,0,0"/>
+                                <TextBlock x:Name="PreviewHint" Style="{StaticResource HintText}" Text="{DynamicResource look_Preview_Hint}" Margin="2,8,0,0"/>
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Eyebrow}" shell:Typo.Eyebrow="{DynamicResource look_Place_Title}"/>
@@ -1102,6 +1182,9 @@
                                     </RadioButton>
                                 </views:AdaptiveGrid>
                                 <TextBlock x:Name="PlaceNote" Style="{StaticResource HintText}" Margin="2,8,0,0" Visibility="Collapsed"/>
+                                <Button x:Name="TurnOffRecordings" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                                        Margin="2,8,0,0" Visibility="Collapsed" Click="TurnOffRecordings_Click"
+                                        Content="{DynamicResource Overlap_Recordings_Off}"/>
                                 <Border Height="18"/>
                                 <TextBlock Style="{StaticResource Eyebrow}" shell:Typo.Eyebrow="{DynamicResource look_Presets_Title}"/>
                                 <views:AdaptiveGrid x:Name="LookPresets" MinColumnWidth="190" MaxColumns="3" ColumnGap="10" RowGap="10"
@@ -1171,7 +1254,7 @@
                                              AutomationProperties.Name="{DynamicResource look_Size}"
                                              LostFocus="FontSizeTextBox_LostFocus" KeyDown="TextBox_KeyDown"/>
                                 </Grid>
-                                <Grid Margin="0,8,0,0">
+                                <Grid x:Name="VerticalPosition" Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="150"/>
                                         <ColumnDefinition Width="*"/>
@@ -1187,7 +1270,7 @@
                                              AutomationProperties.Name="{DynamicResource look_Vertical}"
                                              LostFocus="PadTextBox_LostFocus" KeyDown="TextBox_KeyDown"/>
                                 </Grid>
-                                <Grid Margin="0,8,0,0">
+                                <Grid x:Name="HorizontalPosition" Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="150"/>
                                         <ColumnDefinition Width="*"/>
@@ -1203,7 +1286,7 @@
                                              AutomationProperties.Name="{DynamicResource look_Horizontal}"
                                              LostFocus="PadHorizontalTextBox_LostFocus" KeyDown="TextBox_KeyDown"/>
                                 </Grid>
-                                <TextBlock Style="{StaticResource HintText}" Text="{DynamicResource look_Move_Hint}" Margin="0,10,0,0"/>
+                                <TextBlock x:Name="MoveHint" Style="{StaticResource HintText}" Text="{DynamicResource look_Move_Hint}" Margin="0,10,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -1328,7 +1411,7 @@
                                 <Border Style="{StaticResource SectionPart}">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource CardTitle}" Text="{DynamicResource look_Limits_Title}" Margin="0,0,0,4"/>
-                                        <Grid Margin="0,8,0,0">
+                                        <Grid x:Name="HeightLimit" Margin="0,8,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="150"/>
                                                 <ColumnDefinition Width="*"/>
@@ -1344,7 +1427,7 @@
                                                      AutomationProperties.Name="{DynamicResource look_MaxHeight}"
                                                      LostFocus="MaxHeightTextBox_LostFocus" KeyDown="TextBox_KeyDown"/>
                                         </Grid>
-                                        <Grid Margin="0,8,0,0">
+                                        <Grid x:Name="WidthLimit" Margin="0,8,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="150"/>
                                                 <ColumnDefinition Width="*"/>
@@ -1360,7 +1443,7 @@
                                                      AutomationProperties.Name="{DynamicResource look_MaxWidth}"
                                                      LostFocus="MaxWidthTextBox_LostFocus" KeyDown="TextBox_KeyDown"/>
                                         </Grid>
-                                        <TextBlock Text="{DynamicResource Config_DisplayZone_Hint}" Style="{StaticResource HintText}" Margin="0,10,0,0"/>
+                                        <TextBlock x:Name="LimitHint" Text="{DynamicResource Config_DisplayZone_Hint}" Style="{StaticResource HintText}" Margin="0,10,0,0"/>
                                     </StackPanel>
                                 </Border>
 
@@ -1389,12 +1472,10 @@
                                     <CheckBox x:Name="AutoDarkenToggle" Style="{StaticResource ToggleSwitch}" IsChecked="True"
                                               Checked="AutoDarkenToggle_Changed" Unchecked="AutoDarkenToggle_Changed"
                                               AutomationProperties.Name="{DynamicResource look_AutoDarken}">
-                                        <StackPanel>
-                                            <TextBlock Text="{DynamicResource look_AutoDarken}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"
-                                                       TextWrapping="Wrap"/>
-                                            <TextBlock Text="{DynamicResource look_AutoDarken_Hint}" Style="{StaticResource HintText}" Margin="0,2,0,0"/>
-                                        </StackPanel>
+                                        <TextBlock Text="{DynamicResource look_AutoDarken}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"
+                                                   TextWrapping="Wrap"/>
                                     </CheckBox>
+                                    <TextBlock x:Name="DarkenHint" Text="{DynamicResource look_AutoDarken_Hint}" Style="{StaticResource HintText}"/>
                                 </StackPanel>
                             </StackPanel>
                         </Expander>

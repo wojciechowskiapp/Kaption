@@ -175,6 +175,7 @@ namespace GI_Subtitles.Views
         private bool _readAwaitingOutcome;
         // Retain text for a note only if the game was in front at capture time.
         private bool _readFromGame;
+        private IntPtr _readWindow;
         private const int EmptyOcrCacheClearThreshold = 3;
         // Match Settings defaults on a fresh install.
         // Null game or language silently skips sync and the missing-pack prompt.
@@ -215,6 +216,7 @@ namespace GI_Subtitles.Views
         private DateTime _lastBackdropSampleUtc = DateTime.MinValue;
         private int _backdropSampleBusy;
         private readonly DialogueAreaTurn _areaTurn = new();
+        private int _lateReads;
 
         private QuickTranslatePopup _quickTranslatePopup;
         private readonly object _detectorGate = new object();
@@ -272,6 +274,9 @@ namespace GI_Subtitles.Views
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")]
@@ -1024,15 +1029,19 @@ namespace GI_Subtitles.Views
 
                 string gameKey = Config.Get<string>("Game", Game ?? "Genshin");
                 var profile = GI_Subtitles.Services.Detection.GameRegionProfile.Get(gameKey);
-                return GI_Subtitles.Services.Detection.GameForegroundClassifier.Classify(
+                var target = GI_Subtitles.Services.Detection.GameForegroundClassifier.Classify(
                     fgPid,
                     (uint)Environment.ProcessId,
                     processName,
                     _knownGameProcessIds.Contains(fgPid),
                     sb.ToString(),
                     profile,
-                    _gameGateBypassedThisSession,
                     Config.Get("DevSkipGameGate", false));
+                if (target != GI_Subtitles.Services.Detection.ForegroundTarget.Other || !_gameGateBypassedThisSession) return target;
+
+                sb.Clear();
+                if (_playbackWindow.Handle == 0) GetClassName(fg, sb, sb.Capacity);
+                return _playbackWindow.Observe(fg, fgPid, sb.ToString());
             }
             catch (Exception ex)
             {
@@ -1043,6 +1052,14 @@ namespace GI_Subtitles.Views
 
         public void GetOCR(object sender, EventArgs e)
         {
+            if (_playbackWindow is { Handle: not 0 } playback)
+            {
+                if (GetWindowThreadProcessId(playback.Handle, out uint pid) == 0 || !playback.StillOpen(pid))
+                {
+                    StopReadingForChange();
+                    return;
+                }
+            }
             // A fixed 200 ms capture interval can miss short Star Rail lines
             // even with faster inference.
             TimeSpan desiredCaptureInterval = MinOcrInterval;
@@ -1116,13 +1133,6 @@ namespace GI_Subtitles.Views
                     }));
                 }
             }
-            // Windows 10 captures the dialogue frame.
-            // Check focus first so switching apps still hides the subtitle.
-            if (notify.IsRegionOverlayOpen)
-            {
-                Services.Diagnostics.RunStats.Default.Held(Services.Diagnostics.HeldBy.DialogueFrameShown, Environment.TickCount64);
-                return;
-            }
             // The game's window moved or changed size: no read
             // until it is still and the area is placed on it again.
             if (HoldReadForDialogueArea())
@@ -1174,19 +1184,20 @@ namespace GI_Subtitles.Views
                     _overlayAreaHistory.NextTick();
                     FitDetectorToArea();
                     Bitmap target;
-                    bool isRegion2Valid = notify.Region2 != null && notify.Region2.Length == 4 &&
-                                         int.TryParse(notify.Region2[2], out int region2Width) && region2Width > 0 &&
-                                         int.TryParse(notify.Region2[3], out int region2Height) && region2Height > 0;
-
+                    bool isRegion2Valid = notify.Region2 is { Length: 4 };
                     if (isRegion2Valid && _areaTurn.WantsGlance(Environment.TickCount64)) GlanceAtSecondArea();
-                    if (isRegion2Valid && _areaTurn.Switch(Environment.TickCount64))
+                    if (isRegion2Valid && !_isOcrRunning && _areaTurn.Switch(Environment.TickCount64))
                     {
                         // A blank picture of one area must not pass for an unchanged picture of the other.
                         lock (_ocrPipelineStateLock)
                             DropOcrFrames(ref _ocrPipelineGeneration, ref _lastBinaryFrame, ref _lastOcrBinaryFrame, _stabilityBuffer, _ocrGate);
                         _emptyOcrRetryAttempts = 0;
+                        _nextOcrAttemptUtc = DateTime.MinValue;
+                        _typingWatch.Reset();
+                        _readAwaitingOutcome = false;
                     }
                     string[] region = isRegion2Valid && _areaTurn.Second ? notify.Region2 : notify.Region;
+                    long capturedAt = Environment.TickCount64;
                     target = CaptureAndMask(region);
 
                     // Copy only requested regions after dialogue capture
@@ -1211,8 +1222,9 @@ namespace GI_Subtitles.Views
                         else
                         {
                         view = new BitmapView(target);
-                        FollowScene(view.Mat, region);
-                        currentBinary = PreprocessToBinary(view.Mat);
+                        FollowScene(view.Mat, region, capturedAt);
+                        currentBinary = ImageProcessor.PreprocessToBinary(view.Mat, out int currentForegroundPixels,
+                            Services.Detection.GameRegionProfile.ForCurrentGame().RejectsFadedReads);
 
                         if (currentBinary == null || currentBinary.Empty())
                         {
@@ -1234,83 +1246,13 @@ namespace GI_Subtitles.Views
                         }
                         else
                         {
-                            int currentForegroundPixels = Cv2.CountNonZero(currentBinary);
                             NoteGameFrame(view.Mat, currentForegroundPixels);
-                            // The gate treats null as a stable first frame
-                            // and infinity as a change of size or channels.
-                            double? changeVsPrevious = null;
-                            if (_lastBinaryFrame != null)
-                            {
+                            diffFrame = MatPool.Default.Rent(currentBinary.Rows, currentBinary.Cols, currentBinary.Type());
+                            double? Change(Mat other) => BinaryFrameMetrics.Change(currentBinary, currentForegroundPixels, other, diffFrame);
+                            double? changeVsPrevious = Change(_lastBinaryFrame);
+                            double? changeVsOcrBaseline = Change(_lastOcrBinaryFrame);
 
-                                if (currentBinary.Size() != _lastBinaryFrame.Size() ||
-            currentBinary.Channels() != _lastBinaryFrame.Channels())
-                                {
-                                    changeVsPrevious = double.PositiveInfinity;
-                                    if (debug)
-                                    {
-                                        Logger.Log.Debug("Last binary frame size mismatch, reset cache");
-                                    }
-                                }
-                                else
-                                {
-                                    diffFrame = MatPool.Default.Rent(
-                                        currentBinary.Rows, currentBinary.Cols, currentBinary.Type());
-                                    Cv2.Absdiff(currentBinary, _lastBinaryFrame, diffFrame);
-                                    int nonZeroPrev = Cv2.CountNonZero(diffFrame);
-                                    double changePrev = BinaryFrameMetrics.NormalizedChangeRatio(
-                                        nonZeroPrev,
-                                        currentForegroundPixels,
-                                        Cv2.CountNonZero(_lastBinaryFrame),
-                                        diffFrame.Rows * diffFrame.Cols);
-                                    if (debug)
-                                    {
-                                        Logger.Log.Debug($"Subtitle changeRatio(prev)={changePrev:F4}");
-                                    }
-                                    changeVsPrevious = changePrev;
-                                }
-
-                            }
-
-                            double? changeVsOcrBaseline = null;
-                            if (_lastOcrBinaryFrame != null)
-                            {
-                                if (currentBinary.Size() != _lastOcrBinaryFrame.Size() ||
-            currentBinary.Channels() != _lastOcrBinaryFrame.Channels())
-                                {
-                                    changeVsOcrBaseline = double.PositiveInfinity;
-                                    if (debug)
-                                    {
-                                        Logger.Log.Debug("Last binary frame size mismatch, run ocr");
-                                    }
-                                }
-                                else
-                                {
-                                    Mat diffToOcr = MatPool.Default.Rent(
-                                        currentBinary.Rows, currentBinary.Cols, currentBinary.Type());
-                                    try
-                                    {
-                                        Cv2.Absdiff(currentBinary, _lastOcrBinaryFrame, diffToOcr);
-                                        int nonZeroOcr = Cv2.CountNonZero(diffToOcr);
-                                        double changeOcr = BinaryFrameMetrics.NormalizedChangeRatio(
-                                            nonZeroOcr,
-                                            currentForegroundPixels,
-                                            Cv2.CountNonZero(_lastOcrBinaryFrame),
-                                            diffToOcr.Rows * diffToOcr.Cols);
-                                        if (debug)
-                                        {
-                                            Logger.Log.Debug($"Subtitle changeRatio(ocr)={changeOcr:F4}");
-                                        }
-                                        changeVsOcrBaseline = changeOcr;
-                                    }
-                                    finally
-                                    {
-                                        MatPool.Default.Return(diffToOcr);
-                                    }
-                                }
-                            }
-
-                            // A single typed character changes about 0.3% of the frame.
-                            // Compare across several frames to catch typing. The queue owns them, the previous frame included.
+                            // The queue owns the frames, the previous frame included.
                             _stabilityBuffer.Enqueue(currentBinary);
                             binaryKept = true;
                             _lastBinaryFrame = currentBinary;
@@ -1318,33 +1260,11 @@ namespace GI_Subtitles.Views
                             if (_stabilityBuffer.Count > StabilityWindowSize)
                             {
                                 Mat oldFrame = _stabilityBuffer.Dequeue();
-                                if (currentBinary.Size() == oldFrame.Size() &&
-                                    currentBinary.Channels() == oldFrame.Channels())
-                                {
-                                    Mat windowDiff = MatPool.Default.Rent(
-                                        currentBinary.Rows, currentBinary.Cols, currentBinary.Type());
-                                    try
-                                    {
-                                        Cv2.Absdiff(currentBinary, oldFrame, windowDiff);
-                                        int nonZero = Cv2.CountNonZero(windowDiff);
-                                        double changeOverWindow = BinaryFrameMetrics.NormalizedChangeRatio(
-                                            nonZero,
-                                            currentForegroundPixels,
-                                            Cv2.CountNonZero(oldFrame),
-                                            windowDiff.Rows * windowDiff.Cols);
-                                        changeOverWindowRatio = changeOverWindow;
-                                        if (debug)
-                                        {
-                                            Logger.Log.Debug($"Stability window changeRatio={changeOverWindow:F4}");
-                                        }
-                                    }
-                                    finally
-                                    {
-                                        MatPool.Default.Return(windowDiff);
-                                    }
-                                }
-                                MatPool.Default.Return(oldFrame);
+                                try { changeOverWindowRatio = Change(oldFrame); }
+                                finally { MatPool.Default.Return(oldFrame); }
                             }
+                            if (debug)
+                                Logger.Log.Debug($"Subtitle changeRatio(prev)={changeVsPrevious:F4}, (ocr)={changeVsOcrBaseline:F4}, (window)={changeOverWindowRatio:F4}");
 
                             var gateDecision = _ocrGate.Evaluate(new GI_Subtitles.Services.OCR.OcrTriggerGate.Inputs
                             {
@@ -1488,8 +1408,8 @@ namespace GI_Subtitles.Views
             try
             {
                 using var view = new BitmapView(picture);
-                lit = PreprocessToBinary(view.Mat);
-                if (lit != null) _areaTurn.Glanced(Environment.TickCount64, Cv2.CountNonZero(lit), lit.Rows * lit.Cols);
+                lit = ImageProcessor.PreprocessToBinary(view.Mat, out int foreground, rejectFades: true);
+                if (lit != null) _areaTurn.Glanced(Environment.TickCount64, foreground, lit.Rows * lit.Cols);
             }
             finally
             {
@@ -1515,13 +1435,13 @@ namespace GI_Subtitles.Views
 
             if (PanelScreen() is var (screen, scale, centre))
             {
-                double width = Convert.ToInt32(notify.Region[2]) / scale + 200;
+                double width = Convert.ToInt32(notify.Region[2]) / scale + 2 * StageSide;
 
                 // Measure drag offsets from the game window's centre
                 // so changing the capture area cannot move the panel.
                 this.Width = width;
-                (this.Left, this.Top) = _fitPlace is { } fit
-                    ? (Convert.ToInt32(notify.Region[0]) / scale + fit.X, Convert.ToInt32(notify.Region[1]) / scale + fit.Y)
+                (this.Left, this.Top) = _fitPlace != null
+                    ? (Convert.ToInt32(notify.Region[0]) / scale - StageSide, Convert.ToInt32(notify.Region[1]) / scale - SubtitleCard.ShadeY)
                     : (OverlayPlacement.WindowLeft(centre, width, ReachablePad(scale, centre)), baseTop);
                 _panelPlaced = true;
             }
@@ -1595,35 +1515,22 @@ namespace GI_Subtitles.Views
                 SubtitleBackground.MinWidth = SubtitleBackground.MinHeight = 0;
                 SubtitleBackground.LeaveTheGamesLine();
 
-                var layout = _layoutEngine.CalculateLayout(layoutParams);
-                SubtitleBackground.SetTextSize(layout.EffectiveFontSize);
-
-                if (layout.EffectiveMaxTextWidth > 0)
+                bool held = StillOnGameLine(layoutParams);
+                bool allowed = OverlapIntended;
+                var stage = held && allowed ? FitToGameLine(System.Windows.Rect.Empty, layoutParams) : null;
+                if (stage == null)
                 {
-                    SubtitleText.MaxTextWidth = layout.EffectiveMaxTextWidth;
-                    HeaderText.MaxTextWidth = layout.EffectiveMaxTextWidth;
-                }
-
-                {
+                    _fitPlace = null;
+                    var layout = _layoutEngine.CalculateLayout(layoutParams);
+                    SubtitleBackground.SetTextSize(layout.EffectiveFontSize);
+                    if (layout.EffectiveMaxTextWidth > 0) SubtitleText.MaxTextWidth = HeaderText.MaxTextWidth = layout.EffectiveMaxTextWidth;
                     double contentHeight = SubtitleBackground.MeasureNow(this.ActualWidth > 0 ? this.ActualWidth : this.Width).Height;
-                    if (contentHeight <= 0)
-                        contentHeight = fontSize + 30;
-
+                    if (contentHeight <= 0) contentHeight = fontSize + 30;
                     double desiredHeight = contentHeight + 10;
-
-                    if (layout.Height > 0 && desiredHeight > layout.Height)
-                        desiredHeight = layout.Height;
-
-                    double screenTop = targetScreen.Bounds.Top / screenScale;
-                    double screenBottom = targetScreen.Bounds.Bottom / screenScale;
-                    // Keep the edge nearest the dialogue fixed as the panel grows.
+                    if (layout.Height > 0) desiredHeight = Math.Min(desiredHeight, layout.Height);
                     SubtitleBackground.GrowsUpward = OverlayPlacement.GrowsUpward(pad, _referenceWindowHeight);
                     double newTop = OverlayPlacement.WindowTop(regionTop, pad, _referenceWindowHeight, desiredHeight);
-
-                    if (newTop < screenTop)
-                        newTop = screenTop;
-                    if (newTop + desiredHeight > screenBottom)
-                        newTop = screenBottom - desiredHeight;
+                    newTop = Math.Min(Math.Max(newTop, layoutParams.ScreenBounds.Top), layoutParams.ScreenBounds.Bottom - desiredHeight);
 
                     double panelWidth = SubtitleBackground.DesiredSize.Width;
                     double ownLeft = PanelScreen() is var (_, scale, centre) ? OverlayPlacement.WindowLeft(centre, Width, ReachablePad(scale, centre)) : Left;
@@ -1631,19 +1538,22 @@ namespace GI_Subtitles.Views
                         panelWidth * screenScale, desiredHeight * screenScale);
                     bool onText = GI_Subtitles.Services.Validation.OverlayRegionValidator.Check(
                         panel, notify.Region, notify.Region2, overlayIsProjected: false).HasOverlap;
-                    bool clipped = layout.TextClipped;
-                    var fit = (StillOnGameLine(layoutParams) || onText) && OverlapIntended ? FitToGameLine(panel, layoutParams) : null;
-                    if (fit is { } place) (ownLeft, newTop, desiredHeight, clipped) = place;
-                    if (clipped) Services.Diagnostics.RunStats.Default.LineClipped(SubtitleText.Text);
-                    SubtitleBackground.CoversGameText = OverlapIntended && (onText || fit != null);
-                    newTop = Math.Min(newTop, screenBottom - desiredHeight);
-                    _shadeRoom = SubtitleBackground.CoversGameText ? SubtitleCard.ShadeY - OverlayStyle.WindowMargin : 0;
-                    this.Left = ownLeft;
-                    this.Top = newTop - _shadeRoom;
-                    _fitPlace = fit == null ? null : new System.Windows.Vector(ownLeft - Convert.ToInt32(notify.Region[0]) / screenScale, this.Top - regionTop);
-                    this.Height = desiredHeight + 2 * _shadeRoom;
-                    if (SubtitleBackground.CoversGameText) _cursorTimer.Start(); // the panel may have come up under a resting cursor
+                    if (!held && onText && allowed) stage = FitToGameLine(panel, layoutParams);
+                    if (stage == null)
+                    {
+                        if (layout.TextClipped) Services.Diagnostics.RunStats.Default.LineClipped(SubtitleText.Text);
+                        SubtitleBackground.CoversGameText = allowed && onText;
+                        _shadeRoom = SubtitleBackground.CoversGameText ? SubtitleCard.ShadeY - OverlayStyle.WindowMargin : 0;
+                        (Left, Top, Height) = (ownLeft, newTop - _shadeRoom, desiredHeight + 2 * _shadeRoom);
+                    }
                 }
+                if (stage is { } place)
+                {
+                    SubtitleBackground.CoversGameText = true;
+                    _shadeRoom = 0;
+                    (Left, Top, Height) = (place.Left, place.Top, place.Height);
+                }
+                if (SubtitleBackground.CoversGameText) _cursorTimer.Start();
 
                 // Recheck after each layout so resizing can both trigger
                 // and clear the overlap warning.
@@ -1791,14 +1701,23 @@ namespace GI_Subtitles.Views
                         _sessionEvidence.OnRead(outcome, ocrText);
                         Services.Diagnostics.RunStats.Default.Outcome(outcome, ocrText,
                             Services.Detection.SessionEvidence.IsUnnamedMiss(ocrText, _detectedNpcName, resolution, gameUi), _readFromGame);
+                        if (hasOcrText && notify?.Region2 is { Length: 4 } && _readInFirstArea == !_areaTurn.Second)
+                            _areaTurn.ReadText(outcome);
                         NoteAreaRead(outcome);
+                        if (outcome == Services.Detection.ReadOutcome.Matched && _playbackWindow is { Handle: 0 } playback)
+                        {
+                            GetWindowThreadProcessId(_readWindow, out uint pid);
+                            playback.LineRead(_readWindow, pid);
+                        }
                     }
 
                     // Exact fixes override the pack, with personal fixes taking priority.
                     // Insert the player's name last.
                     string playerName = Config.Get<string>("PlayerName", "");
                     var nameTokens = Services.Games.GameRegistry.PlayerNameTokens(Config.Get("Game", Game));
-                    var shown = SubtitleComposer.Compose(resolution, hasOcrText, _predictedContent, layers, playerName, nameTokens);
+                    // An inline speaker sets the column. A prediction has no box for the new name yet.
+                    var preview = _spot.NameBeside && SubtitleBackground.CoversGameText ? null : _predictedContent;
+                    var shown = SubtitleComposer.Compose(resolution, hasOcrText, preview, layers, playerName, nameTokens);
                     string header = NamesOnScreen().Shown(shown.Header, "", "");
                     string content = NamesOnScreen().Shown(shown.Content, shown.Key, ocrText);
                     bool displayingPrediction = shown.IsPrediction && !string.IsNullOrEmpty(content);
@@ -1873,11 +1792,11 @@ namespace GI_Subtitles.Views
                     // or one that looks half typed again.
                     if (pair.Length == 0 && !contentChanged && !modeChanged) pair = _linePair;
                     _selfRead.LineDecided(ocrText, readGaveTheLine, contentChanged);
-                    if (readGaveTheLine && !string.IsNullOrEmpty(shown.Key)) _shownEnglish = shown.Key;
+                    bool newLine = readGaveTheLine && !string.IsNullOrEmpty(shown.Key) && _shownEnglish != shown.Key;
+                    if (newLine) _shownEnglish = shown.Key;
 
-                    // Multiple layouts in one tick make the window jump.
-                    // Apply all changes together.
-                    bool needsLayoutUpdate = false;
+                    // Different English lines can have the same translation.
+                    bool needsLayoutUpdate = newLine && (TakesGameLine || SubtitleBackground.CoversGameText);
 
                     if (contentChanged || headerChanged)
                     {
@@ -2019,7 +1938,7 @@ namespace GI_Subtitles.Views
                 // A successful read check excludes only the subtitle panel
                 // and only for this backend.
                 var now = OwnAreasInFrame();
-                var before = _overlayAreaHistory.Observe(now, Environment.TickCount64);
+                var before = _overlayAreaHistory.Observe(now, Environment.TickCount64, withoutPanel: PanelProvenOutOfReads);
                 OverlayMask.Apply(bitmap, new System.Drawing.Rectangle(captureX, captureY, captureW, captureH), now, before);
             }
             catch (Exception ex)
@@ -2030,10 +1949,10 @@ namespace GI_Subtitles.Views
 
         // UI thread only. Mask visible panels in screen pixels so mixed DPI works and game text beside them stays readable.
         // The transparent margins of the window can cover the game's UID.
-        internal IReadOnlyList<System.Drawing.Rectangle> OverlayScreenAreas(bool throughCaptureBackend = false)
+        internal IReadOnlyList<System.Drawing.Rectangle> OverlayScreenAreas(bool throughCaptureBackend = false, bool withoutPanel = false)
         {
-            List<System.Drawing.Rectangle> areas = SubtitleAndPopupAreas(withoutPanel: throughCaptureBackend && PanelProvenOutOfReads);
-            areas.AddRange(HintAreasInFrame());
+            List<System.Drawing.Rectangle> areas = SubtitleAndPopupAreas(withoutPanel || (throughCaptureBackend && PanelProvenOutOfReads), throughCaptureBackend);
+            areas.AddRange(HintAreasInFrame(throughCaptureBackend));
             // A one-off screen copy has no guarantee that
             // Windows hid the conversation or draft.
             AddChatAreas(areas, throughCaptureBackend);
@@ -2041,7 +1960,7 @@ namespace GI_Subtitles.Views
         }
 
         // Hint placement always needs the panel bounds, even if capture excludes it.
-        private List<System.Drawing.Rectangle> SubtitleAndPopupAreas(bool withoutPanel = false)
+        private List<System.Drawing.Rectangle> SubtitleAndPopupAreas(bool withoutPanel = false, bool trackPanel = false)
         {
             var areas = new List<System.Drawing.Rectangle>(2);
             try
@@ -2051,7 +1970,12 @@ namespace GI_Subtitles.Views
                     && PresentationSource.FromVisual(this) != null)
                 {
                     var area = PanelScreenArea(this, panel);
-                    if (area.Width > 0 && area.Height > 0) areas.Add(area);
+                    if (_fitPlace != null) area = panel.SceneArea(area, PanelScale);
+                    if (area.Width > 0 && area.Height > 0)
+                    {
+                        if (trackPanel) _overlayAreaHistory.ObservePanel(area, Environment.TickCount64);
+                        else areas.Add(area);
+                    }
                 }
             }
             catch (Exception ex)
@@ -2078,6 +2002,11 @@ namespace GI_Subtitles.Views
         // Include the drawn size during resize and the antialiased edge.
         internal static System.Drawing.Rectangle PanelScreenArea(FrameworkElement window, SubtitleCard card)
         {
+            if (!card.IsArrangeValid && window is MainWindow { _fitPlace: { } panel })
+            {
+                panel.Inflate(4, 4);
+                return ScreenBox(window, panel);
+            }
             var windowBox = ScreenBox(window, new System.Windows.Rect(0, 0, window.ActualWidth, window.ActualHeight));
             double w = card.ActualWidth, h = card.ActualHeight;
             if (w <= 0 || h <= 0) return windowBox;
@@ -2142,8 +2071,27 @@ namespace GI_Subtitles.Views
 
             // Return the rented bitmap before switching backends or propagating the error.
             Bitmap rented = BitmapPool.Default.Rent(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            bool otherMonitor = _magnifier == null && region == notify?.Region2 && _captureBackend is DxgiScreenCapture fast && !Covers(fast.OutputBounds, region);
             try
             {
+                if (_magnifier is { } filtered)
+                {
+                    var requested = new Rectangle(x, y, width, height);
+                    if (PanelProvenOutOfReads && (requested == _checkedAreas.Main || requested == _checkedAreas.Other)
+                        && filtered.CaptureRegionInto(x, y, width, height, rented) != null)
+                        return rented;
+                    BitmapPool.Default.ReturnCapture(ref rented);
+                    if (filtered.Failure != null) PanelReaderFailed(filtered.Failure);
+                    return null;
+                }
+                // A glance on another monitor must not retire the primary reader or rely on its exclusion check.
+                if (otherMonitor)
+                {
+                    using var copy = new GdiScreenCapture();
+                    copy.CaptureRegionInto(x, y, width, height, rented);
+                    OverlayMask.Apply(rented, new Rectangle(x, y, width, height), OverlayAreasForOneOffRead());
+                    return rented;
+                }
                 Bitmap captured = _captureBackend.CaptureRegionInto(x, y, width, height, rented);
                 if (captured == null)
                 {
@@ -2166,6 +2114,12 @@ namespace GI_Subtitles.Views
             catch (Exception ex)
             {
                 BitmapPool.Default.ReturnCapture(ref rented);
+                if (otherMonitor)
+                {
+                    if (_captureFailureLog.ShouldLog(ex.Message, out int skipped))
+                        Logger.Log.Warn($"The second dialogue frame, on another monitor, could not be read: {ex.Message}" + _captureFailureLog.SuppressionSuffix(skipped));
+                    return null;
+                }
 
                 if (_captureBackend is DxgiScreenCapture dxgi)
                 {
@@ -2672,8 +2626,20 @@ namespace GI_Subtitles.Views
         // GetOCR indexes the region on every tick, including forced reads.
         private bool TryGateRegionConfigured()
         {
+            NoticeDesktopChange();
             if (HasConfiguredRegion()) return true;
             if (TryPlaceAreaOnStart(out var why)) return true;
+
+            if (_areaNeedsMark && !AreaPlacedOnSight())
+            {
+                bool mark = ModernDialog.Confirm(this,
+                    LocalizedString("Dialog_RegionMissing_Title", "No dialogue frame yet"),
+                    LocalizedString("Dialog_AreaLost_Body", "The saved frame is too small or off the screen. Mark where the dialogue appears."),
+                    primaryText: LocalizedString("Dialog_AreaStartGame_Mark", "Mark it myself"),
+                    secondaryText: LocalizedString("Common_Cancel", "Cancel"));
+                if (mark) data?.OnSelectRegion?.Invoke();
+                return HasConfiguredRegion();
+            }
 
             if (_areaMode == GI_Subtitles.Services.Detection.DialogueAreaMode.Auto
                 && GI_Subtitles.Services.Detection.DialogueArea.MayPlace(AreaContext(busy: false)))
@@ -2700,7 +2666,7 @@ namespace GI_Subtitles.Views
                     owner: this,
                     title: title,
                     body: why == GI_Subtitles.Services.Detection.AreaPlaceFailure.NoWindow
-                        ? body + "\n\n" + LocalizedString("Dialog_AreaStartGame_Cloud", "Playing in the cloud, like GeForce Now? The game doesn't run on this PC, so mark the frame by hand.")
+                        ? body + "\n\n" + LocalizedString("Dialog_AreaStartGame_Cloud", "Playing in the cloud or watching a video? Mark the dialogue frame by hand.")
                         : body,
                     primaryText: LocalizedString("Dialog_AreaStartGame_Mark", "Mark it myself"),
                     secondaryText: LocalizedString("Common_OK", "OK"),
@@ -2722,6 +2688,8 @@ namespace GI_Subtitles.Views
 
         private bool TryGateGameRunning()
         {
+            if (OCRTimer.IsEnabled && _playbackWindow != null) return true;
+            _playbackWindow = null;
             try
             {
                 // Recorded gameplay has no local process.
@@ -2782,14 +2750,10 @@ namespace GI_Subtitles.Views
                     }
                 }
 
-                // Cloud gaming may have no local process.
-                // Remember the player's override only for this session.
-                if (_gameGateBypassedThisSession)
+                var today = DateOnly.FromDateTime(DateTime.Today);
+                if (Services.Detection.PlaybackWindow.Accepted(profile.GameId, today))
                 {
-                    if (Logger.IsDebugEnabled)
-                    {
-                        Logger.Log.Debug($"TryGateGameRunning: bypassed via prior session grant (game '{gameKey}' not local).");
-                    }
+                    _playbackWindow = new();
                     return true;
                 }
 
@@ -2799,7 +2763,7 @@ namespace GI_Subtitles.Views
                     owner: this,
                     title: LocalizedString("Dialog_GameNotFound_Title", "Game isn't running"),
                     body: LocalizedString("Dialog_GameNotFound_Body", "Kaption can't find the game window. Start the game, wait for the main menu, then click Start translating."),
-                    details: LocalizedString("Dialog_GameNotFound_Details", "Playing via GeForce Now or another cloud gaming service? The game doesn't run on this PC, so click Continue anyway to start."),
+                    details: LocalizedString("Dialog_GameNotFound_Details", "Playing in the cloud or watching a video? Choose Continue anyway, then switch to it. Kaption stays with the window where it recognizes the first line. It won’t ask again about this game today."),
                     primaryText: LocalizedString("Dialog_GameNotFound_Primary", "Continue anyway"),
                     secondaryText: LocalizedString("Dialog_GameNotFound_Secondary", "Cancel"),
                     severity: GI_Subtitles.Views.DialogSeverity.Warn,
@@ -2807,7 +2771,8 @@ namespace GI_Subtitles.Views
 
                 if (bypass)
                 {
-                    _gameGateBypassedThisSession = true;
+                    _playbackWindow = new();
+                    Services.Detection.PlaybackWindow.Remember(profile.GameId, today);
                     Logger.Log.Info($"TryGateGameRunning: user granted bypass for '{gameKey}' (cloud gaming / advanced setup).");
                     return true;
                 }
@@ -2864,11 +2829,13 @@ namespace GI_Subtitles.Views
 
         private void EndReadingSession(string why)
         {
+            ReleaseMagnifier();
             try { Services.Diagnostics.PcCheck.Default.EndSession(why); }
             catch (Exception ex) { Logger.Log.Warn($"Reading summary skipped: {ex.Message}"); }
             LearnRowWidths();
             Services.Diagnostics.PlayerReportSender.Default.SubtitlesStopped();
             EndSessionForAfterPlay();
+            _playbackWindow = null;
         }
 
         // Loading the Genshin graph takes 1.9–2.5 s. Warm it off the UI thread only during translation.
@@ -2974,10 +2941,10 @@ namespace GI_Subtitles.Views
                 double height = (!double.IsNaN(this.Height) && this.Height > 0 ? this.Height : this.ActualHeight) - 2 * _shadeRoom;
                 double panelScale = PanelScale;
                 overlayRect = new System.Windows.Rect(
-                    this.Left * panelScale,
-                    (this.Top + _shadeRoom) * panelScale,
-                    width * panelScale,
-                    height * panelScale);
+                    (Left + (_fitPlace?.X ?? 0)) * panelScale,
+                    (Top + (_fitPlace?.Y ?? _shadeRoom)) * panelScale,
+                    (_fitPlace?.Width ?? width) * panelScale,
+                    (_fitPlace?.Height ?? height) * panelScale);
                 projected = false;
             }
             else
@@ -2997,6 +2964,7 @@ namespace GI_Subtitles.Views
         internal void NotifyRegionChanged()
         {
             _overlapOverrideAccepted = false;
+            PanelPutDown();
         }
 
         // Warn after an edit so the player can fix overlap before the next start.
@@ -3121,8 +3089,7 @@ namespace GI_Subtitles.Views
         private bool _placeholderActive;
         private string _readyPlaceholderText;
 
-        // Masking prevents feedback but can erase game text too.
-        // While stopped, warn only after a player edit.
+        // Only a deliberate drop, or a line with no clear place on the screen, can pause translation and show the drag warning.
         private void CheckRuntimeOverlapAndApply(bool byPlayer = false)
         {
             try
@@ -3141,7 +3108,8 @@ namespace GI_Subtitles.Views
                 var check = EvaluateOverlayRegionOverlap();
                 if (check.HasOverlap)
                 {
-                    if (byPlayer || _inRuntimeOverlapDragMode || OCRTimer.IsEnabled) EnterRuntimeOverlapState(check);
+                    if (_manualDrop || _inRuntimeOverlapDragMode || OCRTimer.IsEnabled && !MoveClearOfDialogue(check.OverlayRect))
+                        EnterRuntimeOverlapState(check);
                 }
                 else
                 {
@@ -3523,12 +3491,42 @@ namespace GI_Subtitles.Views
             return ItemGlossary.ForWindow(processName, title.ToString());
         }
 
+        // Both shortcuts freeze the picture before the picker can run a nested message loop.
+        private Bitmap QuickSnapshot(Rectangle area)
+        {
+            if (PanelProvenOutOfReads && DialogueReader is { } reader &&
+                (reader is DxgiScreenCapture { IsAvailable: true } dxgi && dxgi.OutputBounds.Contains(area) ||
+                 reader is MagnifierScreenCapture && (area == _checkedAreas.Main || area == _checkedAreas.Other)))
+            {
+                var shot = reader.CaptureRegion(area.X, area.Y, area.Width, area.Height);
+                if (shot != null && PanelProvenOutOfReads) return shot;
+                shot?.Dispose();
+            }
+
+            // ReadCheck explicitly requires the plain screen copy to see the panel.
+            // Hide just this HWND without activation or changing the player's z-order.
+            const int keep = TopmostNoActivate | 0x0004, hide = 0x0080, show = 0x0040;
+            var handle = _mainWindowHandle;
+            bool visible = IsVisible && Opacity > 0 && handle != IntPtr.Zero;
+            if (visible && SetWindowPos(handle, 0, 0, 0, 0, 0, keep | hide) == 0) return null;
+            try
+            {
+                // The first frame may have been composed before the window went.
+                if (visible && (DwmFlush() < 0 || DwmFlush() < 0)) return null;
+                return CaptureRegion(area.X, area.Y, area.Width, area.Height);
+            }
+            finally
+            {
+                if (visible) SetWindowPos(handle, 0, 0, 0, 0, 0, keep | show);
+            }
+        }
+
         /// <summary>Capture the tooltip as the player saw it before moving the mouse to draw the selection.</summary>
-        private static Bitmap PickQuickTranslateFrame(IntPtr foreground, out System.Drawing.Rectangle selection)
+        private Bitmap PickQuickTranslateFrame(IntPtr foreground, out System.Drawing.Rectangle selection)
         {
             try
             {
-                var rect = Screenshot.Screenshot.PickSnapshot(out var pixels, out var origin);
+                var rect = Screenshot.Screenshot.PickSnapshot(out var pixels, out var origin, QuickSnapshot);
                 return QuickTranslateArea.TryFromPicker(rect, out selection)
                     ? QuickTranslateArea.Crop(pixels, origin, selection) : null;
             }
@@ -3556,18 +3554,20 @@ namespace GI_Subtitles.Views
                 // and never use another game's pack or cards.
                 // While a game switch waits for a restart, the loaded game still has its subtitles.
                 if (glossary == null && data?.LoadedMatcherReady != true && !TryGateMatcherReady()) return;
-                var masks = OverlayAreasForOneOffRead();
+                var masks = _overlayAreaHistory.WithRecent(OverlayScreenAreas(withoutPanel: true),
+                    Environment.TickCount64, withoutPanel: true);
                 System.Drawing.Rectangle selection;
+                QuickTranslateArea.PendingPick pendingPick = null;
                 if (repeat && QuickTranslateArea.TryLoad(out selection, glossary?.GameId))
                 {
-                    target = CaptureRegion(selection.X, selection.Y, selection.Width, selection.Height);
+                    target = QuickSnapshot(selection);
                     if (target == null) return;
                 }
                 else
                 {
                     target = PickQuickTranslateFrame(foreground, out selection);
                     if (target == null) return;
-                    QuickTranslateArea.Save(selection, glossary?.GameId);
+                    pendingPick = new(selection, glossary?.GameId);
                 }
 
                 // Mask the panels visible at the time of capture,
@@ -3587,6 +3587,7 @@ namespace GI_Subtitles.Views
                 target = null;
                 var (segments, lines) = await Task.Run(() => RecognizeQuickTranslate(engine, matcher, layers, mat, bitmap, glossary));
 
+                pendingPick?.RememberIfRead(lines.Count);
                 ShowQuickTranslatePopup(segments, selection, glossary?.Name);
                 if (glossary == null) CountQuickTranslation(repeat);
                 if (glossary == null && lines.Count > 0) _ = AttachCharacterOverviewAsync(_quickTranslatePopup, lines);
@@ -3811,6 +3812,7 @@ namespace GI_Subtitles.Views
         private async void TriggerOcrAsync(
             Mat frameToProcess, Bitmap target, Mat binaryBaseline, bool gameInFront)
         {
+            IntPtr readWindow = gameInFront ? _foregroundWindow : IntPtr.Zero;
             _isOcrRunning = true;
             _lineClock.ReadStarted(known: binaryBaseline != null);
             int pipelineGeneration = Volatile.Read(ref _ocrPipelineGeneration);
@@ -4016,12 +4018,24 @@ namespace GI_Subtitles.Views
                                 NotePcCheck(Services.Diagnostics.PcCheck.Default.RecordRead(readMs, detectedText.Length > 1));
                             }
 
+                            // Not over and over: a bright scene moving behind one line looks the same.
+                            if (!readFailed && binaryBaseline != null && _lateReads < 2 &&
+                                (readWindow != IntPtr.Zero && GetForegroundWindow() != readWindow ||
+                                 detectedText.Length > 1 && OcrReadEvidence.Replaced(binaryBaseline, _lastBinaryFrame, detectedTextLayout?.DialogueBlocks)))
+                            {
+                                _lateReads++;
+                                _lineClock.ReadFailed();
+                                return;
+                            }
+                            _lateReads = 0;
+
                             _rejectedLocalDialogue = rejectedLocalDialogue;
                             ocrText = detectedText;
                             if (readFailed) _lineClock.ReadFailed();
                             else
                             {
-                                (_readAwaitingOutcome, _readFromGame) = (true, gameInFront);
+                                // Until a line of the game shows which window it is, the words may be a private chat's.
+                                (_readAwaitingOutcome, _readFromGame, _readWindow) = (true, gameInFront && _playbackWindow is not { Handle: 0 }, readWindow);
                                 _lineClock.ReadFinished(detectedText);
                             }
                             _detectedNpcName = NamesOnScreen().Speaker(detectedNpcName, detectedText);
@@ -4064,7 +4078,6 @@ namespace GI_Subtitles.Views
                             else
                             {
                                 Interlocked.Exchange(ref _consecutiveEmptyOcrFrames, 0);
-                                if (binaryBaseline != null) _areaTurn.ReadLine(); // Ctrl+1 always reads the first area
                                 _emptyOcrRetryAttempts = 0;
                                 commitBaseline = true;
                             }
@@ -4147,9 +4160,6 @@ namespace GI_Subtitles.Views
             }
         }
 
-        private Mat PreprocessToBinary(Mat src)
-            => GI_Subtitles.Services.OCR.ImageProcessor.PreprocessToBinary(src);
-
         private void Window_MouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.LeftButton != MouseButtonState.Pressed)
@@ -4187,14 +4197,21 @@ namespace GI_Subtitles.Views
                 // Pad and Top are in DIPs.
                 // Convert the region's screen pixels before subtracting.
                 double scale = PanelScale;
-                int newPadV = OverlayPlacement.PadFor(this.Top + _shadeRoom, (this.ActualHeight > 0 ? this.ActualHeight : this.Height) - 2 * _shadeRoom,
-                    regionY / scale, _referenceWindowHeight);
+                double top = Top + _shadeRoom, height = (ActualHeight > 0 ? ActualHeight : Height) - 2 * _shadeRoom;
+                double left = Left;
+                if (_fitPlace is { } card)
+                {
+                    top = Top + card.Top - OverlayStyle.WindowMargin;
+                    height = card.Height + 2 * OverlayStyle.WindowMargin;
+                    left += card.Left + (card.Width - Width) / 2;
+                }
+                int newPadV = OverlayPlacement.PadFor(top, height, regionY / scale, _referenceWindowHeight);
 
                 // Use the same centre as layout (game window in automatic mode,
                 // monitor otherwise) to prevent a jump.
                 int newPadH = Config.GetPadHorizontal(0);
                 if (PanelScreen() is var (_, screenScale, centre))
-                    newPadH = OverlayPlacement.HorizontalPadFor(this.Left, centre, regionW / screenScale + 200);
+                    newPadH = OverlayPlacement.HorizontalPadFor(left, centre, regionW / screenScale + 2 * StageSide);
 
                 Config.Set("Pad", new int[] { newPadV, newPadH });
                 Logger.Log.Info($"Overlay drag: saved new Pad = [{newPadV},{newPadH}] (top={this.Top}, left={this.Left}).");
@@ -4222,7 +4239,12 @@ namespace GI_Subtitles.Views
                 return new IntPtr(MA_NOACTIVATE);
             }
             if (msg == WM_NCHITTEST) LetClicksThrough(new System.Drawing.Point((short)(long)lParam, (short)((long)lParam >> 16)));
-            if (msg == WM_DISPLAYCHANGE || (msg == WM_POWERBROADCAST && wParam == PBT_APMRESUMEAUTOMATIC)) RetryFastCapture();
+            if (msg == WM_DISPLAYCHANGE || (msg == WM_POWERBROADCAST && wParam == PBT_APMRESUMEAUTOMATIC))
+            {
+                RetryFastCapture();
+                ResetPanelReader();
+            }
+            if (msg == 0x02E0 /* WM_DPICHANGED */ && _magnifierHelper != null) ResetPanelReader();
             if (msg == WM_HOTKEY)
             {
                 if (IsStaleScopedHotkey(wParam.ToInt32()))
@@ -4449,9 +4471,8 @@ namespace GI_Subtitles.Views
 
         private bool _missingPackWarned;
 
-        // Cloud players may have no local game process.
-        // Never persist the bypass across launches.
-        private bool _gameGateBypassedThisSession;
+        private Services.Detection.PlaybackWindow _playbackWindow;
+        private bool _gameGateBypassedThisSession => _playbackWindow != null && OCRTimer.IsEnabled;
         private readonly HashSet<uint> _knownGameProcessIds = new HashSet<uint>();
 
         // Consent covers only the current overlap. Changing either rectangle invalidates it.
@@ -4782,6 +4803,8 @@ namespace GI_Subtitles.Views
         // Other overlays still request capture exclusion.
         internal void ApplyCaptureVisibility()
         {
+            ResetPanelReader();
+            _manualDrop = false;
             ApplyWindowsHiding();
             ApplyDuplicationExclusion();
             SettlePanel();
@@ -4807,16 +4830,16 @@ namespace GI_Subtitles.Views
             Logger.Log.Info($"Subtitles in recordings: {CaptureVisibility.Status(show, answer)} (setting {(show ? "on" : "off")}, Windows: {answer}).");
         }
 
-        // Only DXGI with confirmed exclusion can omit the mask. GDI makes no such guarantee.
+        // Even when the panel is proven absent, keep masking the other windows.
         private bool OverlayCanBeInFrame =>
             // Over game text, only a successful read check can exempt the panel from masking.
             _readProof.Wanted
-            || CaptureVisibility.MasksOverlay(_showInRecordings, _windowsHideAnswer, _captureBackend is DxgiScreenCapture)
+            || CaptureVisibility.MasksOverlay(_showInRecordings, _windowsHideAnswer, DialogueReader is DxgiScreenCapture)
             || Environment.TickCount64 < _maskWhileHidingSettlesUntil;
 
         private bool ChatCanBeInFrame(bool throughCaptureBackend) =>
             _chatPanel?.HasVisibleHost == true &&
-            (_playerChat?.CanBeInFrame(throughCaptureBackend && _captureBackend is DxgiScreenCapture) ?? true);
+            (_playerChat?.CanBeInFrame(throughCaptureBackend && DialogueReader is DxgiScreenCapture) ?? true);
 
         private void AddChatAreas(List<System.Drawing.Rectangle> areas, bool throughCaptureBackend)
         {
@@ -4850,7 +4873,8 @@ namespace GI_Subtitles.Views
             return areas;
         }
 
-        internal CaptureStatus CaptureStatus => CaptureVisibility.Status(_showInRecordings, _windowsHideAnswer);
+        internal CaptureStatus CaptureStatus => _showInRecordings && _outOfDuplication
+            ? CaptureStatus.HiddenWindowsRefused : CaptureVisibility.Status(_showInRecordings, _windowsHideAnswer);
 
         private void SetClickThrough(bool enable)
         {

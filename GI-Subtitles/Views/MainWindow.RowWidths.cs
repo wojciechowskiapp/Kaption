@@ -10,7 +10,7 @@ namespace GI_Subtitles.Views
     {
         private PaddleOCREngine _widthsEngine;
         private Queue<int> _widthsLeft = new();
-        private Task<bool> _widthBuild = Task.FromResult(true);
+        private Task _widthBuild = Task.CompletedTask;
 
         // From the capture tick, so only while translation runs with the game in front. One width at a time,
         // and only when no read is due: the picture is the one already read, or an empty read asked for a pause.
@@ -25,10 +25,11 @@ namespace GI_Subtitles.Views
                 _widthsEngine = engine;
                 _widthsLeft = new Queue<int>(RowWidths.For(Game));
             }
-            else if (!_widthBuild.IsCompletedSuccessfully || !_widthBuild.Result) _widthsLeft.Clear(); // no memory: the dialogue asks for the widths it meets
-            if (_widthsLeft.Count == 0) return;
-            int width = _widthsLeft.Dequeue();
-            _widthBuild = Task.Run(() => engine.PrepareWidth(width));
+            if (engine is not { IsUsingGpu: true, IsDisposed: false }) return;
+            if (_widthsLeft.TryDequeue(out int width))
+                _widthBuild = Task.Run(() => engine.PrepareWidth(width));
+            else if (engine.HasPendingWidth)
+                _widthBuild = Task.Run(engine.PrepareNextWidth);
         }
 
         private void LearnRowWidths()

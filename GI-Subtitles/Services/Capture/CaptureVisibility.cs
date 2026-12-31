@@ -1,3 +1,4 @@
+using System.Drawing;
 using GI_Subtitles.Core.Config;
 
 namespace GI_Subtitles.Services.Capture
@@ -33,6 +34,9 @@ namespace GI_Subtitles.Services.Capture
         Unsure,
     }
 
+    /// <summary>What one tick does about the reader that leaves the subtitles out.</summary>
+    internal enum PanelReaderStep { Read, Wait, Check }
+
     public static class CaptureVisibility
     {
         public const string ShowInRecordingsKey = "ShowInRecordings";
@@ -43,19 +47,28 @@ namespace GI_Subtitles.Services.Capture
         /// </summary>
         public static bool LeavesOutOfDuplication(bool onText, bool showInRecordings) => onText && !showInRecordings;
 
+        internal static bool NeedsMagnifier(bool onText, bool showInRecordings, Rectangle? output, Rectangle dialogue, bool exclusionFailed) =>
+            onText && (showInRecordings || exclusionFailed || output is not { } screen || !screen.Contains(dialogue));
+
         /// <summary>
-        /// Subtitles on the dialogue are a fault only once they are read as dialogue. Nothing is read while the app is stopped
-        /// or while the check is still to give its answer.
+        /// Subtitles clear of the text cost nothing: the usual reader goes on, and a filtered one that has passed stays for the next long line.
         /// </summary>
-        public static bool OverlapIntended(bool showInRecordings, bool reading, bool undecided, bool proven) =>
-            !showInRecordings && (!reading || undecided || proven);
+        internal static PanelReaderStep NextReaderStep(bool filtered, bool ready, bool proven, bool touches, bool due, bool undecided)
+        {
+            if (filtered && !touches && !proven) return PanelReaderStep.Read;
+            if (!due) return undecided && touches ? PanelReaderStep.Wait : PanelReaderStep.Read;
+            return filtered && !ready ? PanelReaderStep.Wait : PanelReaderStep.Check;
+        }
+
+        public static bool OverlapIntended(bool reading, bool undecided, bool proven) => !reading || undecided || proven;
 
         public static OnTextRefusal WhyNotOnText(bool showInRecordings, OverlayReadState state, bool undecided, bool otherScreen, bool otherReader)
         {
-            if (showInRecordings) return OnTextRefusal.Recordings;
             if (undecided || state == OverlayReadState.OutOfFrame) return OnTextRefusal.None;
-            if (state == OverlayReadState.Unknown) return OnTextRefusal.Unsure;
-            return otherScreen ? OnTextRefusal.OtherScreen : otherReader ? OnTextRefusal.OtherReader : OnTextRefusal.SeesItself;
+            if (otherScreen) return OnTextRefusal.OtherScreen;
+            if (otherReader) return OnTextRefusal.OtherReader;
+            if (showInRecordings) return OnTextRefusal.Recordings;
+            return state == OverlayReadState.Unknown ? OnTextRefusal.Unsure : OnTextRefusal.SeesItself;
         }
 
         public const bool DefaultShowInRecordings = false;

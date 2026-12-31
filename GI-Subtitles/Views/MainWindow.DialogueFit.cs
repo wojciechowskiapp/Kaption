@@ -17,10 +17,13 @@ namespace GI_Subtitles.Views
     // The panel in the game's own line: it takes that line's place until the player moves it, and keeps still from line to line.
     public partial class MainWindow
     {
-        // While the scene behind the panel changes, its colours follow it eight times a second.
+        // The soft backdrop outside an identified line can follow slowly.
         private const int MovingSceneEveryMs = 90, SceneEveryMs = 200, HiddenSceneEveryMs = 1000;
+        private const int FastTickMs = 60, PatchLivesMs = 3 * FastTickMs; // one skipped capture and a late one
 
         private DialogueSpot _spot = NewSpot();
+        private string _letterKey;
+        private DialogueSize _letters;
         private DetectedTextResult _lineRead; // the read _spot took in last, and the line it was read as
         private string _lineReadAs;
         private string _shownEnglish;
@@ -28,11 +31,14 @@ namespace GI_Subtitles.Views
         private bool _onGameLine;
         private (bool OnDialogue, int Vertical, int Horizontal, int AreaWidth, int AreaHeight) _onGameLinePad;
         private (string English, string Text, OverlayStyle Style, double Row, double Own, double Widest) _wrappedFor; // the line whose words are placed already
-        private (double Size, double Width, int Rows) _wrap;
-        private Vector? _fitPlace; // the window's corner from the read area's corner, in DIPs
+        private (double Size, double Width) _wrap;
+        private Rect? _fitPlace; // the card in the stationary window, in DIPs
         private readonly byte[] _scene = new byte[SceneBackdrop.Bytes];
         private long _sceneReadAt;
         private bool _sceneMoves;
+        private ScenePatch _patch;
+        private long _patchAt;
+        private System.Windows.Threading.DispatcherTimer _expirePatch;
 
         /// <summary>The player keeps the translation on the dialogue, and nothing says that this PC cannot. Otherwise it stays in the player's own place.</summary>
         private bool TakesGameLine => _overlayStyle.OnDialogue && WhyNotOnText == OnTextRefusal.None;
@@ -49,8 +55,12 @@ namespace GI_Subtitles.Views
 
         private void ForgetGameLine()
         {
+            _expirePatch?.Stop();
+            _patch = null;
+            SubtitleBackground.SetBody(null, 1);
             _lineRead = null;
             _shownEnglish = null;
+            _letters?.Finish(_spot.FinishedRowHeight);
             _spot = NewSpot();
             _wrappedFor = default;
             _fitPlace = null;
@@ -62,7 +72,33 @@ namespace GI_Subtitles.Views
             if (_lastDetectedText is not { } read || !_readInFirstArea || string.IsNullOrEmpty(_shownEnglish)) return false;
             if (ReferenceEquals(read, _lineRead) && _shownEnglish == _lineReadAs) return false;
             (_lineRead, _lineReadAs) = (read, _shownEnglish);
-            return _spot.Take(read, _shownEnglish, Convert.ToInt32(notify.Region[2]));
+            string previous = _spot.English;
+            double finished = _spot.FinishedRowHeight;
+            bool moved = _spot.Take(read, _shownEnglish, Convert.ToInt32(notify.Region[2]));
+            if (_spot.English != previous) SizeForNextLine(finished);
+            if (_fitPlace != null && _spot.Known) SubtitleBackground.SetBody(_spot, PanelScale);
+            return moved;
+        }
+
+        private void SizeForNextLine(double previous)
+        {
+            string game = AreaProfile().GameId;
+            var client = _areaMode == DialogueAreaMode.Exact ? null : _areaClient;
+            var frame = client ?? (PanelScreen()?.Screen ?? Core.Monitors.Screen.PrimaryScreen).Bounds;
+            string key = $"Overlay.DialogueRow.{game}.{frame.Width}x{frame.Height}.{notify.Region[2]}x{notify.Region[3]}";
+            if (key != _letterKey)
+            {
+                _letterKey = key;
+                double share = GameRegistry.Current.Find(game)?.Desktop?.Dialogue?.RowHeight ?? 0;
+                double initial = DialogueAreaPlacement.Band(frame).Height * (share > 0 ? share : .035);
+                // Only the screen is known. The picture on it can be smaller, such as a video in a browser.
+                if (client == null && _spot.Known && _spot.RowHeight < initial * .85) initial = _spot.RowHeight;
+                double saved = Config.Get(key, initial);
+                _letters = new(saved >= initial / 2 && saved <= initial * 2 ? saved : initial);
+                return;
+            }
+            _letters.Finish(previous);
+            if (_letters.StartLine(_spot.FinishedRowHeight)) Config.SetDeferred(key, _letters.RowHeight);
         }
 
         private void FollowGameLine()
@@ -78,58 +114,67 @@ namespace GI_Subtitles.Views
             return _onGameLine || TakesGameLine;
         }
 
-        /// <summary>Lays the panel over the game's line. Null when the player put it beside that line, or when none was read yet.</summary>
-        private (double Left, double Top, double Height, bool Clipped)? FitToGameLine(Rect panelPixels, SubtitleLayoutParams p)
+        private const double StageSide = 100;
+
+        // A layered window moves before WPF paints its new content. Keep its origin and size independent of the line.
+        private Rect DialogueStage(SubtitleLayoutParams p)
+        {
+            double top = p.CaptureRegion[1] / p.Scale - SubtitleCard.ShadeY;
+            double height = Math.Min(p.ScreenBounds.Bottom - top, p.CaptureRegion[3] / p.Scale + p.ScreenBounds.Height * .15);
+            return new Rect(p.CaptureRegion[0] / p.Scale - StageSide, top, Width, Math.Max(1, height));
+        }
+
+        private Rect? FitToGameLine(Rect panelPixels, SubtitleLayoutParams p)
         {
             TakeGameLine();
-            // A word pair stands in for no line: the player reads the English one.
             if (_learnMode == LearnMode.Words || !_spot.Known || !_readInFirstArea || _placeholderActive || string.IsNullOrEmpty(p.Text)) return null;
 
             double scale = p.Scale;
-            double X(double inArea) => (p.CaptureRegion[0] + inArea) / scale;
-            double Y(double inArea) => (p.CaptureRegion[1] + inArea) / scale;
-            double row = _spot.RowHeight / scale, first = Y(_spot.FirstRow), centre = X(_spot.Centre);
+            double row = _spot.RowHeight / scale, first = (p.CaptureRegion[1] + _spot.FirstRow) / scale;
             var line = GameLine(p.CaptureRegion, scale);
-            var panel = new Rect(panelPixels.X / scale, panelPixels.Y / scale, panelPixels.Width / scale, panelPixels.Height / scale);
-            _onGameLine |= DialogueFit.LiesOn(panel, line, row);
+            if (!panelPixels.IsEmpty)
+            {
+                var panel = new Rect(panelPixels.X / scale, panelPixels.Y / scale, panelPixels.Width / scale, panelPixels.Height / scale);
+                _onGameLine |= DialogueFit.LiesOn(panel, line, row);
+            }
             if (!_onGameLine && !TakesGameLine) return null;
 
+            var stage = DialogueStage(p);
             var inner = _overlayStyle.Padding;
             double sides = inner.Left + inner.Right;
             p.Header = SubtitleBackground.WordText.Text;
-            // The game types on and its line grows, but the words of the translation stay where they are.
             double room = p.CaptureRegion[2] / scale * DialogueFit.WidestShare;
-            if (_spot.NameBeside) room = X(0) + room - line.Left - sides;
-            double widest = Math.Min(Width - sides, room);
-            var asked = (_shownEnglish, p.Text, _overlayStyle, row, p.FontSize, widest);
+            if (_spot.NameBeside) room -= _spot.Left / scale + sides;
+            double widest = Math.Max(1, Math.Min(Width - sides, room));
+            double letterRow = _letters.RowHeight / scale;
+            var asked = (_shownEnglish, p.Text, _overlayStyle, letterRow, p.FontSize, widest);
             if (asked != _wrappedFor)
             {
-                var (size, width) = DialogueFit.Choose(line.Width, _spot.Rows, row, p.FontSize, widest, (s, w) => MeasurePanelAt(s, w, p));
-                _wrap = (size, width, _spot.Rows);
-                _wrappedFor = _spot.English == _shownEnglish ? asked : default; // until this line is read, the place is the last one's
+                _wrap = DialogueFit.Choose(line.Width, _spot.Rows, letterRow, p.FontSize, widest, (s, w) => MeasurePanelAt(s, w, p));
+                _wrappedFor = asked;
             }
-            (p.FontSize, p.MaxWidth, int rows) = _wrap;
-            p.MaxHeight = 0;
-            p.RoomForPanel = p.ScreenBounds.Bottom - line.Top;
-            p.PreferredMaxLines = Math.Max(p.PreferredMaxLines, rows + 1);
-            var layout = _layoutEngine.CalculateLayout(p);
-            SubtitleBackground.SetTextSize(layout.EffectiveFontSize);
-            SubtitleText.MaxTextWidth = HeaderText.MaxTextWidth = layout.EffectiveMaxTextWidth;
+            SubtitleBackground.SetTextSize(_wrap.Size);
+            SubtitleText.MaxTextWidth = HeaderText.MaxTextWidth = _wrap.Width;
             double letters = SubtitleBackground.LineHeight(p.PixelsPerDip);
-
-            // The first row stands on the game's first row. Upwards the panel ends before the speaker's name.
-            double ceiling = Y(_spot.Ceiling), top = Math.Max(ceiling + 1, Math.Min(first - Math.Max(row, letters) / 2 - 3, Y(_spot.Top)));
-            SubtitleBackground.StandInTheGamesLine(Math.Max(0, first - letters / 2 - top), top - ceiling, _spot.NameBeside);
-            SubtitleBackground.MinWidth = line.Width + sides;
-            // At the end of the screen the panel gets lower. It must not move up over the name.
-            SubtitleBackground.MinHeight = Math.Min(line.Bottom + 4, p.ScreenBounds.Bottom - OverlayStyle.WindowMargin) - top;
-            double margins = 2 * OverlayStyle.WindowMargin;
-            var measured = SubtitleBackground.MeasureNow(Width);
-            double height = Math.Max(Math.Min(measured.Height + margins, layout.Height), SubtitleBackground.MinHeight + margins);
-            // A name before the line stays visible: the panel starts where the line starts, however long the translation is.
-            if (_spot.NameBeside) centre = line.Left + measured.Width / 2;
+            double ceiling = (p.CaptureRegion[1] + _spot.Ceiling) / scale;
+            double top = Math.Max(ceiling, (p.CaptureRegion[1] + _spot.Top) / scale);
+            double textTop = first - Math.Min(letters / 2, row * .4);
+            SubtitleBackground.StandInTheGamesLine(textTop - top, top - ceiling, _spot.NameBeside);
             SubtitleBackground.GrowsUpward = false;
-            return (centre - Width / 2, top - OverlayStyle.WindowMargin, height, layout.TextClipped);
+            SubtitleBackground.MinWidth = Math.Min(Width, line.Width + sides);
+            SubtitleBackground.MinHeight = Math.Max(0, Math.Min(line.Bottom + 4, p.ScreenBounds.Bottom) - top);
+            var size = SubtitleBackground.MeasureNow(Width);
+            double left = _spot.NameBeside ? line.Left : line.Left + (line.Width - size.Width) / 2;
+            if (top + size.Height > stage.Bottom) Services.Diagnostics.RunStats.Default.LineClipped(p.Text);
+            _spot.RememberExtent((left + size.Width) * scale - p.CaptureRegion[0], (top + size.Height) * scale - p.CaptureRegion[1]);
+            _fitPlace = new Rect(left - stage.Left, top - stage.Top, size.Width, size.Height);
+            SubtitleBackground.HorizontalAlignment = HorizontalAlignment.Left;
+            SubtitleBackground.VerticalAlignment = VerticalAlignment.Top;
+            SubtitleBackground.RenderTransform = new System.Windows.Media.TranslateTransform(left - stage.Left, top - stage.Top);
+            SubtitleBackground.SceneFrame = new Rect(p.CaptureRegion[0] / scale - left, p.CaptureRegion[1] / scale - top,
+                p.CaptureRegion[2] / scale, p.CaptureRegion[3] / scale);
+            SubtitleBackground.SetBody(_spot, scale);
+            return stage;
         }
 
         private Rect GameLine(int[] area, double scale)
@@ -142,29 +187,86 @@ namespace GI_Subtitles.Views
         /// <summary>The panel was dropped on the game's line, or in the read area while no line is known yet.</summary>
         private bool DroppedOnTheDialogue()
         {
-            if (_showInRecordings || !HasConfiguredRegion()) return false;
+            if (!HasConfiguredRegion()) return false;
             var area = notify.Region.Take(4).Select(v => Convert.ToInt32(v)).ToArray();
             double scale = PanelScale;
             var size = SubtitleBackground.MeasureNow(Width);
-            var panel = new Rect(Left + (Width - size.Width) / 2, Top + (Height - size.Height) / 2, size.Width, size.Height);
+            var panel = _fitPlace ?? new Rect((Width - size.Width) / 2, (Height - size.Height) / 2, size.Width, size.Height);
+            panel.Offset(Left, Top);
             return _spot.Known && _readInFirstArea
                 ? DialogueFit.LiesOn(panel, GameLine(area, scale), _spot.RowHeight / scale)
                 : panel.IntersectsWith(new Rect(area[0] / scale, area[1] / scale, area[2] / scale, area[3] / scale));
         }
 
+        private void FollowLetters(Mat frame, long capturedAt)
+        {
+            // With fast reads the next capture still fits the lifetime of this patch. Never skip a new row or a late tick.
+            if (SubtitleBackground.ShowingPatch && !_spot.Typing && OCRTimer.Interval.TotalMilliseconds <= FastTickMs &&
+                capturedAt - _patchAt <= FastTickMs + 5) return;
+            _patch ??= new ScenePatch();
+            bool changed = _patch.Read(frame, _spot);
+            if (_sceneReadAt == 0 || _patch.Picture == null && changed)
+            {
+                SceneBackdrop.Read(frame, new(0, 0, frame.Width, frame.Height), _spot.RowHeight / 6, .1, _scene);
+                SubtitleBackground.ShowScene(_scene);
+                _sceneReadAt = capturedAt;
+            }
+            _expirePatch?.Stop();
+            long remaining = PatchLivesMs - (Environment.TickCount64 - capturedAt);
+            if (_patch.Picture == null || remaining <= 0)
+            {
+                SubtitleBackground.ShowPatch(null);
+                return;
+            }
+            _patchAt = capturedAt;
+            SubtitleBackground.ShowPatch(_patch);
+            // A capture can be late or belong to the second area. Do not retain an old camera position.
+            if (_expirePatch == null)
+            {
+                _expirePatch = new(System.Windows.Threading.DispatcherPriority.Render);
+                _expirePatch.Tick += (_, _) =>
+                {
+                    _expirePatch.Stop();
+                    SubtitleBackground.ShowPatch(null);
+                };
+            }
+            _expirePatch.Interval = TimeSpan.FromMilliseconds(remaining);
+            _expirePatch.Start();
+        }
+
         // Only a frame without the panel in it shows what is behind the panel. A hidden panel keeps up slowly, so the next line does not
         // come up in the colours of an old scene.
-        private void FollowScene(Mat frame, string[] region)
+        private void FollowScene(Mat frame, string[] region, long capturedAt)
         {
             long now = Environment.TickCount64;
-            if (!SubtitleBackground.CoversGameText || !PanelProvenOutOfReads || PresentationSource.FromVisual(this) == null
-                || now - _sceneReadAt < (!_subtitleVisible || !ShowText ? HiddenSceneEveryMs : _sceneMoves ? MovingSceneEveryMs : SceneEveryMs)) return;
-            var area = PanelScreenArea(this, SubtitleBackground);
-            area.Offset(-Convert.ToInt32(region[0]), -Convert.ToInt32(region[1]));
-            if (!area.IntersectsWith(new System.Drawing.Rectangle(0, 0, frame.Cols, frame.Rows))) return; // the other read area
-            _sceneReadAt = now;
+            if (!SubtitleBackground.CoversGameText || PresentationSource.FromVisual(this) == null) return;
+            if (!PanelProvenOutOfReads)
+            {
+                SubtitleBackground.ShowPatch(null);
+                return;
+            }
+            bool visible = _subtitleVisible && ShowText;
+            if (_fitPlace != null && visible && OCRTimer.Interval.TotalMilliseconds <= 120)
+            {
+                if (region == notify.Region) FollowLetters(frame, capturedAt);
+                return;
+            }
+            if (now - _sceneReadAt < (!visible ? HiddenSceneEveryMs : _sceneMoves ? MovingSceneEveryMs : SceneEveryMs)) return;
+            var sample = new System.Drawing.Rectangle(0, 0, frame.Cols, frame.Rows);
             double scale = PanelScale;
-            SceneBackdrop.Read(frame, SubtitleBackground.SceneArea(area, scale), _spot.Known ? _spot.RowHeight / 6 : 5 * scale, SubtitleBackground.BrightestScene, _scene);
+            if (_fitPlace != null)
+            {
+                if (region != notify.Region) return;
+            }
+            else
+            {
+                var area = PanelScreenArea(this, SubtitleBackground);
+                area.Offset(-Convert.ToInt32(region[0]), -Convert.ToInt32(region[1]));
+                if (!area.IntersectsWith(sample)) return;
+                sample = SubtitleBackground.SceneArea(area, scale);
+            }
+            _sceneReadAt = now;
+            SceneBackdrop.Read(frame, sample, _spot.Known ? _spot.RowHeight / 6 : 5 * scale, SubtitleBackground.BrightestScene, _scene);
             _sceneMoves = SubtitleBackground.ShowScene(_scene);
         }
     }

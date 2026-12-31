@@ -57,6 +57,7 @@ namespace GI_Subtitles.Services.Games
     public sealed class GameDialogueRect : GameRect
     {
         public GameRect Text { get; set; }
+        public double RowHeight { get; set; }
     }
 
     /// <summary>Per-game OCR pacing; null keeps the global default (GameOcrTuning).</summary>

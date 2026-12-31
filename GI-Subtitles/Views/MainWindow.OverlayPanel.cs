@@ -172,7 +172,8 @@ namespace GI_Subtitles.Views
         {
             if (_dragging) return true;
             bool over = false, takes = false;
-            if (SubtitleBackground.CoversGameText && _subtitleVisible && !_placeholderActive && PresentationSource.FromVisual(this) != null)
+            if (SubtitleBackground.CoversGameText && SubtitleBackground.IsVisible && SubtitleBackground.Opacity > 0 &&
+                !_placeholderActive && PresentationSource.FromVisual(this) != null)
             {
                 var panel = PanelScreenArea(this, SubtitleBackground);
                 over = SubtitleBackground.SceneArea(panel, VisualTreeHelper.GetDpi(this).DpiScaleX).Contains(cursor);
@@ -226,15 +227,15 @@ namespace GI_Subtitles.Views
         {
             if (moved)
             {
-                // A nudge within the game's line keeps the player's own place for later. A move while the dialogue is refused says nothing about it.
+                // A nudge within the game's line keeps the player's own place for later. Dragging off the line always ends the check.
                 bool onDialogue = DroppedOnTheDialogue();
                 if (!onDialogue || _fitPlace == null) PersistManualPadAfterDrag();
-                if (_learnMode != Services.Translation.LearnMode.Words && onDialogue != _overlayStyle.OnDialogue && (onDialogue || WhyNotOnText == OnTextRefusal.None))
+                if (_learnMode != Services.Translation.LearnMode.Words && onDialogue != _overlayStyle.OnDialogue)
                 {
                     Config.Set(OverlayStyle.OnDialogueKey, onDialogue);
                     _overlayStyle = _overlayStyle with { OnDialogue = onDialogue };
                 }
-                PanelPutDown();
+                PanelPutDown(manual: PanelTouchesReadArea());
             }
             UpdateWindowPosition();
             UpdateWindowHeightAndTopNow();

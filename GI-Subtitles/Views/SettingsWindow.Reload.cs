@@ -40,10 +40,23 @@ namespace GI_Subtitles.Views
                 ? TranslationReloadScope.PackAndDialogue
                 : TranslationReloadScope.Pack;
 
+        private TranslationReloadScope? _owedReload;
+
         // Requests from any thread during a reload share one follow-up build.
         internal Task ReloadTranslationAsync(TranslationReloadScope scope, string reason)
         {
             if (Dispatcher.HasShutdownStarted || !MatchesLoadedGame(Game)) return Task.CompletedTask;
+            lock (_reloader)
+            {
+                if (InputChangePending)
+                {
+                    // The running subtitles stay as they are. Back on their language they catch up.
+                    if (!(_owedReload >= scope)) _owedReload = scope;
+                    return Task.CompletedTask;
+                }
+                if (_owedReload > scope) scope = _owedReload.Value;
+                _owedReload = null;
+            }
             return _reloader.RequestAsync(scope, reason);
         }
 

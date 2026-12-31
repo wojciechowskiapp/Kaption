@@ -304,8 +304,7 @@ namespace GI_Test
                     var preview = (SubtitlePreview)window.FindName("LookPreview");
                     foreach (OverlayPreset preset in Enum.GetValues(typeof(OverlayPreset)))
                     {
-                        var look = OverlayStyle.Default.WithPreset(preset, preset == OverlayPreset.Cinema
-                            ? GI_Subtitles.Services.Rendering.SubtitleCard.ReferenceHeight(OverlayStyle.PresetValues(preset)) + 10 : 0);
+                        var look = OverlayStyle.Default.WithPreset(preset);
                         ApplyLook(window, look, "Genshin", LookFixture, L);
                         Layout(host, GuideWidth, GuideHeight + 200);
                         string name = $"look-{preset.ToString().ToLowerInvariant()}-{lang.Substring(0, 2)}-{palette.ToLowerInvariant()}.png";
@@ -331,16 +330,12 @@ namespace GI_Test
                     Assert.AreEqual(rect.Width * s, preview.PanelInFrame.Width, 0.5, "the panel is its real size times the frame's scale");
                     Assert.AreEqual((rect.Y - LookFixture.Frame.Y) * s, preview.PanelInFrame.Y, 0.5, "and where the app places it");
 
-                    // The arrow keys lead off the dialogue, where the subtitles stand by default.
                     ApplyLook(window, OverlayStyle.Default, "Genshin", LookFixture, L);
                     Layout(host, GuideWidth, GuideHeight + 200);
                     Assert.IsTrue(preview.Card.CoversGameText);
-                    bool? stays = null;
-                    void Told(int v, int h, bool onDialogue) => stays = onDialogue;
-                    preview.PositionChanged += Told;
+                    var onDialogue = preview.PanelInFrame;
                     preview.Step(-2, 0);
-                    preview.PositionChanged -= Told;
-                    Assert.AreEqual(false, stays, "one press is enough");
+                    Assert.AreEqual(onDialogue, preview.PanelInFrame, "only the placement choice takes it off the dialogue");
 
                     foreach (string game in new[] { "StarRail", "ZZZ" })
                     {
@@ -365,7 +360,7 @@ namespace GI_Test
                     ApplyLook(window, OverlayStyle.Default, "Genshin", LookFixture, L);
                     Layout(host, 980, 1300);
                     written.Add(SaveReview(Snapshot(host), $"look/look-narrow-pl-{palette.ToLowerInvariant()}.png"));
-                    Assert.IsTrue(((SubtitleTrueSize)window.FindName("LookTrueSize")).Card.ActualWidth > 300, "the 1:1 strip shows the panel at its size");
+                    Assert.IsTrue(((SubtitleTrueSize)window.FindName("LookTrueSize")).Card.ActualWidth > 300, "the text sample shows the panel");
                     Assert.AreEqual(true, ((System.Windows.Controls.RadioButton)window.FindName("PresetClassic")).IsChecked, "the default look is Klasyczny");
                 }
             });

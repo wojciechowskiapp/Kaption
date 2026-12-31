@@ -18,7 +18,7 @@ namespace GI_Subtitles.Views
         private readonly DialogueAreaFollow _areaFollow = new();
         // Cache the mode to avoid reading Config on every tick.
         private DialogueAreaMode _areaMode = DialogueAreaMode.Auto;
-        private bool _areaHandDecided;
+        private bool _areaHandDecided, _areaNeedsMark;
         private Rectangle? _areaClient;
         // Suspend reading until the game window changes enough to fit the frame.
         private Rectangle? _areaUnplaceable;
@@ -46,6 +46,7 @@ namespace GI_Subtitles.Views
             data.GetRegionAutoFillNote = DialogueAreaNote;
             data.GetAreaHold = () => _areaHold;
             data.DescribeDialogueAreaAtStop = DialogueAreaAtStop;
+            NoticeDesktopChange();
             Logger.Log.Info($"Dialogue area: {DialogueArea.Name(_areaMode)} at launch.");
         }
 
@@ -61,7 +62,14 @@ namespace GI_Subtitles.Views
         {
             try
             {
+                notify?.CloseRegionOverlayIfOpen();
                 _areaMode = c.Mode;
+                _areaNeedsMark = c.Origin == AreaOrigin.Lost;
+                if (c.Origin == AreaOrigin.Undone && !DialogueAreaStore.Usable(c.Region, _areaMonitors))
+                {
+                    DialogueAreaStore.FitScreens(_areaMonitors);
+                    return;
+                }
                 // A new array: FitDetectorToArea and the tick key on the reference.
                 if (notify != null) notify.Region = c.Region.Split(',');
                 RestoreFastCaptureFor(notify?.Region);
@@ -72,7 +80,7 @@ namespace GI_Subtitles.Views
                     _areaPlacementsThisRun++;
                     _areaUnplaceable = null;
                 }
-                if (c.Origin is AreaOrigin.Drawn or AreaOrigin.Typed or AreaOrigin.Chosen or AreaOrigin.Undone)
+                if (c.Origin is AreaOrigin.Drawn or AreaOrigin.Typed or AreaOrigin.Chosen or AreaOrigin.Undone or AreaOrigin.Returned)
                 {
                     _areaUnplaceable = null;
                     _areaHandDecided = false;
@@ -206,6 +214,20 @@ namespace GI_Subtitles.Views
             _areaUnplaceable = null;
             _areaFollow.Reset();
             _areaWatch.Forget();
+            string second = Config.Get(DialogueAreaStore.SecondKey, "");
+            if (!DialogueAreaStore.Usable(second, monitors)) second = "";
+            if (second != string.Join(",", notify.Region2 ?? []))
+            {
+                notify.CloseRegionOverlayIfOpen();
+                notify.Region2 = second.Split(',');
+                data?.UpdateDashboardRegionInfo();
+                ResetOcrPipelineState(clearImageCaches: true);
+                Logger.Log.Info($"Dialogue area: the second saved frame is {(second == "" ? "off, it fits no screen" : "back")}.");
+            }
+            string before = DialogueAreaStore.Region;
+            DialogueAreaStore.FitScreens(monitors);
+            if (before != DialogueAreaStore.Region)
+                Logger.Log.Info($"Dialogue area: {(DialogueAreaStore.Region == "" ? "the saved frame fits no screen, waiting for the game or a new drawing" : "the player's frame is back with its screen")}.");
         }
 
         // Pause automatic reads until movement settles.
@@ -220,8 +242,8 @@ namespace GI_Subtitles.Views
         private bool HoldRead(out AreaHold why)
         {
             why = AreaHold.None;
-            if (_areaMode == DialogueAreaMode.Exact || (_areaMode == DialogueAreaMode.Hand && _areaHandDecided)) return false;
             NoticeDesktopChange();
+            if (_areaMode == DialogueAreaMode.Exact || (_areaMode == DialogueAreaMode.Hand && _areaHandDecided)) return false;
             if (!GameWindowDetector.TryGetClientArea(_foregroundWindow, out Rectangle client) || !DialogueAreaPlacement.IsUsable(client))
             {
                 // A small or off-screen window can leave the automatic area pointing elsewhere.
@@ -320,7 +342,7 @@ namespace GI_Subtitles.Views
         private RegionAutoFillNote DialogueAreaNote()
         {
             bool saved = HasConfiguredRegion();
-            if (!saved) return _areaWatch.GaveUp && _areaMode == DialogueAreaMode.Auto ? RegionAutoFillNote.Failed : RegionAutoFillNote.None;
+            if (!saved) return (_areaNeedsMark || _areaWatch.GaveUp) && _areaMode == DialogueAreaMode.Auto ? RegionAutoFillNote.Failed : RegionAutoFillNote.None;
             if (_areaMode == DialogueAreaMode.Auto) return RegionAutoFillNote.Set;
             if (_areaMode != DialogueAreaMode.Hand) return RegionAutoFillNote.None;
             if (DialogueAreaStore.IsWidened) return RegionAutoFillNote.Adjusted;

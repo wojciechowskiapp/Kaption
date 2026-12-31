@@ -27,6 +27,12 @@ namespace GI_Subtitles
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args is [Services.Capture.MagnifierWorker.Argument])
+            {
+                Services.Capture.MagnifierWorker.Run();
+                return;
+            }
+
             // Refuse an invalid E2E folder before anything opens the real profile.
             if (E2EMode.Refusal != null)
             {
@@ -138,7 +144,7 @@ namespace GI_Subtitles
             Volatile.Write(ref _translationUpdateSummary, string.Empty);
         }
 
-        private static readonly string CrashLogPath = GameDataPaths.CrashLogFile;
+        private static string CrashLogPath => GameDataPaths.CrashLogFile;
 
         // Write directly in case log4net has failed. Only ReportUnhandledException filters duplicates.
         private const long CrashLogMaxBytes = 10L * 1024 * 1024;

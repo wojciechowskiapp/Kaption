@@ -4,6 +4,13 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.4](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.4)
+
+- **The translation stays put and the scene stays sharp.** The Polish text on the dialogue now keeps one size and one place, and leaves the speaker's name alone. Only the game's English letters disappear. The picture under them stays sharp. Prefer the subtitles elsewhere? Drag them off the dialogue, or choose In your own place under Subtitles › Look.
+- **Subtitles on the dialogue in your recordings too.** If you show subtitles in recordings and streams, the translation can now lie on the dialogue there as well. If your PC can't do both, Kaption moves the subtitles beside the dialogue and tells you why.
+- **Fewer missed lines.** Kaption keeps up when you skip quickly through a conversation, notices faint lines and short answers such as “No!”, and says what to do when it can't see the dialogue. “Continue anyway” now also works with a video or a stream of the game.
+- **Path of Exile 2: skills in Polish.** Press Ctrl+Q and select the description of a skill or support gem to read it in Polish. Names stay English, because you search and trade by them.
+
 ## [2.9.3](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.3)
 
 - **The translation now lies on the dialogue.** It takes the place of the English lines, keeps still from one line to the next and takes its background from the scene. Want it the old way? Drag it off the dialogue, or choose In your own place under Subtitles › Look. If this can't work on your PC, the subtitles stay where you had them.

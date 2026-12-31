@@ -24,7 +24,6 @@ namespace GI_Test
                 isKnownGameProcessId: false,
                 windowTitle: "",
                 profile: GameRegionProfile.Get("Genshin"),
-                cloudSessionBypass: false,
                 developmentBypass: false);
 
             Assert.AreEqual(ForegroundTarget.Other, result);
@@ -35,7 +34,7 @@ namespace GI_Test
         {
             var result = GameForegroundClassifier.Classify(
                 100, 100, "Kaption", false, "Settings",
-                GameRegionProfile.Get("Genshin"), false, false);
+                GameRegionProfile.Get("Genshin"), false);
 
             Assert.AreEqual(ForegroundTarget.Kaption, result);
         }
@@ -45,7 +44,7 @@ namespace GI_Test
         {
             var result = GameForegroundClassifier.Classify(
                 200, 100, "GenshinImpact.exe", false, "",
-                GameRegionProfile.Get("Genshin"), false, false);
+                GameRegionProfile.Get("Genshin"), false);
 
             Assert.AreEqual(ForegroundTarget.Game, result);
         }
@@ -55,19 +54,34 @@ namespace GI_Test
         {
             var result = GameForegroundClassifier.Classify(
                 200, 100, "chrome", false, "Genshin Impact - Wiki",
-                GameRegionProfile.Get("Genshin"), false, false);
+                GameRegionProfile.Get("Genshin"), false);
 
             Assert.AreEqual(ForegroundTarget.Other, result);
         }
 
         [TestMethod]
-        public void Foreground_KnownCloudHost_IsGameAfterExplicitBypass()
+        public void Playback_StaysWithTheWindowThatShowedTheFirstLine()
         {
-            var result = GameForegroundClassifier.Classify(
-                200, 100, "chrome", false, "Genshin Impact on GeForce NOW",
-                GameRegionProfile.Get("Genshin"), true, false);
+            var playback = new PlaybackWindow();
+            foreach (string shell in new[] { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+                Assert.AreEqual(ForegroundTarget.Other, playback.Observe(2, 200, shell));
+            Assert.AreEqual(ForegroundTarget.Game, playback.Observe(5, 500, "Launcher"));
+            Assert.AreEqual(ForegroundTarget.Game, playback.Observe(3, 300, "Player"), "a window on the way to the film is not the film");
+            playback.LineRead(3, 300);
+            Assert.AreEqual(ForegroundTarget.Game, playback.Observe(3, 300, "Player"));
+            Assert.AreEqual(ForegroundTarget.Other, playback.Observe(4, 300, "Player"), "another window of the same browser");
+            Assert.IsFalse(playback.StillOpen(0));
+            Assert.IsFalse(playback.StillOpen(400), "the handle belongs to another window");
+        }
 
-            Assert.AreEqual(ForegroundTarget.Game, result);
+        [TestMethod]
+        public void Playback_RemembersOnlyTodaysAnswerForThisGame()
+        {
+            var day = new System.DateOnly(2026, 12, 31);
+            PlaybackWindow.Remember("VideoFixture", day);
+            Assert.IsTrue(PlaybackWindow.Accepted("VideoFixture", day));
+            Assert.IsFalse(PlaybackWindow.Accepted("OtherFixture", day));
+            Assert.IsFalse(PlaybackWindow.Accepted("VideoFixture", day.AddDays(1)));
         }
 
         [TestMethod]
@@ -75,7 +89,7 @@ namespace GI_Test
         {
             var result = GameForegroundClassifier.Classify(
                 200, 100, "", true, "",
-                GameRegionProfile.Get("Genshin"), false, false);
+                GameRegionProfile.Get("Genshin"), false);
 
             Assert.AreEqual(ForegroundTarget.Game, result);
         }
@@ -85,7 +99,7 @@ namespace GI_Test
         {
             var result = GameForegroundClassifier.Classify(
                 200, 100, "notepad", true, "",
-                GameRegionProfile.Get("Genshin"), false, false);
+                GameRegionProfile.Get("Genshin"), false);
 
             Assert.AreEqual(ForegroundTarget.Other, result);
         }

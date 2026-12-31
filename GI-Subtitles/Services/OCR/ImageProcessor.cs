@@ -22,12 +22,11 @@ namespace GI_Subtitles.Services.OCR
 
         static ImageProcessor() => Cv2.SetNumThreads(OpenCvThreads);
 
-        /// <summary>
-        /// Benchmarks and live capture must share the 220 threshold
-        /// because every stability ratio depends on it.
-        /// </summary>
-        public static Mat PreprocessToBinary(Mat src)
+        public static Mat PreprocessToBinary(Mat src) => PreprocessToBinary(src, out _);
+
+        public static Mat PreprocessToBinary(Mat src, out int foreground, bool rejectFades = false)
         {
+            foreground = 0;
             if (src == null || src.Empty())
             {
                 return null;
@@ -39,6 +38,15 @@ namespace GI_Subtitles.Services.OCR
                 binary = MatPool.Default.Rent(src.Rows, src.Cols, MatType.CV_8UC1);
                 Cv2.CvtColor(src, gray, ColorConversionCodes.BGR2GRAY);
                 Cv2.Threshold(gray, binary, 220, 255, ThresholdTypes.Binary);
+                foreground = Cv2.CountNonZero(binary);
+                // When even losing every bright pixel would not trigger a read, look for dimmer letters.
+                // Games that reject fading lines measure their evidence at 220.
+                if (!rejectFades && BinaryFrameMetrics.NormalizedChangeRatio(foreground, foreground, 0, src.Rows * src.Cols)
+                    <= OcrTriggerGate.DefaultChangeThreshold)
+                {
+                    Cv2.Threshold(gray, binary, 180, 255, ThresholdTypes.Binary);
+                    foreground = Cv2.CountNonZero(binary);
+                }
                 return binary;
             }
             catch (Exception ex) when (OcrMemoryBackoff.IsAllocationFailure(ex))

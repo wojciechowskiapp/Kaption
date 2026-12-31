@@ -96,11 +96,11 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
             if (!i.Enabled) return new WhatsNewPlan(WhatsNewPlanState.Retire, level, Array.Empty<WhatsNewEntry>());
             // After skipped releases, ask only the newest question about each feature.
             var asked = new HashSet<string>(StringComparer.Ordinal);
-            // Keep the opt-out visible even when newer entries fill the card.
+            // What a player has to know stays visible even when newer entries fill the card.
             // Preserve the remaining catalog order.
-            var rows = catalog.Entries.Where(e => e.Since > seen && Offered(e, i))
-                .Where(e => e.Kind != WhatsNewKind.Ask || asked.Add(e.Feature))
-                .OrderBy(e => e.Action == WhatsNewActions.StartWithWindowsOff ? 0 : 1).Take(MaxRows).ToList();
+            var offered = catalog.Entries.Where(e => e.Since > seen && Offered(e, i))
+                .Where(e => e.Kind != WhatsNewKind.Ask || asked.Add(e.Feature)).ToList();
+            var rows = offered.OrderBy(e => e.Keep ? 0 : 1).Take(MaxRows).OrderBy(offered.IndexOf).ToList();
             return rows.Count == 0
                 ? new WhatsNewPlan(WhatsNewPlanState.Retire, level, rows)
                 : new WhatsNewPlan(WhatsNewPlanState.Show, level, rows);

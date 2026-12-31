@@ -21,7 +21,7 @@ namespace GI_Subtitles.Views
         internal LocalSubtitlePair ActiveLocalPair { get; private set; }
         internal bool LocalIndexUnavailable { get; private set; }
         internal bool LocalReaderMismatch => ActiveLocalPair is { } pair && ReaderMustRestart(engine?.ModelName, pair.Source);
-        private readonly string _startedInput = Config.Get("Input", "EN");
+        private readonly string _startedInput = Config.Get("Input", "EN") ?? "EN";
         private string _localPickerScope;
         private string _localFeedback;
         private MapFailure _lastLocalFailure;
@@ -119,7 +119,7 @@ namespace GI_Subtitles.Views
                 note = LocalError(MapFailure.Reimport, source, code);
             else if (failedHere || (saved != null && !onDisk))
                 note = L("LocalMap_Unavailable", "Open Subtitles and import the files again or return to a Kaption pack.");
-            else if (_translationRestartPending && selected != null && saved == selected)
+            else if (SelectionPending && selected != null && saved == selected)
                 note = L("Dash_Status_RestartRequired", "Selected, restart required");
             LocalStatus.Text = _localFeedback ?? note;
             LocalStatus.Visibility = LocalStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -200,14 +200,14 @@ namespace GI_Subtitles.Views
                 SyncTranslationPickerState();
                 if (GameSwitchAwaitsRestart?.Invoke() == true || input != _startedInput)
                 {
-                    MarkTranslationRestartPending();
+                    UpdateDashboardStatus();
                     return;
                 }
                 if (disable && !FileExists())
                 {
                     // There may never have been a regular pack.
                     // Do not keep painting the imported one.
-                    if (IsOcrRunning?.Invoke() == true) OnToggleOCR?.Invoke();
+                    if (IsOcrRunning?.Invoke() == true) OnStopReadingForChange?.Invoke();
                     ApplyStack(new BuiltStack { Dictionary = new() }, Interlocked.Increment(ref _stackGeneration),
                         CreateStackRequest(false, false, null, null));
                     _localFeedback = L("LocalMap_MissingPack", "Choose a Kaption pack above or restart to download it.");

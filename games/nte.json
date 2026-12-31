@@ -12,7 +12,7 @@
   "pitch": {"pl": "Miejskie RPG z otwartym światem, nowe rozdziały fabuły co sześć tygodni. Polskiego brak.", "en": "Urban open-world RPG that gets new story chapters every six weeks. No Polish."},
   "detect": { "processNames": ["HTGame"], "windowTitles": ["Neverness to Everness", "异环"] },
   "desktop": {
-    "dialogue": { "x": 0.10, "y": 0.70, "w": 0.80, "h": 0.235, "text": { "x": 0.10, "y": 0.72, "w": 0.79, "h": 0.21 } },
+    "dialogue": { "x": 0.10, "y": 0.70, "w": 0.80, "h": 0.235, "rowHeight": 0.035, "text": { "x": 0.10, "y": 0.72, "w": 0.79, "h": 0.21 } },
     "vision": { "classifier": "centred-row", "ocrJunkFilter": true },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "sample": { "speaker": "Nanally", "en": "Whoo, calling for backup?", "pl": "Oho, wzywasz posiłki?", "source": "NTE game data at the commit pinned in tools/nte/source.json, text key 6676307862198208 (speaker from its dialogue node); the Polish is the first pack's text for that key" },

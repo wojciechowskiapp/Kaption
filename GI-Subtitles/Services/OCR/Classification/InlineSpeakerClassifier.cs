@@ -28,20 +28,24 @@ public sealed class InlineSpeakerClassifier : ITextBlockClassifier
         foreach (var block in textBlocks)
         {
             if (block?.BoxPoints is not { Length: >= 4 } || string.IsNullOrWhiteSpace(block.Text)) continue;
-            if (_filterJunk && OcrTextJunkFilter.IsJunk(block.Text)) continue;
+            if (_filterJunk && OcrTextJunkFilter.IsJunk(block.Text) && !Separator(block.Text)) continue;
             var info = OcrBlockGeometry.ToTextBlockInfo(block, false);
             if (info.BoundingRect.Width > 0 && info.BoundingRect.Height > 0) usable.Add(info);
         }
         if (usable.Count == 0) return result;
 
         var rows = GeometryTextBlockClassifier.GroupIntoRowBands(usable);
+        if (_filterJunk) rows.RemoveAll(row => row.TrueForAll(b => Separator(b.Text)));
         if (rows.Count == 0) return result;
-        SplitHead(colorFrame, rows[0], result);
+        SplitHead(colorFrame, rows[0], rows.Count > 1 ? rows[1][0].BoundingRect.Left : null, result);
         for (int i = 1; i < rows.Count; i++) result.DialogueBlocks.AddRange(rows[i]);
+        if (_filterJunk) result.DialogueBlocks.RemoveAll(b => Separator(b.Text));
         return result;
     }
 
-    private static void SplitHead(Mat frame, List<TextBlockInfo> row, DetectedTextResult result)
+    private static bool Separator(string text) => text.Trim() is "|" or ":" or "：";
+
+    private static void SplitHead(Mat frame, List<TextBlockInfo> row, float? column, DetectedTextResult result)
     {
         // OCR can return the label, role, colon and body as separate islands.
         // Look only as far as the first colon in the first physical row.
@@ -62,9 +66,14 @@ public sealed class InlineSpeakerClassifier : ITextBlockClassifier
             if (!IsLabel(label) || body.StartsWith("//", StringComparison.Ordinal) ||
                 body.Length > 0 && char.IsDigit(body[0]) && char.IsDigit(label[^1])) break;
 
-            // Estimate only the boundary inside a joined OCR box. Keep all other
-            // bounding boxes intact, in particular the start of the second row.
             float fraction = (float)(text.Length - body.Length) / text.Length;
+            if (body.Length > 0)
+            {
+                var box = block.BoundingRect;
+                float guess = box.Left + box.Width * fraction;
+                if (column is { } start && Math.Abs(start - guess) < box.Height) guess = start;
+                fraction = Math.Clamp((SpeechStart(frame, box, guess) - box.Left) / box.Width, 0, 1);
+            }
             var name = Piece(block, 0, fraction, text[..colon].Trim(), true);
             var speech = body.Length > 0 ? Piece(block, fraction, 1, body, false) : i + 1 < row.Count ? row[i + 1] : null;
             if (!label.Contains('|') && !IsGold(frame, i == 0 ? name : row[0], speech)) break;
@@ -78,17 +87,87 @@ public sealed class InlineSpeakerClassifier : ITextBlockClassifier
             for (int j = i + 1; j < row.Count; j++) result.DialogueBlocks.Add(row[j]);
             return;
         }
+        // Even when OCR lost the colon the matcher can recognise the line behind a header.
+        // Keep all the words for it, but keep the gold part outside the box used for placement.
+        var head = row[0];
+        var bounds = head.BoundingRect;
+        float edge = SpeechStart(frame, bounds, bounds.Left);
+        if (edge > bounds.Left) row[0] = Piece(head, (edge - bounds.Left) / bounds.Width, 1, head.Text, false);
         result.DialogueBlocks.AddRange(row);
     }
 
     private static bool IsLabel(string label)
     {
+        if (label == "???") return true;
         if (label.Length is < 2 or > 64 || !char.IsLetter(label[0])) return false;
         int pipe = label.IndexOf('|');
         if (pipe >= 0 && (pipe == label.Length - 1 || label.LastIndexOf('|') != pipe)) return false;
         foreach (char c in label)
-            if (!char.IsLetterOrDigit(c) && c is not (' ' or '|' or '.' or '\'' or '’' or '-' or '_')) return false;
+            if (!char.IsLetterOrDigit(c) && c is not (' ' or '|' or '.' or '\'' or '’' or '-' or '_') && !(pipe >= 0 && c == '?')) return false;
         return true;
+    }
+
+    // The colon is a narrow island of ink followed by a word space. Compression can wash out its gold,
+    // so prefer a gap between gold and white but don't require a particular colour on either side.
+    private static unsafe float SpeechStart(Mat frame, RectangleF row, float guess)
+    {
+        if (frame == null || frame.Empty() || frame.Channels() is not (3 or 4)) return guess;
+        float h = row.Height;
+        int top = Math.Max(0, (int)(row.Top + h * .06)), bottom = Math.Min(frame.Rows, (int)(row.Bottom - h * .06));
+        bool missing = guess == row.Left;
+        int end = Math.Min(frame.Cols, (int)Math.Min(row.Right, guess + h * (missing ? 20 : 1.5)));
+        int stride = frame.Channels(), last = -1, run = 0;
+        byte* data = (byte*)frame.Data;
+        long step = frame.Step();
+        bool gold = false;
+        double best = double.MaxValue;
+        float start = guess;
+        for (int x = Math.Max(0, (int)Math.Max(row.Left, guess - h * 1.5)); x < end; x++)
+        {
+            int bright = 0, warm = 0;
+            for (int y = top; y < bottom; y++)
+            {
+                byte* p = data + y * step + x * stride;
+                if (p[2] <= 180) continue;
+                bright++;
+                if (p[2] - p[0] > 28) warm++;
+            }
+            if (bright == 0) continue;
+            int gap = x - last - 1;
+            if (last >= 0 && gap > h * .18)
+            {
+                int middle = x - gap / 2;
+                if (missing)
+                {
+                    if (gap > h * .26 && last - row.Left > h && Warmth(last, -1) is > 15 and var before &&
+                        before - Warmth(x, 1) > 20) return middle;
+                    last = x;
+                    continue;
+                }
+                double cost = Math.Abs(middle - guess) + Math.Abs(gap - h * .4) * 2;
+                if (run <= h * .15) cost -= h * .5;
+                if (gold && warm * 2 < bright) cost -= h * .3;
+                if (cost < best) (best, start) = (cost, middle);
+            }
+            run = gap > 0 ? 1 : run + 1;
+            gold = warm * 2 >= bright;
+            last = x;
+        }
+        return start;
+
+        double Warmth(int x, int direction)
+        {
+            int count = 0, sum = 0;
+            for (int i = 0; i < h && x >= 0 && x < end; i++, x += direction)
+            for (int y = top; y < bottom; y++)
+            {
+                byte* p = data + y * step + x * stride;
+                if (p[2] <= 180) continue;
+                sum += p[2] - p[0];
+                count++;
+            }
+            return count > 4 ? (double)sum / count : 0;
+        }
     }
 
     // A video stream washes the gold out of thin letters, and warm scenery tints white ones. On 19 public frames a label

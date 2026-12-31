@@ -4,7 +4,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -13,22 +12,19 @@ using GI_Subtitles.Core.Monitors;
 using GI_Subtitles.Services.Security;
 using GI_Subtitles.Services.Usage;
 using System.Drawing;
+using GI_Subtitles.Services.Validation;
+using Media = System.Windows.Media;
 
 namespace GI_Subtitles.Core.UI
 {
     public class INotifyIcon
     {
-        // Capture exclusion requires Windows 10 version 2004 or later.
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
-        private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
-
         private MenuItem startStopItem, charactersItem, playerChatItem, fixLineItem, farmTodayItem, openItem, exitItem;
         private StartWithWindowsTrayItem startWithWindowsItem;
         private TrayState _trayState = TrayState.Idle;
         private bool AutoStart = Config.Config.Get(Services.Startup.WindowsStartup.SettingKey, false);
         public string[] Region = Config.Config.Get<string>("Region", "").Split(',');
-        public string[] Region2 = Config.Config.Get<string>("Region2", "").Split(',');
+        public string[] Region2 = Config.Config.Get<string>(Services.Detection.DialogueAreaStore.SecondKey, "").Split(',');
         double Scale = 1;
         /// <summary>The tray menu is open: the capture tick waits, so the menu is not read as dialogue.</summary>
         public bool IsMenuOpen { get; private set; }
@@ -129,7 +125,7 @@ namespace GI_Subtitles.Core.UI
             }
         }
 
-        private string GetLocalizedString(string resourceKey, string fallback)
+        private static string GetLocalizedString(string resourceKey, string fallback)
         {
             try
             {
@@ -371,9 +367,6 @@ namespace GI_Subtitles.Core.UI
         private System.Windows.Window _activeRegionOverlayWindow;
         private System.Windows.Threading.DispatcherTimer _activeRegionOverlayTimer;
 
-        // Pause capture while the frame covers the dialogue.
-        public bool IsRegionOverlayOpen => _activeRegionOverlayWindow != null;
-
         public void ShowRegionOverlay()
         {
             ShowRegionOverlay(TimeSpan.FromSeconds(10));
@@ -400,10 +393,10 @@ namespace GI_Subtitles.Core.UI
             // Replace the previous frame before its ten-second timer expires.
             CloseRegionOverlayIfOpen();
 
-            if (!GI_Subtitles.Services.Detection.CaptureRegionValidator.TryParse(
-                    Region, out int rawX, out int rawY, out int rawW, out int rawH)) return;
-            // Use one overlap snapshot for the rectangle and its label.
-            var overlapCheck = ComputeOverlapForVisualOverlay();
+            var frame = OverlayRegionValidator.ParseRegion(Region);
+            if (frame.IsEmpty) return;
+            var second = OverlayRegionValidator.ParseRegion(Region2);
+            var overlap = ComputeOverlapForVisualOverlay()?.Kind ?? OverlapRegionKind.None;
 
             var overlay = new Window
             {
@@ -417,71 +410,22 @@ namespace GI_Subtitles.Core.UI
             };
             var cover = new DesktopCover(overlay);
 
-            var canvas = new Canvas();
-
-            bool dialogueOverlaps = overlapCheck != null
-                                    && overlapCheck.HasOverlap
-                                    && overlapCheck.Kind == GI_Subtitles.Services.Validation.OverlapRegionKind.Dialogue;
-
-            var dialogueStrokeBrush = dialogueOverlaps
-                ? System.Windows.Media.Brushes.Red
-                : System.Windows.Media.Brushes.LimeGreen;
-            var dialogueFillBrush = dialogueOverlaps
-                ? new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromArgb(35, 255, 0, 0))
-                : new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromArgb(25, 0, 255, 0));
-
-            var dialogueRect = new System.Windows.Shapes.Rectangle
-            {
-                Stroke = dialogueStrokeBrush,
-                StrokeThickness = 3,
-                Fill = dialogueFillBrush,
-                IsHitTestVisible = false
-            };
-            canvas.Children.Add(dialogueRect);
-
-            // The badge also identifies overlap without relying on colour.
-            string dialogueLabelText = GetLocalizedString("Overlay_DialogueRegion_Label", "Dialogue Region");
-            if (dialogueOverlaps)
-            {
-                dialogueLabelText += "  " + GetLocalizedString(
-                    "Overlap_Badge_Warning", "⚠ Subtitles cover the dialogue. Translation won't work here.");
-            }
-            var dialogueLabel = new System.Windows.Controls.TextBlock
-            {
-                Text = dialogueLabelText,
-                Foreground = dialogueStrokeBrush,
-                FontSize = 14,
-                FontWeight = System.Windows.FontWeights.Bold
-            };
-            canvas.Children.Add(dialogueLabel);
-
-            // Draw the masked area over the stroke only on the affected frame.
-            var covered = dialogueOverlaps ? AddOverlapIntersection(canvas, overlapCheck.IntersectionRect) : null;
-
             cover.Placed += () =>
             {
-                var frame = cover.ToWindow(new System.Windows.Rect(rawX, rawY, rawW, rawH));
-                Put(dialogueRect, frame);
-                Canvas.SetLeft(dialogueLabel, frame.X + 6);
-                Canvas.SetTop(dialogueLabel, frame.Y - 22);
-                if (covered != null) Put(covered, cover.ToWindow(overlapCheck.IntersectionRect));
+                var bounds = cover.Desktop;
+                overlay.Content = FramePreview(cover.ToWindow(new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height)),
+                    cover.ToWindow(frame), second.IsEmpty ? Rect.Empty : cover.ToWindow(second), overlap);
             };
 
-            overlay.Content = canvas;
             // Pass clicks through so players can advance dialogue without losing focus.
             overlay.SourceInitialized += (_, __) =>
-                GI_Subtitles.Views.HintWindowHost.ApplyStyles(new WindowInteropHelper(overlay).Handle, clickThrough: true);
-            overlay.Show();
-
-            // Exclude from screen capture to avoid OCR interference
-            try
             {
-                var overlayHandle = new WindowInteropHelper(overlay).Handle;
-                SetWindowDisplayAffinity(overlayHandle, WDA_EXCLUDEFROMCAPTURE);
-            }
-            catch { }
+                var handle = new WindowInteropHelper(overlay).Handle;
+                Views.HintWindowHost.ApplyStyles(handle, clickThrough: true);
+                Views.MainWindow.TryExcludeFromCapture(handle);
+                Services.Capture.CaptureExclusion.TrySetOutOfDesktopDuplication(handle, true);
+            };
+            overlay.Show();
 
             var timer = new System.Windows.Threading.DispatcherTimer
             {
@@ -518,31 +462,47 @@ namespace GI_Subtitles.Core.UI
             }
         }
 
-        private static void Put(FrameworkElement shape, System.Windows.Rect at)
+        // GDI can see the window. Keep both outlines and the warning outside both read areas.
+        internal static Canvas FramePreview(Rect desktop, Rect frame, Rect second, OverlapRegionKind overlap)
         {
-            shape.Width = at.Width;
-            shape.Height = at.Height;
-            Canvas.SetLeft(shape, at.X);
-            Canvas.SetTop(shape, at.Y);
-        }
-
-        // Red marks pixels that OCR masks out.
-        private static FrameworkElement AddOverlapIntersection(Canvas canvas, System.Windows.Rect intersectionScreenPx)
-        {
-            if (intersectionScreenPx.IsEmpty || intersectionScreenPx.Width <= 0 || intersectionScreenPx.Height <= 0)
-                return null;
-
-            var fill = new System.Windows.Shapes.Rectangle
+            var canvas = new Canvas();
+            Media.Geometry visible = new Media.RectangleGeometry(desktop);
+            void Outline(Rect area, OverlapRegionKind kind)
             {
-                Stroke = System.Windows.Media.Brushes.Red,
-                StrokeThickness = 2,
-                StrokeDashArray = new System.Windows.Media.DoubleCollection { 4, 2 },
-                Fill = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromArgb(90, 255, 0, 0)),
-                IsHitTestVisible = false,
+                var shape = new System.Windows.Shapes.Rectangle
+                {
+                    Stroke = kind == overlap ? Media.Brushes.Red : Media.Brushes.LimeGreen,
+                    StrokeThickness = 3,
+                    IsHitTestVisible = false
+                };
+                if (kind == OverlapRegionKind.Secondary) shape.StrokeDashArray = [4, 2];
+                area.Inflate(1, 1);
+                visible = new Media.CombinedGeometry(Media.GeometryCombineMode.Exclude, visible, new Media.RectangleGeometry(area));
+                area.Inflate(shape.StrokeThickness, shape.StrokeThickness);
+                shape.Width = area.Width;
+                shape.Height = area.Height;
+                Canvas.SetLeft(shape, area.Left);
+                Canvas.SetTop(shape, area.Top);
+                canvas.Children.Add(shape);
+            }
+
+            Outline(frame, OverlapRegionKind.Dialogue);
+            if (!second.IsEmpty) Outline(second, OverlapRegionKind.Secondary);
+            canvas.Clip = visible;
+            bool warning = overlap != OverlapRegionKind.None;
+            var label = new TextBlock
+            {
+                Text = GetLocalizedString("Overlay_DialogueRegion_Label", "Dialogue Region")
+                    + (warning ? "  " + GetLocalizedString("Overlap_Badge_Warning", "⚠ Subtitles cover the dialogue. Translation won't work here.") : ""),
+                Foreground = warning ? Media.Brushes.Red : Media.Brushes.LimeGreen,
+                FontSize = 14,
+                FontWeight = FontWeights.Bold
             };
-            canvas.Children.Add(fill);
-            return fill;
+            label.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(label, frame.Left + 6);
+            Canvas.SetTop(label, frame.Top - label.DesiredSize.Height - 6);
+            canvas.Children.Add(label);
+            return canvas;
         }
     }
 }

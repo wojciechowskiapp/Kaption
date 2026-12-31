@@ -93,13 +93,13 @@ namespace GI_Test
         public void Foreground_AGenericExecutable_IsTheGameWithItsTitle_OrOnceTheStartGateCheckedIt()
         {
             var p = UnrealProfile();
-            Assert.AreEqual(ForegroundTarget.Other, GameForegroundClassifier.Classify(200, 100, Unreal, false, "Some Other Unreal Game", p, false, false));
-            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, Unreal, false, "Fixture Game", p, false, false));
-            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, Unreal, true, "", p, false, false),
+            Assert.AreEqual(ForegroundTarget.Other, GameForegroundClassifier.Classify(200, 100, Unreal, false, "Some Other Unreal Game", p, false));
+            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, Unreal, false, "Fixture Game", p, false));
+            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, Unreal, true, "", p, false),
                 "the process the start gate checked, showing another of its windows");
-            Assert.AreEqual(ForegroundTarget.Other, GameForegroundClassifier.Classify(200, 100, "notepad", true, "Fixture Game", p, false, false),
+            Assert.AreEqual(ForegroundTarget.Other, GameForegroundClassifier.Classify(200, 100, "notepad", true, "Fixture Game", p, false),
                 "a reused process id: the name it has now decides");
-            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, "", true, "", p, false, false),
+            Assert.AreEqual(ForegroundTarget.Game, GameForegroundClassifier.Classify(200, 100, "", true, "", p, false),
                 "an elevated game whose name Windows won't give");
         }
 

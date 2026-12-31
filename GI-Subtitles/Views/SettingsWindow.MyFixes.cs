@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Input;
 using GI_Subtitles.Services.Community;
@@ -16,20 +18,31 @@ namespace GI_Subtitles.Views
         private string _myFixesCombo;
         private bool _myFixesComboStale = true;
         private int _myFixesRefresh;
+        private IReadOnlyList<MyFixRow> _myFixesRows = [];
 
-        internal sealed class MyFixRow
+        internal sealed class MyFixRow(UserFix fix)
         {
-            public string Key { get; init; }
-            public string Text { get; init; }
-            public string English { get; init; }
+            public string Key { get; } = fix.En;
+            public string Text { get; } = OneLine(fix.Text);
+            public string English { get; } = OneLine(fix.En);
+            public bool Expanded { get; set; }
+
+            // Fold once on the refresh worker. Deletion always uses the untouched Key.
+            private readonly string _original = SearchText(fix.En);
+            private readonly string _translation = SearchText(fix.Text);
+            public bool Matches(string query) =>
+                _original.Contains(query, StringComparison.Ordinal) || _translation.Contains(query, StringComparison.Ordinal);
         }
 
         internal static IReadOnlyList<MyFixRow> MyFixRows(IEnumerable<UserFix> fixes) =>
             (fixes ?? Enumerable.Empty<UserFix>())
-                .Select(f => new MyFixRow { Key = f.En, Text = OneLine(f.Text), English = OneLine(f.En) })
+                .Select(f => new MyFixRow(f))
                 .ToList();
 
         private static string OneLine(string s) => (s ?? "").Replace("\r\n", " ").Replace('\n', ' ');
+
+        private static string SearchText(string value) =>
+            FoldForSearch(string.Join(" ", (value ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries)));
 
         private void MyFixesCard_Loaded(object sender, RoutedEventArgs e)
         {
@@ -55,7 +68,11 @@ namespace GI_Subtitles.Views
                     layers.Changed += OnMyFixesChanged;
                     SuggestionSubmitter.Shared.QueueChanged += OnMyFixesChanged;
                     // The previous pair's rows must not stay clickable while these load.
-                    if (MyFixesList != null) MyFixesList.ItemsSource = null;
+                    _myFixesRows = [];
+                    MyFixesList.ItemsSource = null;
+                    MyFixesList.Visibility = MyFixesEmpty.Visibility = MyFixesPending.Visibility = Visibility.Collapsed;
+                    MyFixesSearchBar.Visibility = Visibility.Collapsed;
+                    MyFixesSearch.Clear();
                     refresh = true;
                 }
                 if (refresh) RefreshMyFixes();
@@ -111,19 +128,59 @@ namespace GI_Subtitles.Views
                 _myFixesCombo = combo;
                 _myFixesComboStale = false;
             }
-            MyFixesList.ItemsSource = rows;
-            bool any = rows.Count > 0;
-            MyFixesList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-            MyFixesEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-            if (!any)
-            {
-                MyFixesEmpty.Text = _myFixesCombo == null
-                    ? L("fix_Mine_Empty_Tray", "No fixes yet. When a subtitle reads wrong, right-click the Kaption icon by the clock and pick Fix the last subtitle.")
-                    : FormatOr(L("fix_Mine_Empty", "No fixes yet. When a subtitle reads wrong, press {0} and write your version."), _myFixesCombo);
-            }
+            _myFixesRows = rows;
+            MyFixesSearchBar.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (rows.Count == 0) MyFixesSearch.Clear();
+            FilterMyFixes();
             MyFixesPending.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (pending > 0)
                 MyFixesPending.Text = FormatOr(L("fix_Mine_Pending", "Waiting to be sent: {0}"), pending.ToString());
+        }
+
+        private void FilterMyFixes()
+        {
+            string query = SearchText(MyFixesSearch.Text);
+            IReadOnlyList<MyFixRow> matches = query.Length == 0 ? _myFixesRows : _myFixesRows.Where(r => r.Matches(query)).ToList();
+            MyFixesList.ItemsSource = matches;
+            MyFixesList.Visibility = matches.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            MyFixesEmpty.Visibility = matches.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (matches.Count > 0) return;
+            if (_myFixesRows.Count > 0)
+            {
+                MyFixesEmpty.SetResourceReference(TextBlock.TextProperty, "fix_Mine_NoMatch");
+                return;
+            }
+            MyFixesEmpty.Text = _myFixesCombo == null
+                ? L("fix_Mine_Empty_Tray", "No fixes yet. When a subtitle reads wrong, right-click the Kaption icon by the clock and pick Fix the last subtitle.")
+                : FormatOr(L("fix_Mine_Empty", "No fixes yet. When a subtitle reads wrong, press {0} and write your version."), _myFixesCombo);
+        }
+
+        private void MyFixesSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            bool empty = MyFixesSearch.Text.Length == 0;
+            MyFixesPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            MyFixesClear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            if (_myFixesRows.Count > 0) FilterMyFixes();
+        }
+
+        private void MyFixesClear_Click(object sender, RoutedEventArgs e)
+        {
+            MyFixesSearch.Clear();
+            MyFixesSearch.Focus();
+        }
+
+        private void MyFixesSearch_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || MyFixesSearch.Text.Length == 0) return;
+            MyFixesSearch.Clear();
+            e.Handled = true;
+        }
+
+        // The stack measures the unabridged text even when the preview is showing.
+        private void MyFixOriginal_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (sender is TextBlock text)
+                text.Tag = e.NewSize.Height > 2 * text.LineHeight + 0.5;
         }
 
         private async void MyFixDelete_Click(object sender, RoutedEventArgs e)

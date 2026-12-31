@@ -7,7 +7,7 @@ using GI_Subtitles.Services.Translation;
 
 namespace GI_Subtitles.Services.Diagnostics
 {
-    public enum HeldBy { SubtitlesOnDialogue, GameNotInFront, DialogueFrameShown, GameWindow, MemoryShort }
+    public enum HeldBy { SubtitlesOnDialogue, GameNotInFront, GameWindow, MemoryShort }
 
     public enum ReadStart { Still, Early, Forced, ByPlayer, Unprepared }
 

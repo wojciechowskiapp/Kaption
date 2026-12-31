@@ -34,6 +34,30 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ANewSpeakerNeedsAColumnBeforeAPreviewCanCoverTheDialogue()
+        {
+            RunSta(() =>
+            {
+                var w = new MainWindow();
+                try
+                {
+                    var spot = new GI_Subtitles.Services.Rendering.DialogueSpot { NameBeside = true };
+                    spot.Take(new() { DialogueBlocks = [new() { Text = "Good morning.", BoundingRect = new(80, 20, 200, 30) }] },
+                        "Good morning.", 640);
+                    typeof(MainWindow).GetField("_spot", Private).SetValue(w, spot);
+                    typeof(MainWindow).GetField("_shownEnglish", Private).SetValue(w, spot.English);
+                    w.SubtitleBackground.CoversGameText = true;
+                    Paint(w, "Dzień dobry!");
+                    Assert.AreNotEqual("Dzień dobry!", w.SubtitleText.Text);
+                    w.SubtitleBackground.CoversGameText = false;
+                    Paint(w, "Dzień dobry!");
+                    Assert.AreEqual("Dzień dobry!", w.SubtitleText.Text);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [TestMethod]
         public void AfterAStop_ThePanelIsNotVisible()
         {
             RunSta(() =>

@@ -11,6 +11,47 @@ namespace GI_Test
     public class QuickTranslateAreaTests
     {
         [TestMethod]
+        public void NewPick_RemembersOnlyARead_AndKeepsTheOriginalGame()
+        {
+            const string legacy = QuickTranslateArea.ConfigKey;
+            string[] keys = ["Game", legacy, legacy + ".Genshin", legacy + ".StarRail", legacy + ".PoE2"];
+            var before = keys.ToDictionary(key => key, key => (object)AppConfig.Get<string>(key));
+            try
+            {
+                foreach (string key in keys) AppConfig.Remove(key);
+                AppConfig.Set("Game", "Genshin");
+                var old = new Rectangle(2, 2, 24, 16);
+                var picked = new Rectangle(4, 4, 64, 32);
+                AppConfig.Set(legacy, QuickTranslateArea.Format(old));
+
+                // A failed read must leave even the legacy fallback alone.
+                var blank = new QuickTranslateArea.PendingPick(picked);
+                blank.RememberIfRead(0);
+                Assert.IsFalse(AppConfig.Has(legacy + ".Genshin"));
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var restored));
+                Assert.AreEqual(old, restored);
+
+                // OCR can finish after a game switch. Reading an unmatched line is enough.
+                var pending = new QuickTranslateArea.PendingPick(picked);
+                Assert.IsFalse(AppConfig.Has(legacy + ".Genshin"));
+                AppConfig.Set("Game", "StarRail");
+                pending.RememberIfRead(1);
+                Assert.IsFalse(AppConfig.Has(legacy + ".StarRail"));
+                Assert.AreEqual(QuickTranslateArea.Format(picked), AppConfig.Get<string>(legacy + ".Genshin"));
+                Assert.AreEqual(QuickTranslateArea.Format(old), AppConfig.Get<string>(legacy));
+
+                // Repeat without an item area falls back to the picker, just like Ctrl+Q.
+                Assert.IsFalse(QuickTranslateArea.TryLoad(out _, "PoE2"));
+                new QuickTranslateArea.PendingPick(old, "PoE2").RememberIfRead(2);
+                new QuickTranslateArea.PendingPick(picked, "PoE2").RememberIfRead(0);
+                Assert.IsTrue(QuickTranslateArea.TryLoad(out var item, "PoE2"));
+                Assert.AreEqual(old, item);
+                Assert.IsFalse(AppConfig.Has(legacy + ".StarRail"));
+            }
+            finally { AppConfig.SetMany(before); }
+        }
+
+        [TestMethod]
         public void Repeat_UsesSeparateSelectionsPerGame_AndKeepsTheLegacyDialogueArea()
         {
             const string legacy = QuickTranslateArea.ConfigKey;

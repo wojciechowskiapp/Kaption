@@ -8,8 +8,56 @@
             <Ellipse Fill="#7EE0B5" Width="9" Height="9" VerticalAlignment="Center"/>
             <TextBlock x:Name="Readout" VerticalAlignment="Center" Foreground="White" FontSize="13" FontWeight="SemiBold"
                        Margin="9,0,14,0" MinWidth="155"/>
-            <Button x:Name="StopButton" Content="{DynamicResource Scan_Stop}" Padding="10,4" Click="Stop_Click" Focusable="False"
-                    Background="#183C37" BorderBrush="#7EE0B5" Foreground="White" Cursor="Hand"/>
+            <Button x:Name="StopButton" Content="{DynamicResource Scan_Stop}" Click="Stop_Click" Focusable="False"
+                    Padding="10,4" MinHeight="30" Cursor="Hand" FontWeight="SemiBold">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Background" Value="#183C37"/>
+                        <Setter Property="Foreground" Value="#D2FFEB"/>
+                        <Setter Property="BorderBrush" Value="#68CBA5"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7"
+                                            SnapsToDevicePixels="True">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Margin="0,0,7,0"
+                                                       Fill="{TemplateBinding Foreground}"/>
+                                            <ContentPresenter VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#9EF1CD"/>
+                                <Setter Property="Foreground" Value="#10352C"/>
+                                <Setter Property="BorderBrush" Value="#9EF1CD"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="Background" Value="#5FD7A6"/>
+                                <Setter Property="Foreground" Value="#09291F"/>
+                                <Setter Property="BorderBrush" Value="#5FD7A6"/>
+                            </Trigger>
+                            <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True"/>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}"/>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
         </StackPanel>
     </Border>
 </Window>

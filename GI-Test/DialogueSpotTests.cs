@@ -182,6 +182,29 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void ALineFarBelow_IsFollowed_AlsoWhenItsFirstWordIsTheMissingName()
+        {
+            var spot = new DialogueSpot();
+            spot.Take(Read(Typed(Line, Line.Length, Top)), Line, AreaWidth);
+            for (int i = 0; i < 2; i++) spot.Take(Read(Typed("Michel, wait for me!", 20, Top + 160)), "{NICKNAME}, wait for me!", AreaWidth);
+            Assert.AreEqual(Top + 160 + Row / 2, spot.FirstRow, 1);
+        }
+
+        // Without a name over the line, half a line does not say where its middle is.
+        [TestMethod]
+        public void AReadAreaBesideTheMiddle_IsCorrectedWithTheNextLine()
+        {
+            var spot = new DialogueSpot();
+            DetectedTextResult Nameless(params TextBlockInfo[] rows) => new() { DialogueBlocks = rows.ToList() };
+            spot.Take(Nameless(Typed(Line, 20, Top, 600)), Line, AreaWidth);
+            double first = spot.Centre;
+            spot.Take(Nameless(Typed(Line, Line.Length, Top, 600)), Line, AreaWidth);
+            Assert.AreEqual(first, spot.Centre, "the line on the screen does not move");
+            spot.Take(Nameless(Typed(Other, 10, Top, 600)), Other, AreaWidth);
+            Assert.AreEqual(600, spot.Centre, 1);
+        }
+
+        [TestMethod]
         public void TheSpeakerStaysVisible()
         {
             var spot = new DialogueSpot();
@@ -191,8 +214,33 @@ namespace GI_Test
             Assert.IsTrue(spot.Ceiling >= Top - 50 + Row, "also where the name was not read this time");
         }
 
-        // Measured in Silver Palace: "Name:" and the line share the first row, the rows below start half a row further left.
+        // The colon stands just before the column shared by all rows.
         private const float NameEnd = 300;
+
+        [TestMethod]
+        public void AJoinedReadKeepsTheColonClearFromTheFirstLetterToTheLast()
+        {
+            const string line = "Will you wait here until I return?";
+            using var frame = new Mat(100, 800, MatType.CV_8UC3, Scalar.Black);
+            Cv2.Rectangle(frame, new OpenCvSharp.Rect(40, 10, 249, 30), new Scalar(110, 211, 250), -1);
+            Cv2.Rectangle(frame, new OpenCvSharp.Rect(296, 18, 4, 20), new Scalar(110, 211, 250), -1);
+            var spot = new DialogueSpot { NameBeside = true };
+            double? start = null;
+            foreach (int letters in new[] { 8, 18, line.Length })
+            {
+                int right = 314 + letters * 12;
+                Cv2.Rectangle(frame, new OpenCvSharp.Rect(314, 10, right - 314, 30), Scalar.White, -1);
+                var read = InlineSpeakerClassifier.Instance.Classify(frame, [new()
+                {
+                    Text = "Hugin | Partner: " + line[..letters],
+                    BoxPoints = [new(40, 5), new(right, 5), new(right, 45), new(40, 45)]
+                }]);
+                spot.Take(read, line, frame.Width);
+                Assert.IsTrue(spot.Left is >= 300 and <= 314, $"the last gold pixel and the first white one are on opposite sides of {spot.Left}");
+                start ??= spot.Left;
+                Assert.AreEqual(start.Value, spot.Left);
+            }
+        }
 
         private static DialogueSpot TakeBeside(DialogueSpot spot, string english, TextBlockInfo[] names, params TextBlockInfo[] rows)
         {
@@ -214,16 +262,81 @@ namespace GI_Test
                 spot = TakeBeside(spot, Long, name, Block(first[..letters], NameEnd, Top, letters * width));
                 places.Add((spot.Left, spot.Right, spot.Rows));
             }
-            spot = TakeBeside(spot, Long, name, Block(first, NameEnd, Top, first.Length * 15), Block(second, NameEnd - Row / 2, Top + 52, second.Length * 15));
+            spot = TakeBeside(spot, Long, name, Block(first, NameEnd, Top, first.Length * 15), Block(second, NameEnd, Top + 52, second.Length * 15));
             places.Add((spot.Left, spot.Right, spot.Rows));
             Assert.AreEqual(1, places.Distinct().Count(), string.Join("; ", places));
             Assert.AreEqual(2, spot.Rows, "the panel has the room for the second row from the start");
-            Assert.AreEqual(NameEnd - Row / 2, spot.Left, 1, "only the colon is under it");
+            Assert.IsTrue(spot.Left >= NameEnd, "even the colon stays clear");
             Assert.IsTrue(spot.Right >= NameEnd + first.Length * 15, $"ends at {spot.Right}");
 
             TakeBeside(spot, "Wait!", [Block("Old Tom:", 120, Top, 100)], Block("Wait!", 220, Top, 75));
-            Assert.AreEqual(220 - Row / 2, spot.Left, 1, "a shorter name, an earlier start");
+            Assert.AreEqual(220, spot.Left, 1, "a shorter name, an earlier start");
             Assert.IsTrue(spot.Right < 400, $"a short line does not keep the long one's width: {spot.Right}");
+        }
+
+        [TestMethod]
+        public void ALowerRowThatStartsFurtherLeft_IsCoveredFromItsFirstLetter()
+        {
+            string first = Long[..70], second = Long[71..];
+            TextBlockInfo[] name = [Block("Laurel | Captain:", NameEnd - 200, Top, 200)];
+            var spot = TakeBeside(null, Long, name, Block(first[..12], NameEnd, Top, 180));
+            double left = spot.Left;
+            foreach (int letters in new[] { 6, second.Length })
+            {
+                spot = TakeBeside(spot, Long, name, Block(first, NameEnd, Top, first.Length * 15), Block(second[..letters], NameEnd - 18, Top + 52, letters * 15));
+                Assert.IsTrue(spot.Body.Any(b => b.Contains((int)NameEnd - 17, (int)Top + 70)), $"{letters} letters of the second row");
+                Assert.IsFalse(spot.Body.Any(b => b.Contains((int)NameEnd - 17, (int)Top + 20)), "the colon stays clear");
+            }
+            Assert.AreEqual(left, spot.Left, "the translation does not move");
+        }
+
+        // Reads of a line that stands on the screen differ by a few pixels, and one can miss a row.
+        [TestMethod]
+        public void AFinishedLine_KeepsEveryRowCovered_AndTheCoverSettles()
+        {
+            string first = Long[..70], second = Long[71..];
+            var spot = new DialogueSpot();
+            void Take(params TextBlockInfo[] rows) { spot.Take(Read(rows), Long, AreaWidth); spot.RememberExtent(AreaWidth, Top + 200); }
+            TextBlockInfo Row1(float left = 0, float right = 0) => Block(first, 300 + left, Top, 1050 + right - left);
+            TextBlockInfo row2 = Block(second, 500, Top + 52, 600);
+            Take(Row1(), row2);
+            Take(Row1(right: 14));
+            Assert.IsTrue(spot.Body.Any(b => b.Contains(800, (int)Top + 70)), "a read without the second row uncovers nothing");
+            Take(Row1(left: -14), row2);
+            var settled = spot.Body;
+            for (int i = 0; i < 4; i++) Take(i % 2 == 0 ? Row1(right: 14) : Row1(left: -14), row2);
+            Assert.AreSame(settled, spot.Body);
+        }
+
+        [TestMethod]
+        public void ALongPlayerName_IsCoveredToTheLastLetter()
+        {
+            const string shown = "Bartholomew the Third, wait for me by the gate.";
+            var spot = new DialogueSpot();
+            int changes = 0;
+            for (int letters = 20; letters <= shown.Length; letters++)
+            {
+                var cover = spot.Body;
+                spot.Take(Read(Typed(shown, letters, Top)), "{NICKNAME}, wait for me by the gate.", AreaWidth);
+                spot.RememberExtent(AreaWidth, Top + 200); // a wide translation
+                if (letters > 20 && cover != spot.Body) changes++;
+            }
+            Assert.IsTrue(changes <= 4, $"the last letters move the cover {changes} times");
+            var last = Typed(shown, shown.Length, Top);
+            spot.Take(Read(last), "{NICKNAME}, wait for me by the gate.", AreaWidth);
+            Assert.IsTrue(spot.Body.Any(b => b.Right >= last.BoundingRect.Right), string.Join("; ", spot.Body));
+        }
+
+        [TestMethod]
+        public void ARowMoreThanExpected_IsCovered_AlsoUnderATallerTranslation()
+        {
+            const string line = "Wait for me by the old harbour gate, will you?";
+            TextBlockInfo[] name = [Block("Laurel | Captain:", NameEnd - 200, Top, 200)];
+            var spot = TakeBeside(null, line, name, Block(line[..12], NameEnd, Top, 180));
+            Assert.AreEqual(1, spot.Rows);
+            spot.RememberExtent(AreaWidth, Top + 160); // the translation needs three rows
+            spot = TakeBeside(spot, line, name, Block(line[..36], NameEnd, Top, 540), Block(line[37..41], NameEnd, Top + 52, 60));
+            Assert.IsTrue(spot.Body.Any(b => b.Contains((int)NameEnd + 30, (int)Top + 80)));
         }
 
         [TestMethod]
@@ -247,9 +360,9 @@ namespace GI_Test
             TextBlockInfo[] all = [Block("Emily", 455, Top, 77), Block("Team Leader:", 533, Top, 161)];
             var line = Block("...No.", 694, Top, 75);
             var spot = TakeBeside(null, "...No.", all.Where(b => seen.Contains(b.Text)).ToArray(), line);
-            Assert.AreEqual(694 - Row / 2, spot.Left, 1);
+            Assert.AreEqual(694, spot.Left, 1);
             TakeBeside(spot, "...No.", all, line);
-            Assert.AreEqual(694 - Row / 2, spot.Left, 1);
+            Assert.AreEqual(694, spot.Left, 1);
             Assert.IsTrue(spot.Right is >= 769 and < 900, $"ends at {spot.Right}");
         }
 
@@ -270,6 +383,47 @@ namespace GI_Test
             var spot = new DialogueSpot { Placeholders = ["Player Name"] };
             Assert.IsTrue(spot.Take(new DetectedTextResult { DialogueBlocks = [Block("Goodbye, Alex.", 500, Top, 200)] }, "Goodbye, Player Name.", AreaWidth));
             Assert.AreEqual("Goodbye, Player Name.", spot.English);
+        }
+
+        [TestMethod]
+        public void BetweenReads_NewLettersStayHidden_ThenTheGapsShowTheLiveGame()
+        {
+            RenderTestKit.RunSta(() =>
+            {
+                var spot = new DialogueSpot();
+                var patch = new ScenePatch();
+                using var frame = new Mat(200, (int)AreaWidth, MatType.CV_8UC4, new Scalar(90, 60, 30, 255));
+                const string words = "Welcome home";
+                void Word(int start)
+                {
+                    for (int x = start; x < start + 60; x += 12)
+                        Cv2.Rectangle(frame, new OpenCvSharp.Rect(x, 98, 6, 24), Scalar.White, -1);
+                }
+                byte Alpha(int x, int y)
+                {
+                    var box = patch.Bounds;
+                    if (!box.Contains(x, y)) return 0;
+                    var pixel = new byte[4];
+                    patch.Picture.CopyPixels(new System.Windows.Int32Rect((x - box.Left) / 2, (y - box.Top) / 2, 1, 1), pixel, 4, 0);
+                    return pixel[3];
+                }
+                Word(665);
+                spot.Take(Read(Typed(words, 7, Top)), words, AreaWidth);
+                patch.Read(frame, spot);
+                Assert.IsTrue(Alpha(806, 110) > 245, "the next word can appear before the next capture");
+                Word(775);
+                spot.Take(Read(Typed(words, words.Length, Top)), words, AreaWidth);
+                patch.Read(frame, spot);
+                Assert.IsTrue(Alpha(778, 110) > 245, "letters are covered");
+                Assert.AreEqual(0, Alpha(750, 110), "the gap between words stays live");
+                Assert.AreEqual(0, Alpha(778, 86), "the speaker's rule above the text stays live");
+                Assert.IsFalse(patch.Read(frame, spot), "a stationary picture does not repaint");
+
+                const string ending = "For a long time this was never my highest priority";
+                spot.Take(Read(Typed(ending, ending.Length - 1, Top)), ending, AreaWidth);
+                patch.Read(frame, spot);
+                Assert.IsTrue(Alpha((int)(Middle + ending.Length * 7.5 - 8), 110) > 245, "even a missing final letter still needs protection");
+            });
         }
 
         [TestMethod]

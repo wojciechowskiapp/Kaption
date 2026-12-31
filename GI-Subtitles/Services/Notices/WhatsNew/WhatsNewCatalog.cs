@@ -32,7 +32,8 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
         string Action,
         WhatsNewText English,
         WhatsNewText Polish,
-        string Picture = null) // a file in Assets/Games
+        string Picture = null, // a file in Assets/Games
+        bool Keep = false) // stays on the card for a player who skipped releases
     {
         public WhatsNewText Text(bool polish) => polish ? Polish : English;
     }
@@ -127,7 +128,7 @@ namespace GI_Subtitles.Services.Notices.WhatsNew
                         : new List<string>();
                     int order = e.TryGetProperty("order", out var o) && o.ValueKind == JsonValueKind.Number && o.TryGetInt32(out int n) ? n : int.MaxValue;
                     entries.Add(new WhatsNewEntry(id, since, order, kind, NullIfBlank(feature), NullIfBlank(Str(e, "requires")), games,
-                        NullIfBlank(Str(e, "icon")), NullIfBlank(action), en, pl, NullIfBlank(Str(e, "picture"))));
+                        NullIfBlank(Str(e, "icon")), NullIfBlank(action), en, pl, NullIfBlank(Str(e, "picture")), e.TryGetProperty("keep", out var k) && k.ValueKind == JsonValueKind.True));
                 }
                 return new WhatsNewCatalog(entries);
             }

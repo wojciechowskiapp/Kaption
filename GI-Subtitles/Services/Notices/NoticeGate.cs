@@ -27,6 +27,7 @@ namespace GI_Subtitles.Services.Notices
         RestartToApply = 5,
         /// <summary>"How were the subtitles?" after a good session: once per question, after everything else.</summary>
         HowWasIt = 6,
+        SubtitlePlace = 7,
     }
 
     public enum NoticeGateResult

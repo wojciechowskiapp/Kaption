@@ -2,27 +2,32 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- Subtitle style, Start and status bar -->
-    <sys:String x:Key="look_Preview_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przeciągnij napisy albo przesuń je strzałkami, z Shiftem szybciej. Na tekście gry same się do niego dopasują.</sys:String>
-    <sys:String x:Key="look_Preview_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Podgląd napisów. Przeciągnij napisy albo użyj strzałek, żeby je przesunąć.</sys:String>
+    <sys:String x:Key="look_Preview_Move" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przeciągnij napisy lub przesuń je strzałkami. Przytrzymaj Shift, by przesuwać szybciej.</sys:String>
+    <sys:String x:Key="look_Preview_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Aby przesuwać napisy w podglądzie, wybierz „W wybranym miejscu”.</sys:String>
+    <sys:String x:Key="look_Preview_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Podgląd napisów</sys:String>
     <sys:String x:Key="look_Place_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Miejsce tłumaczenia</sys:String>
     <sys:String x:Key="look_Place_Dialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na dialogu</sys:String>
     <sys:String x:Key="look_Place_Dialogue_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zajmuje miejsce angielskiego tekstu</sys:String>
     <sys:String x:Key="look_Place_Own" xmlns:sys="clr-namespace:System;assembly=mscorlib">W wybranym miejscu</sys:String>
     <sys:String x:Key="look_Place_Own_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zostaje tam, gdzie je przeciągniesz</sys:String>
-    <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy są teraz widoczne w nagraniach i streamach, więc zostają w wybranym miejscu.</sys:String>
+    <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kliknij, żeby wyłączyć napisy w nagraniach i na streamach. Kaption jeszcze raz spróbuje nałożyć je na dialog.</sys:String>
+    <sys:String x:Key="Overlap_Recordings_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyłącz napisy w nagraniach i na streamach</sys:String>
+    <sys:String x:Key="Overlap_Moved_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy są teraz obok dialogu</sys:String>
+    <sys:String x:Key="Overlap_Moved_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie mógł odczytać dialogu pod napisami. Możesz je przesunąć w sekcji Wygląd.</sys:String>
     <sys:String x:Key="look_Presets_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Styl</sys:String>
     <sys:String x:Key="look_Preset_Classic" xmlns:sys="clr-namespace:System;assembly=mscorlib">Klasyczny</sys:String>
     <sys:String x:Key="look_Preset_Classic_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Miękki kontur</sys:String>
     <sys:String x:Key="look_Preset_Contrast" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kontrast</sys:String>
-    <sys:String x:Key="look_Preset_Contrast_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gruby kontur, ciemne tło</sys:String>
+    <sys:String x:Key="look_Preset_Contrast_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gruby kontur</sys:String>
     <sys:String x:Key="look_Preset_Cinema" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kino</sys:String>
-    <sys:String x:Key="look_Preset_Cinema_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Większe litery, nisko i na środku</sys:String>
+    <sys:String x:Key="look_Preset_Cinema_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Większe litery i odstępy</sys:String>
     <sys:String x:Key="look_Reset" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przywróć domyślne</sys:String>
     <sys:String x:Key="look_Reset_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozmiar, miejsce i wygląd napisów wracają do ustawień początkowych.</sys:String>
     <sys:String x:Key="look_Size_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozmiar i miejsce</sys:String>
-    <sys:String x:Key="look_Size" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozmiar</sys:String>
+    <sys:String x:Key="look_Size" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozmiar tekstu</sys:String>
     <sys:String x:Key="look_Vertical" xmlns:sys="clr-namespace:System;assembly=mscorlib">W pionie</sys:String>
     <sys:String x:Key="look_Horizontal" xmlns:sys="clr-namespace:System;assembly=mscorlib">W poziomie</sys:String>
+    <sys:String x:Key="look_OwnOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dostępne tylko w trybie „W wybranym miejscu”.</sys:String>
     <sys:String x:Key="look_Move_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy możesz też przeciągnąć w podglądzie lub w grze.</sys:String>
     <sys:String x:Key="look_Limits_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Granice napisów</sys:String>
     <sys:String x:Key="look_MaxHeight" xmlns:sys="clr-namespace:System;assembly=mscorlib">Maks. wysokość</sys:String>
@@ -52,8 +57,8 @@
     <sys:String x:Key="look_Qt_Preview_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szybkie tłumaczenie</sys:String>
     <sys:String x:Key="look_Qt_Preview_Line" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zlecenia? Och, wiem, masz na myśli bogatych ludzi, którzy chcą przeżyć przygodę.</sys:String>
     <sys:String x:Key="start_Diag_Adapter_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Karta graficzna: {0}</sys:String>
-    <sys:String x:Key="look_TrueSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Podgląd 1:1</sys:String>
-    <sys:String x:Key="look_TrueSize_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tak duże napisy zobaczysz w grze.</sys:String>
+    <sys:String x:Key="look_TrueSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przykładowy tekst</sys:String>
+    <sys:String x:Key="look_TrueSize_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na dialogu litery dopasowują się do wielkości tekstu gry.</sys:String>
     <sys:String x:Key="look_Frame_Game_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Okno gry · {0}×{1}</sys:String>
     <sys:String x:Key="Char_PlaysIn_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gra też w drużynach</sys:String>
     <sys:String x:Key="Char_PlaysIn_More" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pokaż więcej</sys:String>
@@ -307,6 +312,7 @@
     <sys:String x:Key="shell_Region_UseGameFrame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Użyj ramki gry</sys:String>
     <sys:String x:Key="shell_Region_KeepMine" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zostaw moją</sys:String>
     <sys:String x:Key="shell_Region_Mode_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatycznie. Kaption trzyma ramkę na oknie gry.</sys:String>
+    <sys:String x:Key="shell_Region_Second" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sprawdza też drugą zapisaną ramkę. Wybierz „Pokaż ramkę”, żeby zobaczyć ją na ekranie. Poznasz ją po przerywanej linii.</sys:String>
     <sys:String x:Key="shell_Region_Mode_Hand" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ręcznie. To Twoja ramka, ale Kaption poszerzy ją, gdy ucina dłuższe kwestie.</sys:String>
     <sys:String x:Key="shell_Region_Mode_Exact" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ręcznie. To Twoja ramka, Kaption jej nie rusza.</sys:String>
     <sys:String x:Key="shell_Region_KeepExact_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie poszerzy Twojej ramki, nawet jeśli dłuższe kwestie się w niej nie zmieszczą.</sys:String>
@@ -618,7 +624,7 @@
     <sys:String x:Key="Dash_Region_AutoPending" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sam ustawi ramkę, gdy włączysz grę.</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gra nie jest uruchomiona</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie widzi okna gry. Odpal grę, zaczekaj na menu główne i kliknij „Uruchom tłumaczenie”.</sys:String>
-    <sys:String x:Key="Dialog_GameNotFound_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Grasz przez GeForce Now albo inną chmurę? Gra nie działa na tym komputerze, więc kliknij „Mimo to kontynuuj”, żeby wystartować.</sys:String>
+    <sys:String x:Key="Dialog_GameNotFound_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Grasz w chmurze lub oglądasz nagranie? Wybierz „Mimo to kontynuuj” i przejdź do okna z grą lub filmem. Kaption zostanie przy oknie, w którym rozpozna pierwszą kwestię. Dziś nie zapyta już o tę grę.</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Primary" xmlns:sys="clr-namespace:System;assembly=mscorlib">Mimo to kontynuuj</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Secondary" xmlns:sys="clr-namespace:System;assembly=mscorlib">Anuluj</sys:String>
 
@@ -631,10 +637,10 @@
     <sys:String x:Key="Dialog_OverlayInRegion_Body_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy leżą na dialogu gry, więc Kaption czytałby własne tłumaczenie. Przeciągnij je wyżej albo niżej, a tłumaczenie wróci samo.</sys:String>
     <sys:String x:Key="Dialog_OverlayInRegion_Details_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Dalej się nachodzi? W Napisy › Wygląd przesuń napisy suwakiem „W pionie”.</sys:String>
     <sys:String x:Key="Dialog_OverlayInRegion_SecondaryAuto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przesunę napisy</sys:String>
-    <sys:String x:Key="Overlap_Why_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Żeby zostały w tym miejscu, wyłącz „Pokazuj napisy na nagraniach i streamach” w Napisy › Wygląd.</sys:String>
-    <sys:String x:Key="Overlap_Why_OtherScreen" xmlns:sys="clr-namespace:System;assembly=mscorlib">Mogą leżeć na dialogu tylko wtedy, gdy gra jest na głównym ekranie.</sys:String>
-    <sys:String x:Key="Overlap_Why_OtherReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie mogą tu zostać, dopóki szybki odczyt ekranu nie działa na tym komputerze.</sys:String>
-    <sys:String x:Key="Overlap_Why_SeesItself" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie mogą tu zostać: Kaption to sprawdził i na tym komputerze czyta też własne tłumaczenie.</sys:String>
+    <sys:String x:Key="Overlap_Why_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie mógł odczytać dialogu pod napisami. Spróbuj wyłączyć „Pokazuj napisy na nagraniach i streamach” w sekcji Napisy › Wygląd.</sys:String>
+    <sys:String x:Key="Overlap_Why_OtherScreen" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na tym ekranie Kaption nie mógł odczytać dialogu pod napisami. Spróbuj przenieść grę na główny ekran.</sys:String>
+    <sys:String x:Key="Overlap_Why_OtherReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie mógł odczytać dialogu pod napisami. Spróbuj przenieść napisy nad dialog lub pod niego.</sys:String>
+    <sys:String x:Key="Overlap_Why_SeesItself" xmlns:sys="clr-namespace:System;assembly=mscorlib">W tym miejscu Kaption razem z dialogiem czyta też własne napisy.</sys:String>
     <sys:String x:Key="Overlap_Why_Unsure" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się sprawdzić, czy Kaption nie czyta tu własnego tłumaczenia. Upuść napisy w tym miejscu jeszcze raz, żeby powtórzyć sprawdzenie.</sys:String>
     <sys:String x:Key="Overlap_Badge_Warning" xmlns:sys="clr-namespace:System;assembly=mscorlib">⚠ Napisy zasłaniają dialog. Tłumaczenie tu nie zadziała.</sys:String>
     <!-- Subtitle drag prompts -->
@@ -800,12 +806,14 @@
     <sys:String x:Key="Dialog_PackUnreadable_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy na tym komputerze są pewnie uszkodzone. Na stronie Start jest przycisk, który pobierze je ponownie.</sys:String>
     <sys:String x:Key="Dialog_PackUnreadable_Body_Other" xmlns:sys="clr-namespace:System;assembly=mscorlib">Coś poszło nie tak przy wczytywaniu napisów. Na stronie Start jest przycisk, żeby spróbować jeszcze raz.</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchom ponownie, aby zastosować tłumaczenie</sys:String>
+    <sys:String x:Key="Dialog_RestartTranslation_Pause" xmlns:sys="clr-namespace:System;assembly=mscorlib">Uruchom Kaption ponownie, żeby wczytać nowe napisy. Jeśli wybierzesz „Później”, napisy się wyłączą.</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption musi uruchomić się ponownie, żeby wczytać napisy dla wybranego języka gry. Do tego czasu działa na poprzednim wyborze.</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie udało się otworzyć logowania</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption nie otworzył okna logowania. Zamknij aplikację i uruchom ją ponownie.</sys:String>
     <sys:String x:Key="Dialog_FrameOutside_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Sprawdź położenie i rozmiar ramki. Poprzedni obszar pozostał bez zmian.</sys:String>
     <sys:String x:Key="Dialog_FrameTooSmall_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Ta ramka jest za mała</sys:String>
     <sys:String x:Key="Dialog_FrameTooSmall_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Narysuj ją jeszcze raz, tak żeby objęła cały tekst dialogu. Na razie nic się nie zmieniło.</sys:String>
+    <sys:String x:Key="Dialog_AreaLost_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zapisana ramka jest za mała lub leży poza ekranem. Zaznacz, gdzie pojawiają się dialogi.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma jeszcze ramki dialogu</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zanim włączysz tłumaczenie, zaznacz, gdzie na ekranie pojawiają się dialogi z gry.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Otwórz Napisy › Gra i wybierz „Ustaw automatycznie” albo „Popraw ramkę”, żeby zaznaczyć ją ręcznie. Potem spróbuj ponownie.</sys:String>
@@ -813,7 +821,7 @@
     <sys:String x:Key="Dialog_AreaMinimised_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przywróć ją na ekran, a Kaption sam ustawi ramkę dialogu.</sys:String>
     <sys:String x:Key="Dialog_AreaStartGame_Mark" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zaznaczę ręcznie</sys:String>
     <sys:String x:Key="Dialog_AreaStartGame_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Najpierw włącz grę</sys:String>
-    <sys:String x:Key="Dialog_AreaStartGame_Cloud" xmlns:sys="clr-namespace:System;assembly=mscorlib">Grasz w chmurze, np. w GeForce Now? Gra nie działa na tym komputerze, więc zaznacz ramkę ręcznie.</sys:String>
+    <sys:String x:Key="Dialog_AreaStartGame_Cloud" xmlns:sys="clr-namespace:System;assembly=mscorlib">Grasz w chmurze lub oglądasz nagranie? Zaznacz ręcznie, gdzie pojawiają się dialogi.</sys:String>
     <sys:String x:Key="Dialog_AreaMinimised_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Gra jest zminimalizowana</sys:String>
     <sys:String x:Key="Dialog_AreaTooSmall_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Okno gry jest za małe</sys:String>
     <sys:String x:Key="Dialog_AreaTooSmall_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Powiększ je, a Kaption sam ustawi ramkę dialogu.</sys:String>
@@ -1067,7 +1075,7 @@
     <sys:String x:Key="Tip_Region_Show" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pokaż na chwilę, gdzie Kaption czyta dialogi, żeby sprawdzić ramkę.</sys:String>
 
     <sys:String x:Key="Tip_Appearance_Font" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czcionka napisów wyświetlanych na ekranie.</sys:String>
-    <sys:String x:Key="Tip_Appearance_FontSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Rozmiar czcionki napisów w punktach. Auto-zmniejszanie i tak działa, gdy pudełko jest za małe.</sys:String>
+    <sys:String x:Key="Tip_Appearance_FontSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na dialogu litery mają wielkość tekstu gry. Mniejszy rozmiar tutaj zmniejsza je także tam.</sys:String>
     <sys:String x:Key="Tip_Appearance_VertPad" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odstęp w pionie między pudełkiem dialogu w grze a napisami Kaption (w pikselach).</sys:String>
     <sys:String x:Key="Tip_Appearance_HorizPad" xmlns:sys="clr-namespace:System;assembly=mscorlib">Przesunięcie pudełka napisów w poziomie (w pikselach).</sys:String>
     <sys:String x:Key="Tip_Appearance_MaxWidth" xmlns:sys="clr-namespace:System;assembly=mscorlib">Maksymalna szerokość pudełka napisów w pikselach. 0 = auto, dopasuj do tekstu.</sys:String>
@@ -1347,6 +1355,10 @@
     <sys:String x:Key="fix_Nothing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na razie nie ma czego poprawiać</sys:String>
     <sys:String x:Key="fix_Nothing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Włącz tłumaczenie. Gdy na ekranie pojawi się napis do poprawy, wciśnij {0}.</sys:String>
     <sys:String x:Key="fix_Mine_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Moje poprawki</sys:String>
+    <sys:String x:Key="fix_Mine_Search" xmlns:sys="clr-namespace:System;assembly=mscorlib">Szukaj w oryginale lub tłumaczeniu</sys:String>
+    <sys:String x:Key="fix_Mine_NoMatch" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie ma takiej poprawki. Wpisz krótszy fragment.</sys:String>
+    <sys:String x:Key="fix_Mine_Expand" xmlns:sys="clr-namespace:System;assembly=mscorlib">Pokaż cały oryginał</sys:String>
+    <sys:String x:Key="fix_Mine_Collapse" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zwiń oryginał</sys:String>
     <sys:String x:Key="fix_Mine_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Na tym komputerze widzisz je zamiast zwykłego tłumaczenia.</sys:String>
     <sys:String x:Key="fix_Mine_Empty" xmlns:sys="clr-namespace:System;assembly=mscorlib">Nie masz jeszcze poprawek. Gdy jakiś napis brzmi źle, wciśnij {0} i wpisz swoją wersję.</sys:String>
     <sys:String x:Key="fix_Mine_Pending" xmlns:sys="clr-namespace:System;assembly=mscorlib">Czeka na wysłanie: {0}</sys:String>

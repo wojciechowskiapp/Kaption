@@ -11,6 +11,8 @@ namespace GI_Subtitles.Services.Capture
     public sealed class OverlayAreaHistory
     {
         private readonly int _freshMs;
+        private OverlayAreaHistory _panels;
+
         private List<Rectangle> _thisTick = new();
         private List<Rectangle> _lastTick = new();
         private long _thisTickAt = long.MinValue;
@@ -23,20 +25,30 @@ namespace GI_Subtitles.Services.Capture
 
         public void NextTick()
         {
+            _panels?.NextTick();
             (_lastTick, _thisTick) = (_thisTick, _lastTick);
             _lastTickAt = _thisTickAt;
             _thisTick.Clear();
             _thisTickAt = long.MinValue;
         }
 
-        public IReadOnlyList<Rectangle> Observe(IReadOnlyList<Rectangle> now, long atMs)
+        // A quick translation takes a new picture without the subtitle window.
+        // Keep its old positions separate from hints and popups, even when they overlap.
+        public void ObservePanel(Rectangle panel, long atMs)
+        {
+            _panels ??= new(_freshMs);
+            _panels._thisTickAt = atMs;
+            if (!_panels._thisTick.Contains(panel)) _panels._thisTick.Add(panel);
+        }
+
+        public IReadOnlyList<Rectangle> Observe(IReadOnlyList<Rectangle> now, long atMs, bool withoutPanel = false)
         {
             var before = Join(Fresh(_lastTickAt, atMs) ? _lastTick : null, _thisTick);
             _thisTickAt = atMs;
             if (now != null)
                 for (int i = 0; i < now.Count; i++)
                     if (!_thisTick.Contains(now[i])) _thisTick.Add(now[i]);
-            return before;
+            return withoutPanel || _panels == null ? before : _panels.WithRecent(before, atMs);
         }
 
         /// <summary>
@@ -46,8 +58,9 @@ namespace GI_Subtitles.Services.Capture
         public IReadOnlyList<Rectangle> Recent(long atMs) =>
             Join(Fresh(_lastTickAt, atMs) ? _lastTick : null, Fresh(_thisTickAt, atMs) ? _thisTick : null);
 
-        public IReadOnlyList<Rectangle> WithRecent(IReadOnlyList<Rectangle> now, long atMs)
+        public IReadOnlyList<Rectangle> WithRecent(IReadOnlyList<Rectangle> now, long atMs, bool withoutPanel = false)
         {
+            if (!withoutPanel && _panels != null) now = _panels.WithRecent(now, atMs);
             var recent = Recent(atMs);
             if (recent.Count == 0) return now ?? Array.Empty<Rectangle>();
             var all = new List<Rectangle>((now?.Count ?? 0) + recent.Count);

@@ -556,6 +556,87 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void MyFixes_SearchesBothLines_AndRemovesOnlyTheMatchingOriginal()
+        {
+            RunSta(() =>
+            {
+                var layers = TranslationLayerRegistry.For(AppConfig.Get("Game", "Genshin") ?? "Genshin",
+                    AppConfig.Get("Output", "PL") ?? "PL");
+                layers.EnsureLoaded();
+                foreach (var old in layers.UserFixes) layers.RemoveUserFix(old.En);
+                string start = string.Concat(Enumerable.Repeat("Once the bell rings, meet me at the gate. ", 5));
+                string first = start + "The north\nbridge.";
+                string second = start + "The south bridge.";
+                layers.SaveUserFix(new UserFix(first, "Spotkajmy się\nprzy młynie.", "", "", "", DateTimeOffset.UtcNow));
+                layers.SaveUserFix(new UserFix(second, "Spotkajmy się przy stawie.", "", "", "", DateTimeOffset.UtcNow));
+
+                using var license = TestProtection.UseFakeLicense();
+                var w = new SettingsWindow("2.5.0", null, 1.0);
+                try
+                {
+                    Invoke(w, "MyFixesCard_Loaded", null);
+                    var list = (ListView)w.FindName("MyFixesList");
+                    var search = (TextBox)w.FindName("MyFixesSearch");
+                    Assert.AreEqual(2, RowsWhen(list, "Spotkajmy się przy stawie.").Count);
+                    Assert.IsNotNull(search, "Find the right line even when the previews look identical");
+
+                    search.Text = "  SOUTH bridge  ";
+                    Assert.AreEqual(second, Rows(list).Single().Key);
+                    search.Text = "sie przy MLYNIE";
+                    Assert.AreEqual(first, Rows(list).Single().Key, "match a translated line across a break without diacritics");
+                    search.Text = "no such place";
+                    Assert.AreEqual(0, Rows(list).Count);
+                    Assert.AreEqual(Visibility.Collapsed, list.Visibility);
+                    Assert.AreEqual(Visibility.Visible, ((TextBlock)w.FindName("MyFixesEmpty")).Visibility);
+                    search.Clear();
+                    Assert.AreEqual(2, Rows(list).Count);
+
+                    search.Text = "north bridge";
+                    Assert.AreEqual(first, Rows(list).Single().Key);
+                    Layout(list, 400);
+                    var toggle = Descendants<System.Windows.Controls.Primitives.ToggleButton>(list)
+                        .Single(b => b.DataContext == Rows(list).Single() && b.Visibility == Visibility.Visible);
+                    using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Fix key") { WindowStyle = 0 });
+                    double folded = list.DesiredSize.Height;
+                    void Enter()
+                    {
+                        toggle.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter)
+                            { RoutedEvent = Keyboard.KeyDownEvent });
+                        Layout(list, 400);
+                    }
+                    Enter();
+                    Assert.IsTrue(list.DesiredSize.Height > folded, "Enter reveals the end of the English line");
+                    Assert.IsTrue(Descendants<TextBlock>(list).Any(t => t.Text == first));
+                    Enter();
+                    Assert.AreEqual(folded, list.DesiredSize.Height, 1, "Enter folds the same line again");
+
+                    var remove = Descendants<Button>(list).Single(b => (b.Tag as string) == first);
+                    remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    for (int i = 0; i < 1000 && list.Visibility == Visibility.Visible; i++)
+                    {
+                        DoEvents();
+                        System.Threading.Thread.Sleep(20);
+                    }
+                    Assert.AreEqual(0, Rows(list).Count, "removing the only match keeps the current filter");
+                    Assert.AreEqual(second, layers.UserFixes.Single().En, "the similar one is still saved");
+                    Assert.AreEqual("north bridge", search.Text);
+                    ((Button)w.FindName("MyFixesClear")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.AreEqual(second, Rows(list).Single().Key);
+                    search.Text = "not here";
+                    search.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Assert.AreEqual(second, Rows(list).Single().Key);
+                }
+                finally
+                {
+                    Invoke(w, "MyFixesCard_Unloaded", null);
+                    w.Close();
+                    foreach (var old in layers.UserFixes) layers.RemoveUserFix(old.En);
+                }
+            });
+        }
+
+        [TestMethod]
         public void MyFixes_FollowsTheGameAndLanguagePickedOnThePage()
         {
             RunSta(() =>
@@ -590,9 +671,13 @@ namespace GI_Test
                         Invoke(w, "MyFixesCard_Loaded", null);
                         var list = (ListView)w.FindName("MyFixesList");
                         Assert.AreEqual("Polska linia.", RowsWhen(list, "Polska linia.").Single().Text);
+                        var search = (TextBox)w.FindName("MyFixesSearch");
+                        Assert.IsNotNull(search);
+                        search.Text = "polska";
 
                         var combo = (ComboBox)w.FindName("OutputLanguageCombo");
                         combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().Single(i => (string)i.Tag == "DE");
+                        Assert.AreEqual("", search.Text, "the old filter must not hide another language's fixes");
                         Assert.AreEqual("Deutsche Zeile.", RowsWhen(list, "Deutsche Zeile.").Single().Text);
 
                         AppConfig.Set("Game", "StarRail");

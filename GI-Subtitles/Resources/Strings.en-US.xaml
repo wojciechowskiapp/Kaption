@@ -1,27 +1,32 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- Subtitle style, Start and status bar -->
-    <sys:String x:Key="look_Preview_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Drag the subtitles or move them with the arrow keys, faster with Shift. On the game's text they fit themselves to it.</sys:String>
-    <sys:String x:Key="look_Preview_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle preview. Drag the subtitles or use the arrow keys to move them.</sys:String>
+    <sys:String x:Key="look_Preview_Move" xmlns:sys="clr-namespace:System;assembly=mscorlib">Drag the subtitles or use the arrow keys. Hold Shift to move faster.</sys:String>
+    <sys:String x:Key="look_Preview_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">To move subtitles here, choose “In your own place”.</sys:String>
+    <sys:String x:Key="look_Preview_Help" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle preview</sys:String>
     <sys:String x:Key="look_Place_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Where the translation goes</sys:String>
     <sys:String x:Key="look_Place_Dialogue" xmlns:sys="clr-namespace:System;assembly=mscorlib">On the dialogue</sys:String>
     <sys:String x:Key="look_Place_Dialogue_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Takes the place of the English text</sys:String>
     <sys:String x:Key="look_Place_Own" xmlns:sys="clr-namespace:System;assembly=mscorlib">In your own place</sys:String>
     <sys:String x:Key="look_Place_Own_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Stays where you drag it</sys:String>
-    <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles are shown in recordings and streams now, so they stay in your own place.</sys:String>
+    <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Click to turn off subtitles in recordings and streams and try placing them on the dialogue again.</sys:String>
+    <sys:String x:Key="Overlap_Recordings_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn off subtitles in recordings and streams</sys:String>
+    <sys:String x:Key="Overlap_Moved_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles moved beside the dialogue</sys:String>
+    <sys:String x:Key="Overlap_Moved_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't read the dialogue under the subtitles. You can move them in Look.</sys:String>
     <sys:String x:Key="look_Presets_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Style</sys:String>
     <sys:String x:Key="look_Preset_Classic" xmlns:sys="clr-namespace:System;assembly=mscorlib">Classic</sys:String>
     <sys:String x:Key="look_Preset_Classic_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Soft outline</sys:String>
     <sys:String x:Key="look_Preset_Contrast" xmlns:sys="clr-namespace:System;assembly=mscorlib">Contrast</sys:String>
-    <sys:String x:Key="look_Preset_Contrast_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Thick outline, dark background</sys:String>
+    <sys:String x:Key="look_Preset_Contrast_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Thick outline</sys:String>
     <sys:String x:Key="look_Preset_Cinema" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cinema</sys:String>
-    <sys:String x:Key="look_Preset_Cinema_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Larger letters, low and centred</sys:String>
+    <sys:String x:Key="look_Preset_Cinema_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Larger, spaced letters</sys:String>
     <sys:String x:Key="look_Reset" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restore defaults</sys:String>
     <sys:String x:Key="look_Reset_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">Size, position and look go back to how they started.</sys:String>
     <sys:String x:Key="look_Size_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Size and position</sys:String>
-    <sys:String x:Key="look_Size" xmlns:sys="clr-namespace:System;assembly=mscorlib">Size</sys:String>
+    <sys:String x:Key="look_Size" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text size</sys:String>
     <sys:String x:Key="look_Vertical" xmlns:sys="clr-namespace:System;assembly=mscorlib">Up and down</sys:String>
     <sys:String x:Key="look_Horizontal" xmlns:sys="clr-namespace:System;assembly=mscorlib">Left and right</sys:String>
+    <sys:String x:Key="look_OwnOnly" xmlns:sys="clr-namespace:System;assembly=mscorlib">Only available with “In your own place”.</sys:String>
     <sys:String x:Key="look_Move_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">You can also drag the subtitles in the preview or in the game.</sys:String>
     <sys:String x:Key="look_Limits_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle limits</sys:String>
     <sys:String x:Key="look_MaxHeight" xmlns:sys="clr-namespace:System;assembly=mscorlib">Max height</sys:String>
@@ -51,8 +56,8 @@
     <sys:String x:Key="look_Qt_Preview_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Quick translation</sys:String>
     <sys:String x:Key="look_Qt_Preview_Line" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zlecenia? Och, wiem, masz na myśli bogatych ludzi, którzy chcą przeżyć przygodę.</sys:String>
     <sys:String x:Key="start_Diag_Adapter_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Graphics card: {0}</sys:String>
-    <sys:String x:Key="look_TrueSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Actual size 1:1</sys:String>
-    <sys:String x:Key="look_TrueSize_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">This is the size you will see in the game.</sys:String>
+    <sys:String x:Key="look_TrueSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Text sample</sys:String>
+    <sys:String x:Key="look_TrueSize_Tip" xmlns:sys="clr-namespace:System;assembly=mscorlib">On the dialogue the letters follow the size of the game's text.</sys:String>
     <sys:String x:Key="look_Frame_Game_Format" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game window · {0}×{1}</sys:String>
     <sys:String x:Key="Char_PlaysIn_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Also plays in</sys:String>
     <sys:String x:Key="Char_PlaysIn_More" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show more</sys:String>
@@ -306,6 +311,7 @@
     <sys:String x:Key="shell_Region_UseGameFrame" xmlns:sys="clr-namespace:System;assembly=mscorlib">Use the game's frame</sys:String>
     <sys:String x:Key="shell_Region_KeepMine" xmlns:sys="clr-namespace:System;assembly=mscorlib">Keep mine</sys:String>
     <sys:String x:Key="shell_Region_Mode_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Automatic. Kaption keeps the frame on the game's window.</sys:String>
+    <sys:String x:Key="shell_Region_Second" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption also checks a second saved frame. Select “Show the frame” to see its dashed outline.</sys:String>
     <sys:String x:Key="shell_Region_Mode_Hand" xmlns:sys="clr-namespace:System;assembly=mscorlib">By hand. This is your frame, but Kaption widens it if it cuts off longer lines.</sys:String>
     <sys:String x:Key="shell_Region_Mode_Exact" xmlns:sys="clr-namespace:System;assembly=mscorlib">By hand. This is your frame; Kaption leaves it alone.</sys:String>
     <sys:String x:Key="shell_Region_KeepExact_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption won't widen your frame, even if longer lines don't fit in it.</sys:String>
@@ -620,7 +626,7 @@
     <sys:String x:Key="Dash_Region_AutoPending" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption sets the frame by itself once the game is running.</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Game isn't running</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption can't find the game window. Start the game, wait for the main menu, then click Start translating.</sys:String>
-    <sys:String x:Key="Dialog_GameNotFound_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Playing via GeForce Now or another cloud gaming service? The game doesn't run on this PC, so click Continue anyway to start.</sys:String>
+    <sys:String x:Key="Dialog_GameNotFound_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Playing in the cloud or watching a video? Choose Continue anyway, then switch to it. Kaption stays with the window where it recognizes the first line. It won’t ask again about this game today.</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Primary" xmlns:sys="clr-namespace:System;assembly=mscorlib">Continue anyway</sys:String>
     <sys:String x:Key="Dialog_GameNotFound_Secondary" xmlns:sys="clr-namespace:System;assembly=mscorlib">Cancel</sys:String>
 
@@ -633,10 +639,10 @@
     <sys:String x:Key="Dialog_OverlayInRegion_Body_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">The subtitles sit on the game's dialogue, so Kaption would read its own translation. Drag them higher or lower and translation picks up again.</sys:String>
     <sys:String x:Key="Dialog_OverlayInRegion_Details_Auto" xmlns:sys="clr-namespace:System;assembly=mscorlib">Still overlapping? Under Subtitles › Look, move the subtitles with the Up and down slider.</sys:String>
     <sys:String x:Key="Dialog_OverlayInRegion_SecondaryAuto" xmlns:sys="clr-namespace:System;assembly=mscorlib">I'll move the subtitles</sys:String>
-    <sys:String x:Key="Overlap_Why_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">To leave them here, turn off "Show subtitles in recordings and streams" under Subtitles › Look.</sys:String>
-    <sys:String x:Key="Overlap_Why_OtherScreen" xmlns:sys="clr-namespace:System;assembly=mscorlib">They can lie on the dialogue only when the game is on your main screen.</sys:String>
-    <sys:String x:Key="Overlap_Why_OtherReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">They can't stay here while Kaption's fast way of reading the screen isn't working on this PC.</sys:String>
-    <sys:String x:Key="Overlap_Why_SeesItself" xmlns:sys="clr-namespace:System;assembly=mscorlib">They can't stay here: Kaption checked, and on this PC it reads its own translation too.</sys:String>
+    <sys:String x:Key="Overlap_Why_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't read the dialogue under the subtitles. Try turning off "Show subtitles in recordings and streams" under Subtitles › Look.</sys:String>
+    <sys:String x:Key="Overlap_Why_OtherScreen" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't read the dialogue under the subtitles on this screen. Try moving the game to your main screen.</sys:String>
+    <sys:String x:Key="Overlap_Why_OtherReader" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't read the dialogue under the subtitles. Try moving the subtitles above or below the dialogue.</sys:String>
+    <sys:String x:Key="Overlap_Why_SeesItself" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption can't read the dialogue here without also reading its own subtitles.</sys:String>
     <sys:String x:Key="Overlap_Why_Unsure" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't check whether it reads its own translation here. Drop the subtitles in this place again to repeat the check.</sys:String>
     <sys:String x:Key="Overlap_Badge_Warning" xmlns:sys="clr-namespace:System;assembly=mscorlib">⚠ Subtitles cover the dialogue. Translation won't work here.</sys:String>
     <!-- Subtitle drag prompts -->
@@ -798,12 +804,14 @@
     <sys:String x:Key="Dialog_PackUnreadable_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">The subtitles on this PC are probably damaged. Home has a button that downloads them again.</sys:String>
     <sys:String x:Key="Dialog_PackUnreadable_Body_Other" xmlns:sys="clr-namespace:System;assembly=mscorlib">Something went wrong while loading the subtitles. Home has a button to try again.</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart to apply translation</sys:String>
+    <sys:String x:Key="Dialog_RestartTranslation_Pause" xmlns:sys="clr-namespace:System;assembly=mscorlib">Restart Kaption to load the new subtitles. If you choose Later, subtitles will stop.</sys:String>
     <sys:String x:Key="Dialog_RestartTranslation_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption has to restart to load the subtitles for the game language you picked. Until then it keeps using the previous one.</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Couldn't open sign-in</sys:String>
     <sys:String x:Key="Dialog_SignInOpenFailed_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kaption couldn't open the sign-in window. Please close the app and launch it again.</sys:String>
     <sys:String x:Key="Dialog_FrameOutside_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Keep the dialogue area on screen and check its size. Your previous area is unchanged.</sys:String>
     <sys:String x:Key="Dialog_FrameTooSmall_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">That frame is too small</sys:String>
     <sys:String x:Key="Dialog_FrameTooSmall_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Draw it again around the whole dialogue text. Nothing has changed for now.</sys:String>
+    <sys:String x:Key="Dialog_AreaLost_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">The saved frame is too small or off the screen. Mark where the dialogue appears.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">No dialogue frame yet</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Before you start translating, mark where the game's dialogue shows up on screen.</sys:String>
     <sys:String x:Key="Dialog_RegionMissing_Details" xmlns:sys="clr-namespace:System;assembly=mscorlib">Open Subtitles › Game and choose “Set automatically”, or “Adjust the frame” to mark it by hand. Then try again.</sys:String>
@@ -811,7 +819,7 @@
     <sys:String x:Key="Dialog_AreaMinimised_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Bring it back to the screen and Kaption will set the dialogue frame.</sys:String>
     <sys:String x:Key="Dialog_AreaStartGame_Mark" xmlns:sys="clr-namespace:System;assembly=mscorlib">Mark it myself</sys:String>
     <sys:String x:Key="Dialog_AreaStartGame_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start the game first</sys:String>
-    <sys:String x:Key="Dialog_AreaStartGame_Cloud" xmlns:sys="clr-namespace:System;assembly=mscorlib">Playing in the cloud, like GeForce Now? The game doesn't run on this PC, so mark the frame by hand.</sys:String>
+    <sys:String x:Key="Dialog_AreaStartGame_Cloud" xmlns:sys="clr-namespace:System;assembly=mscorlib">Playing in the cloud or watching a video? Mark the dialogue frame by hand.</sys:String>
     <sys:String x:Key="Dialog_AreaMinimised_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">The game is minimised</sys:String>
     <sys:String x:Key="Dialog_AreaTooSmall_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">The game's window is too small</sys:String>
     <sys:String x:Key="Dialog_AreaTooSmall_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Make it bigger and Kaption will set the dialogue frame.</sys:String>
@@ -1086,7 +1094,7 @@
     <sys:String x:Key="Tip_Region_Show" xmlns:sys="clr-namespace:System;assembly=mscorlib">Briefly outline where Kaption reads the dialogue, so you can check the frame.</sys:String>
 
     <sys:String x:Key="Tip_Appearance_Font" xmlns:sys="clr-namespace:System;assembly=mscorlib">Font family used for subtitles on screen.</sys:String>
-    <sys:String x:Key="Tip_Appearance_FontSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitle font size in points. Auto-shrink still applies when the subtitle box is too small.</sys:String>
+    <sys:String x:Key="Tip_Appearance_FontSize" xmlns:sys="clr-namespace:System;assembly=mscorlib">On the dialogue the letters are as large as the game's. A smaller size here makes them smaller there too.</sys:String>
     <sys:String x:Key="Tip_Appearance_VertPad" xmlns:sys="clr-namespace:System;assembly=mscorlib">Vertical distance between the game's dialogue box and Kaption's subtitles, in pixels.</sys:String>
     <sys:String x:Key="Tip_Appearance_HorizPad" xmlns:sys="clr-namespace:System;assembly=mscorlib">Horizontal nudge of the subtitle box, in pixels.</sys:String>
     <sys:String x:Key="Tip_Appearance_MaxWidth" xmlns:sys="clr-namespace:System;assembly=mscorlib">Maximum subtitle width in pixels. 0 means auto, fit to the text.</sys:String>
@@ -1362,6 +1370,10 @@
     <sys:String x:Key="fix_Nothing_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">No line to fix yet</sys:String>
     <sys:String x:Key="fix_Nothing_Body" xmlns:sys="clr-namespace:System;assembly=mscorlib">Start translating. When a subtitle you want to fix is on screen, press {0}.</sys:String>
     <sys:String x:Key="fix_Mine_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">My fixes</sys:String>
+    <sys:String x:Key="fix_Mine_Search" xmlns:sys="clr-namespace:System;assembly=mscorlib">Search the original or translation</sys:String>
+    <sys:String x:Key="fix_Mine_NoMatch" xmlns:sys="clr-namespace:System;assembly=mscorlib">No matching fixes. Try a shorter phrase.</sys:String>
+    <sys:String x:Key="fix_Mine_Expand" xmlns:sys="clr-namespace:System;assembly=mscorlib">Show full original</sys:String>
+    <sys:String x:Key="fix_Mine_Collapse" xmlns:sys="clr-namespace:System;assembly=mscorlib">Collapse original</sys:String>
     <sys:String x:Key="fix_Mine_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">On this PC you see them instead of the regular translation.</sys:String>
     <sys:String x:Key="fix_Mine_Empty" xmlns:sys="clr-namespace:System;assembly=mscorlib">No fixes yet. When a subtitle reads wrong, press {0} and write your version.</sys:String>
     <sys:String x:Key="fix_Mine_Pending" xmlns:sys="clr-namespace:System;assembly=mscorlib">Waiting to be sent: {0}</sys:String>

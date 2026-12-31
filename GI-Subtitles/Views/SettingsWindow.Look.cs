@@ -71,8 +71,10 @@ namespace GI_Subtitles.Views
                 string game = Config.Get("Game", "Genshin");
                 var look = OverlayStyle.FromConfig();
                 var scene = LookGeometry.Compute(Config.Get<string>("Region", ""), game, _lookGameWindow, L);
-                ApplyLookTo(FindName, look, game, scene, GameRegionProfile.ForCurrentGame().SubtitlePadVertical,
+                // The controls belong to the place in use. The choice below them stays the saved one.
+                ApplyLookTo(FindName, look with { OnDialogue = LiesOnDialogue() }, game, scene, GameRegionProfile.ForCurrentGame().SubtitlePadVertical,
                     Config.Get("MaxOverlayWidth", SubtitleOverlayDefaults.MaxOverlayWidth), art: null, L);
+                (PlaceOnDialogue.IsChecked, PlaceOwn.IsChecked) = (look.OnDialogue, !look.OnDialogue);
                 SyncRecordingCard();
                 SyncPlaceNote();
             }
@@ -109,9 +111,26 @@ namespace GI_Subtitles.Views
                                          int maxOverlayWidth, ImageSource art, Func<string, string, string> L)
         {
             var (speaker, line) = LookSample(game, L);
-            double textWidth = LookGeometry.TextWidth(scene, maxOverlayWidth);
+            double textWidth = LookGeometry.TextWidth(scene, look.OnDialogue ? 0 : maxOverlayWidth);
+            foreach (string name in new[] { "VerticalPosition", "HorizontalPosition", "HeightLimit", "WidthLimit" })
+                if (find(name) is FrameworkElement control)
+                {
+                    control.IsEnabled = !look.OnDialogue;
+                    control.Opacity = look.OnDialogue ? 0.75 : 1;
+                }
+            void Hint(string name, string key)
+            {
+                if (find(name) is TextBlock hint)
+                    hint.SetResourceReference(TextBlock.TextProperty, look.OnDialogue ? "look_OwnOnly" : key);
+            }
+            Hint("MoveHint", "look_Move_Hint");
+            Hint("LimitHint", "Config_DisplayZone_Hint");
+            Hint("DarkenHint", "look_AutoDarken_Hint");
+            if (find("PreviewHint") is TextBlock help)
+                help.SetResourceReference(TextBlock.TextProperty, look.OnDialogue ? "look_Preview_Hint" : "look_Preview_Move");
             if (find("LookPreview") is SubtitlePreview preview)
             {
+                preview.IsEnabled = !look.OnDialogue;
                 preview.Scene = scene;
                 preview.DefaultPad = defaultPad;
                 preview.TextWidth = textWidth;
@@ -136,7 +155,11 @@ namespace GI_Subtitles.Views
                 if (find(swatch) is PresetSwatch s) s.Face = look.FontFamily;
             if (find("PlaceOnDialogue") is RadioButton onDialogue) onDialogue.IsChecked = look.OnDialogue;
             if (find("PlaceOwn") is RadioButton own) own.IsChecked = !look.OnDialogue;
-            if (find("AutoDarkenToggle") is CheckBox darken) darken.IsChecked = look.AutoDarken;
+            if (find("AutoDarkenToggle") is CheckBox darken)
+            {
+                darken.IsEnabled = !look.OnDialogue;
+                darken.IsChecked = look.AutoDarken;
+            }
             if (find("KaptionMarkToggle") is CheckBox mark) mark.IsChecked = look.Mark;
         }
 
@@ -144,57 +167,23 @@ namespace GI_Subtitles.Views
         {
             if (_syncingLook || !IsInitialized || !(sender is RadioButton rb) || !Enum.TryParse(rb.Tag as string, out OverlayPreset preset)) return;
             var saved = OverlayStyle.FromConfig();
-            OverlayStyle next;
-            if (preset == OverlayPreset.Cinema)
-            {
-                if (saved.MatchingPreset() != OverlayPreset.Cinema)
-                {
-                    if (saved.PadVertical.HasValue) Config.Set(PadBeforeCinemaKey, new[] { saved.PadVertical.Value, saved.PadHorizontal });
-                    else Config.Remove(PadBeforeCinemaKey);
-                }
-                double reference = SubtitleCard.ReferenceHeight(saved.WithPreset(preset)) + OverlayStyle.WindowMargin * 2;
-                next = saved.WithPreset(preset, reference);
-            }
-            else
-            {
-                next = saved.WithPreset(preset);
-                if (saved.MatchingPreset() == OverlayPreset.Cinema)
-                {
-                    // Leaving Kino: the subtitle goes back where it was before.
-                    var before = Config.Get<int[]>(PadBeforeCinemaKey, null);
-                    next = before is { Length: 2 }
-                        ? next with { PadVertical = before[0], PadHorizontal = before[1] }
-                        : next with { PadVertical = null, PadHorizontal = 0 };
-                    Config.Remove(PadBeforeCinemaKey);
-                }
-            }
+            var next = saved.WithPreset(preset);
             next.Save(saved);
             Logger.Log.Info($"Subtitle look: {preset} (size {next.Size}, panel {next.BackgroundOpacity}, outline {next.Outline}).");
             OverlayLookChanged();
         }
 
-        internal const string PadBeforeCinemaKey = "Overlay.PadBeforeCinema";
-
         private void LookReset_Click(object sender, RoutedEventArgs e)
         {
             OverlayStyle.ResetConfig();
-            Config.Remove(PadBeforeCinemaKey);
             Logger.Log.Info("Subtitle look: restored the defaults.");
             OverlayLookChanged();
         }
 
-        private void LookPreview_PositionChanged(int padVertical, int padHorizontal, bool onDialogue)
+        private void LookPreview_PositionChanged(int padVertical, int padHorizontal)
         {
-            if (!onDialogue) Config.SetDeferred(OverlayStyle.PadKey, new[] { padVertical, padHorizontal });
-            KeepOnDialogue(onDialogue);
+            Config.SetDeferred(OverlayStyle.PadKey, new[] { padVertical, padHorizontal });
             OverlayLookChanged();
-        }
-
-        // In recordings the subtitles are in the player's own place anyway, so moving them there gives nothing up.
-        private static void KeepOnDialogue(bool on)
-        {
-            if (!on && CaptureVisibility.ShowInRecordings) return;
-            if (Config.Get(OverlayStyle.OnDialogueKey, true) != on) Config.Set(OverlayStyle.OnDialogueKey, on);
         }
 
         private void LookPlace_Checked(object sender, RoutedEventArgs e)
@@ -210,16 +199,37 @@ namespace GI_Subtitles.Views
             OverlayLookChanged();
         }
 
+        private static bool LiesOnDialogue() => Config.Get(OverlayStyle.OnDialogueKey, true) &&
+            (System.Windows.Application.Current?.MainWindow as MainWindow)?.WhyNotOnTextLine() == null;
+
         // Only a running translation knows why this PC cannot do it.
         internal void SyncPlaceNote()
         {
             if (PlaceNote == null) return;
-            string why = !OverlayStyle.FromConfig().OnDialogue ? null
-                : CaptureVisibility.ShowInRecordings ? L("look_Place_Recordings", "Subtitles are shown in recordings and streams now, so they stay in your own place.")
-                : (System.Windows.Application.Current?.MainWindow as MainWindow)?.WhyNotOnTextLine();
+            var main = System.Windows.Application.Current?.MainWindow as MainWindow;
+            string why = main?.WhyNotOnTextLine();
+            if (!_syncingLook && LookPreview?.Look is { } look && look.OnDialogue != LiesOnDialogue())
+            {
+                SyncLookPage(); // comes back here
+                return;
+            }
+            TurnOffRecordings.Visibility = main?.WhyNotOnText == OnTextRefusal.Recordings ? Visibility.Visible : Visibility.Collapsed;
             PlaceNote.Text = why ?? string.Empty;
             PlaceNote.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
         }
+
+        internal void ShowSubtitlePlace()
+        {
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            SelectTabByTag(SettingsNavigation.Look);
+            PlaceOnDialogue.BringIntoView();
+        }
+
+        internal void TurnOffSubtitlesInRecordings() => ShowInRecordingsToggle.IsChecked = false;
+
+        private void TurnOffRecordings_Click(object sender, RoutedEventArgs e) => TurnOffSubtitlesInRecordings();
 
         private void AutoDarkenToggle_Changed(object sender, RoutedEventArgs e)
         {

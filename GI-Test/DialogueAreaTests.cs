@@ -5,7 +5,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GI_Test
 {
-    // A player-drawn box guides placement of the measured dialogue block.
     [TestClass]
     public class DialogueAreaTests
     {
@@ -74,6 +73,47 @@ namespace GI_Test
             Assert.AreEqual(text.Top, d.Area.Top, "the top grows only as far as the name");
             Assert.AreEqual(text.Bottom, d.Area.Bottom);
             Assert.IsTrue(block.Contains(d.Area), "growth never goes past the game's block");
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void AFrameOnAScreenThatIsOff_IsNotRead_AndComesBackWithTheScreen()
+        {
+            Rectangle[] both = [FullHd, new(-2560, 0, 2560, 1440)];
+            string[] keys = [DialogueAreaStore.RegionKey, DialogueAreaStore.ModeKey, DialogueAreaStore.FilledKey, "Region.Lost"];
+            const string drawn = "-1159,940,900,162";
+            var counters = DialogueAreaStore.Counters;
+            DialogueAreaStore.Counters = null;
+            try
+            {
+                Config.Set(DialogueAreaStore.ModeKey, "exact");
+                Config.Set(DialogueAreaStore.RegionKey, drawn);
+                DialogueAreaStore.FitScreens(both);
+                Assert.AreEqual(drawn, DialogueAreaStore.Region);
+
+                DialogueAreaStore.FitScreens([FullHd]);
+                Assert.AreEqual("", DialogueAreaStore.Region);
+                var placed = DialogueAreaPlacement.Place(GameRegionProfile.Get("SilverPalace"), FullHd, FullHd, [FullHd]);
+                Assert.AreEqual(AreaAction.Place, DialogueAreaReconcile.Decide(null, DialogueAreaStore.Mode, FullHd, placed.Area, placed.Text).Action);
+
+                DialogueAreaStore.FitScreens(both);
+                Assert.AreEqual((drawn, DialogueAreaMode.Exact), (DialogueAreaStore.Region, DialogueAreaStore.Mode));
+
+                DialogueAreaStore.FitScreens([FullHd]);
+                DialogueAreaStore.Commit(placed.Area, DialogueAreaMode.Auto, AreaOrigin.Placed, quiet: false, FullHd);
+                DialogueAreaStore.FitScreens(both);
+                Assert.AreEqual(placed.Area, DialogueArea.Parse(DialogueAreaStore.Region), "the player asked for the game's frame meanwhile");
+
+                Config.Set(DialogueAreaStore.ModeKey, "exact");
+                Config.Set(DialogueAreaStore.RegionKey, "-1159,940,145,62");
+                DialogueAreaStore.FitScreens(both);
+                DialogueAreaStore.FitScreens(both);
+                Assert.AreEqual(("", DialogueAreaMode.Auto), (DialogueAreaStore.Region, DialogueAreaStore.Mode), "no dialogue fits in it on any screen");
+            }
+            finally
+            {
+                DialogueAreaStore.Counters = counters;
+                foreach (string key in keys) Config.Remove(key);
+            }
         }
 
         [TestMethod]

@@ -16,19 +16,22 @@ namespace GI_Subtitles.Services.Rendering
         private const int MostRows = 4;
         private const int AnyLine = 6; // fewer letters than this say little about the line they are from
 
-        private readonly record struct Row(RectangleF Box, int Letters);
+        private readonly record struct Row(RectangleF Box, int Letters, bool BeginsLine);
 
         private string _english;
-        private bool _known, _centreSure, _measured;
-        private double _nameGap; // from the end of the name to the middle of the first row, 0 when no name was read
-        private double? _nameEnd; // where the current line's name ends, when it was read
+        private double _nameGap;
+        private DetectedTextResult _lastRead;
         private (double FirstRow, double RowHeight)? _elsewhere;
-        private (double Centre, string English)? _otherCentre;
+        private string _speaker;
+        private double _coveredRight, _coveredBottom;
+        private double? _middle; // of the last finished line, while Centre is only a guess
+        private bool _guessed;
 
         public double Centre { get; private set; }
         /// <summary>The middle of the first row.</summary>
         public double FirstRow { get; private set; }
         public double RowHeight { get; private set; }
+        internal double FinishedRowHeight { get; private set; }
 
         /// <summary>Half the width of the current line around <see cref="Centre"/>, with the letters still to be typed.</summary>
         public double Half { get; private set; }
@@ -45,12 +48,15 @@ namespace GI_Subtitles.Services.Rendering
         public double Right { get; private set; }
 
         /// <summary>Nothing may be drawn above this: the speaker's name stands there.</summary>
-        public double Ceiling => Math.Max(Math.Min(FirstRow - RowHeight * 0.75, Top), _nameEnd ?? (_nameGap > 0 ? FirstRow - _nameGap : double.MinValue));
+        public double Ceiling { get; private set; }
 
-        public bool Known => _known;
+        public bool Known => _english != null;
 
         /// <summary>The line that <see cref="Half"/>, <see cref="Rows"/>, <see cref="Top"/> and <see cref="Bottom"/> are about.</summary>
         public string English => _english;
+
+        internal Rectangle[] Body { get; private set; } = [];
+        internal bool Typing { get; private set; }
 
         /// <summary>What the pack writes where the game prints a name a player chose, besides words in braces.</summary>
         public IReadOnlyList<string> Placeholders { get; init; } = [];
@@ -58,92 +64,177 @@ namespace GI_Subtitles.Services.Rendering
         /// <summary>Takes in a read of the line <paramref name="english"/>. True when anything changed.</summary>
         public bool Take(DetectedTextResult read, string english, double areaWidth)
         {
+            var previous = _lastRead;
+            _lastRead = read;
             string typed = Placeholders.Aggregate(english ?? "", (line, name) => line.Replace(name, "{name}", StringComparison.Ordinal));
             var rows = RowsOf(read?.DialogueBlocks, typed);
             if (rows.Count == 0) return false;
-            var before = (Centre, FirstRow, RowHeight, Half, Rows, Top, Bottom, Ceiling, Left, Right);
-
-            bool newLine = english != _english;
             var text = rows.Select(r => r.Box).Aggregate(RectangleF.Union);
-            double first = Middle(rows[0].Box), height = Median(rows.Select(r => r.Box.Height));
-            bool finished = rows.Sum(r => r.Letters) >= 0.97 * Expected(typed); // a few letters less move the middle of a long row
-            double centre = text.X + text.Width / 2.0;
-
-            if (_known && Same(first, height, (FirstRow, RowHeight)))
+            var heights = rows.Select(r => r.Box.Height).Order().ToArray();
+            double first = Middle(rows[0].Box), height = heights[heights.Length / 2];
+            bool newLine = english != _english;
+            bool newPlace = !Known;
+            if (Known && !Same(first, height, (FirstRow, RowHeight)))
             {
-                _elsewhere = null;
-                if (finished) SettleCentre(centre, english);
-            }
-            else if (_known && !(newLine && Math.Abs(first - FirstRow) > 2 * RowHeight) && !(_elsewhere is { } seen && Same(first, height, seen)))
-            {
-                _elsewhere = (first, height); // the place waits for a second read, a new line's own size does not
-                if (!newLine) return false;
-            }
-            else
-            {
-                _elsewhere = null;
-                (FirstRow, RowHeight, Centre) = (first, height, finished ? centre : MiddleOfName(read, areaWidth));
-                (_known, _centreSure, _nameGap, _otherCentre, newLine) = (true, finished, 0, null, true);
-            }
-
-            if (newLine) (_english, Half, Rows, Top, Bottom) = (english, 0, 0, FirstRow, 0);
-            if (newLine) _nameEnd = null;
-            Half = Math.Max(Half, Math.Max(Centre - text.Left, text.Right - Centre));
-            Rows = Math.Max(Rows, Math.Max(rows.Count, NameBeside ? 1 : RowsToCome(rows, typed)));
-            if (NameBeside) TakeFromTheLeft(rows, read, typed, height, areaWidth, newLine);
-            Top = Math.Max(Math.Min(Top, text.Top - RowHeight / 8), FirstRow - RowHeight * 1.2);
-            Bottom = Math.Max(Bottom, Math.Max(text.Bottom, FirstRow + RowHeight / 2 + (Rows - 1) * RowHeight * 1.3));
-            foreach (var name in _elsewhere == null ? Boxes(read.NpcBlocks) : [])
-                if (name.Bottom < FirstRow - RowHeight * 0.3 && name.Bottom > FirstRow - RowHeight * 3)
+                // One or two missing rows make the next one look like a different layout.
+                if (!newLine && first > FirstRow && first < FirstRow + RowHeight * 3 && !rows[0].BeginsLine) return false;
+                newPlace = _elsewhere is { } seen && Same(first, height, seen);
+                if (newLine && !newPlace && previous != null && previous != read)
                 {
-                    _nameGap = _nameGap > 0 ? Math.Min(_nameGap, FirstRow - name.Bottom) : FirstRow - name.Bottom;
-                    _nameEnd = Math.Max(_nameEnd ?? name.Bottom, name.Bottom);
+                    var earlier = RowsOf(previous.DialogueBlocks, typed);
+                    newPlace = earlier.Count > 0 && Same(first, height, (Middle(earlier[0].Box), earlier[0].Box.Height));
                 }
-            return before != (Centre, FirstRow, RowHeight, Half, Rows, Top, Bottom, Ceiling, Left, Right);
+                if (!newPlace)
+                {
+                    _elsewhere = (first, height);
+                    if (!newLine) return false;
+                }
+            }
+            else _elsewhere = null;
+
+            int expected = Expected(typed);
+            int letters = rows.Sum(r => r.Letters);
+            bool finished = letters >= .97 * expected;
+            // Enough to place the translation can still leave the last word half typed.
+            bool complete = letters >= expected || finished && HasEnding(read, typed, rows[^1].Box);
+            // The cover needs the taller of two rows. For type, give both rows equal weight.
+            if (newLine) FinishedRowHeight = 0;
+            if (complete) FinishedRowHeight = (height + heights[(heights.Length - 1) / 2]) / 2;
+            // The line on the screen keeps its place. The next one takes the measured middle.
+            if (newLine && !newPlace && _guessed && _middle is { } middle) (Centre, _guessed) = (middle, false);
+            if (newLine || newPlace) _middle = null;
+            if (finished) _middle = text.Left + text.Width / 2;
+            if (!newPlace && !newLine)
+            {
+                // A later read can uncover more English. It never sets the type or its origin again.
+                if (text.Right <= _coveredRight && text.Bottom <= _coveredBottom &&
+                    (NameBeside || 2 * Centre - text.Left <= _coveredRight))
+                {
+                    if (Typing && complete) SetBody(rows, true);
+                    else CoverMore(rows);
+                    return false;
+                }
+                if (NameBeside) Right = Math.Max(Right, text.Right);
+                else Half = Math.Max(Half, Math.Max(Centre - text.Left, text.Right - Centre));
+                Rows = Math.Max(Rows, rows.Count);
+                if (text.Bottom > _coveredBottom) Bottom = text.Bottom + RowHeight / 4;
+                if (Typing) SetBody(rows, complete);
+                else CoverMore(rows);
+                RememberExtent();
+                return true;
+            }
+
+            if (newPlace)
+            {
+                _elsewhere = null;
+                _nameGap = 0;
+                FirstRow = first;
+                RowHeight = height;
+                Centre = finished ? text.Left + text.Width / 2 : MiddleOfName(read, areaWidth);
+                _guessed = !finished;
+            }
+            _english = english;
+            _nameGap = Boxes(read.NpcBlocks).Where(b => b.Bottom < first - height * .3 && b.Bottom > first - height * 3)
+                .Select(b => FirstRow - b.Bottom).DefaultIfEmpty(_nameGap).Min();
+            Top = Math.Max(Math.Min(FirstRow - RowHeight * .625, text.Top - RowHeight / 8), FirstRow - RowHeight * 1.2);
+            Ceiling = Math.Max(Math.Min(FirstRow - RowHeight * .75, Top), _nameGap > 0 ? FirstRow - _nameGap : double.MinValue);
+            double half = Math.Max(Centre - text.Left, text.Right - Centre);
+            if (newPlace || half > Half || Half - half > RowHeight) Half = half;
+            if (NameBeside)
+            {
+                double column = rows.Count > 1 && Math.Abs(rows[1].Box.Left - rows[0].Box.Left) < height ? rows[1].Box.Left : rows[0].Box.Left;
+                if (newPlace || read.NpcName != _speaker || Math.Abs(column - Left) > height / 8) Left = column;
+                _speaker = read.NpcName;
+                // The game centres the name and the whole column together, even before the last row appears.
+                double margin = Boxes(read.NpcBlocks).Select(b => b.Left).DefaultIfEmpty(0).Min();
+                double end = margin > 0 ? areaWidth - margin : areaWidth * DialogueFit.WidestShare;
+                Right = finished ? text.Right : Math.Max(text.Right, end);
+            }
+            double width = NameBeside ? Right - Left : Half * 2;
+            Rows = rows.Count;
+            if (!finished && width > 0)
+            {
+                double advance = rows[0].Box.Width / Math.Max(1, rows[0].Letters);
+                double whole = expected * Math.Clamp(advance, RowHeight * .32, RowHeight * .55);
+                Rows = Math.Max(Rows, Math.Clamp((int)Math.Ceiling(whole / width - .1), 1, MostRows));
+            }
+            Bottom = Math.Max(text.Bottom, FirstRow + RowHeight * (.6 + (Rows - 1) * 1.2));
+            SetBody(rows, complete);
+            RememberExtent();
+            return true;
         }
 
-        // The rows below start half a row further left than the first one, right under the end of the name. Starting there from the first
-        // read on keeps the translation still when they come. The name and the role can be two boxes, and either can be missing from a read.
-        private void TakeFromTheLeft(List<Row> rows, DetectedTextResult read, string english, double height, double areaWidth, bool newLine)
+        private static bool HasEnding(DetectedTextResult read, string typed, RectangleF last)
         {
-            var row = rows[0].Box;
-            var ends = Boxes(read.NpcBlocks).Where(b => Math.Abs(Middle(b) - Middle(row)) < height / 2 && Math.Abs(row.Left - b.Right) < height).Select(b => (double)b.Right).ToList();
-            double start = Math.Min(rows.Min(r => r.Box.Left), (ends.Count > 0 ? ends.Max() : row.Left) - height / 2), end = rows.Max(r => r.Box.Right);
-            if (newLine) (Left, Right, _measured) = (start, end, false);
-            else if (start < Left - height / 4) Left = start;
-
-            // The part that is typed says how long the whole line will be. That is worked out once, and again only when the game types past it.
-            double edge = areaWidth * DialogueFit.WidestShare;
-            bool past = end > Right + height / 4;
-            if (past) Right = end;
-            if (_measured && !past || rows[0].Letters < 4 || edge <= Left) return;
-            _measured = true;
-            double whole = english.Length * (double)row.Width / Typed(english, rows[0].Letters);
-            Right = Math.Max(Right, Math.Min(Left + whole, edge));
-            Rows = Math.Max(Rows, Math.Clamp((int)Math.Ceiling(whole / (edge - Left) - 0.2), 1, MostRows));
+            string line = WithoutName(typed);
+            return line.Length >= 4 && read.DialogueBlocks.Any(b => b.BoundingRect.Right == last.Right &&
+                b.BoundingRect.IntersectsWith(last) && Letters(b.Text).EndsWith(line[^4..], StringComparison.Ordinal));
         }
 
-        // How far into the line its first letters reach, with the spaces and marks between them.
-        private static int Typed(string english, int letters)
+        // Reads of one line differ by a few pixels and can miss a row. The cover never gives anything back before the next line,
+        // so it settles after a few reads.
+        private void CoverMore(List<Row> rows)
         {
-            int at = 0;
-            while (at < english.Length && letters > 0)
-                if (char.IsLetterOrDigit(english[at++])) letters--;
-            return at;
+            if (NameBeside && Body.Length == 1 && rows.Skip(1).Any(r => r.Box.Left < Body[0].Left))
+            {
+                SetBody(rows, !Typing); // beside the first row stands the name
+                return;
+            }
+            var body = Body.ToList();
+            double edge = RowHeight / 5;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i].Box;
+                bool afterName = NameBeside && i == 0;
+                int at = body.FindIndex(b => Math.Min(b.Bottom, row.Bottom) - Math.Max(b.Top, row.Top) > row.Height / 2);
+                if (at >= 0 && (afterName || body[at].Left <= row.Left) && body[at].Right >= row.Right && body[at].Bottom >= row.Bottom - edge) continue;
+                // The game still adds letters to the line that looked finished. Take their whole room at once.
+                double right = at >= 0 && body[at].Right >= row.Right ? row.Right : Math.Max(row.Right + RowHeight * 4, NameBeside ? Right : Centre + Half);
+                var more = Box(afterName ? Math.Max(Left, row.Left - edge) : row.Left - edge, Math.Max(Ceiling, row.Top), right, row.Bottom);
+                if (at < 0) body.Add(more);
+                else body[at] = Rectangle.Union(body[at], more);
+            }
+            if (!body.SequenceEqual(Body)) Body = [.. body];
         }
 
-        // The middle of a finished line is the middle of the dialogue. Lines set to the left end anywhere, so two different ones have to agree.
-        private void SettleCentre(double centre, string english)
+        private static Rectangle Box(double left, double top, double right, double bottom) =>
+            Rectangle.FromLTRB((int)Math.Floor(left), (int)Math.Floor(top), (int)Math.Ceiling(right), (int)Math.Ceiling(bottom));
+
+        // Keep the mask still through small differences between reads. Until the last letters arrive,
+        // protect the space the game has already laid out for them, including the line break.
+        private void SetBody(List<Row> rows, bool finished)
         {
-            if (!_centreSure) (Centre, _centreSure) = (Math.Abs(centre - Centre) > RowHeight / 8 ? centre : Centre, true);
-            else if (Math.Abs(centre - Centre) <= RowHeight) _otherCentre = null;
-            else if (_otherCentre is { } other && Math.Abs(centre - other.Centre) <= RowHeight / 2 && other.English != english)
-                (Centre, _otherCentre) = (centre, null);
-            else if (_otherCentre?.English != english) _otherCentre = (centre, english);
+            Typing = !finished;
+            int top = (int)Math.Ceiling(Math.Max(Ceiling, rows[0].Box.Top));
+            double edge = RowHeight / 5;
+            if (finished)
+            {
+                Body = rows.Select((r, i) => Box(NameBeside && i == 0 ? Math.Max(Left, r.Box.Left - edge) : r.Box.Left - edge,
+                    Math.Ceiling(Math.Max(Ceiling, r.Box.Top)), r.Box.Right + RowHeight * .7, r.Box.Bottom)).ToArray(); // full stops come after the last letter
+                return;
+            }
+            double left = NameBeside ? Left : Centre - Half, right = NameBeside ? Right : Centre + Half, bottom = Bottom;
+            double start = rows.Skip(NameBeside ? 1 : 0).Select(r => (double)r.Box.Left).DefaultIfEmpty(left).Min();
+            double end = rows.Max(r => r.Box.Right), low = rows.Max(r => r.Box.Bottom);
+            if (end > right) right = end + edge;
+            if (low > bottom) bottom = low + edge;
+            double lower = start < left ? start - edge : left;
+            double second = rows.Count > 1 ? Math.Max(rows[1].Box.Top, rows[0].Box.Bottom) : bottom;
+            // The name stands before the first row only.
+            Body = NameBeside && lower < left && second < bottom
+                ? [Box(left, top, right, second), Box(lower, second, right, bottom)]
+                : [Box(NameBeside ? left : lower, top, right, bottom)];
+        }
+
+        // Include padding and room already taken by a longer translation before asking for another layout.
+        internal void RememberExtent(double right = 0, double bottom = 0)
+        {
+            _coveredRight = Math.Max(right, NameBeside ? Right : Centre + Half);
+            _coveredBottom = Math.Max(bottom, Bottom);
         }
 
         private static bool Same(double first, double height, (double FirstRow, double RowHeight) place) =>
-            Math.Abs(first - place.FirstRow) <= place.RowHeight / 2 && height / place.RowHeight is > 0.78 and < 1.28;
+            Math.Abs(first - place.FirstRow) <= place.RowHeight / 2 && height / place.RowHeight is > 0.65 and < 1.55;
 
         // Speakers stand over the middle of the text. A name far from there belongs to a game that sets it to the left.
         private static double MiddleOfName(DetectedTextResult read, double areaWidth)
@@ -155,26 +246,19 @@ namespace GI_Subtitles.Services.Rendering
             return Math.Abs(middle - areaWidth / 2) < areaWidth * 0.2 ? middle : areaWidth / 2;
         }
 
-        // The game lays a row out in full before it types it, so the free space on the left says how long the row will be.
-        private int RowsToCome(List<Row> rows, string english)
-        {
-            int letters = rows[0].Letters, all = Expected(english);
-            double whole = 2 * (Centre - rows[0].Box.Left);
-            if (rows.Count > 1 || letters < 4 || whole < rows[0].Box.Width) return rows.Count;
-            double inRow = letters * whole / rows[0].Box.Width;
-            return Math.Clamp((int)Math.Ceiling(all / inRow - 0.2), 1, 2);
-        }
-
         /// <summary>The rows of this line, from the top. Other words in the area, such as a page around a video or a button, are left out.</summary>
-        private static List<Row> RowsOf(IEnumerable<TextBlockInfo> blocks, string english)
+        private List<Row> RowsOf(IEnumerable<TextBlockInfo> blocks, string english)
         {
             string line = WithoutName(english);
             bool named = line.Length > 3 && line.Length < Letters(english).Length;
-            var own = (blocks ?? []).Where(b => b.BoundingRect is { Width: > 0, Height: > 0 } && (Belongs(Letters(b.Text), line) || named && Belongs(line, Letters(b.Text))))
+            var own = (blocks ?? []).Where(b => b.BoundingRect is { Width: > 0, Height: > 0 } && Fits(Letters(b.Text)))
                 .OrderBy(b => Middle(b.BoundingRect)).ToList();
+            bool Fits(string text) => Belongs(text, line) || named && Belongs(line, text) ||
+                NameBeside && line.Length >= AnyLine && (text.Contains(line[..AnyLine], StringComparison.Ordinal) ||
+                    text.Length is >= 4 and <= 12 && line.StartsWith(text[..3], StringComparison.Ordinal));
             List<Row> rows = [], best = [];
             if (own.Count == 0) return rows;
-            double height = Median(own.Select(b => b.BoundingRect.Height));
+            double height = own.Select(b => b.BoundingRect.Height).Order().ElementAt(own.Count / 2);
             // A button or an answer to choose can hold a word of the line. Only what stands near the rest of the line is part of it.
             // While the game types, the answer can be the longer one, so the block that begins the line comes first.
             var begins = own.Where(b => Letters(b.Text) is { Length: >= 4 } text && line.StartsWith(text[..4], StringComparison.Ordinal)).ToList();
@@ -184,9 +268,10 @@ namespace GI_Subtitles.Services.Rendering
                 else all = RectangleF.Union(all, block.BoundingRect);
             foreach (var block in own)
             {
-                var row = new Row(block.BoundingRect, Letters(block.Text).Length);
+                var row = new Row(block.BoundingRect, Letters(block.Text).Length, begins.Contains(block));
+                if (rows.Count > 0 && row.Letters == 1 && row.Box.Top - rows[^1].Box.Bottom > height / 2) continue;
                 if (rows.Count > 0 && Middle(row.Box) - Middle(rows[^1].Box) < height / 2)
-                    rows[^1] = new Row(RectangleF.Union(rows[^1].Box, row.Box), rows[^1].Letters + row.Letters); // pieces of one row
+                    rows[^1] = new Row(RectangleF.Union(rows[^1].Box, row.Box), rows[^1].Letters + row.Letters, rows[^1].BeginsLine || row.BeginsLine);
                 else if (rows.Count == MostRows || rows.Count > 0 && row.Box.Top - rows[^1].Box.Bottom > height * 1.2)
                 {
                     best = Fuller(best, rows);
@@ -240,11 +325,5 @@ namespace GI_Subtitles.Services.Rendering
             (blocks ?? []).Select(b => b.BoundingRect).Where(b => b is { Width: > 0, Height: > 0 });
 
         private static double Middle(RectangleF box) => box.Top + box.Height / 2.0;
-
-        private static double Median(IEnumerable<float> values)
-        {
-            var sorted = values.Order().ToList();
-            return sorted[sorted.Count / 2];
-        }
     }
 }

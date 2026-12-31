@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using GI_Subtitles.Services.OCR;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OpenCvSharp;
@@ -14,6 +15,41 @@ namespace GI_Test
     [DoNotParallelize]
     public class OcrDetectorShapeTests
     {
+        [TestMethod]
+        public void EveryMissedWidthGetsATurnAfterMemoryRecovers()
+        {
+            int asked = 0;
+            using var engine = NewEngine(false, 0, _ => { asked++; return false; });
+            typeof(PaddleOCREngine).GetProperty(nameof(engine.IsUsingGpu)).SetValue(engine, true);
+            Assert.IsFalse(engine.PrepareWidth(640));
+            Assert.IsFalse(engine.PrepareWidth(960));
+            Assert.AreEqual(1, asked, "preparation should back off while memory is low");
+
+            var waiting = new PaddleOCREngine.PendingWidths();
+            waiting.Miss(640);
+            waiting.Refused(100);
+            foreach (int width in new[] { 1920, 960, 1280, 1600, 960 }) waiting.Miss(width);
+            Assert.AreEqual(0, waiting.Next(101));
+            long now = 100 + (long)PaddleOCREngine.SessionRoomRetry.TotalMilliseconds;
+            int first = waiting.Next(now);
+            Assert.AreNotEqual(0, first);
+            waiting.Failed(first, now);
+            var ready = new System.Collections.Generic.List<int>();
+            while (ready.Count < 5 && waiting.Next(now) is > 0 and var next)
+            {
+                ready.Add(next);
+                waiting.Ready(next);
+            }
+            CollectionAssert.AreEquivalent(new[] { 640, 960, 1280, 1600, 1920 }, ready.Append(first).ToArray());
+            for (int i = 0; i < 10; i++)
+            {
+                now += 300_000;
+                Assert.AreEqual(first, waiting.Next(now), "even repeated construction failures can recover");
+                waiting.Failed(first, now);
+                Assert.AreEqual(0, waiting.Next(now + 1), "no retry on the next frame");
+            }
+        }
+
         // Star Rail's area at 1080p becomes 960x160 at the detector; an engine loaded with no area warms 960x224.
         private static readonly Size StarRail1080 = new(1344, 216);
 

@@ -195,7 +195,7 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void Presets_WriteTheirLook_AndKinoMovesTheSubtitleLowAndCentred()
+        public void Presets_WriteTheirLook()
         {
             WithCleanStyleKeys(() =>
             {
@@ -205,13 +205,9 @@ namespace GI_Test
                 Assert.AreEqual(-175, contrast.PadVertical, "Kontrast keeps the position");
                 Assert.AreEqual(60, contrast.PadHorizontal);
 
-                double reference = 90;
-                var cinema = start.WithPreset(OverlayPreset.Cinema, reference);
+                var cinema = start.WithPreset(OverlayPreset.Cinema);
                 Assert.AreEqual(OverlayPreset.Cinema, cinema.MatchingPreset());
                 Assert.AreEqual(26, cinema.Size);
-                Assert.AreEqual(0, cinema.PadHorizontal, "Kino is centred");
-                Assert.AreEqual(OverlayStyle.SnugPad(reference), cinema.PadVertical);
-                Assert.IsTrue(cinema.PadVertical > -175, "Kino sits lower than the default");
 
                 cinema.Save(OverlayStyle.FromConfig());
                 var read = OverlayStyle.FromConfig();
@@ -222,18 +218,6 @@ namespace GI_Test
                 Assert.AreEqual(OverlayPreset.Classic, OverlayStyle.FromConfig().MatchingPreset(), "Przywróć domyślne");
                 Assert.IsFalse(AppConfig.Has(OverlayStyle.PadKey), "and the game's own position");
             });
-        }
-
-        [TestMethod]
-        public void Kino_PutsThePanelJustAboveTheDialogue()
-        {
-            const double regionTop = 922;
-            double referenceWindow = 96;
-            int pad = OverlayStyle.SnugPad(referenceWindow);
-            double windowTop = OverlayPlacement.WindowTop(regionTop, pad, referenceWindow, referenceWindow);
-            double panelBottom = windowTop + referenceWindow - OverlayStyle.WindowMargin;
-            Assert.AreEqual(regionTop - OverlayStyle.CinemaGap, panelBottom, 0.5, "the panel ends a small gap above the game's dialogue");
-            Assert.IsTrue(windowTop + referenceWindow <= regionTop, "and the overlay window never reaches into the dialogue area");
         }
 
         [TestMethod]

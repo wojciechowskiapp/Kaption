@@ -20,7 +20,7 @@ namespace GI_Subtitles.Services.Capture
         private readonly Func<bool, bool> _setHidden;
         private readonly Action _keepOnTop;
         private readonly Canvas _strip;
-        private readonly GdiScreenCapture _screenCopy = new GdiScreenCapture();
+        internal GdiScreenCapture ScreenCopy { get; } = new();
         private readonly Bitmap _look = new Bitmap(StripCode.Width, StripCode.Height, PixelFormat.Format32bppArgb);
         private readonly byte[] _pixels = new byte[StripCode.Width * StripCode.Height * 4];
         private double _stripScale;
@@ -82,7 +82,7 @@ namespace GI_Subtitles.Services.Capture
             return new StripLook(read ? Sight() : StripSight.NoFrame, frame);
         }
 
-        public StripSight ReadThroughGdi(Rectangle area) => TryRead(_screenCopy, area) ? Sight() : StripSight.NoFrame;
+        public StripSight ReadThroughGdi(Rectangle area) => TryRead(ScreenCopy, area) ? Sight() : StripSight.NoFrame;
 
         public void Wait()
         {
@@ -96,6 +96,7 @@ namespace GI_Subtitles.Services.Capture
         {
             _root.Children.Remove(_strip);
             _look.Dispose();
+            ScreenCopy.Dispose();
         }
 
         // Keep the entire strip in device pixels on the monitor

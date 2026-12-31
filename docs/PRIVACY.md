@@ -30,6 +30,12 @@ Data controller: Michał Wojciechowski DEV, ul. Wałowa 3a/10, 37-450 Stalowa Wo
 - Our own visit statistics keep nothing in your browser for good, and the entries are deleted after 90 days. Cloudflare Web Analytics runs without cookies.
 - The "Mój build" ("My build") page asks Enka.Network for the public character showcase of the UID you type. The result is cached briefly and is never stored in a database or linked to an account.
 
+## The Discord bot
+
+When an admin sets preferences or turns on automatic posts, we store the server ID and the chosen language and game. For alerts we also store the channel ID and name, the topics and the ID of any role the admin chooses. To block spam, Cloudflare counts commands and button clicks per minute by Discord user ID. We store no other data about server members.
+
+Admins can delete an alert with `/alerts remove`. We delete the server settings when an admin resets both the language and the game to their defaults in `/settings`. An admin can also email <contact@kaption.one> to request deletion for the server.
+
 ## Your rights
 
 You can ask to see, correct, export or delete your data, object to processing, or withdraw consent at any time: write to <contact@kaption.one> from the email address on your account. Deleting the account also removes your devices, downloads, referrals and feedback. In Poland you can complain to UODO, the data protection authority; elsewhere in the EU, to your national authority.

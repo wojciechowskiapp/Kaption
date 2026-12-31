@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Threading;
+using GI_Subtitles.Core.Config;
 using GI_Subtitles.Core.Pooling;
+using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.OCR;
 using GI_Subtitles.Services.Translation;
 using GI_Subtitles.Views;
@@ -65,7 +67,7 @@ namespace GI_Test
             }
         }
 
-        private static bool Tick(MainWindow w, Mat frame, System.Drawing.Bitmap picture = null, bool always = false)
+        private static bool Tick(MainWindow w, Mat frame, System.Drawing.Bitmap picture = null, bool always = false, Mat latest = null)
         {
             var gate = Get<OcrTriggerGate>(w, "_ocrGate");
             var decision = gate.Evaluate(new OcrTriggerGate.Inputs
@@ -79,7 +81,8 @@ namespace GI_Test
             if (!decision.ReadyForOcr && !always) return false;
             gate.NotifyOcrStarted();
             typeof(MainWindow).GetMethod("TriggerOcrAsync", Private).Invoke(w,
-                new object[] { frame.Clone(), picture, ImageProcessor.PreprocessToBinary(frame), true });
+                [frame.Clone(), picture, ImageProcessor.PreprocessToBinary(frame, out _, GameRegionProfile.ForCurrentGame().RejectsFadedReads), true]);
+            if (latest != null) Set(w, "_lastBinaryFrame", latest);
             WaitFor(() => !Get<bool>(w, "_isOcrRunning"), "the read ended");
             return true;
         }
@@ -114,14 +117,73 @@ namespace GI_Test
         });
 
         [TestMethod]
+        public void AReadThatFinishesOnAnotherLine_DoesNotFlashTheOldOne() => Overlay((w, settings, frame) =>
+        {
+            settings.engine = SettingsWindow.LoadEngine("EN", false);
+            using var next = new Mat(frame.Size(), frame.Type(), Scalar.Black);
+            Cv2.PutText(next, "Wait!", new Point(50, 85), HersheyFonts.HersheySimplex, 1, Scalar.White, 2);
+            using var changed = ImageProcessor.PreprocessToBinary(next);
+            Tick(w, frame, always: true, latest: changed);
+            Assert.AreNotEqual(Polish, w.SubtitleText.Text);
+
+            using var longer = ImageProcessor.PreprocessToBinary(frame);
+            Cv2.PutText(longer, "And more.", new Point(50, 85), HersheyFonts.HersheySimplex, 1, Scalar.White, 2);
+            Tick(w, frame, always: true, latest: longer);
+            Assert.AreEqual(Polish, w.SubtitleText.Text);
+        });
+
+        [TestMethod]
+        public void WhenADimLineDisappears_TheReaderChecksAgain() => Overlay((w, settings, frame) =>
+        {
+            using var dim = new Mat();
+            frame.ConvertTo(dim, frame.Type(), .78);
+            using var blank = new Mat(frame.Size(), frame.Type(), Scalar.Black);
+            settings.engine = SettingsWindow.LoadEngine("EN", false);
+            var game = Config.Get("Game", "Genshin");
+            try
+            {
+                Config.Set("Game", "StarRail");
+                Tick(w, dim, always: true);
+                Assert.AreEqual(Polish, w.SubtitleText.Text);
+                var read = Get<Mat>(w, "_lastOcrBinaryFrame");
+                using var now = ImageProcessor.PreprocessToBinary(blank, out int foreground);
+                using var diff = new Mat();
+                Assert.IsTrue(Get<OcrTriggerGate>(w, "_ocrGate").Evaluate(new()
+                {
+                    ChangeVsOcrBaseline = BinaryFrameMetrics.Change(now, foreground, read, diff),
+                    ChangeOverWindow = 0, NowUtc = DateTime.UtcNow
+                }).ReadyForOcr);
+            }
+            finally { Config.Set("Game", game); }
+        });
+
+        [TestMethod]
+        public void NarrationDoesNotLoseItsOpeningWord() => Overlay((w, settings, frame) =>
+        {
+            settings.contentDict = new() { ["Never trust this man."] = "Nie ufaj mu.", ["Trust this man."] = "Zaufaj mu." };
+            settings.Matcher = new OptimizedMatcher(settings.contentDict, "EN");
+            Set(w, "ocrText", "Never\ntrust this man.");
+            w.UpdateText(null, null);
+            Assert.AreEqual("Nie ufaj mu.", w.SubtitleText.Text);
+        });
+
+        [TestMethod]
         public void AShortReplyUnderAName_GetsItsLine_AMenuLabelDoesNot() => Overlay((w, settings, frame) =>
         {
-            var pack = new Dictionary<string, string> { ["No."] = "Nie.", ["Lv."] = "Poz.", [WholeLine] = Polish };
+            var pack = new Dictionary<string, string> { ["No."] = "Nie.", ["No!"] = "Nie!", ["Lv."] = "Poz.", [WholeLine] = Polish };
             settings.contentDict = pack;
             settings.Matcher = new OptimizedMatcher(pack, "EN");
             Set(w, "ocrText", "Lv.");
             w.UpdateText(null, null);
             Assert.AreNotEqual("Poz.", w.SubtitleText.Text);
+
+            Set(w, "ocrText", "Lv!");
+            w.UpdateText(null, null);
+            Assert.AreNotEqual("Poz.", w.SubtitleText.Text);
+
+            Set(w, "ocrText", "No!");
+            w.UpdateText(null, null);
+            Assert.AreEqual("Nie!", w.SubtitleText.Text);
 
             Set(w, "ocrText", "No.");
             Set(w, "_detectedNpcName", "Paimon");

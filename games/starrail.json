@@ -16,7 +16,7 @@
     "windowTitles": ["Honkai: Star Rail"]
   },
   "desktop": {
-    "dialogue": { "x": 0.10, "y": 0.725, "w": 0.80, "h": 0.235, "text": { "x": 0.122, "y": 0.727, "w": 0.757, "h": 0.194 } },
+    "dialogue": { "x": 0.10, "y": 0.725, "w": 0.80, "h": 0.235, "rowHeight": 0.0311, "text": { "x": 0.122, "y": 0.727, "w": 0.757, "h": 0.194 } },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 2, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "vision": { "ocrJunkFilter": true, "sideRowFilter": true },
     "dialogueContext": "passthrough",

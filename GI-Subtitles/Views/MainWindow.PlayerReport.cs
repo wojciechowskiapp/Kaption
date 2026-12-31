@@ -71,7 +71,7 @@ namespace GI_Subtitles.Views
                 if (state.GpuSwitchedOff) o["gpu_switched_off"] = true;
                 if (state.GpuQuarantined) o["gpu_quarantined"] = true;
             }
-            o["capture"] = _captureBackend is Services.Capture.DxgiScreenCapture ? "DXGI" : "GDI";
+            o["capture"] = _magnifier != null ? "Magnifier" : _captureBackend is Services.Capture.DxgiScreenCapture ? "DXGI" : "GDI";
             if (_captureFallbacks > 0) o["capture_fallbacks"] = _captureFallbacks;
             o["pacing"] = GameOcrTuning.Describe();
             if (data?.LastEngineError is { } error) o["error"] = $"{error.GetType().Name}: {error.Message}";

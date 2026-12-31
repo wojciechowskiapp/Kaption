@@ -144,13 +144,18 @@ namespace GI_Subtitles.Services.Rendering
         public void StandInTheGamesLine(double paddingTop, double above, bool nameBeside = false)
         {
             _inTheGamesLine = true;
-            _shadeAbove = Math.Clamp(above, 1, ShadeY);
-            _shadeLeft = nameBeside ? 1 : ShadeX;
+            SubtitleText.ShadeLetters = true;
+            _shadeAbove = Math.Clamp(above, 0, ShadeY);
+            _shadeLeft = nameBeside ? 0 : ShadeX;
             SetTextToTheLeft(nameBeside);
             SyncHeaderPill();
             if (WordPill.Visibility == Visibility.Visible) PlaceNameRow(under: true);
             ((StackPanel)Child).VerticalAlignment = VerticalAlignment.Top;
-            Padding = new Thickness(Look.Padding.Left, paddingTop, Look.Padding.Right, 4);
+            // A tall name box can reach into the whitespace above the first glyph.
+            // Trim that whitespace at the name instead of pushing the words down.
+            Child.ClipToBounds = paddingTop < 0;
+            SubtitleText.Margin = new Thickness(0, Math.Min(0, paddingTop), 0, 0);
+            Padding = new Thickness(Look.Padding.Left, Math.Max(0, paddingTop), Look.Padding.Right, 4);
         }
 
         // The panel can grow while the game types. Words set to the left stay where they are.
@@ -164,6 +169,14 @@ namespace GI_Subtitles.Services.Rendering
         {
             if (!_inTheGamesLine) return;
             _inTheGamesLine = false;
+            SubtitleText.ShadeLetters = false;
+            SetBody(null, 1);
+            HorizontalAlignment = HorizontalAlignment.Center;
+            VerticalAlignment = VerticalAlignment.Center;
+            RenderTransform = Transform.Identity;
+            SceneFrame = default;
+            Child.ClipToBounds = false;
+            SubtitleText.Margin = default;
             (_shadeAbove, _shadeLeft) = (ShadeY, ShadeX);
             SetTextToTheLeft(false);
             ((StackPanel)Child).VerticalAlignment = VerticalAlignment.Center;
@@ -172,16 +185,37 @@ namespace GI_Subtitles.Services.Rendering
             ApplyTagOnly();
         }
 
+        private System.Drawing.Rectangle[] _body;
+        private double _sceneScale;
+        private ScenePatch _patch;
+        internal bool ShowingPatch => _patch != null;
+
+        internal void SetBody(DialogueSpot spot, double scale)
+        {
+            if (_body == spot?.Body && _sceneScale == scale) return;
+            _body = spot?.Body;
+            _sceneScale = scale;
+            ShowPatch(null);
+            InvalidateVisual();
+        }
+
+        internal void ShowPatch(ScenePatch patch)
+        {
+            if (_patch == patch) return;
+            _patch = patch;
+            InvalidateVisual();
+        }
+
         private byte[] _scene;
-        private ImageSource _scenePicture; // drawn for _pictureOf, null after a change of the colours
-        private (double, double, double, double) _pictureOf;
+        private readonly System.Collections.Generic.Dictionary<(Rect Area, Rect Frame), ImageSource> _scenePictures = []; // one for each row, empty after a change of the colours
+        internal Rect SceneFrame { get; set; }
 
         /// <summary>Shows the colours of the scene behind the panel (<see cref="SceneBackdrop"/>). Repaints, and returns true, only when the change can be seen.</summary>
         internal bool ShowScene(byte[] cells)
         {
             if (_scene == null) _scene = (byte[])cells.Clone();
             else if (!SceneBackdrop.Follow(_scene, cells)) return false;
-            _scenePicture = null;
+            _scenePictures.Clear();
             if (CoversGameText) InvalidateVisual();
             return true;
         }
@@ -400,12 +434,13 @@ namespace GI_Subtitles.Services.Rendering
             double pw = double.IsNaN(PanelWidth) ? w : PanelWidth;
             double ph = double.IsNaN(PanelHeight) ? h : PanelHeight;
             var rect = new Rect((w - pw) / 2, GrowsUpward ? h - ph : 0, Math.Max(0, pw), Math.Max(0, ph));
-            var drawn = rect;
-            if (CoversGameText && _scene != null)
-            {
-                DrawSceneBehind(dc, drawn);
-                return;
-            }
+            if (CoversGameText && (_scene != null || _body != null)) DrawSceneBehind(dc, rect);
+            else DrawPanel(dc, rect);
+            if (Look.Mark && !_tagOnly) DrawMark(dc, rect);
+        }
+
+        private void DrawPanel(DrawingContext dc, Rect rect)
+        {
             double r = Math.Min(CornerRadius.TopLeft, Math.Min(rect.Width, rect.Height) / 2);
             Pen pen = null;
             if (BorderBrush != null && BorderThickness.Left > 0)
@@ -415,7 +450,6 @@ namespace GI_Subtitles.Services.Rendering
                 rect.Inflate(-t / 2, -t / 2);
             }
             dc.DrawRoundedRectangle(EffectivePanelBrush(), pen, rect, r, r);
-            if (Look.Mark && !_tagOnly) DrawMark(dc, drawn);
         }
 
         /// <summary>How far the background reaches past the panel on the game's text, in DIPs.</summary>
@@ -431,15 +465,47 @@ namespace GI_Subtitles.Services.Rendering
         // The game's letters are gone under it. Around it the background fades out, so it has no edge and looks like the game's own.
         private void DrawSceneBehind(DrawingContext dc, Rect panel)
         {
-            var area = new Rect(panel.X - _shadeLeft, panel.Y - _shadeAbove, panel.Width + _shadeLeft + ShadeX, panel.Height + _shadeAbove + ShadeY);
-            if (_scenePicture == null || _pictureOf != (area.Width, area.Height, _shadeAbove, _shadeLeft))
+            if (_body != null)
             {
-                _pictureOf = (area.Width, area.Height, _shadeAbove, _shadeLeft);
-                var (columns, rows, pixels) = SceneBackdrop.Paint(_scene, area.Width, area.Height, _shadeLeft, ShadeX, _shadeAbove, ShadeY);
-                _scenePicture = BitmapSource.Create(columns, rows, 96, 96, PixelFormats.Pbgra32, null, pixels, columns * 4);
-                _scenePicture.Freeze();
+                Rect At(System.Drawing.Rectangle r) => new(SceneFrame.X + r.X / _sceneScale, SceneFrame.Y + r.Y / _sceneScale,
+                    r.Width / _sceneScale, r.Height / _sceneScale);
+                if (_patch?.Picture != null) dc.DrawImage(_patch.Picture, At(_patch.Bounds));
+                else
+                {
+                    foreach (var row in _body)
+                    {
+                        var box = At(row);
+                        double left = Math.Min(24, Math.Max(0, box.Left + _shadeLeft));
+                        double above = Math.Min(6, Math.Max(0, box.Top + _shadeAbove));
+                        DrawColours(dc, new Rect(box.X - left, box.Y - above, box.Width + left + 24, box.Height + above + 6),
+                            left, 24, above, 6);
+                    }
+                }
+                return;
             }
-            dc.DrawImage(_scenePicture, area);
+            var area = new Rect(panel.X - _shadeLeft, panel.Y - _shadeAbove, panel.Width + _shadeLeft + ShadeX, panel.Height + _shadeAbove + ShadeY);
+            DrawColours(dc, area, _shadeLeft, ShadeX, _shadeAbove, ShadeY);
+        }
+
+        private void DrawColours(DrawingContext dc, Rect area, double left, double right, double above, double below)
+        {
+            if (!_scenePictures.TryGetValue((area, SceneFrame), out var picture))
+            {
+                if (_scenePictures.Count >= 8) _scenePictures.Clear();
+                var (columns, rows, pixels) = SceneBackdrop.Paint(_scene ?? NeutralScene(), area.Width, area.Height,
+                    left, right, above, below, new Rect(SceneFrame.X - area.X - left, SceneFrame.Y - area.Y - above, SceneFrame.Width, SceneFrame.Height));
+                picture = BitmapSource.Create(columns, rows, 96, 96, PixelFormats.Pbgra32, null, pixels, columns * 4);
+                picture.Freeze();
+                _scenePictures[(area, SceneFrame)] = picture;
+            }
+            dc.DrawImage(picture, area);
+        }
+
+        private static byte[] NeutralScene()
+        {
+            var cells = new byte[SceneBackdrop.Bytes];
+            Array.Fill(cells, (byte)56);
+            return cells;
         }
 
         // Draw the mark with the panel so both fade and mask together.

@@ -3,6 +3,29 @@ using Rect = System.Windows.Rect;
 
 namespace GI_Subtitles.Services.Rendering
 {
+    // One measurement per finished line, regardless of how often the reader saw it.
+    internal sealed class DialogueSize(double rowHeight)
+    {
+        private double _oldest, _middle, _latest;
+        internal double RowHeight { get; private set; } = rowHeight;
+
+        internal void Finish(double height)
+        {
+            if (height > 0) (_oldest, _middle, _latest) = (_middle, _latest, height);
+        }
+
+        internal bool StartLine(double firstRead)
+        {
+            // A line already complete on the first read can count now. Otherwise use the last three.
+            Span<double> rows = firstRead > 0 ? [_middle, _latest, firstRead] : [_oldest, _middle, _latest];
+            if (rows[0] == 0) return false;
+            rows.Sort();
+            if (rows[2] > rows[0] * 1.15 || Math.Abs(rows[1] - RowHeight) <= RowHeight * .15) return false;
+            RowHeight = rows[1];
+            return true;
+        }
+    }
+
     /// <summary>Letters and width of a translation that stands in for the game's line.</summary>
     public static class DialogueFit
     {
@@ -20,19 +43,16 @@ namespace GI_Subtitles.Services.Rendering
             return !both.IsEmpty && both.Width > 0 && both.Height >= rowHeight / 3;
         }
 
-        /// <summary>
-        /// Letters as large as the game's and never smaller than the player's own, the same for every line. The text is about as wide as the game's line and has no more rows,
-        /// or else it takes the whole width. Only a text that would still need two rows more gets smaller letters.
-        /// </summary>
+        /// <summary>Use the same face size throughout the conversation. Give a longer translation more room to wrap.</summary>
         public static (double Size, double TextWidth) Choose(double lineWidth, int rows, double rowHeight, double own, double widest,
             Func<double, double, SubtitleContentMeasure> measure)
         {
-            double top = Math.Max(own, Math.Floor(rowHeight / RowToFontSize));
-            foreach (double width in new[] { Math.Min(lineWidth, widest), Math.Min(lineWidth * Stretch, widest) })
-                if (measure(top, width).Lines <= rows) return (top, width);
-            for (double size = top; size > own; size--)
-                if (measure(size, widest).Lines <= rows + 1) return (size, widest);
-            return (own, widest);
+            double game = Math.Floor(rowHeight / RowToFontSize), usual = OverlayStyle.Default.Size;
+            // As large as the game's letters. A player who chose smaller ones gets them smaller here by as much.
+            double size = own < usual ? Math.Max(OverlayStyle.MinSize, Math.Floor(game * own / usual)) : Math.Max(own, game);
+            foreach (double width in new[] { lineWidth, lineWidth * Stretch })
+                if (width < widest && measure(size, width).Lines <= rows) return (size, width);
+            return (size, widest);
         }
     }
 }

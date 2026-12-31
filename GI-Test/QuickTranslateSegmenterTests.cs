@@ -108,6 +108,47 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void SkillDescription_ForgivesMisreadLettersButNeverAChangedRule()
+        {
+            var glossary = ItemGlossary.ForWindow("PathOfExileSteam", "Path of Exile 2");
+            using var file = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes("""
+                {
+                  "While active, your Traps deal more Fire damage but cannot be thrown again until 3 seconds have passed.": "PUŁAPKI",
+                  "Helps Spells that are not aimed at the ground while you are above 90% Mana.": "ZAKLĘCIA",
+                  "Helps Attacks if you have ever Blocked in the last 1, 2 or 3 seconds.": "ATAKI",
+                  "Helps Trap Skills. Traps from helped Skills do not move after landing.": "PIERWSZY",
+                  "Helps Trap Skills. Traps from helped Skills do not move after landing. They also increase your Armour.": "DRUGI"
+                }
+                """));
+            var descriptions = ItemDescriptions.Load(file);
+            string Translated(params string[] rows) => string.Join("+",
+                glossary.Translate(["Requires: Level 14, 30 Int", .. rows, "Some other row"], descriptions).Where(s => s.IsMatched).Select(s => s.Translation));
+
+            // "While" also opens the condition of a wrapped modifier. The reader lost a space and mistook two letters.
+            Assert.AreEqual("PUŁAPKI", Translated("While active, yourTraps deal more Fire damaqe but", "cannot be thrown again untiI 3 seconds have passed."));
+            string[] first = ["Helps Trap Skills. Traps from helped Skills do not", "move after landing."];
+            Assert.AreEqual("PIERWSZY", Translated(first));
+            Assert.AreEqual("DRUGI", Translated([.. first, "They also increase your Armour."]));
+
+            foreach (var (rule, changed) in new[] { ("cannot", "can"), ("3 seconds", "8 seconds"), ("Fire", "Cold"), ("more", "less") })
+                Assert.AreEqual("", Translated("While active, your Traps deal more Fire damage but".Replace(rule, changed),
+                    "cannot be thrown again until 3 seconds have passed.".Replace(rule, changed)), changed);
+            Assert.AreEqual("", Translated("Helps Trap Skills. Traps from helped Skills do", "move after landing."));
+            Assert.AreEqual("PIERWSZY", Translated([.. first, "They also decrease your Armour."]));
+
+            const string aimed = "Helps Spells that are not aimed at the ground while you are above 90% Mana.";
+            const string thrown = "While active, your Traps deal more Fire damage but cannot be thrown again until 3 seconds have passed.";
+            const string blocked = "Helps Attacks if you have ever Blocked in the last 1, 2 or 3 seconds.";
+            Assert.AreEqual("ATAKI", Translated(blocked));
+            Assert.AreEqual("ZAKLĘCIA", Translated(aimed.Replace("90%", "90 %")));
+            foreach (string changed in new[] { aimed.Replace("not", "now"), aimed.Replace("90%", "9.0%"), aimed.Replace("90%", "9 . 0%"),
+                aimed.Replace("90%", "-90%"), aimed.Replace("90%", "— 90 %"), aimed.Replace("90%", "90"),
+                thrown.Replace("cannot", "can now"), thrown.Replace("3 seconds", "34 econds"),
+                blocked.Replace("ever", "never"), blocked.Replace("1, 2", "1.2") })
+                Assert.AreEqual("", Translated(changed), changed);
+        }
+
+        [TestMethod]
         public void TitlePlusDescription_YieldsTwoSegments()
         {
             var segs = Run(Title,

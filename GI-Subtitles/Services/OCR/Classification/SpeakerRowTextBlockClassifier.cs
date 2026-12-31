@@ -97,12 +97,12 @@ namespace GI_Subtitles.Services.OCR.Classification
             return result;
         }
 
-        // NTE, as fractions of the crop: choices start at 0.73 or further right, the speed readout while driving starts at
-        // 0.854 of the height and the lowest cinematic line at 0.825. A line being typed starts at its final left edge, so
-        // its centre says nothing yet. Runs before rows are grouped, or a choice joins the name beside it.
+        // A line being typed starts at its final left edge. Group it separately from choices beside the name.
         private static void KeepCentredColumn(List<TextBlockInfo> blocks, int width, int height)
         {
-            blocks.RemoveAll(b => b.BoundingRect.Top >= 0.85f * height);
+            // The speed gauge and the last cinematic row can both be centred at the bottom.
+            blocks.RemoveAll(b => b.BoundingRect.Top >= 0.85f * height &&
+                string.Concat(b.Text.Where(char.IsLetterOrDigit)).EndsWith("KMH", StringComparison.OrdinalIgnoreCase));
 
             // Words of one row are never more than a row height apart, and one row can come back as several boxes.
             var rows = new List<List<TextBlockInfo>>();
@@ -116,7 +116,8 @@ namespace GI_Subtitles.Services.OCR.Classification
                 || InTheMiddle(r[0].BoundingRect.Left, r.Max(b => b.BoundingRect.Right))).SelectMany(r => r).ToHashSet();
             // Drop a sign or a quest label beside finished text.
             foreach (var row in rows.Where(r => !text.Contains(r[0])))
-                if (row[0].BoundingRect.Left >= SideRowStartFraction * width || row.Exists(b => text.Any(c => SameRow(b, c)))) blocks.RemoveAll(row.Contains);
+                if (row[0].BoundingRect.Left >= SideRowStartFraction * width || row[0].BoundingRect.Top >= 0.85f * height ||
+                    row.Exists(b => text.Any(c => SameRow(b, c)))) blocks.RemoveAll(row.Contains);
 
             bool InTheMiddle(float left, float right) => Math.Abs((left + right) / 2 - width / 2f) <= 0.14f * width;
         }

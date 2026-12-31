@@ -17,7 +17,11 @@ public sealed class CentredDialogueTests
     };
 
     [TestMethod]
-    public void ChoiceBesideName_AndGaugeBelowDialogue_StayOutOfTheSubtitle()
+    [DataRow("KM/H")]
+    [DataRow("KMH")]
+    [DataRow("87 KM/H")]
+    [DataRow("87")]
+    public void ChoiceBesideName_AndGaugeBelowDialogue_StayOutOfTheSubtitle(string gauge)
     {
         using var roi = new Mat(240, 1600, MatType.CV_8UC3, Scalar.Black);
         var result = SpeakerRowTextBlockClassifier.CentredWithJunkFilter.Classify(roi,
@@ -27,7 +31,7 @@ public sealed class CentredDialogueTests
             Row("Delivery", 40, 35, 136, 33),
             Row("The letter will arrive before the first ship.", 375, 111, 850, 30),
             Row("Wait here.", 693, 151, 214, 30),
-            Row("KM/H", 790, 211, 59, 24)
+            Row(gauge, 790, 211, 59, 24)
         ]);
         Assert.AreEqual("Porter (a friend in disguise)", result.NpcName);
         Assert.AreEqual("The letter will arrive before the first ship.\nWait here.", result.DialogueText);
@@ -35,13 +39,21 @@ public sealed class CentredDialogueTests
     }
 
     [TestMethod]
+    public void ASpeedReadApartFromItsUnit_StaysOutOfTheSubtitle()
+    {
+        using var roi = new Mat(240, 1600, MatType.CV_8UC3, Scalar.Black);
+        Assert.AreEqual("Hold on tight!", SpeakerRowTextBlockClassifier.CentredWithJunkFilter.Classify(roi,
+            [Row("Hold on tight!", 660, 111, 280, 30), Row("87", 770, 208, 40, 26), Row("KM/H", 815, 211, 59, 24)]).DialogueText);
+    }
+
+    [TestMethod]
     public void LowerCinematicLineAndCustomCrops_KeepTheCompleteText()
     {
         using var roi = new Mat(300, 1200, MatType.CV_8UC3, Scalar.Black);
-        var last = Row("Please don't go.", 370, 235, 460, 32);
+        var last = Row("Please don't go.", 370, 260, 460, 32);
         var actual = SpeakerRowTextBlockClassifier.Centred.Classify(roi, [last]);
         Assert.AreEqual("Please don't go.", actual.DialogueText);
-        Assert.AreEqual(235f, actual.DialogueBlocks.Single().BoundingRect.Top);
+        Assert.AreEqual(260f, actual.DialogueBlocks.Single().BoundingRect.Top);
         Assert.AreEqual("Please don't go.", SpeakerRowTextBlockClassifier.Centred.Classify(null, [last]).DialogueText);
     }
 

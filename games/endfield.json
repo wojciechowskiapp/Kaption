@@ -12,7 +12,7 @@
   "steamAppId": 4732690,
   "detect": { "processNames": ["Endfield"], "windowTitles": ["Arknights: Endfield", "Endfield"] },
   "desktop": {
-    "dialogue": { "x": 0.15, "y": 0.70, "w": 0.70, "h": 0.265, "text": { "x": 0.193, "y": 0.723, "w": 0.614, "h": 0.229 } },
+    "dialogue": { "x": 0.15, "y": 0.70, "w": 0.70, "h": 0.265, "rowHeight": 0.0318, "text": { "x": 0.193, "y": 0.723, "w": 0.614, "h": 0.229 } },
     "pacing": { "ocrIntervalMs": 100, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "vision": {
       "classifier": "geometry",

@@ -26,27 +26,34 @@ namespace Screenshot
                         System.Drawing.CopyPixelOperation.SourceCopy);
                 }
 
-                var hBitmap = bitmap.GetHbitmap();
-                try
-                {
-                    var source = Imaging.CreateBitmapSourceFromHBitmap(
-                        hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    source.Freeze();
-                    return source;
-                }
-                finally { DeleteObject(hBitmap); }
+                return Freeze(bitmap);
             }
         }
 
+        private static BitmapSource Freeze(System.Drawing.Bitmap bitmap)
+        {
+            var hBitmap = bitmap.GetHbitmap();
+            try
+            {
+                var source = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                source.Freeze();
+                return source;
+            }
+            finally { DeleteObject(hBitmap); }
+        }
+
         // Freeze the frame at the virtual desktop origin, which can be negative.
-        public static Rect PickSnapshot(out BitmapSource pixels, out System.Drawing.Point origin) =>
-            GetRegion(null, out pixels, out origin);
+        public static Rect PickSnapshot(out BitmapSource pixels, out System.Drawing.Point origin,
+            Func<System.Drawing.Rectangle, System.Drawing.Bitmap> capture = null) =>
+            GetRegion(null, out pixels, out origin, capture);
 
         // The overlap callback and final selection both use physical screen pixels.
         // Red warns of overlap.
         public static Rect GetRegion(Func<Rect, bool> overlapPredicate) => GetRegion(overlapPredicate, out _, out _);
 
-        private static Rect GetRegion(Func<Rect, bool> overlapPredicate, out BitmapSource pixels, out System.Drawing.Point origin)
+        private static Rect GetRegion(Func<Rect, bool> overlapPredicate, out BitmapSource pixels, out System.Drawing.Point origin,
+            Func<System.Drawing.Rectangle, System.Drawing.Bitmap> capture = null)
         {
             SelectionLog.Write("A new area is being marked.");
             foreach (var screen in Screen.AllScreens)
@@ -56,7 +63,13 @@ namespace Screenshot
             // or focus loss, even across monitors.
             var desktop = DesktopCover.VirtualDesktop();
             origin = desktop.Location;
-            pixels = CaptureRegion(new Rect(desktop.X, desktop.Y, desktop.Width, desktop.Height));
+            if (capture == null) pixels = CaptureRegion(new Rect(desktop.X, desktop.Y, desktop.Width, desktop.Height));
+            else
+            {
+                using var shot = capture(desktop);
+                pixels = shot == null ? null : Freeze(shot);
+                if (pixels == null) return Rect.Empty;
+            }
 
             var options = new ScreenshotOptions();
             var window = new RegionSelectionWindow

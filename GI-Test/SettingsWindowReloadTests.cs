@@ -192,9 +192,21 @@ namespace GI_Test
                                 Assert.AreEqual(w.DictChip.ToolTip, AutomationProperties.GetHelpText(w.DashDictStatus));
                             }
 
-                            AppConfig.Set("Input", "JP");
-                            try { ExpectRestart(); }
-                            finally { AppConfig.Set("Input", "EN"); }
+                            bool reading = true;
+                            w.IsOcrRunning = () => reading;
+                            w.OnToggleOCR = () => Assert.Fail("Only a player stop may pause auto-start");
+                            w.OnStopReadingForChange = () => reading = false;
+                            Pump(w.SelectReadingLanguage("JP"));
+                            ExpectRestart();
+                            helper.SaveDictionary(Enumerable.Range(1, 40).ToDictionary(i => $"{i}", _ => "nowszy"), pack, "PL");
+                            Pump(w.ReloadTranslationAsync(TranslationReloadScope.Pack, "background update"));
+                            Assert.IsTrue(reading && w.IsMatcherReady);
+                            Assert.AreEqual("nowy", new SubtitleResolver().Resolve(Line, "", w.ContextEngine, w.Matcher, w.contentDict).Content);
+                            Pump(w.SelectReadingLanguage("EN"));
+                            Assert.IsNull(AppRestartPrompt.Router.Pending);
+                            Assert.AreEqual("nowszy", w.contentDict[Line], "what came while the change was waiting is not lost");
+                            WritePack();
+                            Pump(w.ReloadTranslationAsync(TranslationReloadScope.Pack, "test"));
                             AppConfig.Set("Output", "DE");
                             try
                             {
@@ -210,10 +222,13 @@ namespace GI_Test
                                     _ => throw new InvalidOperationException("Already installed")));
                             }
                             Pick("Genshin");
+                            Assert.IsNotNull(AppRestartPrompt.Router.Pending);
+                            Assert.IsFalse(reading);
                             ExpectRestart();
                             Pick("StarRail");
+                            Assert.IsNull(AppRestartPrompt.Router.Pending);
                             w.UpdateDashboardStatus();
-                            Assert.AreEqual(MarkState.Done, setup.IndexMark.State, "Later twice leaves the original index usable");
+                            Assert.AreEqual(MarkState.Done, setup.IndexMark.State, "returning to the loaded game leaves the original index usable");
                             Assert.AreEqual(ready, w.DashDictStatus.Text);
                             Assert.AreEqual(loadedTip, w.DictChip.ToolTip);
                             AppRestartPrompt.Router.Request(new RestartRequest { Tag = SettingsWindow.TranslationRestartTag });
@@ -702,7 +717,7 @@ namespace GI_Test
                         {
                             bool runningOcr = true;
                             w.IsOcrRunning = () => runningOcr;
-                            w.OnToggleOCR = () => runningOcr = false;
+                            w.OnStopReadingForChange = () => runningOcr = false;
                             w.SetEngineStatus(SettingsWindow.EngineStatus.Loading);
                             w.engine = reader;
                             w.SetEngineStatus(SettingsWindow.EngineStatus.Ready);

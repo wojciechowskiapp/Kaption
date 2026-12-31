@@ -15,7 +15,7 @@
     "windowTitles": ["Zenless Zone Zero", "ZenlessZoneZero"]
   },
   "desktop": {
-    "dialogue": { "x": 0.13, "y": 0.70, "w": 0.74, "h": 0.27, "text": { "x": 0.145, "y": 0.722, "w": 0.70, "h": 0.206 } },
+    "dialogue": { "x": 0.13, "y": 0.70, "w": 0.74, "h": 0.27, "rowHeight": 0.0378, "text": { "x": 0.145, "y": 0.722, "w": 0.70, "h": 0.206 } },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 2, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
     "vision": {
       "classifier": "geometry",

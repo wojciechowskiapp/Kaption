@@ -111,22 +111,28 @@ namespace GI_Subtitles.Services.Rendering
         /// The cells as one picture (premultiplied BGRA) for an area of <paramref name="width"/> by <paramref name="height"/> DIPs. They flow
         /// into each other without an edge, and the picture fades out at its sides, so the card draws it once and needs no mask.
         /// </summary>
-        public static (int Columns, int Rows, byte[] Pixels) Paint(byte[] cells, double width, double height, double fadeLeft, double fadeRight, double fadeAbove, double fadeBelow)
+        public static (int Columns, int Rows, byte[] Pixels) Paint(byte[] cells, double width, double height, double fadeLeft, double fadeRight,
+            double fadeAbove, double fadeBelow, System.Windows.Rect frame = default)
         {
+            // The same screen point always looks up the same cells, even when the next line is shorter.
+            if (frame.Width <= 0 || frame.Height <= 0) frame = new(-fadeLeft, -fadeAbove, width, height);
             int columns = Math.Max(Columns, (int)(width / DotWidth)), rows = Math.Max(Rows, (int)(height / DotHeight));
             var pixels = new byte[columns * rows * 4];
+            Span<int> first = new int[columns];
             Span<float> across = new float[columns * 4], shown = new float[columns], down = stackalloc float[4], line = stackalloc float[Columns * 3];
             for (int x = 0; x < columns; x++)
             {
                 double at = (x + 0.5) * width / columns;
                 shown[x] = Fade(Math.Min(at / fadeLeft, (width - at) / fadeRight));
-                Blend((x + 0.5) * Columns / columns, across.Slice(x * 4, 4));
+                double inColumns = (at - fadeLeft - frame.X) * Columns / frame.Width;
+                first[x] = (int)Math.Floor(inColumns - 0.5) - 1;
+                Blend(inColumns, across.Slice(x * 4, 4));
             }
             for (int y = 0; y < rows; y++)
             {
                 double at = (y + 0.5) * height / rows;
                 float shownHere = Math.Min(Fade(at / fadeAbove), Fade((height - at) / fadeBelow));
-                double inRows = (y + 0.5) * Rows / rows;
+                double inRows = (at - fadeAbove - frame.Y) * Rows / frame.Height;
                 Blend(inRows, down);
                 int row = (int)Math.Floor(inRows - 0.5) - 1;
                 line.Clear();
@@ -137,7 +143,7 @@ namespace GI_Subtitles.Services.Rendering
                 }
                 for (int x = 0; x < columns; x++)
                 {
-                    int column = (int)Math.Floor((x + 0.5) * Columns / columns - 0.5) - 1, to = (y * columns + x) * 4;
+                    int column = first[x], to = (y * columns + x) * 4;
                     float blue = 0, green = 0, red = 0, alpha = shownHere * shown[x];
                     for (int j = 0; j < 4; j++)
                     {

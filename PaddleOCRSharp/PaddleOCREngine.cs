@@ -52,13 +52,8 @@ namespace PaddleOCRSharp
         // after warming at 320 px, versus 4.7 ms in its own session. CPU has no such penalty.
         private readonly Dictionary<int, InferenceSession> _recPool =
             new Dictionary<int, InferenceSession>();
-        // Remember failed widths because building a session can stall every read.
-        private readonly HashSet<int> _recPoolFailed = new HashSet<int>(), _recPoolFailedOnce = new HashSet<int>();
         private readonly string _recModelPath;
-        // Only the gate holder records a missing width. Zero means no session is needed.
-        private int _recWidthMissed;
-        // Last memory refusal in Stopwatch ticks, or zero if none. Access only under _gate.
-        private long _recRefusedAt;
+        private readonly PendingWidths _pending = new();
         // Asking costs microseconds, while every wide row reads 50 to 80 ms slower until the answer changes.
         internal static readonly TimeSpan SessionRoomRetry = TimeSpan.FromSeconds(5);
         // Rows read per width step since the reader started. Written under _gate. An outdated count does no harm.
@@ -320,6 +315,7 @@ namespace PaddleOCRSharp
                     _detSession = new InferenceSession(config.det_infer, gpuOptions);
                     _recSession = new InferenceSession(config.rec_infer, gpuOptions);
                     _recModelPath = config.rec_infer;
+                    _recPool[WarmUpRecognitionWidth] = _recSession;
                     IsUsingGpu = true;
                     ExecutionProvider = "DmlExecutionProvider";
                     Logger.Log.Info($"OCR engine initialized with DirectML GPU acceleration (device {parameter.gpu_id})");
@@ -357,6 +353,58 @@ namespace PaddleOCRSharp
         // Each costs 100–200 MB, so rare wider rows use the primary.
         private const int MaxSessionWidth = 6 * RecognitionWidthStep;
 
+        // One slot per shape. The idle tick only asks whether work is due.
+        // Selection and all changes run under the reader gate.
+        internal sealed class PendingWidths
+        {
+            private readonly long[] _due = new long[MaxSessionWidth / RecognitionWidthStep + 1];
+            private readonly int[] _failures = new int[MaxSessionWidth / RecognitionWidthStep + 1];
+            private long _roomAt;
+            private int _last;
+
+            public void Miss(int width)
+            {
+                ref long due = ref _due[width / RecognitionWidthStep];
+                if (due == 0) due = 1;
+            }
+
+            public bool Due(int width, long now)
+            {
+                long at = _due[width / RecognitionWidthStep];
+                return at > 0 && now >= at && now >= _roomAt;
+            }
+
+            public int Next(long now)
+            {
+                for (int i = 1; i <= _due.Length; i++)
+                {
+                    int width = (_last + i) % _due.Length * RecognitionWidthStep;
+                    if (Due(width, now)) return width;
+                }
+                return 0;
+            }
+
+            public void Refused(long now)
+            {
+                if (_roomAt == 0) Logger.Log.Info("No memory to spare for another recognition session. New row widths read slower for now.");
+                _roomAt = now + (long)SessionRoomRetry.TotalMilliseconds;
+            }
+
+            public void Failed(int width, long now)
+            {
+                _last = width / RecognitionWidthStep;
+                // A failed build can stall a read. Back off just this width, up to five minutes.
+                _failures[_last] = Math.Min(7, _failures[_last] + 1);
+                _due[_last] = now + Math.Min(300_000, 5000 << (_failures[_last] - 1));
+            }
+
+            public void Ready(int width)
+            {
+                _last = width / RecognitionWidthStep;
+                _due[_last] = 0;
+            }
+        }
+
         // Hold _gate. Use the primary session for a new width until its own session is ready.
         // This preserves the input pixels and recognition result at the cost of a slower first read.
         private InferenceSession GetRecognitionSession(int inputWidth)
@@ -366,10 +414,7 @@ namespace PaddleOCRSharp
 
             if (_recPool.TryGetValue(inputWidth, out var pooled)) return pooled;
 
-            if (_recPool.Count == 0) _recPool[inputWidth] = _recSession;
-            else if (inputWidth <= MaxSessionWidth && !_recPoolFailed.Contains(inputWidth) &&
-                     (_recRefusedAt == 0 || Stopwatch.GetElapsedTime(_recRefusedAt) >= SessionRoomRetry))
-                _recWidthMissed = inputWidth;
+            if (inputWidth > RecognitionWidthStep && inputWidth <= MaxSessionWidth) _pending.Miss(inputWidth);
             return _recSession;
         }
 
@@ -377,10 +422,9 @@ namespace PaddleOCRSharp
         // A failed or cancelled read must not give the device more work.
         private void LeaveGateAfterRead(bool succeeded)
         {
-            int missed = _recWidthMissed;
-            _recWidthMissed = 0;
+            bool prepare = succeeded && HasPendingWidth;
             LeaveGate();
-            if (succeeded && missed != 0) _ = System.Threading.Tasks.Task.Run(() => BuildWidth(missed));
+            if (prepare) _ = System.Threading.Tasks.Task.Run(PrepareNextWidth);
         }
 
         /// <summary>The wide rows read since this reader started, per input width. Empty on the processor.</summary>
@@ -394,12 +438,16 @@ namespace PaddleOCRSharp
 
         /// <summary>
         /// Builds the session of a width before a row needs it. Holds the reader for 0.2 to 0.8 s, so call it off the UI thread
-        /// and only while no read is due. False when there is no memory for more.
+        /// and only while no read is due. A deferred width stays queued for a later read or idle tick.
         /// </summary>
         public bool PrepareWidth(int inputWidth) =>
             !_disposed && IsUsingGpu &&
             (inputWidth <= RecognitionWidthStep || inputWidth > MaxSessionWidth || inputWidth % RecognitionWidthStep != 0 ||
              BuildWidth(inputWidth));
+
+        public bool HasPendingWidth => IsUsingGpu && !_disposed && _pending.Next(Environment.TickCount64) != 0;
+
+        public bool PrepareNextWidth() => IsUsingGpu && !_disposed && BuildWidth(0);
 
         // Compile under the gate to avoid concurrent device use.
         // Build only one width per successful read so readers get a turn.
@@ -412,14 +460,14 @@ namespace PaddleOCRSharp
                 using var raised = new RaisedPriority(true);
                 EnterGate(CancellationToken.None);
                 entered = true;
-                if (_disposed || _recPool.ContainsKey(inputWidth) || _recPoolFailed.Contains(inputWidth)) return true;
+                long now = Environment.TickCount64;
+                if (inputWidth == 0) inputWidth = _pending.Next(now);
+                if (_disposed || inputWidth == 0 || _recPool.ContainsKey(inputWidth)) return true;
+                _pending.Miss(inputWidth);
+                if (!_pending.Due(inputWidth, now)) return false;
                 if (_parameter.may_add_rec_session is { } mayAdd && !mayAdd(_recPool.Count))
                 {
-                    if (_recRefusedAt == 0)
-                        Logger.Log.Info(
-                            $"No memory to spare for a recognition session of width {inputWidth} ({_recPool.Count} in use): " +
-                            "rows of a new width read slower for now.");
-                    _recRefusedAt = Stopwatch.GetTimestamp();
+                    _pending.Refused(now);
                     return false;
                 }
 
@@ -433,6 +481,7 @@ namespace PaddleOCRSharp
                 // Dispose may have timed out waiting for the gate and marked the engine dead meanwhile.
                 if (_disposed) return true;
                 _recPool[inputWidth] = built;
+                _pending.Ready(inputWidth);
                 built = null;
                 Logger.Log.Info(
                     $"OCR recognition session added for width {inputWidth} in {timer.ElapsedMilliseconds}ms " +
@@ -442,14 +491,9 @@ namespace PaddleOCRSharp
             catch (Exception ex)
             {
                 // Warn: rows of this width keep reading, only slower. A lost device surfaces on the next read.
-                // A game that is loading can take the card's memory for a moment, so one failure only means later.
-                bool later = entered && _recPoolFailedOnce.Add(inputWidth);
-                if (later) _recRefusedAt = Stopwatch.GetTimestamp();
-                else if (entered) _recPoolFailed.Add(inputWidth);
-                Logger.Log.Warn(
-                    $"Could not create a recognition session for width {inputWidth}, " +
-                    $"using the primary session{(later ? " for now" : "")}: {ex.Message}");
-                if (later) return false;
+                if (entered && inputWidth != 0) _pending.Failed(inputWidth, Environment.TickCount64);
+                Logger.Log.Warn($"Could not create a recognition session for width {inputWidth}, using the primary session for now: {ex.Message}");
+                return false;
             }
             finally
             {

@@ -24,7 +24,7 @@ namespace GI_Subtitles.Services.Capture
         public long DueAtMs { get; private set; } = long.MaxValue;
         public int ChecksWithoutProof { get; private set; }
         public bool FirstSinceStart { get; private set; }
-        public bool Undecided => State == OverlayReadState.Unknown && ChecksWithoutProof < Tries;
+        public bool Undecided => !_tripped && State == OverlayReadState.Unknown && ChecksWithoutProof < Tries;
 
         public bool SettingsSay(bool wanted, long nowMs)
         {
@@ -99,15 +99,15 @@ namespace GI_Subtitles.Services.Capture
         /// </summary>
         public bool OwnLineRead(long nowMs)
         {
-            if (++_ownLines >= OwnLineLimit) Tripped();
+            if (++_ownLines >= OwnLineLimit) Refuse();
             else Forget(nowMs);
             return _tripped;
         }
 
-        private void Tripped()
+        internal void Refuse(bool unavailable = false)
         {
             _tripped = true;
-            State = OverlayReadState.InFrame;
+            State = unavailable ? OverlayReadState.Unknown : OverlayReadState.InFrame;
             _reader = null;
             _generation++;
             DueAtMs = long.MaxValue;

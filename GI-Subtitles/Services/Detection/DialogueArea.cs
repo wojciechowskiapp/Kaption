@@ -24,6 +24,10 @@ namespace GI_Subtitles.Services.Detection
         /// Restoring the original drawing counts separately from choosing a mode.
         /// </summary>
         Undone,
+        /// <summary>The saved frame fits no screen now.</summary>
+        Lost,
+        /// <summary>Its screen is back.</summary>
+        Returned,
     }
 
     public enum AreaHold

@@ -270,12 +270,11 @@ namespace GI_Test
         }
 
         [TestMethod]
-        public void Looks_KinoMovesTheSubtitle_AndAnotherLookPutsItBack()
+        public void Looks_PresetsKeepThePlayersPosition()
         {
             RunSta(() =>
             {
-                foreach (string k in new[] { "Size", "SubtitleBgOpacity", "Overlay.Outline", "Overlay.LetterSpacing", "Overlay.Font", "FontFamily",
-                             SettingsWindow.PadBeforeCinemaKey })
+                foreach (string k in new[] { "Size", "SubtitleBgOpacity", "Overlay.Outline", "Overlay.LetterSpacing", "Overlay.Font", "FontFamily" })
                     AppConfig.Remove(k);
                 AppConfig.Set("Pad", new[] { -187, -318 });
                 using var license = TestProtection.UseFakeLicense();
@@ -286,15 +285,13 @@ namespace GI_Test
                     Find<RadioButton>(w, "PresetCinema").IsChecked = true;
                     var kino = GI_Subtitles.Services.Rendering.OverlayStyle.FromConfig();
                     Assert.AreEqual(GI_Subtitles.Services.Rendering.OverlayPreset.Cinema, kino.MatchingPreset());
-                    Assert.AreEqual(0, kino.PadHorizontal, "Kino centres the subtitle");
-                    Assert.AreNotEqual(-187, kino.PadVertical, "and moves it down to the dialogue");
+                    Assert.AreEqual((-187, -318), (kino.PadVertical, kino.PadHorizontal), "Cinema keeps the saved position");
                     Assert.AreEqual(26, (int)Find<Slider>(w, "FontSizeSlider").Value, "the size slider follows the look");
 
                     Find<RadioButton>(w, "PresetClassic").IsChecked = true;
                     var back = GI_Subtitles.Services.Rendering.OverlayStyle.FromConfig();
                     Assert.AreEqual(GI_Subtitles.Services.Rendering.OverlayPreset.Classic, back.MatchingPreset());
-                    Assert.AreEqual((-187, -318), (back.PadVertical, back.PadHorizontal), "the position from before Kino comes back");
-                    Assert.IsFalse(AppConfig.Has(SettingsWindow.PadBeforeCinemaKey));
+                    Assert.AreEqual((-187, -318), (back.PadVertical, back.PadHorizontal), "Classic keeps the saved position too");
                 }
                 finally
                 {

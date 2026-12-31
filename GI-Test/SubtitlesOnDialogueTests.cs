@@ -24,19 +24,113 @@ namespace GI_Test
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
         [TestMethod]
-        [DataRow(false, true, false, true, true)]
-        [DataRow(false, true, false, false, false)]
-        [DataRow(false, true, true, false, true)]
-        [DataRow(false, false, false, false, true)]
-        [DataRow(true, true, false, true, false)]
-        [DataRow(true, false, true, false, false)]
-        public void CoveringTheDialogueIsFine_UnlessItIsRecordedOrReadAsDialogue(bool recordings, bool reading, bool undecided, bool proven, bool fine)
+        public void LettersFollowTheGamesAndTheSizeThePlayerChose()
         {
-            Assert.AreEqual(fine, CaptureVisibility.OverlapIntended(recordings, reading, undecided, proven));
+            static double Size(int chosen) => DialogueFit.Choose(460, 1, 39, chosen, 900, (_, _) => new(default, 1)).Size;
+
+            Assert.AreEqual(30, Size(OverlayStyle.Default.Size), "as large as the game's own");
+            Assert.AreEqual(15, Size(OverlayStyle.Default.Size / 2), "half the usual size is half the game's");
+            Assert.AreEqual(36, Size(36), "larger letters stay larger");
         }
 
         [TestMethod]
-        [DataRow(true, OverlayReadState.Unknown, true, false, false, OnTextRefusal.Recordings)]
+        public void AStrayRowCannotResizeTheLettersEvenAfterAPause_ButLargerGameTextCan()
+        {
+            RunSta(() =>
+            {
+                string game = AppConfig.Get<string>("Game");
+                AppConfig.Set("Game", "Genshin");
+                var w = new MainWindow();
+                void Set(string name, object value) => typeof(MainWindow).GetField(name, Private).SetValue(w, value);
+                void Pause() => typeof(MainWindow).GetMethod("ForgetGameLine", Private).Invoke(w, null);
+                double Show(string line, float height)
+                {
+                    Set("_shownEnglish", line);
+                    Set("_lastDetectedText", new DetectedTextResult
+                    {
+                        DialogueBlocks = [new() { Text = line, BoundingRect = new(200, 150 - height / 2, 600, height) }],
+                    });
+                    w.SubtitleText.Text = "Czekamy na ciebie.";
+                    w.UpdateWindowHeightAndTopNow();
+                    return w.SubtitleText.FontSize;
+                }
+
+                try
+                {
+                    Set("_overlapOverrideAccepted", true);
+                    Set("_areaClient", new System.Drawing.Rectangle(0, 0, 3840, 2160));
+                    w.notify ??= new GI_Subtitles.Core.UI.INotifyIcon();
+                    w.notify.Region = ["100", "120", "1000", "300"];
+                    w.notify.Region2 = [];
+                    w.ApplyOverlayStyle(false);
+                    w.UpdateWindowPosition();
+                    double usual = Show("Wait for us.", 86);
+                    foreach (float height in new[] { 116, 60 })
+                    {
+                        Pause();
+                        for (int i = 0; i < 6; i++)
+                            Assert.AreEqual(usual, Show("Where are you?", height), "many reads of one line");
+                        Assert.AreEqual(usual, Show("Over here!", 86));
+                    }
+                    Assert.AreEqual(usual, Show("Come with us.", 115));
+                    Assert.AreEqual(usual, Show("Follow the path.", 118));
+                    double larger = Show("We have arrived.", 116);
+                    Assert.IsTrue(larger > usual);
+                    Pause();
+                    Assert.AreEqual(larger, Show("Welcome home.", 86), "the first read after a pause");
+
+                    double SmallPicture(object client)
+                    {
+                        Set("_areaClient", client);
+                        Set("_letterKey", null);
+                        Pause();
+                        return Show("Good to see you.", 16);
+                    }
+                    Assert.AreEqual(SmallPicture(new System.Drawing.Rectangle(0, 0, 720, 405)), SmallPicture(null), "a video in a window, with only the screen known");
+                }
+                finally
+                {
+                    w.Close();
+                    AppConfig.Remove("Overlay.DialogueRow.Genshin.3840x2160.1000x300");
+                    if (game == null) AppConfig.Remove("Game");
+                    else AppConfig.Set("Game", game);
+                }
+            });
+        }
+
+        [TestMethod]
+        public void OnlyAnOverlapThatDuplicationCannotReadUsesTheFilter()
+        {
+            var output = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            var main = new System.Drawing.Rectangle(100, 800, 1400, 220);
+            var other = new System.Drawing.Rectangle(-1600, 600, 800, 180);
+            Assert.IsFalse(CaptureVisibility.NeedsMagnifier(false, true, null, main, true), "beside the dialogue");
+            Assert.IsFalse(CaptureVisibility.NeedsMagnifier(true, false, output, main, false), "ordinary duplication");
+            Assert.IsTrue(CaptureVisibility.NeedsMagnifier(true, true, output, main, false), "recorded");
+            Assert.IsTrue(CaptureVisibility.NeedsMagnifier(true, false, output, other, false), "another screen");
+            Assert.IsTrue(CaptureVisibility.NeedsMagnifier(true, false, null, main, false), "plain copy");
+            Assert.IsTrue(CaptureVisibility.NeedsMagnifier(true, false, output, main, true), "exclusion failed");
+        }
+
+        [TestMethod]
+        public void ShortLinesNeitherStopReadingNorCostTheReaderThatPassed()
+        {
+            static PanelReaderStep Step(bool ready, bool proven, bool touches, bool due, bool undecided) =>
+                CaptureVisibility.NextReaderStep(filtered: true, ready, proven, touches, due, undecided);
+
+            Assert.AreEqual(PanelReaderStep.Read, Step(ready: false, proven: false, touches: false, due: true, undecided: true), "the helper starts while a short line is read");
+            Assert.AreEqual(PanelReaderStep.Wait, Step(ready: false, proven: false, touches: true, due: true, undecided: true), "nothing is read under the panel before the check");
+            Assert.AreEqual(PanelReaderStep.Check, Step(ready: true, proven: false, touches: true, due: true, undecided: true), "the first long line");
+            Assert.AreEqual(PanelReaderStep.Read, Step(ready: true, proven: true, touches: false, due: false, undecided: false), "a short line after it");
+            Assert.AreEqual(PanelReaderStep.Read, Step(ready: true, proven: true, touches: true, due: false, undecided: false), "the next long line needs no new check");
+        }
+
+        [TestMethod]
+        [DataRow(true, OverlayReadState.Unknown, true, false, false, OnTextRefusal.None)]
+        [DataRow(true, OverlayReadState.OutOfFrame, false, false, false, OnTextRefusal.None)]
+        [DataRow(true, OverlayReadState.InFrame, false, false, false, OnTextRefusal.Recordings)]
+        [DataRow(true, OverlayReadState.InFrame, false, true, false, OnTextRefusal.OtherScreen)]
+        [DataRow(true, OverlayReadState.InFrame, false, false, true, OnTextRefusal.OtherReader)]
         [DataRow(false, OverlayReadState.Unknown, true, false, true, OnTextRefusal.None)]
         [DataRow(false, OverlayReadState.OutOfFrame, false, false, false, OnTextRefusal.None)]
         [DataRow(false, OverlayReadState.InFrame, false, true, true, OnTextRefusal.OtherScreen)]
@@ -46,6 +140,63 @@ namespace GI_Test
         public void TheWarningSaysWhyThePanelCannotStay(bool recordings, OverlayReadState state, bool undecided, bool otherScreen, bool otherReader, OnTextRefusal why)
         {
             Assert.AreEqual(why, CaptureVisibility.WhyNotOnText(recordings, state, undecided, otherScreen, otherReader));
+        }
+
+        [TestMethod]
+        public void TheMarkStaysVisibleWhenTheSceneArrives()
+        {
+            RunSta(() =>
+            {
+                var card = new SubtitleCard { SmoothResize = false, CoversGameText = true, MinWidth = 400 };
+                card.ApplyStyle(OverlayStyle.Default with { Mark = true });
+                card.SubtitleText.Text = "Ej, poczekaj!";
+                var host = new Grid { Width = 600, Height = 200, Children = { card } };
+                bool MarkVisible()
+                {
+                    Layout(host, 600, 200);
+                    var box = KaptionMarkLayout.Box(new Rect(card.RenderSize), card.Look.Size, card.Padding, card.SubtitleText.FontSize);
+                    var start = card.TranslatePoint(box.TopLeft, host);
+                    var area = new Int32Rect((int)start.X, (int)start.Y, (int)box.Width, (int)box.Height);
+                    var pixels = new byte[area.Width * area.Height * 4];
+                    Snapshot(host).CopyPixels(area, pixels, area.Width * 4, 0);
+                    return pixels.Where((_, i) => i % 4 != 3).Max() > 150;
+                }
+                Assert.IsTrue(MarkVisible());
+                card.ShowScene(new byte[SceneBackdrop.Bytes]);
+                Assert.IsTrue(MarkVisible());
+            });
+        }
+
+        [TestMethod]
+        public void WhiteScene_TheShadeFollowsTheLettersEvenWithoutAnOutline()
+        {
+            RunSta(() =>
+            {
+                var card = new SubtitleCard { SmoothResize = false };
+                card.ApplyStyle(OverlayStyle.Default with { Outline = 0 });
+                card.StandInTheGamesLine(4, 0);
+                var text = card.SubtitleText;
+                text.Text = "Ścieżka w śniegu";
+                var host = new Grid { Background = Brushes.White, Children = { card } };
+                card.Background = Brushes.Transparent;
+                card.ApplyStyle(card.Look with { BackgroundOpacity = 0, AutoDarken = false });
+                byte[] RowPixels(Brush foreground)
+                {
+                    text.Foreground = foreground;
+                    Layout(host, 400, 80);
+                    var pixels = new byte[400 * 80 * 4];
+                    Snapshot(host).CopyPixels(pixels, 1600, 0);
+                    return pixels;
+                }
+                var shade = RowPixels(Brushes.Transparent);
+                var white = RowPixels(Brushes.White);
+                var black = RowPixels(Brushes.Black);
+                var letters = Enumerable.Range(0, 400 * 80).Select(i => i * 4).Where(i => white[i] - black[i] > 220).ToArray();
+                Assert.IsTrue(letters.Length > 100);
+                double brightest = letters.Max(i => Math.Pow((shade[i] / 255.0 + .055) / 1.055, 2.4));
+                Assert.IsTrue(1.05 / (.05 + brightest) >= 7, $"brightest background under the letters: {brightest}");
+                Assert.AreEqual(255, shade[(40 * 400 + 60) * 4], "the rest stays white");
+            });
         }
 
         [TestMethod]
@@ -64,9 +215,9 @@ namespace GI_Test
                 var row = new byte[600 * 4];
                 new FormatConvertedBitmap(Snapshot(host), PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(0, 100, 600, 1), row, 600 * 4, 0);
                 int edge = (int)((600 - card.ActualWidth) / 2);
-                Assert.AreEqual(255, row[(edge - 4) * 4 + 1], "the name on the left stays as the game draws it");
+                Assert.AreEqual(255, row[(edge - 1) * 4 + 1], "even the last pixel of the colon stays as the game draws it");
                 Assert.IsTrue(row[(600 - edge + 4) * 4 + 1] < 255, "the other side still fades out");
-                Assert.AreEqual(98, card.SceneArea(new(100, 50, 400, 60), 2).Left, "the colours do not come from the name either");
+                Assert.AreEqual(100, card.SceneArea(new(100, 50, 400, 60), 2).Left, "nothing is drawn to the left of the text");
                 Assert.AreEqual(card.Padding.Left, card.SubtitleText.TranslatePoint(default, card).X, 1, "a panel that grows leaves the words where they are");
             });
         }
@@ -270,9 +421,14 @@ namespace GI_Test
                     Rect Panel()
                     {
                         var card = w.SubtitleBackground;
-                        card.MeasureNow(w.Width);
-                        return new Rect(w.Left + (w.Width - card.DesiredSize.Width) / 2, w.Top + (w.Height - card.DesiredSize.Height) / 2,
-                            card.DesiredSize.Width, card.DesiredSize.Height);
+                        var root = (Grid)w.Content;
+                        w.PanelRoot.InvalidateMeasure();
+                        root.InvalidateMeasure();
+                        root.Measure(new Size(w.Width, w.Height));
+                        root.Arrange(new Rect(0, 0, w.Width, w.Height));
+                        root.UpdateLayout();
+                        var at = card.TranslatePoint(default, root);
+                        return new Rect(w.Left + at.X, w.Top + at.Y, card.ActualWidth, card.ActualHeight);
                     }
                     var twoRows = GameRows(2, 0.15, 0.2, 0.6);
                     Assert.IsTrue(Panel().Contains(twoRows), $"both English rows are under it: {Panel()} over {twoRows}");
@@ -282,11 +438,11 @@ namespace GI_Test
                     GameRows(2, 0.15, 0.2, 0.6, nudge: 1);
                     w.UpdateWindowPosition();
                     Assert.AreEqual(still, Panel(), "the same line read again moves nothing");
-                    Point TextStart() => new(w.Left + w.Width / 2, w.Top + (w.Height - w.SubtitleBackground.MeasureNow(w.Width).Height) / 2 + w.SubtitleBackground.Padding.Top);
+                    Point TextStart() => new(Panel().Left + Panel().Width / 2, Panel().Top + w.SubtitleBackground.Padding.Top);
                     var start = TextStart();
                     Read(next);
                     GameRows(1, 0.3, 0.2, 0.3);
-                    Assert.AreEqual(start, TextStart(), "the next line starts in the same place, however long it is");
+                    Assert.IsTrue((start - TextStart()).Length < 0.01, "the next line starts in the same place, however long it is");
                     foreach (int again in new[] { 1, 2 }) GameRows(1, 0.25 + again / 1000.0, 0.6, 0.45);
                     var oneRow = GameRows(1, 0.25, 0.6, 0.45);
                     Assert.IsTrue(Panel().Contains(oneRow), $"where the game's text moves for good, it follows: {Panel()} over {oneRow}");
@@ -301,9 +457,11 @@ namespace GI_Test
                     Read(longer);
                     foreach (int _ in new[] { 1, 2 }) GameRows(2, 0.15, 0.2, 0.6);
                     var words = (w.SubtitleText.MaxTextWidth, w.SubtitleText.FontSize);
+                    var position = (TextStart(), w.Left, w.Top, w.Height);
                     var threeRows = GameRows(3, 0.15, 0.2, 0.6);
                     Assert.IsTrue(Panel().Contains(threeRows), $"all three rows are under it: {Panel()} over {threeRows}");
                     Assert.AreEqual(words, (w.SubtitleText.MaxTextWidth, w.SubtitleText.FontSize));
+                    Assert.AreEqual(position, (TextStart(), w.Left, w.Top, w.Height), "a new row cannot move the text or its window");
 
                     // A row just below the panel of a short line: only a long translation reaches it.
                     Drop(2);
@@ -317,16 +475,19 @@ namespace GI_Test
 
                     Call("OnTranslationStarting");
                     Assert.IsFalse(Warned(), "the next start finds it there and asks nothing");
+                    Set("_overlapOverrideAccepted", false); // a player who said "Continue anyway" keeps the place
                     foreach (bool last in new[] { false, true })
                     {
                         Answer(OverlayReadState.OutOfFrame);
                         Read(polish);
                         Assert.AreEqual("", Field<string>("ocrText"), "the app's own line is dropped");
                         Assert.AreEqual(polish, w.SubtitleText.Text, "and the line on screen stays");
-                        Assert.AreEqual(last, Warned(), "the second own line ends it");
+                        Assert.IsFalse(Warned(), "an automatic refusal moves the panel without a warning");
+                        Assert.AreEqual(last, w.WhyNotOnText != OnTextRefusal.None, "the second own line ends it");
                     }
                     Assert.IsFalse(w.SubtitleBackground.CoversGameText, "with the player's own background");
 
+                    Set("_overlapOverrideAccepted", true);
                     Drop(10);
                     Assert.IsFalse(Warned(), "put down again, checked again");
                     Answer(OverlayReadState.InFrame);
@@ -334,13 +495,18 @@ namespace GI_Test
 
                     Drop(-300);
                     Assert.IsFalse(Warned() || w.SubtitleBackground.CoversGameText, "beside the dialogue all is as before");
-                    Assert.IsTrue(AppConfig.Get(OverlayStyle.OnDialogueKey, false), "and a move while the dialogue is refused does not give it up");
+                    Assert.IsFalse(AppConfig.Get(OverlayStyle.OnDialogueKey, true), "dragging off the dialogue ends the check even after a refusal");
 
                     AppConfig.Set(CaptureVisibility.ShowInRecordingsKey, true);
                     w.ApplyCaptureVisibility();
                     Drop(10);
-                    Assert.IsTrue(Warned() && !proof.Wanted, "shown in recordings it cannot stay on the dialogue");
-                    Assert.AreEqual(OnTextRefusal.Recordings, w.WhyNotOnText);
+                    Assert.IsTrue(!Warned() && proof.Wanted, "recordings need a separate check");
+                    Answer(OverlayReadState.OutOfFrame);
+                    Assert.IsFalse(Warned(), "the panel can stay in recordings too");
+                    Drop(10);
+                    Answer(OverlayReadState.InFrame);
+                    Assert.IsTrue(Warned(), "only a failed check refuses the drop");
+                    Assert.AreEqual(OnTextRefusal.OtherReader, w.WhyNotOnText, "turning off recordings would still leave only a plain screen copy");
 
                     // A player who never chose, with a place saved in an earlier version.
                     foreach (string k in keys) AppConfig.Remove(k);
@@ -361,12 +527,25 @@ namespace GI_Test
                     Answer(OverlayReadState.OutOfFrame);
                     Assert.IsTrue(Panel().Contains(theirs));
                     Drop(-250);
+                    int savedPad = AppConfig.GetPad(0);
                     GameRows(2, 0.15, 0.2, 0.6, nudge: 1);
                     Assert.IsFalse(Panel().IntersectsWith(theirs) || w.SubtitleBackground.CoversGameText, "dragged off it stays off, in their own look");
                     AppConfig.Set(OverlayStyle.OnDialogueKey, true); // the choice under Look
                     w.ApplyOverlayStyle();
                     Answer(OverlayReadState.OutOfFrame);
                     Assert.IsTrue(Panel().Contains(theirs), "and the menu brings it back");
+
+                    AppConfig.Set(CaptureVisibility.ShowInRecordingsKey, true);
+                    w.ApplyCaptureVisibility();
+                    Assert.IsFalse(proof.Holds(reader, 0), "turning recordings on invalidates the old answer");
+                    Call("PanelReaderFailed", "no picture", false);
+                    Assert.IsFalse(Panel().IntersectsWith(theirs) || Warned(), "a failure during play moves the panel clear");
+                    Assert.AreEqual(savedPad, AppConfig.GetPad(0), "the player's place is unchanged");
+                    Assert.IsTrue(AppConfig.Get(OverlayStyle.OnDialogueKey, false), "their dialogue choice is kept for the next check");
+                    AppConfig.Set(CaptureVisibility.ShowInRecordingsKey, false);
+                    w.ApplyCaptureVisibility();
+                    Answer(OverlayReadState.OutOfFrame);
+                    Assert.IsTrue(Panel().Contains(theirs), "switching recordings off restores the original place after a fresh check");
                 }
                 finally
                 {

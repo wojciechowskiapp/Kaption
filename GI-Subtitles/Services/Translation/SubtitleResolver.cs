@@ -172,6 +172,11 @@ namespace GI_Subtitles.Services.Translation
             bool matcherFailed = false;
             var source = ResolutionSource.None;
 
+            // With so few letters and no name, only the punctuation tells a reply from a label.
+            string shortLine = null;
+            if (matcher.isEng && ocrText?.Trim() is { Length: < 4 } reply && reply is [.., '!' or '?' or '.'] &&
+                !matcher.TryGetExactValue(reply, out shortLine) && detectedNpcName.Length == 0) return default;
+
             // Similar-width rows can merge a name and a short reply such as Perlica and Yes.
             string speaker = detectedNpcName;
             if (cached == null && speaker.Length == 0 && contextEngine?.IsLoaded == true &&
@@ -218,6 +223,13 @@ namespace GI_Subtitles.Services.Translation
                     if (Logger.IsDebugEnabled) Logger.Log.Debug(Logger.Dialogue($"TryHotCacheMatch threw for \"{ocrText}\""));
                     source = ResolutionSource.None;
                 }
+            }
+
+            if (source == ResolutionSource.None && shortLine != null)
+            {
+                content = shortLine;
+                key = ocrText.Trim();
+                source = ResolutionSource.Matcher;
             }
 
             // Without substitution, the matcher would penalize the

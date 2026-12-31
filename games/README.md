@@ -8,6 +8,9 @@ The [Path of Exile glossary](../GI-Subtitles/Resources/QuickTranslate/poe.json) 
 These lookups run only when the player presses [Quick translate](../docs/CONFIG.md#quick-translate-ctrlq).
 They leave the selected dialogue game and its packs alone.
 
+A game can also have whole descriptions, such as skill gems, in `TextMap.<game id>.json` (English to Polish). The public copy
+of the source does not include these files. They hold the game's own text, and the app works without them.
+
 Files in `GI-Subtitles/Resources/QuickTranslate/` are embedded separately. Each `games` entry pairs a stable ID with the
 exact foreground window title. The executable must also match a name in `processNames`. Each `terms` entry
 pairs a whole English modifier with its Polish explanation. Use one `#` for each number on both sides, in the

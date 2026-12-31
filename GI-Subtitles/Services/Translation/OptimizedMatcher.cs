@@ -770,6 +770,13 @@ namespace GI_Subtitles.Services.Translation
             {
                 if (lines[1].Length > lines[0].Length * 2)
                 {
+                    // A short first row may belong to the narration even when the rest is a line of its own.
+                    if (TryGetNormalizedUnique(ocrText, out var whole, out var translation) && SameSurfaceText(whole, ocrText))
+                    {
+                        key = whole;
+                        result.Content = translation;
+                        return result;
+                    }
                     maxIndex = 1;
                 }
             }

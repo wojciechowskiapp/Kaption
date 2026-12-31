@@ -102,16 +102,17 @@ namespace GI_Subtitles.Views
             && MatchesLoadedGame(_appliedSelection.Game);
 
         internal bool IsMatcherReady => LoadedMatcherReady && MatchesLoadedGame(Game);
+        private const string InputRestartTag = "reading-language";
+        private bool InputChangePending => !string.Equals(InputLanguage, _startedInput, StringComparison.OrdinalIgnoreCase);
         private bool _translationRestartPending;
+        private bool SelectionPending => _translationRestartPending || InputChangePending || GameSwitchAwaitsRestart?.Invoke() == true;
 
-        /// <summary>Another game was chosen: reading ends, without the pause a player's own stop asks for.</summary>
-        internal Action OnLeaveGame { get; set; }
+        internal Action OnStopReadingForChange { get; set; }
 
         private void MarkTranslationRestartPending()
         {
             _translationRestartPending = true;
-            if (IsOcrRunning?.Invoke() == true)
-                OnToggleOCR?.Invoke();
+            if (IsOcrRunning?.Invoke() == true) OnStopReadingForChange?.Invoke();
 
             if (OutputLangRestartHint != null)
             {
@@ -702,7 +703,7 @@ namespace GI_Subtitles.Views
                 if (Game != newValue)
                 {
                     string previousGame = Game;
-                    if (!MatchesLoadedGame(newValue)) OnLeaveGame?.Invoke(); // the question below leaves the reading timer running
+                    if (!MatchesLoadedGame(newValue)) OnStopReadingForChange?.Invoke();
                     Game = newValue;
                     if (!Directory.Exists(Path.Combine(dataDir, Game)))
                     {
@@ -739,11 +740,21 @@ namespace GI_Subtitles.Views
             if (string.Equals(previous, tag, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            Config.Set("Input", tag);
-            Logger.Log.Info($"Input language changed: {previous} -> {tag}.");
+            _ = SelectReadingLanguage(tag);
+        }
 
-            if (OutputLangRestartHint != null)
-                OutputLangRestartHint.Visibility = Visibility.Visible;
+        internal Task SelectReadingLanguage(string tag)
+        {
+            _pendingPackChoice = null;
+            Config.Set("Input", tag);
+            InputLanguage = tag;
+            Logger.Log.Info($"Reading language selected: {tag}.");
+            if (InputChangePending)
+                PromptRestartForTranslationChange(InputRestartTag, keepReading: true);
+            else
+                AppRestartPrompt.Router.Settle(InputRestartTag);
+            UpdateDashboardStatus();
+            return _owedReload is { } owed ? ReloadTranslationAsync(owed, "the running reading language is selected again") : Task.CompletedTask;
         }
 
         // The matcher and dictionary caches depend on the target language.
@@ -803,6 +814,11 @@ namespace GI_Subtitles.Views
 
         public async Task CheckDataAsync(bool renew = false, RepairStage repair = RepairStage.Allowed)
         {
+            if (InputChangePending && LoadedMatcherReady)
+            {
+                await ReloadTranslationAsync(TranslationReloadScope.PackAndDialogue, "data check");
+                return;
+            }
             using var load = BeginLoad();
             int generation = load.Generation;
             bool IsCurrent() => generation == Volatile.Read(ref _stackGeneration);
@@ -1042,10 +1058,10 @@ namespace GI_Subtitles.Views
         private string PackPlayerName => OutputLanguage == "CHS" ? "旅行者" : "Traveler";
 
         private bool MatchesStackSelection(TranslationStackRequest built) =>
-            built != null && MatchesLoadedGame(built.Game) && built.LocalPair == LocalSubtitlePair.Selected(Game, InputLanguage)
+            built != null && MatchesLoadedGame(built.Game) && built.LocalPair == LocalSubtitlePair.Selected(Game, _startedInput)
             && (built.LocalPair?.ExactOnly != true || built.LocalPlayerName == Config.Get("PlayerName", ""))
             && string.Equals(Game, built.Game, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(InputLanguage, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(_startedInput, built.InputLanguage, StringComparison.OrdinalIgnoreCase)
             && string.Equals(OutputLanguage, built.OutputLanguage, StringComparison.OrdinalIgnoreCase);
 
         private TranslationStackRequest CreateStackRequest(bool renew, bool live,
@@ -1053,9 +1069,9 @@ namespace GI_Subtitles.Views
             new()
             {
                 Game = Game,
-                InputLanguage = InputLanguage,
+                InputLanguage = _startedInput,
                 OutputLanguage = OutputLanguage,
-                LocalPair = LocalSubtitlePair.Selected(Game, InputLanguage),
+                LocalPair = LocalSubtitlePair.Selected(Game, _startedInput),
                 LocalPlayerName = Config.Get("PlayerName", ""),
                 UserName = PackPlayerName,
                 Renew = renew,
@@ -1223,7 +1239,7 @@ namespace GI_Subtitles.Views
                 // The field keeps pointing at the disposed engine
                 // until the swap: its calls refuse, none dereference null.
                 if (releaseCurrentFirst) engine?.Dispose();
-                string readerSource = LocalSubtitlePair.Selected(Game, InputLanguage)?.Source ?? InputLanguage;
+                string readerSource = LocalSubtitlePair.Selected(Game, _startedInput)?.Source ?? _startedInput;
                 PaddleOCREngine replacement = LoadEngine(
                     readerSource, useGpuOverride, profileOverride);
                 PaddleOCREngine previous = engine;
@@ -1938,7 +1954,7 @@ namespace GI_Subtitles.Views
             {
                 if (LocalReaderMismatch && LocalSourceText.RequiresV6(ActiveLocalPair?.Source))
                 {
-                    if (IsOcrRunning?.Invoke() == true) OnToggleOCR?.Invoke();
+                    if (IsOcrRunning?.Invoke() == true) OnStopReadingForChange?.Invoke();
                 }
                 else if (LocalReaderMismatch && !_translationRestartPending)
                     PromptRestartForTranslationChange(TranslationRestartTag);
@@ -2123,11 +2139,17 @@ namespace GI_Subtitles.Views
         // when game data is initialized.
         private void PromptRestartForGameChange(string oldGame, string newGame)
         {
+            const string tag = "game";
+            if (MatchesLoadedGame(newGame))
+            {
+                AppRestartPrompt.Router.Settle(tag);
+                return;
+            }
             try
             {
                 string title = L("Dialog_RestartGame_Title", "Restart to switch games");
                 string bodyFmt = L("Dialog_RestartGame_Body",
-                    "Switching from {0} to {1}. Kaption needs a restart to finish loading the new game's data — some features won't work correctly until it does. Restart now?");
+                    "Switching from {0} to {1}. Restart Kaption to load the new game’s subtitles?");
                 string primary = L("Dialog_RestartGame_Restart", "Restart now");
                 string secondary = L("Dialog_RestartGame_Later", "Later");
 
@@ -2142,7 +2164,7 @@ namespace GI_Subtitles.Views
                     restartButtonText: primary,
                     laterButtonText: secondary,
                     severity: GI_Subtitles.Views.DialogSeverity.Question,
-                    onDeferred: MarkTranslationRestartPending);
+                    tag: tag);
             }
             catch (Exception ex)
             {
@@ -2229,7 +2251,7 @@ namespace GI_Subtitles.Views
             PadTextBox.Text = pad.ToString();
             int padHorizontal = Config.GetPadHorizontal(0);
             Config.SetDeferred("Pad", new int[] { pad, padHorizontal });
-            UpdateMainWindowPosition();
+            UpdateMainWindowLayout();
         }
 
         private void PadHorizontalSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -2239,7 +2261,7 @@ namespace GI_Subtitles.Views
             PadHorizontalTextBox.Text = padHorizontal.ToString();
             int pad = Config.GetPad(DefaultPadVertical);
             Config.SetDeferred("Pad", new int[] { pad, padHorizontal });
-            UpdateMainWindowPosition();
+            UpdateMainWindowLayout();
         }
 
         private void PadTextBox_LostFocus(object sender, RoutedEventArgs e)
@@ -2254,7 +2276,7 @@ namespace GI_Subtitles.Views
                 _suppressSliderUpdate = false;
                 int padHorizontal = Config.GetPadHorizontal(0);
                 Config.Set("Pad", new int[] { pad, padHorizontal });
-                UpdateMainWindowPosition();
+                UpdateMainWindowLayout();
                 OnOverlaySizeUserChanged?.Invoke();
             }
         }
@@ -2271,7 +2293,7 @@ namespace GI_Subtitles.Views
                 _suppressSliderUpdate = false;
                 int pad = Config.GetPad(DefaultPadVertical);
                 Config.Set("Pad", new int[] { pad, padHorizontal });
-                UpdateMainWindowPosition();
+                UpdateMainWindowLayout();
                 OnOverlaySizeUserChanged?.Invoke();
             }
         }
@@ -2377,13 +2399,6 @@ namespace GI_Subtitles.Views
                 Config.Set(Services.Rendering.OverlayStyle.FontKey, fontName);
                 OverlayLookChanged(syncControls: false);
             }
-        }
-
-        // The sliders set the player's own place, so the subtitles go there.
-        private void UpdateMainWindowPosition()
-        {
-            KeepOnDialogue(false);
-            OverlayLookChanged(syncControls: false);
         }
 
         private void UpdateMainWindowLayout() => OverlayLookChanged(syncControls: false);
@@ -2498,6 +2513,8 @@ namespace GI_Subtitles.Views
             {
                 ApplyFrameModeTo(FindName, DialogueAreaStore.Mode, DialogueArea.Parse(DialogueAreaStore.Region) != null,
                     DialogueAreaStore.IsWidened, L);
+                if (notifyIcon?.Region2 is { Length: 4 })
+                    RegionModeText.Text += " " + L("shell_Region_Second", "Kaption also checks a second saved frame. Select “Show the frame” to see its dashed outline.");
             }
             finally
             {
@@ -2634,16 +2651,17 @@ namespace GI_Subtitles.Views
         }
 
         /// <param name="tag">Set when a reload could have applied the change: a later successful reload settles the request.</param>
-        /// <param name="keepReading">The running subtitles are of the chosen languages, only older: "Later" leaves them on.</param>
-        private void PromptRestartForTranslationChange(string tag = null, bool keepReading = false)
+        /// <param name="keepReading">The running reader and index can stay together until restart.</param>
+        private void PromptRestartForTranslationChange(string tag, bool keepReading = false)
         {
             try
             {
                 GI_Subtitles.Views.AppRestartPrompt.PromptAndRestart(
                     owner: this,
                     title: L("Dialog_RestartTranslation_Title", "Restart to apply translation"),
-                    body: L("Dialog_RestartTranslation_Body",
-                        "Kaption needs a restart to load the selected OCR language and translation index. Until then, the running translator still uses the previous selection."),
+                    body: keepReading
+                        ? L("Dialog_RestartTranslation_Body", "Kaption will keep using your current subtitles until you restart.")
+                        : L("Dialog_RestartTranslation_Pause", "Restart Kaption to load the new subtitles. If you choose Later, subtitles will stop."),
                     restartButtonText: L("Dialog_RestartGame_Restart", "Restart now"),
                     laterButtonText: L("Dialog_RestartGame_Later", "Later"),
                     severity: GI_Subtitles.Views.DialogSeverity.Question,
@@ -3487,11 +3505,11 @@ namespace GI_Subtitles.Views
             foreach (var pack in _translationPacks)
             {
                 if (!pack.IsActiveTarget) continue;
-                bool loaded = IsMatcherReady && string.Equals(_appliedPack.Game, pack.Game, StringComparison.OrdinalIgnoreCase)
+                bool loaded = !InputChangePending && IsMatcherReady && string.Equals(_appliedPack.Game, pack.Game, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(_appliedPack.Language, pack.Language, StringComparison.OrdinalIgnoreCase);
                 pack.Use = loaded ? Models.PackUse.InUse
                     : !_runningLoads.IsEmpty ? Models.PackUse.Loading
-                    : _translationRestartPending || GameSwitchAwaitsRestart?.Invoke() == true ? Models.PackUse.AfterRestart
+                    : SelectionPending ? Models.PackUse.AfterRestart
                     : Models.PackUse.SelectedOnly;
             }
         }
@@ -3538,7 +3556,7 @@ namespace GI_Subtitles.Views
 
             _pendingPackChoice = null;
             ShowPackUpdate(null); // it was the last game's
-            if (!MatchesLoadedGame(tag)) OnLeaveGame?.Invoke(); // the question below leaves the reading timer running
+            if (!MatchesLoadedGame(tag)) OnStopReadingForChange?.Invoke();
             Config.Set("Game", tag);
             Game = tag;
             SeedOcrPacingBoxes();
@@ -3589,10 +3607,7 @@ namespace GI_Subtitles.Views
             string current = Config.Get("Input", "EN");
             if (string.Equals(tag, current, StringComparison.OrdinalIgnoreCase)) return;
 
-            _pendingPackChoice = null;
-            Config.Set("Input", tag);
-            InputLanguage = tag;
-            Logger.Log.Info($"Translations: input language switched to {tag}.");
+            _ = SelectReadingLanguage(tag);
 
             _ = Task.Run(async () =>
             {
@@ -3616,7 +3631,6 @@ namespace GI_Subtitles.Views
             });
 
             await RefreshTranslationsAsync();
-            PromptRestartForTranslationChange();
         }
 
         private async void TranslationsPackRow_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -3687,6 +3701,7 @@ namespace GI_Subtitles.Views
 
             if (gameChanged)
             {
+                if (!MatchesLoadedGame(pack.Game)) OnStopReadingForChange?.Invoke();
                 Config.Set("Game", pack.Game);
                 Game = pack.Game;
                 SeedOcrPacingBoxes();

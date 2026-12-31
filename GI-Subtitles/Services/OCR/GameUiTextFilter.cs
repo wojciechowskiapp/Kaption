@@ -62,7 +62,9 @@ namespace GI_Subtitles.Services.OCR
         // Below four letters only an exact pack match counts.
         private static bool IsShortReply(string trimmed, string speaker)
         {
-            if (string.IsNullOrWhiteSpace(speaker) || trimmed.Length < 2 || trimmed[^1] is not ('.' or '!' or '?')) return false;
+            if (string.IsNullOrWhiteSpace(speaker))
+                return trimmed is [var first, var second, '!' or '?'] && char.IsLetter(first) && char.IsLetter(second);
+            if (trimmed.Length < 2 || trimmed[^1] is not ('.' or '!' or '?')) return false;
             bool letter = false;
             foreach (char c in trimmed)
             {
