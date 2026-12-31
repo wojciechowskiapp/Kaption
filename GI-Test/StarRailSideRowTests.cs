@@ -133,12 +133,11 @@ namespace GI_Test
             Assert.AreEqual("I hear Fu Xuan was also in that battle..", result.DialogueText);
         }
 
-        /// <summary>Genshin keeps the plain accent instance: rows at the right edge still reach its body.</summary>
+        /// <summary>Genshin's answers start at 0.73 of the area and its dialogue ends its starts at 0.44. Read as one text they matched nothing.</summary>
         [TestMethod]
-        public void SideRowRule_IsOptIn_StarRailOnly()
+        public void GamesWithAnswersBesideTheDialogue_DropSideRows()
         {
-            Assert.AreSame(AccentColorTextBlockClassifier.Instance, TextBlockClassifierFactory.Create("Genshin"));
-            Assert.IsFalse(GameRegionProfile.Get("Genshin").DropsSideRows);
+            Assert.IsTrue(GameRegionProfile.Get("Genshin").DropsSideRows);
             Assert.IsTrue(GameRegionProfile.Get("StarRail").DropsSideRows);
             Assert.IsTrue(GameRegionProfile.Get("StarRail").FiltersOcrJunk);
         }

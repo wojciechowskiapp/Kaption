@@ -2,6 +2,37 @@
   "schema": 1,
   "entries": [
     {
+      "id": "answers-2.9.5",
+      "since": "2.9.5",
+      "order": 1,
+      "kind": "info",
+      "action": "open:Appearance",
+      "en": {
+        "title": "Your answers are translated too",
+        "body": "The choices in a conversation now appear in Polish right where the game shows them, together with the line. They keep the game's icons and colours, and clicks still go to the game. An answer Kaption isn't sure of stays in English.",
+        "action": "Open Look"
+      },
+      "pl": {
+        "title": "Odpowiedzi też są po polsku",
+        "body": "Odpowiedzi do wyboru pojawiają się po polsku razem z kwestią, dokładnie tam, gdzie pokazuje je gra. Ikony i kolory zostają, a kliknięcia trafiają do gry. Odpowiedź, której Kaption nie jest pewny, zostaje po angielsku.",
+        "action": "Otwórz Wygląd"
+      }
+    },
+    {
+      "id": "faster-lines-2.9.5",
+      "since": "2.9.5",
+      "order": 2,
+      "kind": "info",
+      "en": {
+        "title": "Faster lines beside answers",
+        "body": "In Genshin Impact a line could wait over a second when answers stood next to it. Now it appears as fast as any other. Less of the picture under a translation is blurred while the game is still typing."
+      },
+      "pl": {
+        "title": "Szybsze kwestie obok odpowiedzi",
+        "body": "W Genshin Impact kwestia mogła czekać ponad sekundę, gdy obok stały odpowiedzi. Teraz pojawia się tak szybko jak każda inna. Mniej rozmywa się też obraz pod tłumaczeniem, gdy gra dopiero wypisuje tekst."
+      }
+    },
+    {
       "id": "calm-dialogue-2.9.4",
       "since": "2.9.4",
       "order": 1,

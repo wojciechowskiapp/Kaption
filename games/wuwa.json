@@ -61,7 +61,7 @@
       "text is the 16:9 extent of the letters (p05-p95) over the NPC, free-roam, letterbox and caption layouts: free-roam names from 0.650, CG captions down to 0.964, NPC rows 0.255-0.744. The two widest CG captions (0.126-0.871) are wider than the block and are not in it."
     ]
   },
-  "look": { "accent": "#F2E6A6", "accentDark": "#806A10", "glow": "#2FC7B4", "ambience": "wuwa" },
+  "look": { "colour": "#00A892", "accent": "#F2E6A6", "accentDark": "#806A10", "glow": "#2FC7B4", "ambience": "wuwa" },
   "site": {
     "hub": "wuthering-waves",
     "guideKey": "wuwa",

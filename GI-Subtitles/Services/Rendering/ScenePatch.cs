@@ -19,8 +19,8 @@ namespace GI_Subtitles.Services.Rendering
         internal bool Read(Mat frame, DialogueSpot spot)
         {
             var rows = spot.Body;
-            var bounds = rows.Aggregate(Rectangle.Union);
-            int pad = (int)Math.Clamp(spot.RowHeight / 3, 4, 32);
+            var bounds = rows.Length == 0 ? Rectangle.Empty : rows.Aggregate(Rectangle.Union);
+            int pad = rows.Length == 0 ? 0 : (int)Math.Clamp(spot.RowHeight / 3, 4, 32);
             bounds.Inflate(pad, pad);
             bounds.Intersect(new Rectangle(0, 0, frame.Width, frame.Height));
             bounds.Width &= ~1;
@@ -63,11 +63,16 @@ namespace GI_Subtitles.Services.Rendering
             // Fine stems can be only one source pixel wide. Threshold before averaging them away.
             using var original = new Mat();
             Cv2.CvtColor(crop, original, ColorConversionCodes.BGR2GRAY);
-            // A word can fade in from left to right. The last strokes may be much dimmer than the first.
-            Cv2.Threshold(original, original, spot.Typing ? 42 : 167, 255, ThresholdTypes.Binary);
+            // Games print from dim grey to white. The letters are what stands out of their own row.
+            Cv2.MinMaxLoc(gray, out _, out double brightest, out _, out _, body);
+            double level = Cv2.Mean(gray, body).Val0;
+            using var loose = new Mat();
+            Cv2.Threshold(original, loose, 42, 255, ThresholdTypes.Binary);
+            Cv2.Threshold(original, original, Math.Clamp(level + (brightest - level) * .55, 70, 167), 255, ThresholdTypes.Binary);
             Cv2.Resize(original, bright, size, interpolation: InterpolationFlags.Area);
             Cv2.Threshold(bright, bright, 0, 255, ThresholdTypes.Binary);
-            Cv2.Threshold(mask, mask, spot.Typing ? 9 : 29, 255, ThresholdTypes.Binary);
+            using var strokes = mask.Clone();
+            Cv2.Threshold(mask, mask, 29, 255, ThresholdTypes.Binary);
             Cv2.BitwiseAnd(mask, bright, mask);
             Cv2.BitwiseAnd(mask, body, mask);
             double ink = Cv2.CountNonZero(mask) / (double)Math.Max(1, Cv2.CountNonZero(body));
@@ -79,6 +84,21 @@ namespace GI_Subtitles.Services.Rendering
             {
                 Picture = null;
                 return true;
+            }
+
+            using var ahead = new Mat(size, MatType.CV_8UC1, Scalar.Black);
+            if (spot.Typing)
+            {
+                // The next letters come after the last ones, and those are still fading in.
+                Ahead(ahead, mask, (int)(spot.RowHeight / 2));
+                Cv2.BitwiseAnd(ahead, body, ahead);
+                Cv2.Resize(loose, bright, size, interpolation: InterpolationFlags.Area);
+                Cv2.Threshold(bright, bright, 0, 255, ThresholdTypes.Binary);
+                using var faint = new Mat();
+                Cv2.Threshold(strokes, faint, 9, 255, ThresholdTypes.Binary);
+                Cv2.BitwiseAnd(faint, bright, faint);
+                Cv2.BitwiseAnd(faint, ahead, faint);
+                Cv2.BitwiseOr(mask, faint, mask);
             }
 
             using var grow = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(radius * 2 + 1, radius * 2 + 1));
@@ -98,7 +118,7 @@ namespace GI_Subtitles.Services.Rendering
                 // Between two captures the game can reveal another word. Copy the clean gaps too until it stops.
                 Cv2.BitwiseNot(mask, bright);
                 known.CopyTo(fill, bright);
-                body.CopyTo(mask);
+                Cv2.BitwiseOr(mask, ahead, mask);
             }
             Cv2.Blur(mask, alpha, new Size(3, 3));
             alpha.ConvertTo(alpha, -1, 1.65);
@@ -111,6 +131,25 @@ namespace GI_Subtitles.Services.Rendering
                 Picture = new WriteableBitmap(fill.Width, fill.Height, 96, 96, PixelFormats.Pbgra32, null);
             Picture.WritePixels(new(0, 0, fill.Width, fill.Height), fill.Data, (int)(fill.Height * fill.Step()), (int)fill.Step());
             return true;
+        }
+
+        // From a little before the last letter to the end of its row, and the rows under it. Everything while no letter is found.
+        private static void Ahead(Mat ahead, Mat letters, int height)
+        {
+            using var points = new Mat();
+            Cv2.FindNonZero(letters, points);
+            if (points.Empty())
+            {
+                ahead.SetTo(Scalar.White);
+                return;
+            }
+            int bottom = Cv2.BoundingRect(points).Bottom, top = Math.Max(0, bottom - height);
+            using var row = new Mat(letters, new Rect(0, top, letters.Width, bottom - top));
+            Cv2.FindNonZero(row, points);
+            int front = Math.Max(0, Cv2.BoundingRect(points).Right - height * 2);
+            int above = Math.Max(0, top - height / 4);
+            Cv2.Rectangle(ahead, new Rect(front, above, ahead.Width - front, ahead.Height - above), Scalar.White, -1);
+            if (bottom < ahead.Height) Cv2.Rectangle(ahead, new Rect(0, bottom, ahead.Width, ahead.Height - bottom), Scalar.White, -1);
         }
 
         private unsafe bool Unchanged(Mat crop, bool same)

@@ -43,6 +43,11 @@ namespace GI_Subtitles.Views
             if (hwnd != IntPtr.Zero) SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
 
+        public static void Place(IntPtr hwnd, System.Drawing.Rectangle area)
+        {
+            if (hwnd != IntPtr.Zero) SetWindowPos(hwnd, HWND_TOPMOST, area.X, area.Y, area.Width, area.Height, SWP_NOACTIVATE);
+        }
+
         public static System.Drawing.Rectangle Bounds(IntPtr hwnd) =>
             hwnd != IntPtr.Zero && GetWindowRect(hwnd, out RECT r)
                 ? System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 
 namespace GI_Subtitles.Services.Answers
 {
@@ -51,6 +52,10 @@ namespace GI_Subtitles.Services.Answers
 
             return new AnswerRowSet(rows, IsCountCertain(rows, bands, box, lineHeight, pillPad, ownPanels));
         }
+
+        /// <summary>How many rows of print these boxes make.</summary>
+        public static int Lines(IReadOnlyList<Models.TextBlockInfo> boxes) =>
+            SameLines([.. boxes.Select(b => new AnswerReadBox(b.Text, Rectangle.Round(b.BoundingRect)))]).Count;
 
         public static string CleanText(string text)
         {

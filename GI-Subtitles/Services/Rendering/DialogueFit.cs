@@ -30,7 +30,7 @@ namespace GI_Subtitles.Services.Rendering
     public static class DialogueFit
     {
         // A read box is this much taller than the font size of the letters in it.
-        private const double RowToFontSize = 1.3;
+        internal const double RowToFontSize = 1.3;
         private const double Stretch = 1.15;
 
         /// <summary>As much of the read area as a text may take: the game leaves its edges free too.</summary>

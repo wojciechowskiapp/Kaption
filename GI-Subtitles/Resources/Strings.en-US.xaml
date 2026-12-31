@@ -9,6 +9,8 @@
     <sys:String x:Key="look_Place_Dialogue_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Takes the place of the English text</sys:String>
     <sys:String x:Key="look_Place_Own" xmlns:sys="clr-namespace:System;assembly=mscorlib">In your own place</sys:String>
     <sys:String x:Key="look_Place_Own_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Stays where you drag it</sys:String>
+    <sys:String x:Key="look_Answers" xmlns:sys="clr-namespace:System;assembly=mscorlib">Translate the answers too</sys:String>
+    <sys:String x:Key="look_Answers_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Your dialogue choices appear in Polish right where the game shows them. Works when the translation lies on the dialogue.</sys:String>
     <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Click to turn off subtitles in recordings and streams and try placing them on the dialogue again.</sys:String>
     <sys:String x:Key="Overlap_Recordings_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Turn off subtitles in recordings and streams</sys:String>
     <sys:String x:Key="Overlap_Moved_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Subtitles moved beside the dialogue</sys:String>

@@ -22,7 +22,7 @@
     "shortName": { "description": "Label for tight spots (the site's game chips).", "type": "string", "minLength": 2, "maxLength": 24 },
     "publisher": { "type": "string", "minLength": 2, "maxLength": 60 },
     "status": {
-      "description": "planned: catalog and vote only. beta, live: desktop, and the site once the manifest has a site block (a live game always has one). withdrawn: nowhere.",
+      "description": "planned: catalog and vote only. beta, live: desktop, and the site once the manifest has a site block (a live game needs site or roster). withdrawn: nowhere.",
       "enum": ["planned", "beta", "live", "withdrawn"]
     },
     "order": { "description": "UI order, unique across manifests.", "type": "integer", "minimum": 1, "maximum": 999 },
@@ -52,6 +52,16 @@
     "detect": { "$ref": "#/$defs/detect" },
     "desktop": { "$ref": "#/$defs/desktop" },
     "look": { "$ref": "#/$defs/look" },
+    "roster": {
+      "description": "A standalone roster for puzzles and the public API without the full set of site pages.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profiles", "guessName"],
+      "properties": {
+        "profiles": { "enum": ["editorial", "none"] },
+        "guessName": { "type": "string", "pattern": "^[A-Za-z]+$" }
+      }
+    },
     "site": { "$ref": "#/$defs/site" },
     "source": { "$ref": "#/$defs/source" },
     "translation": { "$ref": "#/$defs/translation" },
@@ -66,7 +76,7 @@
     },
     {
       "if": { "required": ["status"], "properties": { "status": { "const": "live" } } },
-      "then": { "required": ["site"] }
+      "then": { "anyOf": [{ "required": ["site"] }, { "required": ["roster"] }] }
     }
   ],
   "$defs": {
@@ -589,6 +599,7 @@
       "additionalProperties": false,
       "required": ["accent", "ambience"],
       "properties": {
+        "colour": { "description": "The game's loud colour, one per game: its shape, buttons and bars on the site and in the app (owner, 2026-12-31). Words on it are ink or white, whichever reads better.", "$ref": "#/$defs/colour" },
         "accent": { "description": "The game's accent on dark surfaces (site, desktop dark palette).", "$ref": "#/$defs/colour" },
         "accentDark": { "description": "The accent deepened for light surfaces (desktop light palette). Defaults to accent.", "$ref": "#/$defs/colour" },
         "glow": { "description": "The Start hero's glow behind the art. Defaults to accent.", "$ref": "#/$defs/colour" },
@@ -685,6 +696,17 @@
       "required": ["hoyolabGid", "officialFeeds", "codes"],
       "properties": {
         "hoyolabGid": { "description": "HoYoLAB game id; null off HoYoLAB.", "type": ["integer", "null"], "minimum": 1 },
+        "codeFeeds": {
+          "description": "Code-only readers. Steam uses steamAppId. These sources never produce articles.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "steam": { "const": true },
+            "youtube": { "type": "string", "pattern": "^UC[A-Za-z0-9_-]{22}$" },
+            "gachafeed": { "type": "string", "pattern": "^https://gachafeed\\.moe/[a-z0-9-]+/codes/$" },
+            "copyButtons": { "type": "string", "pattern": "^https://www\\.[a-z0-9-]+\\.com/codes$" }
+          }
+        },
         "officialFeeds": {
           "description": "Official news sources the news worker reads, keyed by kind.",
           "type": "array",
@@ -725,7 +747,7 @@
           }
         },
         "codes": {
-          "description": "null: the game has no redeem codes. hoyolab: the news worker reads the HoYoLAB codes panel and the site has a codes page with a redeem link. ingame: codes are redeemed only inside the game; the site's codes page shows Copy and the in-game steps (redeemHow) instead of a link, and the news worker reads the sources [news.games.<id>] names (the official Discord follow, the wiki, the checked list) and the codes a gryphline feed's notices print.",
+          "description": "null: the game has no redeem codes. web: the publisher has a redemption page without a code placeholder. hoyolab: the news worker reads the HoYoLAB codes panel and the site has a codes page with a redeem link. ingame: codes are redeemed only inside the game; the site's codes page shows Copy and the in-game steps (redeemHow) instead of a link, and the news worker reads the sources [news.games.<id>] names (the official Discord follow, the wiki, the checked list) and the codes a gryphline feed's notices print.",
           "oneOf": [
             { "type": "null" },
             {
@@ -745,9 +767,23 @@
             {
               "type": "object",
               "additionalProperties": false,
+              "required": ["kind", "redeemUrl"],
+              "properties": {
+                "kind": { "const": "web" },
+                "hub": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+                "currency": { "type": "string", "pattern": "^[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)?$", "maxLength": 20 },
+                "redeemUrl": { "type": "string", "pattern": "^https://[^\\s]+$" },
+                "officialDiscord": { "type": "string", "pattern": "^[0-9]{17,20}$" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
               "required": ["kind", "redeemUrl", "redeemHow"],
               "properties": {
                 "kind": { "const": "ingame" },
+                "hub": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+                "currency": { "type": "string", "pattern": "^[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)?$", "maxLength": 20 },
                 "redeemUrl": { "type": "null" },
                 "redeemHow": {
                   "description": "Where a code is entered inside the game, as the game's own English UI labels: the site and the code alerts word the steps per language around them.",
@@ -760,7 +796,7 @@
                       "type": "array",
                       "minItems": 2,
                       "maxItems": 6,
-                      "items": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9 '&-]{0,39}$" }
+                      "items": { "type": "string", "pattern": "^(…|[A-Z][A-Za-z0-9 '&-]{0,39})$" }
                     },
                     "unlock": {
                       "description": "The progress that unlocks the code field (Union Level 2), English game terms; absent when it is open from the start.",

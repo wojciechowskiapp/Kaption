@@ -176,7 +176,7 @@ namespace GI_Test
         {
             Assert.AreSame(SpeakerRowTextBlockClassifier.WithJunkFilter, TextBlockClassifierFactory.Create("WuWa"));
             Assert.AreSame(SpeakerRowTextBlockClassifier.WithJunkFilter, TextBlockClassifierFactory.Create("Wuthering Waves"));
-            Assert.AreSame(AccentColorTextBlockClassifier.Instance, TextBlockClassifierFactory.Create("Genshin"));
+            Assert.AreSame(AccentColorTextBlockClassifier.WithSideRowFilter, TextBlockClassifierFactory.Create("Genshin"));
             Assert.AreSame(AccentColorTextBlockClassifier.WithJunkAndSideRowFilter, TextBlockClassifierFactory.Create("StarRail"));
             Assert.AreSame(AccentColorTextBlockClassifier.Instance, TextBlockClassifierFactory.Create("NotAGame"));
             Assert.AreSame(GeometryTextBlockClassifier.Instance, TextBlockClassifierFactory.Create("ZZZ"));

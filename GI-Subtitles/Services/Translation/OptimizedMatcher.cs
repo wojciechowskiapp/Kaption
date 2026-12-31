@@ -94,7 +94,8 @@ namespace GI_Subtitles.Services.Translation
 
         // Keep scratch space per thread because the WPF dispatcher and
         // background readers can match concurrently.
-        [ThreadStatic] private static HashSet<int> t_candidateSet;
+        // Lines that may hold the text, with the number of its grams each of them shares.
+        [ThreadStatic] private static Dictionary<int, int> t_candidateSet;
         [ThreadStatic] private static List<(int Place, int Count)> t_fallbackBuckets;
 
         private const int CandidateSetRetentionLimit = 16384;
@@ -104,18 +105,38 @@ namespace GI_Subtitles.Services.Translation
 
         // Discard unusually large sets so a single input cannot
         // pin memory for the thread's lifetime.
-        private static HashSet<int> RentCandidateSet()
+        private static Dictionary<int, int> RentCandidateSet()
         {
             var set = t_candidateSet;
             if (set == null || set.Count > CandidateSetRetentionLimit)
             {
-                set = new HashSet<int>(1024);
+                set = new Dictionary<int, int>(1024);
                 t_candidateSet = set;
                 return set;
             }
 
             set.Clear();
             return set;
+        }
+
+        private static void Share(Dictionary<int, int> candidates, int id) =>
+            System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(candidates, id, out _)++;
+
+        // Dialogue and answers read as one text share a gram with tens of thousands of lines, and comparing it with each
+        // of them held the UI thread for a second. The line on the screen shares far more grams than a chance one.
+        internal const int Compared = 500;
+
+        private static int EnoughShared(Dictionary<int, int> candidates, int inputLen)
+        {
+            // A misread in a short text can leave a single shared gram, and short texts are quick to compare.
+            if (inputLen < 40 || candidates.Count <= Compared) return 0;
+            Span<int> lines = stackalloc int[64];
+            lines.Clear();
+            foreach (int shared in candidates.Values) lines[Math.Min(shared, lines.Length - 1)]++;
+            int enough = lines.Length - 1;
+            while (enough > 0 && lines[enough] == 0) enough--;
+            for (int kept = lines[enough]; enough > 0 && kept + lines[enough - 1] <= Compared; enough--) kept += lines[enough - 1];
+            return enough;
         }
 
         private static bool Has(List<(int Place, int Count)> buckets, int place)
@@ -128,7 +149,7 @@ namespace GI_Subtitles.Services.Translation
         // When every bucket exceeds the cap, use the whole union if it
         // fits and otherwise start with the rarest.
         private void AddFallbackCandidates(
-            ReadOnlySpan<char> inputSpan, int inputLen, int step, int budget, HashSet<int> candidates)
+            ReadOnlySpan<char> inputSpan, int inputLen, int step, int budget, Dictionary<int, int> candidates)
         {
             var buckets = t_fallbackBuckets ??= new(64);
             buckets.Clear();
@@ -149,7 +170,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 for (int b = 0; b < buckets.Count; b++)
                 {
-                    foreach (int id in _grams.LinesAt(buckets[b].Place)) candidates.Add(id);
+                    foreach (int id in _grams.LinesAt(buckets[b].Place)) Share(candidates, id);
                 }
                 return;
             }
@@ -163,7 +184,7 @@ namespace GI_Subtitles.Services.Translation
             {
                 int len = buckets[b].Count;
                 if (b > 0 && used + len > budget) break;
-                foreach (int id in _grams.LinesAt(buckets[b].Place)) candidates.Add(id);
+                foreach (int id in _grams.LinesAt(buckets[b].Place)) Share(candidates, id);
                 used += len;
             }
         }
@@ -326,11 +347,11 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            HashSet<int> candidates = RentCandidateSet();
+            Dictionary<int, int> candidates = RentCandidateSet();
 
             if (inputLen < _ngramSize)
             {
-                foreach (int id in ShortLines) candidates.Add(id);
+                foreach (int id in ShortLines) candidates.TryAdd(id, 0);
             }
             else
             {
@@ -344,7 +365,7 @@ namespace GI_Subtitles.Services.Translation
                     int place = _grams.PlaceOf(inputSpan.Slice(i, _ngramSize));
                     if (place < 0 || _grams.CountAt(place) > maxCandidatesPerGram) continue;
                     foundRareGram = true;
-                    foreach (int id in _grams.LinesAt(place)) candidates.Add(id);
+                    foreach (int id in _grams.LinesAt(place)) Share(candidates, id);
                 }
 
                 if (!foundRareGram)
@@ -355,7 +376,7 @@ namespace GI_Subtitles.Services.Translation
 
                 if (inputLen < 10)
                 {
-                    foreach (int id in ShortLines) candidates.Add(id);
+                    foreach (int id in ShortLines) candidates.TryAdd(id, 0);
                 }
             }
 
@@ -370,7 +391,7 @@ namespace GI_Subtitles.Services.Translation
             // Every continuation shares all input grams.
             int completion = -1;
             bool ambiguous = false;
-            foreach (int id in candidates)
+            foreach (int id in candidates.Keys)
             {
                 int keyLen = GetKeyLength(id);
                 if (keyLen == inputLen)
@@ -414,8 +435,10 @@ namespace GI_Subtitles.Services.Translation
                 }
             }
 
-            foreach (int id in candidates)
+            int enough = EnoughShared(candidates, inputLen);
+            foreach (var (id, shared) in candidates)
             {
+                if (shared < enough && !normInput.StartsWith(_letters[id], StringComparison.Ordinal)) continue;
                 if (settled > 0 && !_letters.StartsWith(id, normInput.AsSpan(0, settled))) continue;
                 ReadOnlySpan<char> normKey = _letters[id];
                 int keyLen = normKey.Length;

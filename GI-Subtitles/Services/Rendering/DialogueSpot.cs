@@ -18,6 +18,9 @@ namespace GI_Subtitles.Services.Rendering
 
         private readonly record struct Row(RectangleF Box, int Letters, bool BeginsLine);
 
+        // A shorter line, such as "Yes.", can also be an answer to choose somewhere else on the screen.
+        private const int SureLetters = 8;
+
         private string _english;
         private double _nameGap;
         private DetectedTextResult _lastRead;
@@ -55,7 +58,8 @@ namespace GI_Subtitles.Services.Rendering
         /// <summary>The line that <see cref="Half"/>, <see cref="Rows"/>, <see cref="Top"/> and <see cref="Bottom"/> are about.</summary>
         public string English => _english;
 
-        internal Rectangle[] Body { get; private set; } = [];
+        /// <summary>The rows to cover. Empty while a new line stands above the old line's <see cref="Ceiling"/>: its next read confirms the place.</summary>
+        internal Rectangle[] Body { get; private set => field = [.. value.Where(b => b is { Width: > 0, Height: > 0 })]; } = [];
         internal bool Typing { get; private set; }
 
         /// <summary>What the pack writes where the game prints a name a player chose, besides words in braces.</summary>
@@ -74,11 +78,17 @@ namespace GI_Subtitles.Services.Rendering
             double first = Middle(rows[0].Box), height = heights[heights.Length / 2];
             bool newLine = english != _english;
             bool newPlace = !Known;
+            int expected = Expected(typed);
+            int letters = rows.Sum(r => r.Letters);
+            bool finished = letters >= .97 * expected;
             if (Known && !Same(first, height, (FirstRow, RowHeight)))
             {
                 // One or two missing rows make the next one look like a different layout.
                 if (!newLine && first > FirstRow && first < FirstRow + RowHeight * 3 && !rows[0].BeginsLine) return false;
-                newPlace = _elsewhere is { } seen && Same(first, height, seen);
+                // More than a row away, the old place cannot cover the line. With every letter in this read no row is missing,
+                // and a still picture is not read again to confirm the place.
+                bool sure = newLine && finished && letters >= SureLetters && Math.Abs(first - FirstRow) > RowHeight * 1.2;
+                newPlace = sure || _elsewhere is { } seen && Same(first, height, seen);
                 if (newLine && !newPlace && previous != null && previous != read)
                 {
                     var earlier = RowsOf(previous.DialogueBlocks, typed);
@@ -92,9 +102,6 @@ namespace GI_Subtitles.Services.Rendering
             }
             else _elsewhere = null;
 
-            int expected = Expected(typed);
-            int letters = rows.Sum(r => r.Letters);
-            bool finished = letters >= .97 * expected;
             // Enough to place the translation can still leave the last word half typed.
             bool complete = letters >= expected || finished && HasEnding(read, typed, rows[^1].Box);
             // The cover needs the taller of two rows. For type, give both rows equal weight.
@@ -134,7 +141,8 @@ namespace GI_Subtitles.Services.Rendering
                 _guessed = !finished;
             }
             _english = english;
-            _nameGap = Boxes(read.NpcBlocks).Where(b => b.Bottom < first - height * .3 && b.Bottom > first - height * 3)
+            // While the place waits for its second read, the name may already stand at the new one.
+            _nameGap = Boxes(read.NpcBlocks).Where(b => b.Bottom < FirstRow - RowHeight * .3 && b.Bottom > FirstRow - RowHeight * 3)
                 .Select(b => FirstRow - b.Bottom).DefaultIfEmpty(_nameGap).Min();
             Top = Math.Max(Math.Min(FirstRow - RowHeight * .625, text.Top - RowHeight / 8), FirstRow - RowHeight * 1.2);
             Ceiling = Math.Max(Math.Min(FirstRow - RowHeight * .75, Top), _nameGap > 0 ? FirstRow - _nameGap : double.MinValue);
@@ -148,7 +156,7 @@ namespace GI_Subtitles.Services.Rendering
                 // The game centres the name and the whole column together, even before the last row appears.
                 double margin = Boxes(read.NpcBlocks).Select(b => b.Left).DefaultIfEmpty(0).Min();
                 double end = margin > 0 ? areaWidth - margin : areaWidth * DialogueFit.WidestShare;
-                Right = finished ? text.Right : Math.Max(text.Right, end);
+                Right = Math.Max(Left, finished ? text.Right : Math.Max(text.Right, end));
             }
             double width = NameBeside ? Right - Left : Half * 2;
             Rows = rows.Count;
@@ -191,6 +199,7 @@ namespace GI_Subtitles.Services.Rendering
                 // The game still adds letters to the line that looked finished. Take their whole room at once.
                 double right = at >= 0 && body[at].Right >= row.Right ? row.Right : Math.Max(row.Right + RowHeight * 4, NameBeside ? Right : Centre + Half);
                 var more = Box(afterName ? Math.Max(Left, row.Left - edge) : row.Left - edge, Math.Max(Ceiling, row.Top), right, row.Bottom);
+                if (more.Width <= 0 || more.Height <= 0) continue;
                 if (at < 0) body.Add(more);
                 else body[at] = Rectangle.Union(body[at], more);
             }

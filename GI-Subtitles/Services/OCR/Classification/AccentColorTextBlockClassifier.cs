@@ -27,7 +27,7 @@ namespace GI_Subtitles.Services.OCR.Classification
         public static readonly AccentColorTextBlockClassifier WithJunkAndSideRowFilter =
             new AccentColorTextBlockClassifier(filterJunk: true, dropSideRows: true);
 
-        private static readonly AccentColorTextBlockClassifier WithSideRowFilter =
+        public static readonly AccentColorTextBlockClassifier WithSideRowFilter =
             new AccentColorTextBlockClassifier(filterJunk: false, dropSideRows: true);
 
         private const float AccentRatio = 0.20f;

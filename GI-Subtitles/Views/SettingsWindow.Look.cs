@@ -155,6 +155,11 @@ namespace GI_Subtitles.Views
                 if (find(swatch) is PresetSwatch s) s.Face = look.FontFamily;
             if (find("PlaceOnDialogue") is RadioButton onDialogue) onDialogue.IsChecked = look.OnDialogue;
             if (find("PlaceOwn") is RadioButton own) own.IsChecked = !look.OnDialogue;
+            if (find("AnswersToggle") is CheckBox answers)
+            {
+                answers.IsChecked = Config.Get(MainWindow.AnswersKey, true);
+                answers.IsEnabled = look.OnDialogue;
+            }
             if (find("AutoDarkenToggle") is CheckBox darken)
             {
                 darken.IsEnabled = !look.OnDialogue;
@@ -230,6 +235,12 @@ namespace GI_Subtitles.Views
         internal void TurnOffSubtitlesInRecordings() => ShowInRecordingsToggle.IsChecked = false;
 
         private void TurnOffRecordings_Click(object sender, RoutedEventArgs e) => TurnOffSubtitlesInRecordings();
+
+        private void AnswersToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingLook || !IsInitialized) return;
+            Config.Set(MainWindow.AnswersKey, AnswersToggle.IsChecked == true);
+        }
 
         private void AutoDarkenToggle_Changed(object sender, RoutedEventArgs e)
         {

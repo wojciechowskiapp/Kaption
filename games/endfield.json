@@ -37,7 +37,7 @@
       "playerNameTokens is a token the game's English never contains: the game prints Endministrator, never the player's chosen name, and the builder writes {player} as Player Name."
     ]
   },
-  "look": { "accent": "#F5E100", "accentDark": "#6B6300", "glow": "#F5E100", "ambience": "endfield", "elementHues": { "Cryo": "#21C6D0", "Electric": "#FFC000" } },
+  "look": { "colour": "#FAFF00", "accent": "#F5E100", "accentDark": "#6B6300", "glow": "#F5E100", "ambience": "endfield", "elementHues": { "Cryo": "#21C6D0", "Electric": "#FFC000" } },
   "site": {
     "hub": "arknights-endfield",
     "guideKey": "endfield",

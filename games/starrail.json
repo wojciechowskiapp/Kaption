@@ -54,7 +54,7 @@
       "16:10, 4:3 and 21:9 are not measured."
     ]
   },
-  "look": { "accent": "#6FD6E8", "accentDark": "#0B7C90", "glow": "#4F8DFF", "ambience": "starrail" },
+  "look": { "colour": "#6A35F5", "accent": "#6FD6E8", "accentDark": "#0B7C90", "glow": "#4F8DFF", "ambience": "starrail" },
   "site": {
     "hub": "honkai-star-rail",
     "guideKey": "honkai",

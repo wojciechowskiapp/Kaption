@@ -465,7 +465,7 @@ namespace GI_Subtitles.Services.Rendering
         // The game's letters are gone under it. Around it the background fades out, so it has no edge and looks like the game's own.
         private void DrawSceneBehind(DrawingContext dc, Rect panel)
         {
-            if (_body != null)
+            if (_body is { Length: > 0 })
             {
                 Rect At(System.Drawing.Rectangle r) => new(SceneFrame.X + r.X / _sceneScale, SceneFrame.Y + r.Y / _sceneScale,
                     r.Width / _sceneScale, r.Height / _sceneScale);

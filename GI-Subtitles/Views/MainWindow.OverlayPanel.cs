@@ -69,6 +69,7 @@ namespace GI_Subtitles.Views
         // Clear the subtitle immediately on stop because its expiry timer also stops.
         private void HideSubtitleNow()
         {
+            HideAnswers();
             _idleHideTimer.Stop();
             _forcedLineTimer.Stop();
             if (_inRuntimeOverlapDragMode) ExitRuntimeOverlapState();

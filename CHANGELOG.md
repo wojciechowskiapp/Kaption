@@ -4,6 +4,11 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.5](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.5)
+
+- **Your answers are translated too.** The choices in a conversation now appear in Polish right where the game shows them, together with the line. They keep the game's icons and colours, and clicks still go to the game. An answer Kaption isn't sure of stays in English.
+- **Faster lines beside answers.** In Genshin Impact a line could wait over a second when answers stood next to it. Now it appears as fast as any other. Less of the picture under a translation is blurred while the game is still typing.
+
 ## [2.9.4](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.4)
 
 - **The translation stays put and the scene stays sharp.** The Polish text on the dialogue now keeps one size and one place, and leaves the speaker's name alone. Only the game's English letters disappear. The picture under them stays sharp. Prefer the subtitles elsewhere? Drag them off the dialogue, or choose In your own place under Subtitles › Look.

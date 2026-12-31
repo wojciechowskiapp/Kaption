@@ -1203,6 +1203,7 @@ namespace GI_Subtitles.Views
                     // Copy only requested regions after dialogue capture
                     // so the worker never changes its frame.
                     _assist?.OnCaptureTick();
+                    LookForAnswers();
 
                     bool passedToOcr = false;
                     BitmapView view = null;
@@ -1693,6 +1694,7 @@ namespace GI_Subtitles.Views
                         if (NamesOnScreen().Lacks(resolution.Content, resolution.Key, ocrText)) resolution = default;
                     }
 
+                    NoteLineForAnswers(resolution);
                     // Count each read once by its final outcome. Keep only counters.
                     if (_readAwaitingOutcome && resolution.Source != ResolutionSource.StillTyping)
                     {

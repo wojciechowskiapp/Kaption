@@ -34,7 +34,7 @@
       "UsesInlineSpeakerClassifier": false,
       "UsesCentredRowClassifier": false,
       "FiltersOcrJunk": false,
-      "DropsSideRows": false,
+      "DropsSideRows": true,
       "RequiresDialogueEvidence": true,
       "RejectsFadedReads": true,
       "WatchesTyping": true,

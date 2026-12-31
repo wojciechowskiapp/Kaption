@@ -107,6 +107,23 @@ namespace GI_Test
             StringAssert.Contains(unknown, "-18% to Fire Resistance");
         }
 
+        // "50% less Life" beside a misread row would pass for the whole rule and hide its condition. So a phrase may not stand
+        // in another text at all, and a sentence not as the second half of a longer one.
+        [TestMethod]
+        public void ShippedDescriptions_HoldNoTextThatIsAPieceOfAnotherRule()
+        {
+            using var file = typeof(ItemGlossary).Assembly.GetManifestResourceStream("Kaption.QuickTranslate.TextMap.PoE2.json");
+            if (file == null) Assert.Inconclusive("The public copy leaves the game's texts out.");
+            var texts = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(file).Keys
+                .Select(text => (Text: text, Letters: string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant())).ToList();
+            bool IsPiece((string Text, string Letters) piece) => piece.Text.EndsWith('.')
+                ? texts.Any(whole => whole.Text.Length > piece.Text.Length && whole.Text.Contains(char.ToLowerInvariant(piece.Text[0]) + piece.Text[1..], StringComparison.Ordinal))
+                : texts.Any(whole => whole.Letters.Length > piece.Letters.Length && whole.Letters.Contains(piece.Letters, StringComparison.Ordinal));
+            // A heading such as "Monsters gain:" promises nothing by itself.
+            var pieces = texts.AsParallel().AsOrdered().Where(text => !text.Text.EndsWith(':') && IsPiece(text)).Select(text => text.Text);
+            Assert.AreEqual("", string.Join(" | ", pieces));
+        }
+
         [TestMethod]
         public void SkillDescription_ForgivesMisreadLettersButNeverAChangedRule()
         {

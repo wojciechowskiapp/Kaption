@@ -129,8 +129,8 @@ The app is C# and WPF on .NET 11. One line of dialogue passes through these file
 
 Codes, banners, builds and tier lists for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves and Arknights: Endfield, and quests for Genshin Impact, are open to your own projects, free with a Kaption account:
 
-- **[API](https://kaption.one/developers/)** with JSON answers, a key in one press and examples in curl, JavaScript, Python and Google Sheets.
-- **[MCP server](https://kaption.one/developers/mcp/)** for Claude, Codex, VS Code and Cursor. Ask your assistant which banner ends first.
+- **[API](https://kaption.one/developers/)** with JSON answers, a key in one press and examples in curl, JavaScript, Python and Google Sheets. The reference and the examples are in [kaption-gacha-api](https://github.com/wojciechowskiapp/kaption-gacha-api).
+- **[MCP server](https://kaption.one/developers/mcp/)** for Claude, Codex, VS Code and Cursor, [open source](https://github.com/wojciechowskiapp/kaption-gacha-mcp). Ask your assistant which banner ends first.
 - **[Stream overlays](https://kaption.one/developers/stream-overlay/)** you drag into OBS, and a **[Discord bot](https://kaption.one/developers/discord-bot/)** in one file.
 - **[iPhone widget](https://kaption.one/developers/iphone-widget/)** that shows who is on the banner and how much time is left.
 
@@ -153,7 +153,7 @@ Expect **0 failed** tests. Some are skipped: they need files that are not in thi
 
 ## Games and languages
 
-A game is a data file, and a translation is a subtitle pack keyed to the game's own lines, delivered by a server. Kaption's server serves Polish packs for five games and two more in beta, for players who keep the game's text in English:
+A game is a data file, and a translation is a subtitle pack keyed to the game's own lines, delivered by a server. Kaption's server serves Polish packs for seven games, two of them in beta, for players who keep the game's text in English:
 
 | Game | Publisher | Polish | Data file |
 |---|---|---|---|

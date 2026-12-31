@@ -17,10 +17,18 @@
   "desktop": {
     "dialogue": { "x": 0.10, "y": 0.66, "w": 0.80, "h": 0.29, "rowHeight": 0.0394, "text": { "x": 0.168, "y": 0.748, "w": 0.662, "h": 0.194 } },
     "pacing": { "ocrIntervalMs": 60, "stabilityWindowFrames": 5, "stableFramesChain": 2, "stableFramesDefault": 2, "forceOcrAfterSeconds": 0.15 },
-    "vision": { "dialogueEvidence": true, "fadedReadFilter": true, "typingWatch": true },
+    "vision": { "dialogueEvidence": true, "fadedReadFilter": true, "sideRowFilter": true, "typingWatch": true },
     "dialogueContext": "passthrough",
     "upstreamTextMap": "dimbreath-genshin",
     "displayModeTip": true,
+    "answers": {
+      "canvas": { "width": 1920, "height": 1080, "scale": "min" },
+      "box": { "edge": "bottomRight", "x": -660, "y": -712, "w": 620, "h": 482 },
+      "optionRoles": ["TALK_ROLE_PLAYER"],
+      "ink": { "level": 170, "lineHeight": 30 },
+      "pillPad": 18,
+      "checked": { "version": "7.0", "aspects": ["16:9", "16:10"], "source": "40 menus from eight recordings; .plan/done/2026-11/ANSWERS-MEASUREMENTS.md" }
+    },
     "endgameTeams": true,
     "questGuides": true,
     "study": { "playerRole": "TALK_ROLE_PLAYER", "noticeLines": 100 },
@@ -53,7 +61,7 @@
       "The bottom is tight: three rows end 9 px above it at 1080p, and a four-row body would end near 0.98. None was in these clips; one that is seen means a lower bottom edge. 16:10, 4:3 and 21:9 are not measured."
     ]
   },
-  "look": { "accent": "#F2B84B", "accentDark": "#A86A05", "glow": "#F2B84B", "ambience": "genshin" },
+  "look": { "colour": "#FFB000", "accent": "#F2B84B", "accentDark": "#A86A05", "glow": "#F2B84B", "ambience": "genshin" },
   "site": {
     "hub": "genshin-impact",
     "guideKey": "genshin",

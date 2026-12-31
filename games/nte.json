@@ -32,8 +32,21 @@
       "The process name comes from SteamDB and a public plugin. The English window title is unconfirmed, so the game is found by its process alone."
     ]
   },
-  "look": { "accent": "#F8C7A4", "accentDark": "#864326", "ambience": "nte" },
+  "roster": { "profiles": "none", "guessName": "Neverdle" },
+  "look": { "colour": "#FF6AC2", "signal": "#FF91B7", "accent": "#F8C7A4", "accentDark": "#864326", "ambience": "nte" },
   "source": { "kind": "datamine", "host": "github", "repo": "Waifus-Grace/NTE_Assets", "branch": "main", "keySpace": "minted" },
   "translation": { "targets": ["pl"], "sources": ["community"] },
-  "news": { "hoyolabGid": null, "officialFeeds": [], "codes": null }
+  "news": {
+    "hoyolabGid": null,
+    "officialFeeds": [],
+    "codeFeeds": {
+      "steam": true, "youtube": "UCIc-uir_VVR8D2RlUyP29Aw",
+      "gachafeed": "https://gachafeed.moe/nte/codes/",
+      "copyButtons": "https://www.ntebuild.com/codes"
+    },
+    "codes": {
+      "hub": "neverness-to-everness", "currency": "Annulith", "officialDiscord": "1224197061889757204",
+      "kind": "ingame", "redeemUrl": null, "redeemHow": { "path": ["Phone", "…", "Redeem Code"] }
+    }
+  }
 }

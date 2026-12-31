@@ -37,7 +37,7 @@
       "answer is Star Rail's rectangle: no ZZZ choice screen was measured."
     ]
   },
-  "look": { "accent": "#C9CEDC", "accentDark": "#5B6272", "glow": "#FF8A2B", "signal": "#FF8A2B", "ambience": "zzz", "elementHues": { "Physical": "#E6B83A" } },
+  "look": { "colour": "#FF5C00", "accent": "#C9CEDC", "accentDark": "#5B6272", "glow": "#FF8A2B", "signal": "#FF8A2B", "ambience": "zzz", "elementHues": { "Physical": "#E6B83A" } },
   "site": {
     "hub": "zenless-zone-zero",
     "guideKey": "zzz",

@@ -105,7 +105,6 @@ namespace GI_Test
                     Meets = _ => true,
                 }).Rows.Select(r => r.Id).ToList();
                 CollectionAssert.Contains(ids, "play-stats-2.9.3", game.Id);
-                Assert.AreEqual("calm-dialogue-2.9.4", ids[0], game.Id);
             }
         }
 

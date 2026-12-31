@@ -54,6 +54,56 @@ namespace GI_Test
             Assert.AreEqual("Yes.\nPlayir", Text(Block("Yes.", 720, Top, 60), playing), "too little to tell the line by");
         }
 
+        // Reads can hold anything: half a line, specks, a name in the wrong place. A size below zero stops the drawing of the subtitle.
+        [TestMethod]
+        public void NoRead_LeavesAPlaceWithoutASize()
+        {
+            string[] lines = [Line, Other, Long, "Yes.", "...", "I", "What?!"];
+            for (int seed = 0; seed < 1500; seed++)
+            {
+                var random = new Random(seed);
+                var spot = new DialogueSpot { NameBeside = seed % 2 == 0 };
+                for (int step = 0; step < 12; step++)
+                {
+                    string line = lines[random.Next(lines.Length)], shown = random.Next(2) == 0 ? line : line[..random.Next(1, line.Length + 1)];
+                    float row = random.Next(12, 90), top = random.Next(-10, 700);
+                    int cut = random.Next(shown.Length);
+                    TextBlockInfo At(string text, int i) => Block(text, random.Next(0, 300), top + i * row * 1.3f,
+                        random.Next(6) == 0 ? random.Next(3) : text.Length * row * .45f, row * (.8f + random.NextSingle() * .4f));
+                    var read = new DetectedTextResult { DialogueBlocks = [At(shown[..cut], 0), At(shown[cut..], 1)],
+                        NpcBlocks = random.Next(3) == 0 ? [] : [Block("Danica", random.Next(1200), top - row * random.NextSingle() * 3, 140, row)] };
+                    spot.Take(read, line, AreaWidth);
+                    if (!spot.Known) continue;
+                    double width = spot.NameBeside ? spot.Right - spot.Left : spot.Half;
+                    Assert.IsTrue(width >= 0 && spot.Bottom > spot.FirstRow && spot.Ceiling <= spot.FirstRow && spot.Body.All(b => b is { Width: > 0, Height: > 0 }),
+                        $"seed {seed}, step {step}: width {width}, rows {string.Join("; ", spot.Body)}");
+                }
+            }
+        }
+
+        // KAPTION-DESKTOP-J: a row above the old line's limit got a negative height, and drawing the subtitle threw.
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ALineThatStartsHigherOnTheScreen_IsCovered(bool nameBeside)
+        {
+            DetectedTextResult At(string line, int letters, float top) => new() { DialogueBlocks = [Typed(line, letters, top)] };
+            foreach (int letters in new[] { 12, Other.Length })
+            {
+                var spot = new DialogueSpot { NameBeside = nameBeside };
+                spot.Take(At(Line, Line.Length, 600), Line, AreaWidth);
+                spot.Take(At(Other, letters, Top), Other, AreaWidth);
+                Assert.IsTrue(spot.Body.All(b => b is { Width: > 0, Height: > 0 }), string.Join("; ", spot.Body));
+                using var frame = new Mat(800, (int)AreaWidth, MatType.CV_8UC3, Scalar.Gray);
+                new ScenePatch().Read(frame, spot);
+
+                // A still picture is not read again, so a whole line has to be right at once.
+                if (letters < Other.Length) spot.Take(At(Other, letters, Top), Other, AreaWidth);
+                Assert.AreEqual(Top + 20, spot.FirstRow, 1);
+                Assert.IsTrue(spot.Body.Any(b => b.Contains((int)Middle - 200, (int)Top + 20)), string.Join("; ", spot.Body));
+            }
+        }
+
         [TestMethod]
         public void TheTextStandsStill_WhileTheGameTypesAndGoesOnToTheNextLine()
         {

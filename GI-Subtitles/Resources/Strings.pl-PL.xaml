@@ -10,6 +10,8 @@
     <sys:String x:Key="look_Place_Dialogue_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zajmuje miejsce angielskiego tekstu</sys:String>
     <sys:String x:Key="look_Place_Own" xmlns:sys="clr-namespace:System;assembly=mscorlib">W wybranym miejscu</sys:String>
     <sys:String x:Key="look_Place_Own_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Zostaje tam, gdzie je przeciągniesz</sys:String>
+    <sys:String x:Key="look_Answers" xmlns:sys="clr-namespace:System;assembly=mscorlib">Tłumacz też odpowiedzi</sys:String>
+    <sys:String x:Key="look_Answers_Hint" xmlns:sys="clr-namespace:System;assembly=mscorlib">Odpowiedzi do wyboru pojawiają się po polsku dokładnie tam, gdzie pokazuje je gra. Działa, gdy tłumaczenie leży na dialogu.</sys:String>
     <sys:String x:Key="look_Place_Recordings" xmlns:sys="clr-namespace:System;assembly=mscorlib">Kliknij, żeby wyłączyć napisy w nagraniach i na streamach. Kaption jeszcze raz spróbuje nałożyć je na dialog.</sys:String>
     <sys:String x:Key="Overlap_Recordings_Off" xmlns:sys="clr-namespace:System;assembly=mscorlib">Wyłącz napisy w nagraniach i na streamach</sys:String>
     <sys:String x:Key="Overlap_Moved_Title" xmlns:sys="clr-namespace:System;assembly=mscorlib">Napisy są teraz obok dialogu</sys:String>

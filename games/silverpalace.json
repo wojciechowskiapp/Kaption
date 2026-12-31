@@ -34,8 +34,21 @@
       "The process name comes from a public compatibility tool. The window title is unconfirmed, so the game is found by its process alone."
     ]
   },
-  "look": { "accent": "#99DACF", "accentDark": "#286960", "ambience": "silverpalace" },
+  "roster": { "profiles": "editorial", "guessName": "Silverdle" },
+  "look": { "colour": "#E8003D", "signal": "#BDABFF", "accent": "#99DACF", "accentDark": "#286960", "ambience": "silverpalace" },
   "source": { "kind": "datamine", "host": "github", "repo": "mc-ctrl/SilverPalaceWiki", "branch": "main", "keySpace": "minted" },
   "translation": { "targets": ["pl"], "sources": ["community"] },
-  "news": { "hoyolabGid": null, "officialFeeds": [], "codes": null }
+  "news": {
+    "hoyolabGid": null,
+    "officialFeeds": [],
+    "codeFeeds": {
+      "youtube": "UC53zdVfeiX0CSqm-pwol-3A",
+      "gachafeed": "https://gachafeed.moe/silverpalace/codes/",
+      "copyButtons": "https://www.silverpalacebuild.com/codes"
+    },
+    "codes": {
+      "hub": "silver-palace", "currency": "Reactor Crystals", "officialDiscord": "1356603509667135599",
+      "kind": "web", "redeemUrl": "https://silverpalace.elementagames.com/special/gift/"
+    }
+  }
 }
