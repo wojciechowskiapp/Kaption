@@ -9,7 +9,7 @@ namespace GI_Subtitles.Services.Capture
     public sealed class OverlayReadProof
     {
         /// <summary>Nothing is read under the panel until the answer, so an unclear check is repeated soon and not for long.</summary>
-        public const int RetryMs = 1_000, Tries = 3, OwnLineLimit = 2;
+        public const int RetryMs = 1_000, Tries = 3, OwnLineLimit = 2, SlowRestMs = 60_000;
 
         private object _reader;
         private long _epoch;
@@ -17,6 +17,7 @@ namespace GI_Subtitles.Services.Capture
         private long _generation;
         private bool _tripped;
         private int _ownLines;
+        private long _slowAt = long.MinValue / 2, _slowBefore = long.MinValue / 2;
 
         public OverlayReadState State { get; private set; } = OverlayReadState.Unknown;
         public bool Wanted { get; private set; }
@@ -30,6 +31,7 @@ namespace GI_Subtitles.Services.Capture
         {
             if (wanted == Wanted) return false;
             Wanted = wanted;
+            _slowBefore = _slowAt = long.MinValue / 2;
             AskAgain(nowMs);
             return true;
         }
@@ -47,6 +49,7 @@ namespace GI_Subtitles.Services.Capture
         public void TranslationStarted(long nowMs)
         {
             if (!Wanted) return;
+            _slowBefore = _slowAt = long.MinValue / 2;
             AskAgain(nowMs);
             FirstSinceStart = true;
         }
@@ -57,6 +60,15 @@ namespace GI_Subtitles.Services.Capture
             _tripped = false;
             _ownLines = 0;
             Forget(nowMs);
+        }
+
+        /// <summary>A game that loads a scene can hold up one picture for a moment. True when a new reader may be tried, twice a minute at most.</summary>
+        public bool TryAfterSlowReader(long nowMs)
+        {
+            if (!Wanted || nowMs - _slowBefore <= SlowRestMs) return false;
+            (_slowBefore, _slowAt) = (_slowAt, nowMs);
+            AskAgain(nowMs);
+            return true;
         }
 
         public bool Due(long nowMs) => Wanted && nowMs >= DueAtMs;

@@ -86,9 +86,25 @@ namespace GI_Subtitles.Services.Answers
             var names = Rectangle.FromLTRB(dialogue.Left, dialogue.Top, dialogue.Left + (int)(dialogue.Width * .62), dialogue.Bottom);
             var boxes = tiles.Boxes(read?.TextBlocks);
             boxes.RemoveAll(b => names.Contains((int)b.BoundingRect.Left, (int)(b.BoundingRect.Top + b.BoundingRect.Height / 2)));
-            var rows = AnswerRows.Build([.. boxes.Select(b => new AnswerReadBox(b.Text, Rectangle.Round(b.BoundingRect)))], [],
-                new Rectangle(System.Drawing.Point.Empty, tiles.Area), lineHeight, 0, []);
-            var matches = matcher.MatchAll(rows, expected, lineHeight);
+            // The key or the pad's button of the answer in hand stands well apart from it: "X   Um, sorry...".
+            static bool Beside(TextBlockInfo a, TextBlockInfo b) => a != b &&
+                Math.Abs(a.BoundingRect.Top + a.BoundingRect.Bottom - b.BoundingRect.Top - b.BoundingRect.Bottom) < b.BoundingRect.Height;
+            // Only what stands first in its row, and never a digit: "Take 5 apples."
+            List<TextBlockInfo> Without(double rowsApart, int letters) => [.. boxes.Where(b => b.Text.Trim().Length > letters || b.Text.Any(char.IsDigit) ||
+                boxes.Exists(t => Beside(t, b) && t.BoundingRect.Left < b.BoundingRect.Left) ||
+                !boxes.Exists(t => t.Text.Trim().Length > 2 && Beside(t, b) && t.BoundingRect.Left - b.BoundingRect.Right > b.BoundingRect.Height * rowsApart))];
+            boxes = Without(.8, 2);
+            (AnswerRowSet, AnswerMatch[]) Known(List<TextBlockInfo> from)
+            {
+                var built = matcher.Apart(AnswerRows.Build([.. from.Select(b => new AnswerReadBox(b.Text, Rectangle.Round(b.BoundingRect)))], [],
+                    new Rectangle(System.Drawing.Point.Empty, tiles.Area), lineHeight, 0, []), expected);
+                return (built, matcher.MatchAll(built, expected, lineHeight));
+            }
+            var (rows, matches) = Known(boxes);
+            // The game's bubble beside an answer can pass for a letter too. It goes only when that finds more, and never a word: "No" turns an answer round.
+            if (!boxes.Exists(b => b.Text.Trim() is "I" or "A" or "a") && Without(-.5, 1) is var words && words.Count < boxes.Count && Known(words) is var (wordRows, wordMatches) &&
+                wordMatches.Count(m => m.Translation != null) > matches.Count(m => m.Translation != null))
+                (boxes, rows, matches) = (words, wordRows, wordMatches);
             var lines = new List<AnswerLine>();
             Rectangle[] menuRows = [.. rows.Rows.Select(r => r.Bounds)];
             for (int i = 0; i < matches.Length; i++)

@@ -16,7 +16,8 @@ namespace GI_Subtitles.Views
     {
         private readonly AnswersView _view = new();
 
-        public AnswersWindow()
+        /// <param name="plainCopy">The screen is read by a plain copy: only a window hidden from recordings is missing there.</param>
+        public AnswersWindow(bool plainCopy = false)
         {
             Title = "Kaption answers";
             WindowStyle = WindowStyle.None;
@@ -30,12 +31,17 @@ namespace GI_Subtitles.Views
             {
                 IntPtr handle = new WindowInteropHelper(this).Handle;
                 HintWindowHost.ApplyStyles(handle, clickThrough: true);
-                StaysOutOfReads = CaptureExclusion.TrySetOutOfDesktopDuplication(handle, true);
+                _outOfDuplication = CaptureExclusion.TrySetOutOfDesktopDuplication(handle, true);
+                if (plainCopy) StaysOutOfReads(plainCopy);
             };
         }
 
         /// <summary>Otherwise the next read would find our own letters.</summary>
-        internal bool StaysOutOfReads { get; private set; }
+        internal bool StaysOutOfReads(bool plainCopy) =>
+            plainCopy ? _outOfCopies ??= MainWindow.TryExcludeFromCapture(new WindowInteropHelper(this).Handle) : _outOfDuplication;
+
+        private bool _outOfDuplication;
+        private bool? _outOfCopies; // asked when the plain copy is first used, the reader can change during a session
 
         internal void ShowOver(System.Drawing.Rectangle area, IReadOnlyList<(AnswerLine Line, string Text)> answers, OverlayStyle look)
         {

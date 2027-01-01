@@ -4,6 +4,10 @@ What each version of Kaption brought, in the words of the app's own What's new c
 installer and full release notes are on the [Releases](https://github.com/wojciechowskiapp/Kaption/releases) page, which also covers the
 versions before 2.6.1.
 
+## [2.9.6](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.6)
+
+- **More answers are translated.** In Genshin Impact, Wuthering Waves and Silver Palace some answers stayed in English although Kaption knew them. Now it finds them, also when two stand close together. On a video of the game it no longer matters whether you marked just the dialogue or a bigger part of the screen.
+
 ## [2.9.5](https://github.com/wojciechowskiapp/Kaption/releases/tag/v2.9.5)
 
 - **Your answers are translated too.** The choices in a conversation now appear in Polish right where the game shows them, together with the line. They keep the game's icons and colours, and clicks still go to the game. An answer Kaption isn't sure of stays in English.

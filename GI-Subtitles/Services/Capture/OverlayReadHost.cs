@@ -62,6 +62,8 @@ namespace GI_Subtitles.Services.Capture
 
         public bool SetHidden(bool hidden) => _setHidden(hidden);
 
+        public bool ReaderIsPlainCopy => _reader() is GdiScreenCapture;
+
         public Rectangle? StripArea()
         {
             if (!_overlay.IsVisible || PresentationSource.FromVisual(_overlay) == null) return null;

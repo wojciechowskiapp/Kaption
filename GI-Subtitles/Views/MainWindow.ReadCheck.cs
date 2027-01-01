@@ -20,6 +20,8 @@ namespace GI_Subtitles.Views
         // On a changing screen, exclusion took up to 36 ms and the single-copy check took 0.1–0.2 s.
         // Keep the limit short because the check blocks capture.
         private static readonly OverlayReadLimits ReadCheckLimits = new() { StepMs = 400, TotalMs = 1200 };
+        // The other readers belong to PCs without Desktop Duplication, and those are the slow ones.
+        private static readonly OverlayReadLimits FilteredCheckLimits = new() { StepMs = 1000, TotalMs = 3000 };
 
         private readonly OverlayReadProof _readProof = new();
         private readonly SelfReadTripwire _selfRead = new();
@@ -28,7 +30,7 @@ namespace GI_Subtitles.Views
         private MagnifierScreenCapture _magnifierHelper, _magnifier;
         private CancellationTokenSource _helperStart;
         private IScreenCapture DialogueReader => (IScreenCapture)_magnifier ?? _captureBackend;
-        private bool _duplicationFailed, _manualDrop;
+        private bool _usualReaderFailed, _manualDrop;
         private (Rectangle Main, Rectangle Other) _checkedAreas;
         private bool _outOfDuplication;
         private bool _windowsHidingLiftedForCheck;
@@ -150,14 +152,16 @@ namespace GI_Subtitles.Views
                     if (!_checkedAreas.Main.IsEmpty) ResetPanelReader();
                     _checkedAreas = areas;
                 }
-                bool filtered = CaptureVisibility.NeedsMagnifier(_panelOnText, _showInRecordings,
-                    (_captureBackend as DxgiScreenCapture)?.OutputBounds, areas.Main, _duplicationFailed);
+                bool filtered = !(PlainCopyReadsUnder && !_usualReaderFailed)
+                    && CaptureVisibility.NeedsMagnifier(_panelOnText, _showInRecordings,
+                    (_captureBackend as DxgiScreenCapture)?.OutputBounds, areas.Main, _usualReaderFailed);
                 if (!filtered && _magnifierHelper != null) ResetPanelReader();
                 if (_readProof.State == OverlayReadState.OutOfFrame && !_readProof.Holds(DialogueReader, ReaderEpoch(DialogueReader)))
                     _readProof.Forget(now);
                 bool due = !_dragging && _readProof.Due(now);
                 if (filtered && due && _magnifierHelper == null)
-                    StartMagnifierHelper(Math.Max(FrameRegions.BytesFor(areas.Main), FrameRegions.BytesFor(areas.Other)));
+                    StartMagnifierHelper(Math.Max(FrameRegions.BytesFor(areas.Main), FrameRegions.BytesFor(areas.Other)), areas.Main,
+                        areas.Other.Size == areas.Main.Size ? Rectangle.Empty : areas.Other);
                 var step = CaptureVisibility.NextReaderStep(filtered, _magnifierHelper != null, PanelProvenOutOfReads,
                     PanelTouchesReadArea(), due, _readProof.Undecided);
                 if (step == PanelReaderStep.Read && filtered && !PanelProvenOutOfReads) _magnifier = null;
@@ -177,16 +181,20 @@ namespace GI_Subtitles.Views
                 ? new Rectangle(x, y, w, h) : Rectangle.Empty;
 
         // One start at a time. A reset stops it, and the next tick starts another.
-        private async void StartMagnifierHelper(int capacity)
+        private async void StartMagnifierHelper(int capacity, Rectangle area, Rectangle other)
         {
             if (_helperStart != null) return;
             using var start = _helperStart = new CancellationTokenSource();
             nint panel = _mainWindowHandle;
             try
             {
-                var helper = await Task.Run(() => new MagnifierScreenCapture(panel, capacity, stop: start.Token));
+                var helper = await Task.Run(() => new MagnifierScreenCapture(panel, capacity, null, start.Token, area, other));
                 if (start != _helperStart) await Task.Run(helper.Dispose);
-                else if (helper.IsAvailable) _magnifierHelper = helper;
+                else if (helper.IsAvailable)
+                {
+                    _magnifierHelper = helper;
+                    Logger.Log.Info($"The filtered reader is ready, its first picture took {helper.FirstPictureMs} ms.");
+                }
                 else if (!helper.SessionChanged) PanelReaderFailed(helper.Failure, helper: true); // a lock meanwhile: the next tick tries again
             }
             catch (Exception ex)
@@ -213,9 +221,12 @@ namespace GI_Subtitles.Views
                 NoticeGate.Default.Withdraw(NoticeKind.SubtitlePlace);
             }
             ReleaseMagnifier();
-            _duplicationFailed = false;
+            _usualReaderFailed = false;
             if (_readProof.Wanted) _readProof.AskAgain(Environment.TickCount64);
         }
+
+        private bool PlainCopyReadsUnder =>
+            CaptureVisibility.PlainCopyLeavesOut(_captureBackend is GdiScreenCapture, _showInRecordings, _windowsHideAnswer);
 
         private void OnOverlayReaderReplaced()
         {
@@ -224,11 +235,17 @@ namespace GI_Subtitles.Views
 
         private void PanelReaderFailed(string reason, bool helper = false)
         {
-            if (!helper && DialogueReader is DxgiScreenCapture && !_showInRecordings && !_duplicationFailed)
+            if (!helper && (DialogueReader is DxgiScreenCapture || (_magnifier == null && PlainCopyReadsUnder)) && !_showInRecordings && !_usualReaderFailed)
             {
-                _duplicationFailed = true;
+                _usualReaderFailed = true;
                 _readProof.AskAgain(Environment.TickCount64);
                 Logger.Log.Info($"Overlay read check: {reason}. Trying the filtered reader.");
+                return;
+            }
+            if (_magnifierHelper is { TooSlow: true } && _readProof.TryAfterSlowReader(Environment.TickCount64))
+            {
+                Logger.Log.Info($"The filtered reader was too slow ({reason}). Starting another.");
+                ReleaseMagnifier();
                 return;
             }
             Logger.Log.Warn($"Subtitles cannot stay over the dialogue: {reason}.");
@@ -313,16 +330,16 @@ namespace GI_Subtitles.Views
                     if (reader is MagnifierScreenCapture filtered)
                     {
                         filtered.ProbeSize = _checkedAreas.Main.Size;
-                        result = OverlayReadCheck.Run(host, ReadCheckLimits);
+                        result = OverlayReadCheck.Run(host, FilteredCheckLimits);
                         Size second = _checkedAreas.Other.Size;
                         if (result.State == OverlayReadState.OutOfFrame && !second.IsEmpty && second != filtered.ProbeSize)
                         {
                             filtered.ProbeSize = second;
-                            result = OverlayReadCheck.Run(host, ReadCheckLimits);
+                            result = OverlayReadCheck.Run(host, FilteredCheckLimits);
                         }
                         filtered.ProbeSize = Size.Empty;
                     }
-                    else result = OverlayReadCheck.Run(host, ReadCheckLimits);
+                    else result = OverlayReadCheck.Run(host, reader is DxgiScreenCapture ? ReadCheckLimits : FilteredCheckLimits);
                 }
             }
             catch (Exception ex)
@@ -379,6 +396,12 @@ namespace GI_Subtitles.Views
             if (hidden)
             {
                 if (_magnifier != null || _showInRecordings) return true;
+                if (_windowsHidingLiftedForCheck && DialogueReader is GdiScreenCapture)
+                {
+                    _windowsHidingLiftedForCheck = false;
+                    ApplyWindowsHiding();
+                    if (_windowsHideAnswer != WindowsHideAnswer.Hidden) return false;
+                }
                 if (CaptureExclusion.TrySetOutOfDesktopDuplication(_mainWindowHandle, true)) _outOfDuplication = true;
                 return true;
             }

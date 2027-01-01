@@ -15,7 +15,8 @@ namespace GI_Subtitles.Services.Answers
     /// </summary>
     public readonly record struct AnswerTiles(Size Area, Size Canvas, double Scale, int Count, int Step, int Overlap)
     {
-        private static readonly double[] Scales = [1, .85, .75, .65];
+        // The reader shrinks a big picture, so a small part of the screen is drawn larger on it.
+        private static readonly double[] Scales = [1.5, 1, .85, .75, .65];
 
         public static bool TryFit(Size area, Size canvas, double lineHeight, out AnswerTiles tiles)
         {
@@ -27,7 +28,7 @@ namespace GI_Subtitles.Services.Answers
                 int strip = (int)(canvas.Height / scale), step = strip - overlap;
                 if (step <= 0) continue;
                 int count = area.Height <= strip ? 1 : 1 + (int)Math.Ceiling((area.Height - strip) / (double)step);
-                if (count * Math.Ceiling(area.Width * scale) > canvas.Width) continue;
+                if (count * Math.Ceiling(area.Width * scale) > canvas.Width || scale > 1 && count > 1) continue;
                 tiles = new(area, canvas, scale, count, step, overlap);
                 return true;
             }
@@ -44,7 +45,7 @@ namespace GI_Subtitles.Services.Answers
                 int top = i * Step, height = Math.Min(area.Height - top, (int)(Canvas.Height / Scale));
                 using var strip = new Mat(area, new Rect(0, top, area.Width, height));
                 using var place = new Mat(canvas, new Rect(i * Column, 0, Math.Min(Column, Canvas.Width - i * Column), Math.Clamp((int)(height * Scale), 1, Canvas.Height)));
-                Cv2.Resize(strip, place, place.Size(), interpolation: InterpolationFlags.Area);
+                Cv2.Resize(strip, place, place.Size(), interpolation: Scale > 1 ? InterpolationFlags.Cubic : InterpolationFlags.Area);
             }
             return canvas;
         }

@@ -14,7 +14,8 @@ namespace GI_Subtitles.Services.Capture;
 // loads Magnification.dll. Its private, page-file backed buffer holds one rectangle.
 internal sealed class MagnifierScreenCapture : IScreenCapture
 {
-    // A cold start of the helper on a slow PC with a game running takes seconds. A read never should.
+    // A cold start of the helper on a slow PC with a game running takes seconds, and so does the first picture of a laptop
+    // with two graphics cards. A later one never should.
     private const int StartMs = 10_000, ReadMs = 1_200;
 
     private readonly nint _panel;
@@ -29,16 +30,22 @@ internal sealed class MagnifierScreenCapture : IScreenCapture
     internal bool SessionChanged => _sessionChanged;
     public bool IsAvailable => _worker != null && Failure == null;
     public string Failure { get; private set; }
+    /// <summary>It gave no picture in time. Another try may.</summary>
+    internal bool TooSlow { get; private set; }
+    /// <summary>How long the first pictures took.</summary>
+    internal long FirstPictureMs { get; private set; }
     public bool HoldsFrame => false;
     public FrameCopy TryCopyFromLastFrame(ReadOnlySpan<Rectangle> regions, Span<byte> destination) => FrameCopy.NoFrame;
 
     internal bool Filtered { get; set; } = true;
     internal Size ProbeSize { get; set; }
 
-    /// <summary>Starts another process and waits for it: never on the window's thread. A lock or <paramref name="stop"/> ends the wait.</summary>
-    internal MagnifierScreenCapture(nint panel, int capacity, string executable = null, CancellationToken stop = default)
+    /// <summary>Starts another process, waits for it and for its first picture of every area: never on the window's thread.
+    /// A lock or <paramref name="stop"/> ends the wait.</summary>
+    internal MagnifierScreenCapture(nint panel, int capacity, string executable = null, CancellationToken stop = default, params ReadOnlySpan<Rectangle> areas)
     {
         _panel = panel;
+        var started = Stopwatch.StartNew(); // one deadline for the start and the first pictures
         _start = CancellationTokenSource.CreateLinkedTokenSource(stop);
         try
         {
@@ -54,6 +61,10 @@ internal sealed class MagnifierScreenCapture : IScreenCapture
             _request = new BinaryWriter(_worker.StandardInput.BaseStream);
             _request.Write(name);
             Reply(StartMs, _start.Token);
+            var clock = Stopwatch.StartNew();
+            foreach (var area in areas)
+                if (!area.IsEmpty) Ask(area, Math.Max(1, StartMs - (int)started.ElapsedMilliseconds), _start.Token);
+            FirstPictureMs = clock.ElapsedMilliseconds;
         }
         catch (Exception ex)
         {
@@ -66,6 +77,16 @@ internal sealed class MagnifierScreenCapture : IScreenCapture
     {
         _sessionChanged = true;
         _start.Cancel();
+    }
+
+    private void Ask(Rectangle area, int timeout, CancellationToken stop = default)
+    {
+        _request.Write(area.X);
+        _request.Write(area.Y);
+        _request.Write(area.Width);
+        _request.Write(area.Height);
+        _request.Write(Filtered ? _panel.ToInt64() : 0L);
+        Reply(timeout, stop);
     }
 
     private void Reply(int timeout, CancellationToken stop = default)
@@ -99,12 +120,7 @@ internal sealed class MagnifierScreenCapture : IScreenCapture
                 || !screen.Contains(area) || !area.Contains(new Rectangle(x, y, width, height)) || FrameRegions.BytesFor(area) > _pixels.Capacity)
                 throw new InvalidOperationException("Capture area changed or crosses displays");
 
-            _request.Write(area.X);
-            _request.Write(area.Y);
-            _request.Write(area.Width);
-            _request.Write(area.Height);
-            _request.Write(Filtered ? _panel.ToInt64() : 0L);
-            Reply(ReadMs);
+            Ask(area, ReadMs);
 
             BitmapData bits = destination.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try
@@ -120,6 +136,7 @@ internal sealed class MagnifierScreenCapture : IScreenCapture
         catch (Exception ex)
         {
             Failure = ex.Message;
+            TooSlow = ex is TimeoutException;
             Dispose();
             return null;
         }

@@ -63,6 +63,36 @@ public class MagnifierCaptureTests
         });
     }
 
+    // Windows 11 hides the see-through subtitles as well. Windows 10 does it for an ordinary window only, so this one is.
+    [TestMethod, TestCategory("Integration"), TestCategory("RequiresScreen")]
+    public void PlainCopy_LeavesOutAWindowHiddenFromRecordings()
+    {
+        if (!Environment.UserInteractive) Assert.Inconclusive("No interactive desktop.");
+        RenderTestKit.RunSta(() =>
+        {
+            var grid = new Grid { Background = Brushes.DeepPink };
+            var panel = new Window
+            {
+                Left = 10, Top = 10, Width = 110, Height = 38, ShowActivated = false, Topmost = true,
+                ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Content = grid,
+            };
+            try
+            {
+                nint hwnd = new WindowInteropHelper(panel).EnsureHandle();
+                using var copy = new GdiScreenCapture();
+                panel.Show();
+                using var host = new OverlayReadHost(panel, grid, () => copy, hide => hide ? MainWindow.TryExcludeFromCapture(hwnd) : MainWindow.TryShowInCapture(hwnd), null);
+                host.Wait();
+                var bounds = HintWindowHost.Bounds(hwnd);
+                if (copy.TryCopyFromLastFrame([new(bounds.Left, bounds.Top, 1, 1)], new byte[4]) != FrameCopy.Copied)
+                    Assert.Inconclusive("Windows is not sharing the desktop.");
+                var result = OverlayReadCheck.Run(host);
+                Assert.AreEqual(OverlayReadState.OutOfFrame, result.State, result.Reason);
+            }
+            finally { panel.Close(); }
+        });
+    }
+
     [TestMethod]
     public void AReaderNobodyWaitsForGivesUpAtOnce()
     {
@@ -73,6 +103,22 @@ public class MagnifierCaptureTests
         using var reader = new MagnifierScreenCapture(1, 4096, silent, stop.Token);
         Assert.IsFalse(reader.IsAvailable);
         Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(4), $"{clock.Elapsed}");
+    }
+
+    // A laptop with two graphics cards needs seconds for the very first picture, and a moment for every other.
+    [TestMethod]
+    public void FirstPicture_MayTakeSeconds()
+    {
+        string slow = Path.Combine(Path.GetTempPath(), $"kaption-slow-{Guid.NewGuid():N}.cmd");
+        File.WriteAllText(slow, "@echo off\r\necho ok\r\nping -n 3 127.0.0.1 >nul\r\necho ok\r\necho ok\r\nfindstr x >nul\r\n");
+        try
+        {
+            using var reader = new MagnifierScreenCapture(1, 96 * 24 * 4, slow, default, new System.Drawing.Rectangle(0, 0, 96, 24));
+            Assert.IsTrue(reader.IsAvailable, reader.Failure);
+            using var picture = reader.CaptureRegion(0, 0, 96, 24);
+            Assert.IsNotNull(picture, reader.Failure);
+        }
+        finally { File.Delete(slow); }
     }
 
     private static Window TestWindow(UIElement content)

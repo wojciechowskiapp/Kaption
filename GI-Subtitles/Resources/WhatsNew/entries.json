@@ -2,6 +2,23 @@
   "schema": 1,
   "entries": [
     {
+      "id": "answers-2.9.6",
+      "since": "2.9.6",
+      "order": 1,
+      "kind": "info",
+      "action": "open:Appearance",
+      "en": {
+        "title": "More answers are translated",
+        "body": "In Genshin Impact, Wuthering Waves and Silver Palace some answers stayed in English although Kaption knew them. Now it finds them, also when two stand close together. On a video of the game it no longer matters whether you marked just the dialogue or a bigger part of the screen.",
+        "action": "Open Look"
+      },
+      "pl": {
+        "title": "Więcej odpowiedzi po polsku",
+        "body": "W Genshin Impact, Wuthering Waves i Silver Palace część odpowiedzi zostawała po angielsku, choć Kaption je znał. Teraz je znajduje, także gdy dwie stoją tuż pod sobą. Na filmie z gry nie ma już znaczenia, czy zaznaczysz sam dialog, czy większy kawałek ekranu.",
+        "action": "Otwórz Wygląd"
+      }
+    },
+    {
       "id": "answers-2.9.5",
       "since": "2.9.5",
       "order": 1,

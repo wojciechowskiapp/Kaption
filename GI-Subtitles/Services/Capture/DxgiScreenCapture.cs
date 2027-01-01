@@ -70,13 +70,55 @@ namespace GI_Subtitles.Services.Capture
         private const int NotRotated = 1; // DXGI_MODE_ROTATION_IDENTITY; 0 is unspecified
         private static string _lastFailure;
 
-        public DxgiScreenCapture(int adapterIndex = 0, int outputIndex = 0)
+        // A laptop can list its fast card first although the screen hangs on the other one.
+        private static (int Adapter, int Output)? _screenCard;
+        private static long _cardsTriedAt = long.MinValue / 2;
+        private const int CardsRestMs = 600_000;
+
+        /// <summary>The reader of the main screen, from whichever card can copy it. Not available when none can.</summary>
+        public static DxgiScreenCapture ForScreen(Rectangle screen)
+        {
+            if (_screenCard is { } card)
+            {
+                var known = new DxgiScreenCapture(card.Adapter, card.Output, screen);
+                if (known.IsAvailable) return known;
+                known.Dispose(); // a lock passes, so the card is asked again next time; after docking the search finds another
+            }
+            var usual = new DxgiScreenCapture();
+            if (usual.IsAvailable || Environment.TickCount64 - _cardsTriedAt < CardsRestMs) return usual;
+            _cardsTriedAt = Environment.TickCount64;
+            var tried = new List<string>();
+            foreach (var gpu in EnumerateAdapters())
+            {
+                for (int output = 0; output < 4 && !gpu.IsSoftware; output++)
+                {
+                    if (gpu.Index == 0 && output == 0) continue;
+                    var other = new DxgiScreenCapture(gpu.Index, output, screen);
+                    if (other.IsAvailable)
+                    {
+                        usual.Dispose();
+                        _screenCard = (gpu.Index, output);
+                        Logger.Log.Info($"The screen is copied by its own card: {gpu.Description}.");
+                        return other;
+                    }
+                    tried.Add($"{gpu.Index}/{output} {other._failure}");
+                    other.Dispose();
+                }
+            }
+            Logger.Log.Info($"No other card can copy the screen: {string.Join(", ", tried)}.");
+            return usual;
+        }
+
+        private readonly string _failure;
+
+        /// <param name="only">Not available unless the output shows exactly this part of the desktop. Such a try is not logged.</param>
+        public DxgiScreenCapture(int adapterIndex = 0, int outputIndex = 0, Rectangle only = default)
         {
             _adapterIndex = adapterIndex;
             _outputIndex = outputIndex;
             try
             {
-                Initialize(adapterIndex, outputIndex);
+                Initialize(adapterIndex, outputIndex, only);
                 _initialized = true;
                 _lastFailure = null;
                 Logger.Log.Info(
@@ -86,8 +128,9 @@ namespace GI_Subtitles.Services.Capture
             catch (Exception ex)
             {
                 _initialized = false;
+                _failure = ex.Message;
                 // Tried again every 30 s for as long as the cause lasts: one line per cause is enough.
-                if (System.Threading.Interlocked.Exchange(ref _lastFailure, ex.Message) != ex.Message)
+                if (only.IsEmpty && System.Threading.Interlocked.Exchange(ref _lastFailure, ex.Message) != ex.Message)
                     Logger.Log.Warn($"DXGI init failed (will use GDI fallback): {ex.Message}");
                 Cleanup();
             }
@@ -175,7 +218,7 @@ namespace GI_Subtitles.Services.Capture
                     {
                         Logger.Log.Warn("DXGI access lost — reinitializing");
                         Cleanup();
-                        try { Initialize(_adapterIndex, _outputIndex); _initialized = true; }
+                        try { Initialize(_adapterIndex, _outputIndex, default); _initialized = true; }
                         catch (Exception ex)
                         {
                             _initialized = false;
@@ -358,7 +401,7 @@ namespace GI_Subtitles.Services.Capture
             if (hr < 0) throw new InvalidOperationException($"{call} failed: 0x{hr:X8}", Marshal.GetExceptionForHR(hr));
         }
 
-        private void Initialize(int adapterIndex, int outputIndex)
+        private void Initialize(int adapterIndex, int outputIndex, Rectangle only)
         {
             IntPtr factory;
             int hr = CreateDXGIFactory1(ref IID_IDXGIFactory1, out factory);
@@ -372,11 +415,6 @@ namespace GI_Subtitles.Services.Capture
 
                 try
                 {
-                    int[] featureLevels = { 0xb000 }; // D3D_FEATURE_LEVEL_11_0
-                    hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero,
-                        0, featureLevels, featureLevels.Length, 7, out _device, out _, out _context);
-                    Check(hr, "D3D11CreateDevice");
-
                     IntPtr output;
                     hr = IDXGIAdapter1_EnumOutputs(adapter, outputIndex, out output);
                     Check(hr, "EnumOutputs");
@@ -401,6 +439,13 @@ namespace GI_Subtitles.Services.Capture
                             if (outputDesc.Rotation > NotRotated) throw new NotSupportedException("the display is rotated");
                         }
                         finally { Marshal.FreeHGlobal(descPtr); }
+                        if (!only.IsEmpty && OutputBounds != only) throw new NotSupportedException("another screen");
+
+                        // Last, because a device takes time and a card without this screen needs none.
+                        int[] featureLevels = { 0xb000 }; // D3D_FEATURE_LEVEL_11_0
+                        hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero,
+                            0, featureLevels, featureLevels.Length, 7, out _device, out _, out _context);
+                        Check(hr, "D3D11CreateDevice");
 
                         IntPtr output1;
                         hr = IUnknown_QueryInterface(output, ref IID_IDXGIOutput1, out output1);

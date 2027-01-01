@@ -16,6 +16,7 @@ namespace GI_Test
             public bool StripCanBeDrawn = true;
             public bool HidingWorks = true;
             public bool HidesFromGdiToo;
+            public bool ReaderIsPlainCopy { get; init; }
             /// <summary>Frames that pass before a show or hide request takes effect.</summary>
             public int ApplyAfterFrames;
             public bool LiftRefused;
@@ -104,6 +105,21 @@ namespace GI_Test
             Assert.AreEqual(3, result.VerdictFrames.Distinct().Count(), "three different frames, not one read three times");
             Assert.IsFalse(world.StripDrawn, "the strip is taken off again");
             Assert.IsTrue(world.Hidden, "the overlay is left hidden from the reader");
+        }
+
+        // On a laptop with two graphics cards the reader is the plain screen copy, so no second copy can vouch for the strip.
+        [TestMethod]
+        public void A_plain_copy_is_proven_by_the_strip_coming_back()
+        {
+            var world = new World { ReaderIsPlainCopy = true, HidesFromGdiToo = true };
+            OverlayReadResult result = OverlayReadCheck.Run(world);
+            Assert.AreEqual(OverlayReadState.OutOfFrame, result.State, result.Reason);
+
+            world = new World { ReaderIsPlainCopy = true, HidesFromGdiToo = true, OnHide = w => w.Covered = true };
+            Assert.AreEqual(OverlayReadState.Unknown, OverlayReadCheck.Run(world).State, "a window that covered the strip is no proof");
+
+            world = new World { ReaderIsPlainCopy = true, HidingWorks = false };
+            Assert.AreEqual(OverlayReadState.InFrame, OverlayReadCheck.Run(world).State);
         }
 
         [TestMethod]

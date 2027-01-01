@@ -349,7 +349,7 @@ namespace GI_Subtitles.Views
             _cachedFontSize = Config.Get<int>("Size", SubtitleOverlayDefaults.FontSize);
             ApplyOverlayStyle(relayout: false);
 
-            var dxgi = new DxgiScreenCapture();
+            var dxgi = DxgiScreenCapture.ForScreen(Screen.PrimaryScreen.Bounds);
             if (dxgi.IsAvailable)
             {
                 _captureBackend = dxgi;
@@ -2159,7 +2159,7 @@ namespace GI_Subtitles.Views
             DxgiScreenCapture candidate = null;
             try
             {
-                candidate = new DxgiScreenCapture();
+                candidate = DxgiScreenCapture.ForScreen(Screen.PrimaryScreen.Bounds);
                 if (!candidate.IsAvailable)
                 {
                     candidate.Dispose();

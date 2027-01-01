@@ -32,6 +32,8 @@ namespace GI_Subtitles.Services.Capture
         Rectangle? StripArea();
         StripLook ReadThroughReader(Rectangle area);
         StripSight ReadThroughGdi(Rectangle area);
+        /// <summary>The reader is that plain copy itself: only the strip's return shows that hiding took it away and nothing covered it.</summary>
+        bool ReaderIsPlainCopy => false;
         void Wait();
     }
 
@@ -128,7 +130,7 @@ namespace GI_Subtitles.Services.Capture
                 // Each miss counts only while a plain screen copy still sees the strip.
                 // Otherwise it may just be covered.
                 _host.SetHidden(true);
-                switch (Until(area, wantSeen: false, Limits.CleanFrames, onScreenToo: true, frames, out long switchFrame))
+                switch (Until(area, wantSeen: false, Limits.CleanFrames, onScreenToo: !_host.ReaderIsPlainCopy, frames, out long switchFrame))
                 {
                     case Waited.Reached: break;
                     case Waited.Moved: return Verdict.Again;
@@ -138,6 +140,14 @@ namespace GI_Subtitles.Services.Capture
                         return Verdict.Of(OverlayReadState.Unknown,
                             "no proof the strip was on screen while the reader missed it: a plain screen copy does not show it either");
                     default: return Verdict.Of(OverlayReadState.InFrame, "the reader still sees the strip");
+                }
+                if (_host.ReaderIsPlainCopy)
+                {
+                    if (!_host.SetHidden(false) || Until(area, wantSeen: true, 1, onScreenToo: false, frames, out _) != Waited.Reached)
+                        return Verdict.Of(OverlayReadState.Unknown, "the strip did not come back, so something else may have covered it");
+                    // The proof is about the window as it is left: hidden, in fresh pictures.
+                    if (!_host.SetHidden(true) || Until(area, wantSeen: false, Limits.CleanFrames, onScreenToo: false, frames, out switchFrame) != Waited.Reached)
+                        return Verdict.Of(OverlayReadState.Unknown, "the overlay was not hidden again");
                 }
                 return _host.StripArea() == area ? Verdict.Out(switchFrame, frames) : Verdict.Again;
             }

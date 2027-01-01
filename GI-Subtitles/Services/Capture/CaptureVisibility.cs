@@ -51,6 +51,13 @@ namespace GI_Subtitles.Services.Capture
             onText && (showInRecordings || exclusionFailed || output is not { } screen || !screen.Contains(dialogue));
 
         /// <summary>
+        /// A laptop with two graphics cards has no Desktop Duplication. There a plain copy leaves the subtitles out by itself
+        /// once Windows hides them from recordings.
+        /// </summary>
+        internal static bool PlainCopyLeavesOut(bool plainCopy, bool showInRecordings, WindowsHideAnswer answer) =>
+            plainCopy && !showInRecordings && answer == WindowsHideAnswer.Hidden;
+
+        /// <summary>
         /// Subtitles clear of the text cost nothing: the usual reader goes on, and a filtered one that has passed stays for the next long line.
         /// </summary>
         internal static PanelReaderStep NextReaderStep(bool filtered, bool ready, bool proven, bool touches, bool due, bool undecided)

@@ -14,6 +14,8 @@ namespace GI_Subtitles.Services.Answers
     // Null text means OCR missed visible ink.
     public readonly record struct AnswerRow(Rectangle Bounds, string Text)
     {
+        /// <summary>The rows of print a wrapped answer was put together from.</summary>
+        public IReadOnlyList<AnswerRow> Lines { get; init; }
         public bool IsUnread => Text == null;
     }
 
@@ -33,7 +35,7 @@ namespace GI_Subtitles.Services.Answers
         private static readonly char[] LeadingArtefacts =
         {
             '☐', '▸', '●', '○', '■', '□', '•', '‣', '►', '▶',
-            '>', '|', '*', '#', '+', '-',
+            '>', '|', '*', '#', '+', '-', '@', '©', '®',
         };
 
         // The box and masked panels use screen pixels.
@@ -116,7 +118,7 @@ namespace GI_Subtitles.Services.Answers
                         (last.IsUnread || line.IsUnread || Math.Abs(line.Bounds.Left - last.Bounds.Left) <= lineHeight))
                     {
                         string text = last.IsUnread || line.IsUnread ? null : last.Text + " " + line.Text;
-                        rows[^1] = new AnswerRow(Rectangle.Union(last.Bounds, line.Bounds), text);
+                        rows[^1] = new AnswerRow(Rectangle.Union(last.Bounds, line.Bounds), text) { Lines = text == null ? null : [.. last.Lines ?? [last], line] };
                         continue;
                     }
                 }

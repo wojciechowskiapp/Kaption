@@ -68,7 +68,7 @@ namespace GI_Subtitles.Views
         {
             long now = Environment.TickCount64;
             bool shown = _answers.Count > 0;
-            if (now - _answersLookedAt < (shown ? HoldEveryMs : AnswersDue ? LookEveryMs : RestEveryMs)) return;
+            if (now - _answersLookedAt < (shown ? HoldEveryMs : AnswersDue ? LookEveryMs : RestEveryMs) * AnswersPace) return;
             if (!shown && (_answerReading || now - _answersLineAt > LineOnScreenMs || now - _answersReadAt < AnswerPause())) return;
             _answersLookedAt = now;
             if (!AnswersCanShow(out Rectangle game))
@@ -99,7 +99,7 @@ namespace GI_Subtitles.Views
             if (moved || !TryCopy(_answersRows with { X = _answersRows.X + _answersArea.X, Y = _answersRows.Y + _answersArea.Y }, _answerRowsLook))
             {
                 // Without a picture nobody can tell whether the menu still stands.
-                if (moved || ++_answersUnseen * HoldEveryMs >= 1000) HideAnswers();
+                if (moved || ++_answersUnseen * HoldEveryMs * AnswersPace >= 1000) HideAnswers();
                 return false;
             }
             _answersUnseen = 0;
@@ -114,6 +114,9 @@ namespace GI_Subtitles.Views
             _answersWindow.Repaint();
             return true;
         }
+
+        // A plain copy of the screen takes about 7 ms, on this thread.
+        private int AnswersPace => _captureBackend is GdiScreenCapture ? 3 : 1;
 
         private unsafe bool TryCopy(Rectangle area, Mat into)
         {
@@ -136,15 +139,19 @@ namespace GI_Subtitles.Views
         {
             game = Rectangle.Empty;
             if (!ShowText || _learnMode != LearnMode.Full || !TakesGameLine || !PanelProvenOutOfReads || !Config.Get(AnswersKey, true) ||
-                _captureBackend is not DxgiScreenCapture || DialogueReader != _captureBackend || data?.Matcher is not { LocalExactOnly: false } ||
-                _answersWindow is { StaysOutOfReads: false }) return false;
+                _captureBackend is not (DxgiScreenCapture or GdiScreenCapture) || DialogueReader != _captureBackend || data?.Matcher is not { LocalExactOnly: false } ||
+                _answersWindow?.StaysOutOfReads(_captureBackend is GdiScreenCapture) == false) return false;
             if (_playbackWindow == null) return GameWindowDetector.TryGetClientArea(GetForegroundWindow(), out game) && game.Width >= 640;
             // A film of the game: only its dialogue area is known, and the game's picture stands round it as in the game.
-            var profile = AreaProfile();
+            GameWindowDetector.TryGetClientArea(_playbackWindow.Handle, out var window);
+            game = AnswerGeometry.FilmPicture(MarkedArea(), AreaProfile(), window);
+            return game is { Width: > 0, Height: > 0 };
+        }
+
+        private Rectangle MarkedArea()
+        {
             var area = notify.Region.Take(4).Select(v => Convert.ToInt32(v)).ToArray();
-            double width = area[2] / profile.DialogueWPct, height = width * 9 / 16;
-            game = new Rectangle((int)(area[0] - profile.DialogueXPct * width), (int)(area[1] - profile.DialogueYPct * height), (int)width, (int)height);
-            return true;
+            return new Rectangle(area[0], area[1], area[2], area[3]);
         }
 
         // The measured place first, then the right side, where most games put their answers, then the rest of the picture.
@@ -190,7 +197,8 @@ namespace GI_Subtitles.Views
                 _answerPlace++;
                 return;
             }
-            var dialogue = new Rectangle(Convert.ToInt32(region[0]) - area.X, Convert.ToInt32(region[1]) - area.Y, canvas.Width, canvas.Height);
+            var dialogue = AnswerGeometry.DialogueIn(MarkedArea(), AreaProfile(), game.Height);
+            dialogue.Offset(-area.X, -area.Y);
             bool measured = _playbackWindow == null && AnswerGeometry.TryPlace(spec, game, out Rectangle known, out _) && known.IntersectsWith(area) && known.Width == area.Width;
             var (matcher, expected, run, dispatcher) = (_answerMatcher, _expectedAnswers, _answersRun, Dispatcher);
             (_answerReading, _answersReadAt) = (true, Environment.TickCount64);
@@ -206,8 +214,8 @@ namespace GI_Subtitles.Views
                     // Never in front of the dialogue: a busy reader means the next look tries again.
                     if (engine.TryDetectTextFromMat(picture, out OCRResult read, limit.Token))
                     {
-                        ms = clock.Elapsed.TotalMilliseconds;
                         found = AnswerLine.Find(look, tiles, read, matcher, expected, lineHeight, dialogue, measured);
+                        ms = clock.Elapsed.TotalMilliseconds;
                     }
                 }
                 catch (Exception ex)
@@ -256,14 +264,14 @@ namespace GI_Subtitles.Views
             var rows = Rectangle.Inflate(_answers.SelectMany(answer => answer.Spot.Body.Append(answer.Bounds)).Aggregate(Rectangle.Union), 34, 34);
             _answersRows = Rectangle.Intersect(rows, new Rectangle(System.Drawing.Point.Empty, area.Size));
             RememberPlace(area, game);
-            _answersWindow ??= new AnswersWindow();
+            _answersWindow ??= new AnswersWindow(_captureBackend is GdiScreenCapture);
             var layers = LayersFor(data.Matcher);
             string player = Config.Get<string>("PlayerName", "");
             var tokens = GameRegistry.PlayerNameTokens(Config.Get("Game", Game));
             string Shown(AnswerMatch match) => NamesOnScreen().Shown(
                 SubtitleComposer.WithPlayerName(SubtitleComposer.Prediction(layers, match.EnText, match.Translation), player, tokens), match.EnText, match.EnText);
             _answersWindow.ShowOver(area, [.. _answers.Select(answer => (answer, Shown(answer.Match)))], _overlayStyle);
-            if (!_answersWindow.StaysOutOfReads) HideAnswers();
+            if (!_answersWindow.StaysOutOfReads(_captureBackend is GdiScreenCapture)) HideAnswers();
             return true;
         }
 

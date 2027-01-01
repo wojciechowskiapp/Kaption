@@ -32,6 +32,23 @@ namespace GI_Test
         }
 
         [TestMethod]
+        public void OneSlowPicture_DoesNotTakeTheSubtitlesOffTheDialogue()
+        {
+            OverlayReadProof proof = Proven();
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.IsTrue(proof.TryAfterSlowReader(2_000 + i));
+                Assert.IsTrue(proof.Undecided && proof.Due(2_000 + i), "the new reader is checked too");
+            }
+            Assert.IsFalse(proof.TryAfterSlowReader(2_010), "this PC is too slow for it");
+            Assert.IsTrue(proof.TryAfterSlowReader(2_010 + OverlayReadProof.SlowRestMs + 1), "an hour of play has more than two slow moments");
+            Assert.IsTrue(proof.TryAfterSlowReader(102_000), "one restart in the last minute");
+            Assert.IsFalse(proof.TryAfterSlowReader(102_001));
+            proof.TranslationStarted(102_002);
+            Assert.IsTrue(proof.TryAfterSlowReader(102_003), "a new start tries again");
+        }
+
+        [TestMethod]
         public void AProofHolds_OnlyForTheReaderAndTheSetupItWasProvenFor()
         {
             OverlayReadProof proof = Proven();

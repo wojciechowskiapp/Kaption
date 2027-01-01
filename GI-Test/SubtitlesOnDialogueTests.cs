@@ -337,6 +337,7 @@ namespace GI_Test
                     using var reader = new GdiScreenCapture();
                     Set("_captureBackend", reader);
                     Set("_overlapOverrideAccepted", true); // the red warning would show windows, so only its question is asked
+                    Set("_windowsHideAnswer", WindowsHideAnswer.Refused); // as on Windows 10
                     bool Warned() => w.EvaluateOverlayRegionOverlap().HasOverlap;
                     double Top() => w.Top + Field<double>("_shadeRoom");
                     double Drop(double fromAreaTop)
@@ -475,6 +476,12 @@ namespace GI_Test
 
                     Call("OnTranslationStarting");
                     Assert.IsFalse(Warned(), "the next start finds it there and asks nothing");
+                    // Windows 11 hides the panel from a plain copy as well. Should that copy fail, the filtered reader comes before giving up.
+                    Set("_windowsHideAnswer", WindowsHideAnswer.Hidden);
+                    Call("PanelReaderFailed", "the plain copy still shows the panel", false);
+                    Assert.AreEqual(OnTextRefusal.None, w.WhyNotOnText, "another reader is tried first");
+                    Set("_windowsHideAnswer", WindowsHideAnswer.Refused);
+                    Call("OnTranslationStarting");
                     Set("_overlapOverrideAccepted", false); // a player who said "Continue anyway" keeps the place
                     foreach (bool last in new[] { false, true })
                     {

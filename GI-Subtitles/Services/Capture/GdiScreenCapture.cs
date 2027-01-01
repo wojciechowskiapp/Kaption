@@ -7,7 +7,8 @@ using GI_Subtitles.Core.Pooling;
 namespace GI_Subtitles.Services.Capture
 {
     /// <summary>
-    /// GDI ignores WDA_EXCLUDEFROMCAPTURE, so captured frames can include the overlay.
+    /// A window Windows hides from recordings (WDA_EXCLUDEFROMCAPTURE) is missing from this copy too. Windows 10 refuses that
+    /// for the subtitles, so there a frame includes them.
     /// </summary>
     public sealed class GdiScreenCapture : IScreenCapture
     {

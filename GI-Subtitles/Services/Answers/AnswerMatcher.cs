@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using GI_Subtitles.Services.Translation;
 
@@ -20,7 +21,7 @@ namespace GI_Subtitles.Services.Answers
     }
 
     // On the reader thread, allow fuzzy matches only among options expected at this point in the dialogue.
-    // Otherwise require an exact match or leave the game's own text, never the closest pack entry.
+    // Otherwise require a whole line of the game, almost letter for letter, or leave the game's own text.
     public sealed class AnswerMatcher
     {
         // Allow 15% errors only if the runner-up is at least three edits farther away.
@@ -45,6 +46,35 @@ namespace GI_Subtitles.Services.Answers
             _optionRoles = optionRoles ?? Array.Empty<string>();
             _translations = translations;
             _pack = pack;
+        }
+
+        private const int LinesToPart = 6;
+
+        /// <summary>Two answers close together pass for one in two rows. When the whole is no known line and all of its parts are, they are answers of their own.</summary>
+        public AnswerRowSet Apart(AnswerRowSet rows, IReadOnlyList<AnswerCandidate> candidates)
+        {
+            var seen = new Dictionary<string, bool>();
+            bool Known(string text) => seen.TryGetValue(text, out bool known) ? known : seen[text] = Match(text, candidates).Key != null || MatchBeside(text).Key != null;
+            // "No." above a long answer costs that one two letters: only a whole read without a mistake outweighs its parts.
+            bool Whole(string text) => Match(text, candidates).EnText is { } line && OptimizedMatcher.NormalizeInput(line, true) == OptimizedMatcher.NormalizeInput(AnswerRows.CleanText(text), true);
+            if (!rows.Rows.Any(r => r.Lines is { Count: > 1 and <= LinesToPart })) return rows;
+            var apart = new List<AnswerRow>();
+            foreach (var row in rows.Rows)
+            {
+                if (row.Lines is not { Count: > 1 and <= LinesToPart } lines || Whole(row.Text)) { apart.Add(row); continue; }
+                // From the last row up: what follows a part has to be known too. The shortest part first, or "No." goes into the long answer below it.
+                var from = new List<AnswerRow>[lines.Count + 1];
+                from[^1] = [];
+                for (int i = lines.Count - 1; i >= 0; i--)
+                    for (int end = i + 1; end <= lines.Count && from[i] == null; end++)
+                    {
+                        if (from[end] == null || i == 0 && end == lines.Count) continue;
+                        var part = lines.Skip(i).Take(end - i).Aggregate((a, b) => new AnswerRow(Rectangle.Union(a.Bounds, b.Bounds), a.Text + " " + b.Text));
+                        if (Known(part.Text)) from[i] = [part, .. from[end]];
+                    }
+                apart.AddRange(from[0] ?? [row]);
+            }
+            return rows with { Rows = apart };
         }
 
         // Reject both rows if they match one option.
@@ -113,8 +143,13 @@ namespace GI_Subtitles.Services.Answers
                 doubted = LooksLikeName(text, line.EnText);
                 return new AnswerMatch(AnswerTier.OptionExact, line.EnText, line.EnText, doubted ? null : line.Translation);
             }
-            return !doubted && _pack != null && MatchLong(text, norm, LettersPerMisread) is { EnText: { } almost } found &&
-                _context?.GetOptionLinesByText(almost, _optionRoles, _translations) is { Count: > 0 } ? found : default;
+            if (doubted || _pack == null) return default;
+            // The game's dialogue data misses many conversations, "This can't be good..." among them, though the pack has their Polish.
+            // A whole sentence of the pack is safe. A word without a full stop may be a button, and an answer the data knows under
+            // several Polish lines stays English.
+            bool known = lines is { Count: > 0 };
+            var other = known ? MatchLong(text, norm, LettersPerMisread) : MatchPack(text, norm, LettersPerMisread, out doubted);
+            return other.EnText is { } en && (!known && !char.IsLetterOrDigit(en.TrimEnd()[^1]) || _context?.GetOptionLinesByText(en, _optionRoles, _translations) is { Count: > 0 }) ? other : default;
         }
 
         /// <summary>For a row in one column with a sure answer: any line of the game will do, and it may be misread more.</summary>

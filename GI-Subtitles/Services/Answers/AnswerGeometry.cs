@@ -1,5 +1,7 @@
 using System.Drawing;
+using System;
 using GI_Subtitles.Services.Assist;
+using GI_Subtitles.Services.Detection;
 using GI_Subtitles.Services.Games;
 
 namespace GI_Subtitles.Services.Answers
@@ -34,6 +36,23 @@ namespace GI_Subtitles.Services.Answers
             if (!AssistGeometry.TryPlace(answers.Box, answers.Canvas, client, 0, out box)) return false;
             scale = AssistGeometry.Scale(answers.Canvas, client.Size);
             return true;
+        }
+
+        // The dialogue stands at the foot of the area a player marks, however tall the area is.
+        public static Rectangle DialogueIn(Rectangle area, GameRegionProfile profile, double gameHeight)
+        {
+            int height = Math.Min(area.Height, (int)(profile.DialogueHPct * gameHeight));
+            return area with { Y = area.Bottom - height, Height = height };
+        }
+
+        // Where the game's picture stands in a film, judged by the dialogue and never outside the window that plays it.
+        public static Rectangle FilmPicture(Rectangle area, GameRegionProfile profile, Rectangle window)
+        {
+            double width = area.Width / profile.DialogueWPct, height = width * 9 / 16;
+            double x = area.X - profile.DialogueXPct * width, y = DialogueIn(area, profile, height).Y - profile.DialogueYPct * height;
+            if (window.IsEmpty) return new((int)x, (int)y, (int)width, (int)height);
+            (width, height) = (Math.Min(width, window.Width), Math.Min(height, window.Height));
+            return new((int)Math.Clamp(x, window.Left, window.Right - width), (int)Math.Clamp(y, window.Top, window.Bottom - height), (int)width, (int)height);
         }
     }
 }
